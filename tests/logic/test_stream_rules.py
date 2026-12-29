@@ -1,7 +1,7 @@
 """The rules of an account's event stream (Spec 33 section 14.12): ``EVT-R1`` an event books nothing
 and loses nothing, ``EVT-R2`` how many reads events cause, ``EVT-R3`` where a socket may open,
-``EVT-R4`` when the next connection is tried, ``EVT-R5`` how long a quiet connection stays. A failure
-starts with the rule.
+``EVT-R4`` when the next connection is tried, ``EVT-R5`` how long a quiet connection stays,
+``EVT-R6`` what ``vth connectors watch`` tells. A failure starts with the rule.
 
 The real service, watch and fill journal run with the fake connector, a venue in memory and a clock
 the test moves. What a rule expects is worked out here from the drawn case. No test opens a socket.
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import json
 import math
 import os
 import tempfile
@@ -25,7 +26,7 @@ from python.stream_double import CREDS, KEY, Desk, VenueSocket, settle
 
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import stream
-from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.errors import ConnectorConfigError, RateLimited
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment
 
@@ -454,3 +455,133 @@ async def _r5(case: Quiet, home: str) -> None:
 def test_evt_r5_a_quiet_connection_stays(case: Quiet) -> None:
     with _home() as home:
         _run(_r5(case, home))
+
+
+# --------------------------------------------------------------------- EVT-R6: what an event tells
+
+#: What the venue says of an order; none of it is in an event of the command.
+FIGURES = {"id": "id-771133", "symbol": "BTCUSDT", "qty": "771133.5", "price": "0.771133"}
+
+
+class Word(NamedTuple):
+    """An event of the venue, the seconds after it, and how the next read of its part goes: it
+    takes ``read`` seconds, after ``fails`` tries that the venue turned down."""
+
+    what: str
+    seconds: float = 3.0
+    read: float = 0.0
+    fails: int = 0
+
+
+def _words(draw: Drawn) -> tuple[Word, ...]:
+    kinds = ("order", "order", "order", "account", "account", "fill", "quote", "rules", "drop")
+    return tuple(
+        Word(
+            draw.choice(kinds),
+            draw.randint(0, 50) / 10,
+            draw.choice((0.0, 0.0, 0.3, 2.5)),
+            draw.choice((0, 0, 0, 1)),
+        )
+        for _ in range(draw.randint(1, 10))
+    )
+
+
+def _says_no_figure(update: stream.WatchUpdate, name: str, fields: dict[str, Any]) -> None:
+    text = f"{name} {json.dumps(fields)}"
+    assert not any(word in text for word in FIGURES.values()), f"EVT-R6: {text}"
+    if name == "changed":
+        assert set(fields) == {"parts"} and fields["parts"], f"EVT-R6: {text}"
+        assert set(fields["parts"]) <= {"orders", "account"}, f"EVT-R6: {text}"
+        return
+    pause = {"retry_in": update.retry_in} if update.state is stream.WatchState.WAITING else {}
+    assert name == "state" and fields == {"state": update.state.value, **pause}, f"EVT-R6: {text}"
+
+
+async def _r6(words: tuple[Word, ...], home: str) -> None:
+    async with Desk(Path(home)) as desk:
+        #: What was read to its end and what was told, in the order in which it happened.
+        log: list[tuple[str, str]] = []
+        busy: list[str] = []
+        #: The update, its event, and what was still being read. The watch only logs an error of
+        #: ``on_change``, so an event is judged after the story.
+        told: list[tuple[stream.WatchUpdate, str, dict[str, Any], tuple[str, ...]]] = []
+        now = Word("")
+
+        def read(part: str, call: Callable[..., Any]) -> Callable[..., Any]:
+            async def one(*args: Any) -> Any:
+                nonlocal now
+                busy.append(part)
+                try:
+                    await desk.clock.sleep(now.read)
+                    if now.fails:
+                        now = now._replace(fails=now.fails - 1)
+                        raise RateLimited("slow down", retry_after=1)
+                    document = await call(*args)
+                finally:
+                    busy.remove(part)
+                if part == "account" or (part == "fills" and not document["fills"]):
+                    log.append(("read", "orders" if part == "fills" else part))
+                return document
+
+            return one
+
+        def tell(update: stream.WatchUpdate) -> None:
+            event = stream.watch_event(update)
+            if event is None:
+                return
+            told.append((update, *event, tuple(busy)))
+            if event[0] == "changed":
+                log.extend(("told", part) for part in event[1].get("parts", ()))
+
+        service: Any = desk.service
+        for part, name in (("orders", "open_orders"), ("fills", "fills")):
+            setattr(service, name, read(part, getattr(service, name)))
+        service.account_snapshot = read("account", service.account_snapshot)
+        desk.on_change = tell
+        for name in ORDERS:
+            await desk.order(name, "300")
+        desk.watch()
+        await desk.clock.advance(5)
+        left = list(ORDERS)
+        for word in words:
+            now = word
+            if word.what == "fill" and left:
+                desk.fill(left.pop())
+            if word.what in ("fill", "order"):
+                desk.socket.say(type="order", filled=FIGURES["qty"], **FIGURES)
+            elif word.what == "account":
+                desk.socket.say(type="account", cash=FIGURES["qty"])
+            elif word.what == "quote":
+                touch = {"bid": "0.771133", "ask": "771133.5", "bid_size": "1", "ask_size": "1"}
+                desk.socket.say(type="quote", symbol=FIGURES["symbol"], **touch)
+            elif word.what == "rules":
+                limits = {"floor": "0.771133", "ceiling": "771133.5", "halted": False}
+                desk.socket.say(type="rules", symbol=FIGURES["symbol"], **limits)
+            elif desk.states[-1:] != ["waiting"]:
+                desk.socket.drop()
+            await desk.clock.advance(word.seconds)
+        now = Word("")
+        await desk.clock.advance(200)
+        for update, name, fields, still in told:
+            _says_no_figure(update, name, fields)
+            assert not (name == "changed" and still), f"EVT-R6: {fields} while {still} was read"
+        reads = [part for kind, part in log if kind == "read"]
+        assert reads[:2] == ["orders", "account"], f"EVT-R6: {log} after the sign-in"
+        expected = [(kind, part) for part in reads for kind in ("read", "told")]
+        assert log == expected, f"EVT-R6: {log}, expected {expected}"
+        asked = {"fill": "orders", "order": "orders", "account": "account"}
+        last = {asked[word.what] for word in words[-1:] if word.what in asked}
+        assert last <= set(reads[2:]), f"EVT-R6: no event for {last} in {log}"
+
+
+@every(
+    drawn(_words),
+    (Word("order"),),
+    (Word("account"),),
+    (Word("fill", read=2.5), Word("quote"), Word("rules")),
+    (Word("order", fails=1), Word("drop"), Word("account")),
+)
+@_soon
+def test_evt_r6_an_event_names_a_part_only(words: tuple[Word, ...]) -> None:
+    with _home() as home:
+        _run(_r6(words, home))

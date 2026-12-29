@@ -68,6 +68,7 @@ __all__ = [
     "dial",
     "require_stream_url",
     "watch",
+    "watch_event",
 ]
 
 logger = logging.getLogger(__name__)
@@ -79,8 +80,12 @@ T = TypeVar("T")
 
 #: The largest message the core reads; a larger one ends the connection.
 MAX_MESSAGE_BYTES: Final = 1_000_000
-#: Seconds without a message after which the connection is closed and opened again.
+#: Seconds without a message after which the core sends a ping frame.
 SILENCE_SECONDS: Final = 300.0
+#: Seconds the venue has to answer it; without a pong the connection is lost.
+PONG_SECONDS: Final = 20.0
+#: The longest wait for the venue's part of a close; then the connection is dropped.
+CLOSE_SECONDS: Final = 3.0
 #: Seconds the venue has to accept the sign-in of a new connection.
 SIGN_IN_SECONDS: Final = 30.0
 #: A connection is replaced after 7 h 50 min: before a venue's own limit of 8 hours.
@@ -93,6 +98,8 @@ GOOD_SECONDS: Final = 60.0
 GATHER_SECONDS: Final = 1.0
 #: How often a stopped stream looks, on this machine only, whether the person signed in.
 SIGNED_IN_POLL_SECONDS: Final = 5.0
+#: How often the watch looks, on this machine only, whether the account is still stored.
+STORED_POLL_SECONDS: Final = 30.0
 #: The pages of fills one read takes; what is left is read by the next one.
 _PAGES_MAX: Final = 100
 
@@ -156,6 +163,24 @@ class WatchUpdate:
 OnChange = Callable[[WatchUpdate], "Awaitable[None] | None"]
 
 
+def watch_event(update: WatchUpdate) -> tuple[str, dict[str, Any]] | None:
+    """The event of ``vth connectors watch`` for an update: its name and its fields.
+
+    ``state`` for a new state and ``changed`` for the parts that were read; ``None`` for anything
+    else. An event names a part and holds no figure, symbol, order id or account number: the client
+    reads the account again.
+    """
+    if update.quote is not None or update.rules is not None:
+        return None
+    if update.orders is None and update.fills is None and update.account is None:
+        retry = {} if update.retry_in is None else {"retry_in": update.retry_in}
+        return "state", {"state": update.state.value, **retry}
+    # Fills without the orders are a read that failed half-way: it is made again.
+    read = {"orders": update.orders, "account": update.account}
+    parts = [part for part, document in read.items() if document is not None]
+    return ("changed", {"parts": parts}) if parts else None
+
+
 # ------------------------------------------------------------------------------------ the socket
 
 
@@ -165,6 +190,9 @@ class Socket(Protocol):
     async def send(self, message: str) -> None: ...
 
     async def recv(self) -> str | bytes: ...
+
+    async def ping(self, data: bytes) -> Awaitable[Any]:
+        """Send a ping frame; the answer is done when its pong came, or the connection ended."""
 
     async def close(self) -> None: ...
 
@@ -222,7 +250,10 @@ def _manifest_hosts(cls: type[Connector]) -> tuple[str, ...] | None:
 
 
 async def dial(url: str) -> Socket:
-    """Open the WebSocket: no redirect is followed and no proxy of the environment is used."""
+    """Open the WebSocket: no redirect is followed and no proxy of the environment is used.
+
+    ``websockets`` pings every 20 seconds and closes a connection that does not answer within 20.
+    """
     from websockets.asyncio import client
 
     class Direct(client.connect):
@@ -230,7 +261,12 @@ async def dial(url: str) -> Socket:
             return exc
 
     return await Direct(
-        url, proxy=None, compression=None, max_size=MAX_MESSAGE_BYTES, logger=_SILENT
+        url,
+        proxy=None,
+        compression=None,
+        max_size=MAX_MESSAGE_BYTES,
+        close_timeout=CLOSE_SECONDS,
+        logger=_SILENT,
     )
 
 
@@ -275,7 +311,8 @@ class _Watch:
     async def run(self) -> None:
         """Until ``closed`` is set, or an error that no new connection can cure."""
         closed = asyncio.create_task(self.closed.wait())
-        self._tasks = (asyncio.create_task(self._connect()), asyncio.create_task(self._read()))
+        parts = (self._connect(), self._read(), self._while_stored())
+        self._tasks = tuple(asyncio.create_task(part) for part in parts)
         try:
             await asyncio.wait({closed, *self._tasks}, return_when=asyncio.FIRST_COMPLETED)
             for task in self._tasks:
@@ -308,6 +345,12 @@ class _Watch:
     async def _become(self, state: WatchState, retry_in: float | None = None) -> None:
         self.state = state
         await self._tell(retry_in=retry_in)
+
+    async def _while_stored(self) -> None:
+        """Raise once the account is removed: a quiet connection asks for nothing for hours."""
+        while True:
+            await self.sleep(STORED_POLL_SECONDS)
+            self.service._document(self.ref)
 
     # ------------------------------------------------------------ the connection
 
@@ -366,19 +409,31 @@ class _Watch:
                 await socket.close()
 
     async def _talk(self, words: StreamsEvents, socket: Socket, hello: list[str]) -> None:
-        opened = heard = self.service._monotonic()
+        clock = self.service._monotonic
+        opened = heard = clock()
+        pong: asyncio.Future[Any] | None = None
+        pong_by = 0.0
         for text in hello:
             await _wire(socket.send(text))
         while True:
-            now = self.service._monotonic()
+            if pong is not None and pong.done():
+                await _wire(pong)
+                pong, heard = None, clock()
             ends = opened + (SIGN_IN_SECONDS if self._good_since is None else LIFETIME_SECONDS)
-            left = min(heard + SILENCE_SECONDS, ends) - now
-            message = await self._receive(socket, left) if left > 0 else None
+            quiet_until = heard + SILENCE_SECONDS if pong is None else pong_by
+            left = min(quiet_until, ends) - clock()
+            message = await self._receive(socket, left, pong) if left > 0 else None
             if message is None:
-                if self._good_since is not None and self.service._monotonic() >= ends:
+                if pong is not None and pong.done():
+                    continue
+                if self._good_since is not None and clock() >= ends:
                     return
-                raise _LostError("no message in time")
-            heard = self.service._monotonic()
+                if self._good_since is None or pong is not None:
+                    raise _LostError("no message in time" if pong is None else "no pong in time")
+                pong = asyncio.ensure_future(await _wire(socket.ping(b"")))
+                pong_by = clock() + PONG_SECONDS
+                continue
+            heard = clock()
             answer = self._meaning(words, message)
             if answer is None:
                 continue
@@ -396,14 +451,17 @@ class _Watch:
             if self._good_since is not None:
                 await self._take(answer.events)
 
-    async def _receive(self, socket: Socket, seconds: float) -> str | bytes | None:
-        """The next message, or ``None`` when none came in time."""
+    async def _receive(
+        self, socket: Socket, seconds: float, pong: asyncio.Future[Any] | None
+    ) -> str | bytes | None:
+        """The next message, or ``None`` when none came in time or before the ``pong``."""
         message = asyncio.ensure_future(socket.recv())
         timer = asyncio.ensure_future(self.sleep(seconds))
         out = asyncio.ensure_future(self._out.wait())
         waits: tuple[asyncio.Future[Any], ...] = (message, timer, out)
         try:
-            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            until = waits if pong is None else (*waits, pong)
+            await asyncio.wait(until, return_when=asyncio.FIRST_COMPLETED)
             if out.done():
                 raise _SignedOutError
             if not message.done():
