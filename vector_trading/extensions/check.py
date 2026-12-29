@@ -314,7 +314,7 @@ def _loose_entry(subject: Subject) -> tuple[tuple[str, ...] | None, str | None]:
 
 
 def _context(subject: Subject) -> scan.Context:
-    from vector_trading.services.execution.algos import BUILTIN_ALGOS
+    from vector_trading.services.execution.algos import BUILTIN_ALGOS, name_problem
     from vector_trading.services.sources import CORE_SOURCES, MOVED
 
     hosts: set[str] = set()
@@ -337,7 +337,7 @@ def _context(subject: Subject) -> scan.Context:
         origins=frozenset(subject.package.origins if subject.package is not None else ()),
         core_sources=frozenset(cores),
         core_hosts=frozenset(host for cls in cores.values() for host in cls.hosts or ()),
-        core_algos=frozenset(BUILTIN_ALGOS),
+        core_algos=frozenset(a for a in BUILTIN_ALGOS if name_problem(a, plugin.replace("/", "."))),
     )
 
 

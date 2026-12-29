@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from decimal import Decimal
 from types import MappingProxyType
 
-from vector_trading.connectors.models import Constraints, OrderType, Side, TimeInForce
 from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
@@ -17,15 +16,19 @@ from vector_trading.services.execution.algos.common import (
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.execution.models import (
     Child,
+    Constraints,
     Decision,
     Finish,
+    OrderType,
     ParentOrder,
     ParentState,
     PriceRule,
     Refuse,
     Send,
+    Side,
     Slice,
     Snapshot,
+    TimeInForce,
     Wait,
 )
 from vector_trading.services.execution.plan import ceil_to_step, floor_to_step
@@ -43,6 +46,7 @@ class BestBidAskAlgo:
     options_schema: Mapping[str, str] = MappingProxyType({"touch": "enum"})
     contract_revision = EXEC_CONTRACT_REVISION
     plan_with_history: HistoryPlanner | None = None
+    needs_touch = True
 
     def _touch(self, parent: ParentOrder) -> str:
         values = parse_options(self.name, self.options_schema, parent.options)

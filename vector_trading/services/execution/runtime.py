@@ -78,6 +78,7 @@ from vector_trading.services.execution.plugins import (
     BUILTIN_PACKAGE,
     algo_package,
     check_external_plan,
+    check_touch,
 )
 from vector_trading.services.execution.source import (
     MarketSource,
@@ -90,7 +91,6 @@ __all__ = ["ExecutionRuntime"]
 logger = logging.getLogger(__name__)
 
 _MAX_PAGES = 1000
-_TOUCH_ALGOS = frozenset({"best-bid-ask"})
 _DECISIONS = frozenset({Send, Wait, Finish, Refuse})
 _OPEN = frozenset(
     {
@@ -115,6 +115,7 @@ class _Family:
     """The children of one parent, whichever attempt sent them."""
 
     slices: tuple[Slice, ...]
+    touch: bool  # the algorithm declares ``needs_touch``
     #: What earlier attempts priced, and so may have handed over, by index.
     priced: Mapping[int, Child]
     #: The last known status of each child that is known to be sent, by id. A reconcile adds to it.
@@ -170,14 +171,16 @@ class ExecutionRuntime:
             validate_plan(parent, slices, algo.name)
         else:
             slices = check_external_plan(package, parent, slices, validate_plan)
+        touch = check_touch(package, algo, parent, slices)
         digest = content_hash(parent, slices)
         journal = ExecJournal(journal_path(self.home, ref.connector, ref.account))
         rows = journal.read(parent.parent_id)
         attempt = journal.next_attempt(rows, parent.parent_id)
-        profile = self._profile(algo, parent, history)
+        profile = "touch" if touch else self._profile(algo, parent, history)
         persisted = journal.plan(rows, parent.parent_id, digest)
         family = _Family(
             slices=slices,
+            touch=touch,
             priced=journal.priced(rows, parent.parent_id, slices),
             sent={
                 client_order_id: _status(word)
@@ -215,13 +218,9 @@ class ExecutionRuntime:
         return algo.plan(parent, constraints)
 
     def _profile(self, algo: ExecutionAlgo, parent: ParentOrder, history: History) -> str:
-        if algo.name in _TOUCH_ALGOS:
-            return "touch"
         profile = getattr(algo, "profile", None)
-        if callable(profile):
-            named: str = profile(parent, history)
-            return named
-        return "uniform"
+        named: str = profile(parent, history) if callable(profile) else "uniform"
+        return named
 
     # ------------------------------------------------------------------ dry run
 
@@ -401,7 +400,7 @@ class ExecutionRuntime:
                 )
             if first_reference is None:
                 first_reference = _money(snapshot.reference_price)
-            if algo.name in _TOUCH_ALGOS:
+            if family.touch:
                 reason = quote_error_reason(snapshot.quote, at, self.max_quote_age)
                 if reason is not None:
                     if self._clock() >= parent.window.end:

@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from decimal import Decimal
 from types import MappingProxyType
 
-from vector_trading.connectors.models import Constraints
 from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
@@ -16,6 +15,7 @@ from vector_trading.services.execution.algos.common import (
     standard_slices,
 )
 from vector_trading.services.execution.models import (
+    Constraints,
     Decision,
     Finish,
     ParentOrder,

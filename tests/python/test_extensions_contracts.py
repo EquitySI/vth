@@ -12,6 +12,7 @@ import subprocess
 import sys
 import textwrap
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -1543,6 +1544,31 @@ def test_an_iceberg_algorithm_conforms(tmp_path: Path) -> None:
 def test_a_builtin_algorithm_name_is_reserved(tmp_path: Path) -> None:
     module = load_module(tmp_path, "twap_pkg", ICEBERG.replace('"iceberg"', '"twap"'))
     assert "built-in name" in problems_of(check_algo, module.IcebergAlgo)
+
+
+@pytest.mark.parametrize("name", ["best-bid-ask", "limit", "market", "twap", "vwap"])
+def test_a_built_in_name_passes_only_for_its_official_package(tmp_path: Path, name: str) -> None:
+    """``market`` and ``limit`` are nobody's; the checker reads the same table as the core."""
+    slug = name.replace("-", "_")
+    module = load_module(tmp_path, f"{slug}_pkg", ICEBERG.replace('"iceberg"', f'"{name}"'))
+    algo = module.IcebergAlgo
+    for owner, folder in (("someone", slug), ("equitysi", "other"), ("equitysi_x", slug)):
+        algo.__module__ = f"vth.community_{owner}.{folder}"
+        assert "built-in name" in problems_of(partial(check_algo, lint=False), algo)
+    algo.__module__ = f"vth.community_equitysi.{slug}.algo"
+    if name in ("limit", "market"):
+        assert "reserved for the core" in problems_of(partial(check_algo, lint=False), algo)
+    else:
+        check_algo(algo, lint=False)
+
+
+def test_needs_touch_is_checked(tmp_path: Path) -> None:
+    for index, value in enumerate(("True", "False")):
+        source = ICEBERG.replace("    plan_with", f"    needs_touch = {value}\n    plan_with")
+        check_algo(load_module(tmp_path, f"touch{index}_pkg", source).IcebergAlgo)
+    source = ICEBERG.replace("    plan_with", "    needs_touch = 1\n    plan_with")
+    module = load_module(tmp_path, "touch_pkg", source)
+    assert "needs_touch" in problems_of(check_algo, module.IcebergAlgo)
 
 
 def test_an_algorithm_that_breaks_the_seam_is_refused(tmp_path: Path) -> None:

@@ -149,6 +149,7 @@ class External:
 
     name = EXTERNAL
     version = "1"
+    needs_touch = True  # the plans of the cases hold every price rule
 
     def __init__(self, slices: tuple[Slice, ...]) -> None:
         self._slices = slices
