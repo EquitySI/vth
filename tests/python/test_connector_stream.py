@@ -7,10 +7,14 @@ on 127.0.0.1 and a scratch home. No socket leaves this machine.
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
+import hashlib
 import http
 import itertools
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -26,7 +30,7 @@ from websockets.asyncio import server as ws_server
 
 from vector_trading.connectors import fill_journal, stream
 from vector_trading.connectors.credentials import MemoryStore
-from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError
+from vector_trading.connectors.errors import AccountHalted, ConnectorConfigError, RateLimited
 from vector_trading.connectors.fake import (
     OTP_CODE,
     SANDBOX_STREAM_HOST,
@@ -359,15 +363,107 @@ async def test_the_pause_starts_again_after_a_good_minute(
 
 
 @sync
-async def test_five_silent_minutes_end_a_connection(tmp_path: Path) -> None:
+async def test_a_quiet_hour_is_one_connection(tmp_path: Path) -> None:
     async with Desk(tmp_path) as desk:
         await desk.live()
-        await desk.clock.advance(290)
-        desk.socket.say(type="subscribed")
+        await desk.clock.advance(3600)
+        assert len(desk.venue.sockets) == 1 and desk.states == ["connecting", "live"]
+        assert desk.reads == []
+        times = [at for at, _ in desk.socket.pings]
+        assert len(times) == 12 and times[0] == 300
+        assert {data for _, data in desk.socket.pings} == {b""}
+
+
+@sync
+async def test_a_message_moves_the_ping(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        await desk.live()
+        await desk.clock.advance(288)
+        desk.socket.say(type="subscribed")  # at 290 s
         await desk.clock.advance(299)
-        assert len(desk.venue.sockets) == 1
+        assert desk.socket.pings == []
+        await desk.clock.advance(2)
+        assert [at for at, _ in desk.socket.pings] == [590]
+
+
+@pytest.mark.parametrize(("pong", "stays"), [(19, True), (21, False), (None, False)])
+@sync
+async def test_a_pong_within_20_seconds_keeps_the_connection(
+    pong: float | None, stays: bool, tmp_path: Path
+) -> None:
+    async with Desk(tmp_path) as desk:
+        desk.venue.pong = pong
+        await desk.live()
+        await desk.clock.advance(317.5)  # 319.5 s: the ping left at 300 s
+        assert desk.states[-1] == "live" and not desk.socket.closed
+        first = desk.socket
+        await desk.clock.advance(1)
+        assert first.closed is not stays
+        assert desk.states[-1] == ("live" if stays else "waiting")
+        assert desk.pauses == ([] if stays else [1])
+        await desk.clock.advance(5)
+        assert len(desk.venue.sockets) == (1 if stays else 2) and desk.states[-1] == "live"
+
+
+@sync
+async def test_a_message_during_the_wait_for_a_pong_is_read(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        desk.venue.pongs = [19]
+        await desk.live()
+        await desk.clock.advance(308)  # 10 s after the ping
+        desk.socket.say(type="order", id="x", filled="1")
         await desk.clock.advance(3)
-        assert len(desk.venue.sockets) == 2
+        assert desk.reads == ["orders", "fills"]
+        await desk.clock.advance(100)
+        assert len(desk.venue.sockets) == 1
+
+
+@sync
+async def test_a_message_is_no_pong(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        desk.venue.pongs = [None]
+        await desk.live()
+        await desk.clock.advance(308)
+        desk.socket.say(type="subscribed")
+        await desk.clock.advance(9.5)
+        assert desk.states[-1] == "live"
+        await desk.clock.advance(1)
+        assert desk.states[-1] == "waiting" and desk.socket.closed
+
+
+@sync
+async def test_a_connection_that_ends_during_the_wait_for_a_pong_is_lost(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        desk.venue.pongs = [None]
+        await desk.live()
+        await desk.clock.advance(308)
+        desk.socket.drop()
+        await settle()
+        assert desk.states[-1] == "waiting"
+
+
+@sync
+async def test_a_quiet_connection_is_replaced_after_7_hours_50_minutes(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        await desk.live()
+        await desk.clock.advance(7 * 3600 + 50 * 60 - 3)
+        assert len(desk.venue.sockets) == 1
+        await desk.clock.advance(2)
+        assert len(desk.venue.sockets) == 2 and desk.pauses == []
+
+
+@sync
+async def test_an_account_that_is_removed_ends_a_quiet_watch(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        await desk.live()
+        desk.service.store.delete("fake", "main")  # as another process does
+        await desk.clock.advance(31)
+        assert desk.reads == [], "the look asks no venue"
+        assert desk.task is not None and desk.task.done()
+        with pytest.raises(ConnectorConfigError) as caught:
+            await desk.task
+        assert caught.value.details["field"] == "account"
+        assert desk.socket.closed
 
 
 @sync
@@ -579,6 +675,56 @@ async def test_the_caller_may_fail_or_close_the_service(tmp_path: Path) -> None:
         assert seen[-1].account is not None and desk.socket.closed
 
 
+@sync
+async def test_the_event_of_an_update_names_a_part_and_no_figure(tmp_path: Path) -> None:
+    told: list[Any] = []
+    async with Desk(tmp_path, symbols=("BTCUSDT",)) as desk:
+        await desk.order("part-1")
+        desk.on_change = lambda update: told.append(stream.watch_event(update))
+        desk.watch()
+        await desk.clock.advance(2)
+        assert told == [
+            ("state", {"state": "connecting"}),
+            ("state", {"state": "live"}),
+            ("changed", {"parts": ["orders"]}),
+            ("changed", {"parts": ["account"]}),
+        ]
+        told.clear()
+        touch = {"bid": "1", "ask": "2", "bid_size": "1", "ask_size": "1"}
+        desk.socket.say(type="quote", symbol="BTCUSDT", **touch)
+        desk.socket.say(type="rules", symbol="BTCUSDT", floor="1", ceiling="2", halted=True)
+        await settle()
+        assert told == [None, None]
+        desk.socket.drop()
+        await settle()
+        assert told[2:] == [("state", {"state": "waiting", "retry_in": 1})]
+
+
+@sync
+async def test_a_read_that_fails_after_some_fills_is_told_once(tmp_path: Path) -> None:
+    async with Desk(tmp_path) as desk:
+        for name in ("page-1", "page-2", "page-3"):
+            await desk.order(name)
+        await desk.live()
+        read, calls = desk.connector.fills_since, []
+
+        async def second_fails(*args: Any) -> Any:
+            calls.append(args)
+            if len(calls) == 2:
+                raise RateLimited(retry_after=1)
+            return await read(*args)
+
+        desk.connector.fills_since = second_fails
+        for name in ("page-1", "page-2", "page-3"):
+            desk.fill(name)
+        desk.updates.clear()
+        desk.socket.say(type="order", id="x", filled="1")
+        await desk.clock.advance(10)
+        events = [stream.watch_event(update) for update in desk.updates]
+        assert events == [None, ("changed", {"parts": ["orders"]})]
+        assert len(desk.journal()) == 3
+
+
 # --------------------------------------------------------- functional: a server on 127.0.0.1
 
 
@@ -746,3 +892,44 @@ async def test_the_real_socket_refuses_a_message_over_the_limit() -> None:
         with pytest.raises(Exception, match="1009"):
             await socket.recv()
         await socket.close()
+
+
+@sync
+async def test_the_real_socket_sends_an_empty_ping_and_leaves_a_silent_venue_in_time() -> None:
+    """The far end answers the ping frame and then no close frame: the close does not wait for it."""
+    frames: list[tuple[int, bytes]] = []
+
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        key = next(
+            line.split(b": ", 1)[1]
+            for line in head.split(b"\r\n")
+            if line.lower().startswith(b"sec-websocket-key")
+        )
+        accept = base64.b64encode(
+            hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()  # noqa: S324
+        )
+        writer.write(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+            b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n"
+        )
+        with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
+            while True:
+                first, size = await reader.readexactly(2)
+                await reader.readexactly(4)  # the mask; every frame here is short
+                frames.append((first & 0x0F, await reader.readexactly(size & 0x7F)))
+                if frames[-1][0] == 9:
+                    writer.write(b"\x8a\x00")  # an empty pong
+        writer.close()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        socket = await stream.dial(f"ws://127.0.0.1:{port}")
+        async with asyncio.timeout(10):
+            await (await socket.ping(b""))
+        assert frames == [(9, b"")]
+        begin = time.monotonic()
+        await socket.close()
+        assert time.monotonic() - begin < 5
+    assert [kind for kind, _ in frames] == [9, 8]
