@@ -48,14 +48,23 @@ class Discovery:
     #: The algorithms that may run, by name.
     algos: Mapping[str, ExecutionAlgo]
     problems: tuple[AlgoProblem, ...]
-    #: The healthy algorithms of official packages whose name the core still has: the core's runs.
+    #: The healthy algorithms of official packages under a name that the core has: the core's runs.
     beside: Mapping[str, ExecutionAlgo]
 
     def blocking(self, name: str) -> ExecutionPluginError | None:
         """Why a run of ``name``, which is not in ``algos``, is refused: the problem that has the
-        name, else the first broken package, which may be the one that was meant."""
+        name, else the first broken package, which may be the one that was meant. For a name that
+        only one official package may have, that package alone can be the one that was meant."""
+        from vector_trading.extensions.ids import pip_key
+        from vector_trading.services.execution.algos import OFFICIAL_PACKAGES
+
+        owner = OFFICIAL_PACKAGES.get(name)
         named = [item.error for item in self.problems if name in item.names]
-        broken = [item.error for item in self.problems if item.broken]
+        broken = [
+            item.error
+            for item in self.problems
+            if item.broken and (owner is None or pip_key(item.package) == pip_key(owner))
+        ]
         return next(iter(named + broken), None)
 
 

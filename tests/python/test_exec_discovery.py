@@ -201,7 +201,7 @@ def test_an_unknown_name_is_exec_plugin_only_while_a_package_is_broken(
     packages: Packages, home: Path
 ) -> None:
     packages.add("ann.iceberg", ICEBERG, "IcebergAlgo")
-    with pytest.raises(ExecutionParam, match="best-bid-ask, iceberg, limit"):
+    with pytest.raises(ExecutionParam, match="iceberg, limit, market"):
         get_algo("nobody")
     packages.add("abe.alpha", BROKEN["raises"])
     refused(home, "nobody", "abe.alpha")

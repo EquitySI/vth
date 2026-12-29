@@ -554,7 +554,7 @@ def test_an_unknown_name_lists_built_in_and_installed_algorithms(
         get_algo("nope")
     message = str(caught.value)
     assert "is not built in or installed" in message
-    assert "best-bid-ask, limit, market, twap, vwap, xp-halves" in message
+    assert ": limit, market, xp-halves." in message
     assert caught.value.details == {"field": "algo", "value": "nope"}
 
 

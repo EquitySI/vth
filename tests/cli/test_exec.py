@@ -632,6 +632,83 @@ def test_market_closes_a_position_while_three_packages_are_broken(
     assert len(fake_orders(home)["orders"]) == 1
 
 
+BROKEN = ("xp_bad_raises:anything", "xp_missing_module:Algo")
+
+
+@pytest.fixture
+def filled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The venue fills a resting order before the next reading of the market."""
+    make = exec_cmd._market_source
+
+    def source(service: Any, settings: Any, max_quote_age_seconds: int) -> Any:
+        market = make(service, settings, max_quote_age_seconds)
+        read = market.snapshot
+
+        async def snapshot(target: str, symbol: str, at: datetime) -> Any:
+            venue = service._open.get(target)
+            for order in [] if venue is None else await venue.open_orders():
+                venue.transport.fill_one([order.client_order_id])
+            return await read(target, symbol, at)
+
+        market.snapshot = snapshot
+        return market
+
+    monkeypatch.setattr(exec_cmd, "_market_source", source)
+
+
+@pytest.mark.parametrize("packages", [(), BROKEN], ids=["no plugin", "beside broken ones"])
+@pytest.mark.parametrize("algo", ["market", "limit"])
+def test_market_and_limit_open_and_close_a_position(
+    pbt: Pbt, home: Path, installed: Any, filled: None, algo: str, packages: tuple[str, ...]
+) -> None:
+    installed(*packages)
+    add_account(pbt, cap="1000000")
+    price = {"buy": "31000.00", "sell": "30990.50"}
+    for side in ("buy", "sell"):
+        limit = ("--limit-price", price[side]) if algo == "limit" else ()
+        out = pbt(
+            "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", side,
+            "--qty", "0.301", "--algo", algo, "--window", f"{START}/{END}", *limit,
+            "--live", "--json",
+        )  # fmt: skip
+        assert out.code == 0, out.stdout + out.stderr
+        data = envelope(out)["data"]
+        assert (data["state"], data["filled_qty"], len(data["slices"])) == ("DONE", "0.301", 1)
+    orders = [
+        (order["side"], order["status"], order["qty"], order["limit_price"])
+        for order in fake_orders(home)["orders"].values()
+    ]
+    asked = price if algo == "limit" else {"buy": None, "sell": None}
+    assert orders == [
+        ("BUY", "FILLED", "0.301", asked["buy"]),
+        ("SELL", "FILLED", "0.301", asked["sell"]),
+    ]
+    assert not [name for name in sys.modules if name.startswith("xp_")]
+
+
+@pytest.mark.parametrize("packages", [(), BROKEN], ids=["no plugin", "beside broken ones"])
+@pytest.mark.parametrize("live", [False, True], ids=["dry", "live"])
+@pytest.mark.parametrize("algo", sorted(KINDS))
+def test_a_moved_algorithm_without_its_plugin_sends_nothing(
+    pbt: Pbt, home: Path, installed: Any, algo: str, live: bool, packages: tuple[str, ...]
+) -> None:
+    installed(*packages)
+    add_account(pbt, cap="100000")
+    before = tree(home)
+    out = run(pbt, algo=algo, live=live)
+    assert out.code == 1, out.stdout + out.stderr
+    error = envelope(out)["error"]
+    assert (error["code"], error["message"]) == (
+        "EXEC_PARAM",
+        f"The algorithm '{algo}' is in the plugin 'equitysi/{algo}'. "
+        f"Run: vth plugins install equitysi/{algo}",
+    )
+    assert error["details"]["plugin"] == f"equitysi/{algo}"
+    # No plan row, no other journal row, no audit row, no venue order: the home is unchanged.
+    assert tree(home) == before
+    assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
+
+
 # ---------------------------------------------------------------------- --param
 
 
@@ -769,6 +846,53 @@ def test_a_param_and_its_own_flag_make_the_same_parent(pbt: Pbt) -> None:
     assert second["parent_id"] == first["parent_id"]
     assert second["journal"]["plan_hash"] == first["journal"]["plan_hash"]
     assert second["slices"] == first["slices"]
+
+
+FLAGS = [
+    ("best-bid-ask", "--touch", "touch", "take"),
+    ("vwap", "--lookback-days", "lookback_days", "7"),
+    ("vwap", "--fallback", "fallback", "twap"),
+]
+
+
+@pytest.mark.parametrize(("algo", "flag", "option", "value"), FLAGS)
+def test_a_flag_reaches_the_installed_algorithm_that_declares_it(
+    pbt: Pbt, algo: str, flag: str, option: str, value: str
+) -> None:
+    add_account(pbt, cap="100000")
+    equal = ("--fallback", "twap") if option == "lookback_days" else ()  # there is no old volume
+    out = run(pbt, algo=algo, extra=(flag, value, *equal))
+    assert out.code == 0, out.stdout + out.stderr
+    data = envelope(out)["data"]
+    (plan,) = [row for row in journal_rows(data) if row["row"] == "plan"]
+    assert str(plan["options"][option]) == value
+    if option == "touch":
+        assert {row["price_rule"] for row in data["slices"]} == {"touch-take"}
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["dry", "live"])
+@pytest.mark.parametrize(("algo", "flag", "option", "value"), FLAGS)
+def test_a_flag_that_the_algorithm_does_not_declare_is_refused(
+    pbt: Pbt, home: Path, installed: Any, algo: str, flag: str, option: str, value: str, live: bool
+) -> None:
+    """``xp-halves`` never looks at its options, so nobody else would say it."""
+    installed("xp_good:algorithms")
+    add_account(pbt, cap="100000")
+    before = tree(home)
+    for other in ("market", "xp-halves"):
+        out = run(pbt, algo=other, extra=(flag, value), live=live)
+        assert out.code == 1, out.stdout + out.stderr
+        error = envelope(out)["error"]
+        assert (error["code"], error["details"]["field"]) == ("EXEC_PARAM", option)
+        assert f"algorithm '{other}' has no option '{option}'" in error["message"]
+    assert tree(home) == before
+
+
+def test_the_help_names_the_plugin_of_each_flag(pbt: Pbt) -> None:
+    text = help_text(pbt("exec", "run", "--help"))
+    for algo, _flag, option, _value in FLAGS:
+        assert f"{algo} of the plugin equitysi/{algo}; the same as --param {option}=" in text
+    assert "twap, vwap and best-bid-ask are in the plugins equitysi/twap" in text
 
 
 def test_the_help_names_param(pbt: Pbt) -> None:

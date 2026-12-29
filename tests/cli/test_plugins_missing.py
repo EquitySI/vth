@@ -170,7 +170,7 @@ def _states(data: dict[str, Any]) -> dict[str, str]:
 def test_missing_asks_once_and_installs_only_what_the_home_uses(
     shelf: packages.World, vth: Vth, tmp_path: Path
 ) -> None:
-    _asks(tmp_path / "home", "pkgfix-three", "pkgfix-nowhere", "twap")
+    _asks(tmp_path / "home", "pkgfix-three", "pkgfix-nowhere", "market")
     _account(tmp_path / "home", "pkgfixture", Environment.LIVE)
     code, document, shown = vth("plugins", "install", "--missing", input="y\n")
     assert code == 0, [i["error"] for i in document["data"]["items"]]
