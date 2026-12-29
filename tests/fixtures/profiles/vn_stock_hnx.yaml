@@ -1,0 +1,20 @@
+# Vietnam: Hanoi Stock Exchange (HNX) stocks. Pair with data from the Vietnam source (market hnx).
+# Not modelled (Spec 07, D-31): T+2 settlement, the 0.1% sales tax, the +/-10% price band, margin.
+# Fees are the broker commission only. Verify with your broker.
+market_id: vn_stock_hnx
+description: Vietnam, HNX stocks, VND, board lot 100, long only
+currency: VND
+
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-14:45"]
+weekmask: "1111100"
+trading_days_per_year: 250
+
+allow_short: false
+max_leverage: 1.0
+lot_size: 100
+min_notional: 0
+tick_size: 100.0
+
+taker_fee_bps: 15.0
+maker_fee_bps: 15.0

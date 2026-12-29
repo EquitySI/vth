@@ -21,12 +21,11 @@ interface KeyRow {
 
 const keys = async (request: APIRequestContext) => (await data<{ keys: KeyRow[] }>(request, ["export", "keys", "list"])).keys;
 
-test("/profiles lists the built-in profiles and opens one", async ({ page }) => {
+test("/profiles lists the built-in profile and opens it", async ({ page }) => {
   await page.goto("/research/profiles");
   await expect(page.getByRole("heading", { level: 1, name: "Profiles" })).toBeVisible();
   await expect(page.getByText(/\d+ Official, \d+ Community\. Updated/)).toBeVisible();
   await expect(page.getByRole("button", { name: /Open the rules of binance_spot/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Open the rules of vn_stock_hose/ })).toBeVisible();
   await page.getByRole("button", { name: /Open the rules of binance_spot/ }).click();
   await expect(page).toHaveURL(/\/profiles\?profile=binance_spot/);
   const sheet = page.getByRole("region", { name: "Rules of binance_spot" });

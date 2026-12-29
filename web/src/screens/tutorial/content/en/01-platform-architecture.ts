@@ -122,7 +122,7 @@ vth profiles list`,
     },
     {
       kind: "paragraph",
-      text: "Every market has its own fine structure: fees (maker/taker fee in bps), whether short selling is allowed (allow_short), the largest leverage (max_leverage), the price and size steps (tick_size, lot_size, min_notional) and the trading calendar (timezone, trading_sessions, weekmask, trading_days_per_year). Instead of hard-coding them in an alpha, Vector Trading Harness packs them into built-in Profiles written as YAML: binance_spot, binance_perp, vn_stock_hose, vn_stock_hnx, vn_stock_upcom and vn_futures_vn30 (slippage is set apart, in BacktestConfig).",
+      text: "Every market has its own fine structure: fees (maker/taker fee in bps), whether short selling is allowed (allow_short), the largest leverage (max_leverage), the price and size steps (tick_size, lot_size, min_notional) and the trading calendar (timezone, trading_sessions, weekmask, trading_days_per_year). Instead of hard-coding them in an alpha, Vector Trading Harness packs them into Profiles written as YAML. binance_spot is built in; binance_perp, vn_stock_hose, vn_stock_hnx, vn_stock_upcom and vn_futures_vn30 are plugins (slippage is set apart, in BacktestConfig).",
     },
     {
       kind: "code",

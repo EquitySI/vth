@@ -323,6 +323,29 @@ def test_the_steps_are_the_commands_of_the_spec(
     assert all(call[1] == "create" for call in calls if call[0] == "bots")
 
 
+def test_the_example_profile_is_in_the_home_before_a_step_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied = tmp_path / "profiles" / f"{example_book.PERP_PROFILE}.yaml"
+    seen: list[bool] = []
+
+    def answer(args: Sequence[str]) -> None:
+        if example_book.PERP_PROFILE in args:
+            seen.append(copied.is_file())
+
+    calls = fake_children(monkeypatch, answer)
+    data(tmp_path, "examples", "generate")
+
+    assert len(seen) == 7 and all(seen)  # four backtests, the comparison and two optimizations
+    assert copied.read_text("utf-8") == example_book.PROFILES[example_book.PERP_PROFILE]
+    named = {call[call.index("-p") + 1] for call in calls if "-p" in call}
+    assert named == {example_book.PERP_PROFILE}
+
+    copied.write_text("# mine\n" + copied.read_text("utf-8"), encoding="utf-8")
+    data(tmp_path, "examples", "generate", "--force")
+    assert copied.read_text("utf-8").startswith("# mine")
+
+
 def test_a_second_call_while_one_runs_is_busy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

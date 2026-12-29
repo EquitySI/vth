@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import pytest
 
 from tests.cli.conftest import Out
@@ -164,8 +165,9 @@ def _side(assumptions: list[str]) -> str:
     [((), "long/short"), (("--position-mode", "LONG_ONLY"), "long-only")],
 )
 def test_line_one_names_the_side_of_the_resolved_position_mode(
-    ready: Callable[..., Out], mode: tuple[str, ...], side: str
+    ready: Callable[..., Out], vt_home: Path, mode: tuple[str, ...], side: str
 ) -> None:
+    moved_profiles.put(vt_home / "profiles", "binance_perp")
     out = ready(*ARGS, "-p", "binance_perp", *mode, "--json")
     assert out.code == 0, out.stderr + out.stdout
     assumptions = out.json()["data"]["assumptions"]

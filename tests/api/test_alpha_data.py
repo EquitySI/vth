@@ -7,6 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import moved_profiles
 import polars as pl
 import pytest
 from fake_vendor import serve
@@ -247,6 +248,7 @@ def test_readable_names_are_adjective_noun_and_never_taken() -> None:
 @pytest.fixture
 def store(client: TestClient, home: Path) -> Settings:
     s = load_settings({"VT_HOME": str(home)}).ensure()
+    moved_profiles.put(s.profiles_dir, "binance_perp")
     mins = minutes("2024-01-01T00:00:00", 12 * 5 * 60, session=(2, 7))
     put_at(s, bars("VN30F1M", mins, 1, 100.0), "1m")
     put_at(s, bars("VN30F1M", days("2024-01-01", 60, 7, True), 2, 100.0), "1d")
@@ -476,6 +478,7 @@ def test_a_universe_run_with_a_profile_of_another_currency_is_refused_by_the_ser
         "/api/v1/alphas",
         json={"name": "wide", "template": "trend", "data": {"universe": UNIVERSE}},
     ).raise_for_status()
+    moved_profiles.put(markets_home.profiles_dir, "vn_stock_hose")
     refused = client.post("/api/v1/backtests", json={"alpha": "wide", "profile": "vn_stock_hose"})
     text = (
         refused.text

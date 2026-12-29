@@ -28,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import polars as pl
 import pytest
 
@@ -282,6 +283,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     home = tmp_path_factory.mktemp("invariants_home")
     sample = vth_json(home, "data", "sample")  # the CLI writes the sample dataset
     assert sample["rows"] > 0
+    moved_profiles.put(home / "profiles", "binance_perp", "vn_stock_hose")
     with pytest.MonkeyPatch.context() as patch:
         for name, value in cli_env(home).items():
             patch.setenv(name, value)

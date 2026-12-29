@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import polars as pl
 import pytest
 from fake_vendor import serve
@@ -357,6 +358,7 @@ def test_fit_a_profile_fits_when_every_market_has_its_currency_and_time_zone(
     tmp_path: Path,
 ) -> None:
     s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    moved_profiles.put(s.profiles_dir, "binance_perp", "vn_stock_hose", "vn_futures_vn30")
     crypto = universe_of(markets=["binance_spot", "bybit_perp", "okx_spot"])
     assert universe.currency_of(crypto) == "USDT"
     fits = universe.fitting_profiles(s, crypto)
@@ -379,6 +381,7 @@ def test_fit_markets_of_two_currencies_fit_no_profile_and_have_no_currency(
 
 def test_fit_check_refuses_a_profile_that_does_not_fit_naming_the_markets(tmp_path: Path) -> None:
     s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    moved_profiles.put(s.profiles_dir, "vn_stock_hose")
     mixed = universe_of(markets=["binance_spot", "dnse_stock", "okx_perp"])
     with pytest.raises(ConfigError) as caught:
         universe.check_fit(s, {"universe": mixed}, "binance_spot")
@@ -542,6 +545,7 @@ BOTH = universe_of(
 def test_alphas_new_with_a_universe_answers_with_the_profiles_that_fit_and_the_currency(
     home: Home,
 ) -> None:
+    moved_profiles.put(home.settings.profiles_dir, "vn_stock_hose")
     made = home.new(BOTH)
     assert made["name"] == "wide" and made["universe"] == BOTH
     assert made["currency"] == "USDT"
@@ -756,6 +760,7 @@ def test_a_profile_that_does_not_fit_the_universe_is_refused_naming_the_markets(
     home: Home,
 ) -> None:
     home.new(BOTH)
+    moved_profiles.put(home.settings.profiles_dir, "vn_stock_hose")
     refused = home.error("backtest", "-a", "wide", "--profile", "vn_stock_hose")
     assert "bybit_spot" in refused["message"] and "binance_spot" in refused["message"]
     assert "USDT" in refused["message"] and "vn_stock_hose" in refused["message"]

@@ -68,7 +68,7 @@ def without(
         folder = tmp_path / "builtin-profiles"
         shutil.copytree(profiles.BUILTIN_DIR, folder)
         for market in markets:
-            (folder / f"{market}.yaml").unlink()
+            (folder / f"{market}.yaml").unlink(missing_ok=True)
         patch.setattr(profiles, "BUILTIN_DIR", folder)
     for name in algos:
         patch.delitem(BUILTIN_ALGOS, name)
@@ -128,7 +128,7 @@ def test_the_profile_and_algorithm_rows_name_ids_the_core_had() -> None:
         kind: {i for row in plugin_starter.rows() if row.kind == kind for i in row.provides}
         for kind in ("profile", "execution")
     }
-    assert held["profile"] == set(profiles.profile_files(None)) - {"binance_spot"}
+    assert held["profile"] == set(profiles.MOVED_PROFILES)
     assert held["execution"] == set(BUILTIN_ALGOS) - {"market", "limit"}
     for row in plugin_starter.rows():
         if row.kind == "profile":

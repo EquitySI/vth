@@ -11,10 +11,10 @@ behind ``vth profiles validate``) must accept the setup object. The install writ
 ``<profiles_dir>/<market_id>.yaml`` and nothing else, with a first comment line that names where it
 came from, and keeps its record in ``~/.vector-trading/plugins/profile/<market_id>.json``
 (``records_dir``; a record in the former ``plugins/profiles/`` folder is still read until ``vth
-plugins migrate`` moves it). Only an official item takes a built-in's ``market_id``, and only the
-one its name says (``equitysi/vn-stock-hose`` takes ``vn_stock_hose``); its file then wins over the
-core's. A file that vth did not install from this item is never written over. Nothing is written
-when a check fails.
+plugins migrate`` moves it). Only an official item takes the ``market_id`` of a built-in or of a
+profile that left the core, and only the one its name says (``equitysi/vn-stock-hose`` takes
+``vn_stock_hose``); its file then wins over the core's. A file that vth did not install from this
+item is never written over. Nothing is written when a check fails.
 
 ``remove`` deletes only the file vth installed, and only while it is what vth wrote.
 """
@@ -124,7 +124,9 @@ def origin_of(path: Path) -> str | None:
 
 
 def _builtin_ids() -> set[str]:
-    return {pid for pid, f in profiles.profile_files(None).items() if f.builtin}
+    """The ids that only an official profile may take: the core's own and those that left it."""
+    here = {pid for pid, f in profiles.profile_files(None).items() if f.builtin}
+    return here | set(profiles.MOVED_PROFILES)
 
 
 def _may_replace(market_id: str, item_id: str, source: dict[str, Any]) -> bool:
@@ -150,6 +152,9 @@ def _validate(
         raise ConfigError(f"the profile loads as kind {checked.get('kind')}, not {found.kind}")
     market_id = found.market_id
     if market_id in _builtin_ids() and not _may_replace(market_id, item_id, source):
+        if market_id in profiles.MOVED_PROFILES:
+            owner = profiles.MOVED_PROFILES[market_id]
+            raise ConfigError(f"{market_id} belongs to the official profile {owner}")
         raise ConfigError(
             f"{market_id} is the id of a built-in profile; only the official profile "
             f"equitysi/{market_id.replace('_', '-')} can replace it"

@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import pytest
 from jsonschema import Draft202012Validator
 
@@ -251,6 +252,7 @@ def test_outside_session_runs_only_with_a_profile(local: Callable[..., Any], hom
     path = write(home, rows)
     _, plain = validate(local, path)
     assert found(plain, "outside_session") == []
+    moved_profiles.put(home / "profiles", "vn_stock_hose")
     code, data = validate(local, path, "--profile", "vn_stock_hose")
     assert code == 0
     # START is 01:00 UTC, so the first bar (00:00-01:00 UTC) is before the morning session
@@ -263,6 +265,7 @@ def test_non_trading_day_runs_only_with_a_profile(local: Callable[..., Any], hom
     path = write(home, rows)
     _, plain = validate(local, path)
     assert found(plain, "non_trading_day") == []
+    moved_profiles.put(home / "profiles", "vn_stock_hose")
     code, data = validate(local, path, "--profile", "vn_stock_hose")
     assert code == 0
     day = timedelta(days=1)

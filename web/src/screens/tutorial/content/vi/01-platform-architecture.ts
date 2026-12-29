@@ -132,7 +132,7 @@ vth profiles list`,
     },
     {
       kind: "paragraph",
-      text: "Mỗi thị trường có cấu trúc vi mô khác nhau: phí giao dịch (maker/taker fee bps), quy định bán khống (allow_short), đòn bẩy tối đa (max_leverage), bước giá/khối lượng (tick_size, lot_size, min_notional), và lịch giao dịch (timezone, trading_sessions, weekmask, trading_days_per_year). Thay vì mã hoá cứng vào chiến lược alpha, Vector Trading Harness đóng gói các thông số này vào các built-in Profiles chuẩn hoá dưới dạng YAML gồm: binance_spot, binance_perp, vn_stock_hose, vn_stock_hnx, vn_stock_upcom và vn_futures_vn30 (còn trượt giá slippage được cấu hình riêng qua BacktestConfig).",
+      text: "Mỗi thị trường có cấu trúc vi mô khác nhau: phí giao dịch (maker/taker fee bps), quy định bán khống (allow_short), đòn bẩy tối đa (max_leverage), bước giá/khối lượng (tick_size, lot_size, min_notional), và lịch giao dịch (timezone, trading_sessions, weekmask, trading_days_per_year). Thay vì mã hoá cứng vào chiến lược alpha, Vector Trading Harness đóng gói các thông số này vào các Profiles chuẩn hoá dưới dạng YAML. binance_spot có sẵn trong vth; binance_perp, vn_stock_hose, vn_stock_hnx, vn_stock_upcom và vn_futures_vn30 là plugin (còn trượt giá slippage được cấu hình riêng qua BacktestConfig).",
     },
     {
       kind: "code",

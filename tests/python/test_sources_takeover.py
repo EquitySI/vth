@@ -372,10 +372,10 @@ def test_only_the_plugin_of_a_core_source_is_not_told_to_use_the_core_one(
 def test_an_official_profile_with_a_file_of_its_own_is_not_a_built_in_entry(
     tmp_path: Path,
 ) -> None:
-    entry = _entry(tmp_path, "profile", "profile/equitysi/vn-stock-hose")
-    subject = check.Subject("profile", entry, check._read(entry), "equitysi", "vn-stock-hose")
+    entry = _entry(tmp_path, "profile", "profile/equitysi/binance-spot")
+    subject = check.Subject("profile", entry, check._read(entry), "equitysi", "binance-spot")
     assert check._built_in(subject) is None
     assert check.run("profile", entry, static=True, only="manifest").findings == ()
     (entry / "src" / "profile.yaml").unlink()
     subject.files = check._read(entry)
-    assert check._built_in(subject) == "vn_stock_hose"
+    assert check._built_in(subject) == "binance_spot"

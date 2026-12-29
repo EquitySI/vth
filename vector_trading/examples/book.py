@@ -1,10 +1,12 @@
-"""The example book of ``vth examples generate`` (Spec 18 section 8.2, Spec 07 section 10.1 rule 9).
+"""The example profiles and the example book of ``vth examples generate`` (Spec 18 section 8.2,
+Spec 07 section 10.1 rule 9).
 
 A book of two legs on simulated data: long stocks (the demo momentum alpha on ``example_sim``, a
 profile of kind ``stock``) hedged by a short index future (``example_fut``, a profile of kind
-``future`` whose contract rolls each month). Both profiles are examples: they are copied into the
-home's profiles, as the demo alphas are copied into its alphas, and every number in them is made
-up. The text lives here, not in YAML files, so that it ships with the Python package.
+``future`` whose contract rolls each month). The backtests of the demo alphas use a third profile,
+of kind ``spot``, that allows shorts. All three are examples: they are copied into the home's
+profiles, as the demo alphas are copied into its alphas, and every number in them is made up. The
+text lives here, not in YAML files, so that it ships with the Python package.
 """
 
 from __future__ import annotations
@@ -12,6 +14,8 @@ from __future__ import annotations
 from typing import Any
 
 BOOK_NAME = "example_hedged"
+#: The profile of the demo alphas: shorts, leverage 3.
+PERP_PROFILE = "sim_perp_example"
 STOCK_PROFILE = "sim_stock_example"
 FUTURE_PROFILE = "sim_future_roll_example"
 FUTURES_DATASET = "example_fut"
@@ -21,6 +25,26 @@ DATA_START = "2021-01-01"
 DATA_END = "2024-12-31"
 
 PROFILES: dict[str, str] = {
+    PERP_PROFILE: f"""\
+# An example profile of kind spot that allows shorts and leverage 3 (Spec 07 section 2). Every value
+# is made up for the simulated data of the examples; check them like section 5.3 before you use the
+# profile for anything else.
+market_id: {PERP_PROFILE}
+description: Simulated perpetual futures, shorts and leverage 3 (values made up for the examples)
+kind: spot
+currency: USDT
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
+allow_short: true
+max_leverage: 3.0
+lot_size: 0.001
+min_notional: 5.0
+tick_size: 0.1
+taker_fee_bps: 5.0
+maker_fee_bps: 2.0
+""",
     STOCK_PROFILE: f"""\
 # An example profile of kind stock (Spec 07 section 10): long only, a sell tax and T+2 settlement.
 # Every value is made up for the simulated data of the examples; check them like section 5.3

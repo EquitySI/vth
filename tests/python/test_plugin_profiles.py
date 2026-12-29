@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import moved_profiles
 import pytest
 from test_plugin_manager import _git, git_home  # noqa: F401
 from test_plugin_versions_python import REPO, FakeRaw, _commit, _index
@@ -179,33 +180,51 @@ HOSE_ITEM = "equitysi/vn-stock-hose"
 
 
 def _hose() -> str:
-    """The core's own HOSE profile as a catalog version holds it."""
-    setup = (profiles.BUILTIN_DIR / f"{HOSE}.yaml").read_text()
+    """The HOSE profile as a catalog version holds it."""
+    return _v1(moved_profiles.text(HOSE))
+
+
+def _v1(setup: str) -> str:
     text = "".join(f"  {line}\n" if line else "\n" for line in setup.splitlines())
     return (
-        f"schema: vth.profile.v1\nprofile:\n{text}description: The HOSE profile.\n"
+        f"schema: vth.profile.v1\nprofile:\n{text}description: A profile of the core.\n"
         'changelog:\n  "1.0.0": First release.\nassets: []\n'
     )
 
 
-def _hash(shelf: Shelf) -> str:
+def _hash(shelf: Shelf, market_id: str) -> str:
     rows = {row["id"]: row for row in profiles.list_profiles(shelf.settings)}
-    return str(rows[HOSE]["profile_hash"])
+    return str(rows[market_id]["profile_hash"])
 
 
 def test_the_official_profile_takes_the_id_of_the_built_in_its_name_says(shelf: Shelf) -> None:
-    before = _hash(shelf)
+    before = _hash(shelf, "binance_spot")
+    setup = (profiles.BUILTIN_DIR / "binance_spot.yaml").read_text()
+    shelf.release("profile", "binance-spot", "1.0.0", {"profile.yaml": _v1(setup)})
+    assert _install(shelf, "equitysi/binance-spot")["status"] == "changed"
+    assert _files(shelf) == ["binance_spot.yaml"]
+    won = profiles.profile_files(shelf.settings)["binance_spot"]
+    assert won.path == shelf.settings.profiles_dir / "binance_spot.yaml" and won.overrides
+    # the same content, so a saved run still matches its profile
+    assert _hash(shelf, "binance_spot") == before
+    assert _install(shelf, "equitysi/binance-spot")["status"] == "unchanged"
+    plugin_install.remove(
+        "equitysi/binance-spot", settings=shelf.settings, notice=_say, progress=_progress
+    )
+    assert profiles.profile_files(shelf.settings)["binance_spot"].builtin
+
+
+def test_the_official_profile_brings_back_an_id_that_left_the_core(shelf: Shelf) -> None:
     shelf.release("profile", "vn-stock-hose", "1.0.0", {"profile.yaml": _hose()})
     assert _install(shelf, HOSE_ITEM)["status"] == "changed"
     assert _files(shelf) == [f"{HOSE}.yaml"]
     won = profiles.profile_files(shelf.settings)[HOSE]
-    assert won.path == shelf.settings.profiles_dir / f"{HOSE}.yaml" and won.overrides
-    # the same content, so a saved run still matches its profile
-    assert _hash(shelf) == before
-    assert before.startswith("b36cbcfa051f01df")
+    assert won.path == shelf.settings.profiles_dir / f"{HOSE}.yaml" and not won.builtin
+    # the content the core had, so a saved run still matches its profile
+    assert _hash(shelf, HOSE).startswith("b36cbcfa051f01df")
     assert _install(shelf, HOSE_ITEM)["status"] == "unchanged"
     plugin_install.remove(HOSE_ITEM, settings=shelf.settings, notice=_say, progress=_progress)
-    assert profiles.profile_files(shelf.settings)[HOSE].builtin
+    assert _files(shelf) == []
 
 
 @pytest.mark.parametrize(
@@ -216,7 +235,7 @@ def test_any_other_profile_with_the_id_of_a_built_in_is_refused(
     shelf: Shelf, owner: str, name: str
 ) -> None:
     shelf.release("profile", name, "1.0.0", {"profile.yaml": _hose()}, owner=owner)
-    with pytest.raises(ConfigError, match="only the official profile equitysi/vn-stock-hose"):
+    with pytest.raises(ConfigError, match="belongs to the official profile equitysi/vn-stock-hose"):
         _install(shelf, f"{owner}/{name}")
     assert _files(shelf) == []
 
@@ -227,7 +246,7 @@ def test_any_other_profile_with_the_id_of_a_built_in_is_refused(
 def test_the_official_name_from_another_place_takes_no_built_in_id(
     shelf: Shelf, source: dict[str, Any]
 ) -> None:
-    with pytest.raises(ConfigError, match="the id of a built-in profile"):
+    with pytest.raises(ConfigError, match="belongs to the official profile equitysi/vn-stock-hose"):
         plugin_profiles.place_profile(
             HOSE_ITEM, "1.0.0", None, _hose(), src=False, source=source,
             settings=shelf.settings, dry_run=False, notice=_say,

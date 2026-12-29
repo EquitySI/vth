@@ -243,6 +243,28 @@ def test_an_undo_leaves_what_the_person_had_and_what_they_changed(tmp_path: Path
     assert item(again, "alpha", "demo_blend")["reason"] == examples_fund.CHANGED
 
 
+def test_an_undo_removes_the_example_profile_only_while_it_is_unchanged(
+    home: Home, tmp_path: Path
+) -> None:
+    name = f"{examples.PROFILE}.yaml"
+    copied = home.settings.profiles_dir / name
+    assert copied.is_file()
+    generated = Home(tmp_path / "generated")  # `vth examples generate` ran in this one too
+    changed = Home(tmp_path / "changed")
+    for other in (generated, changed):
+        shutil.copytree(home.root, other.root, dirs_exist_ok=True)
+    (generated.root / examples.MARKER).write_text("2026-12-29 00:00:00 UTC\n", encoding="utf-8")
+    own = changed.settings.profiles_dir / name
+    own.write_text("# mine\n" + own.read_text("utf-8"), encoding="utf-8")
+
+    for each in (home, generated, changed):
+        assert each.job("undo")["phase"] == "undone"
+
+    assert not copied.exists()
+    assert (generated.settings.profiles_dir / name).is_file()
+    assert own.read_text("utf-8").startswith("# mine")
+
+
 def test_an_agent_someone_used_goes_to_the_trash(home: Home) -> None:
     (home.root / "bots" / "demo-pm" / "notes.md").write_text("my notes\n", encoding="utf-8")
     home.job("undo")

@@ -1,9 +1,10 @@
-"""Market profiles: the built-ins and user YAML files (Spec 07 section 6).
+"""Market profiles: the built-in one and user YAML files (Spec 07 section 6).
 
 A profile reference is a ``market_id`` or a path to a YAML file. Files in the user directory come
-first: a user file with the ``market_id`` of a built-in overrides it. ``extends: <id>`` copies the
-fields of that profile, then applies the fields of the file. The merged mapping is validated once,
-in Rust (``MarketProfile.from_dict``).
+first: a user file with the ``market_id`` of a built-in overrides it. The profiles that left the
+core (``MOVED_PROFILES``) come from their official plugins, which put a file into that directory.
+``extends: <id>`` copies the fields of that profile, then applies the fields of the file. The merged
+mapping is validated once, in Rust (``MarketProfile.from_dict``).
 
 A profile has a kind (Spec 07 section 2.6). :func:`get_profile` refuses every kind but ``spot``
 unless the caller names the kinds it takes, so a command that runs a profile never runs a
@@ -26,6 +27,16 @@ EXTENDS = "extends"
 #: Every kind a profile can have; a caller that only reads or shows a profile takes them all.
 KINDS = ("spot", "stock", "future")
 PROFILE_SUFFIXES = (".yaml", ".yml")
+#: The profiles that left the core: ``market_id`` -> the catalog id of the official plugin that has
+#: it. A missing one names its plugin, and no other plugin may bring the id (``plugin_profiles``). A
+#: file that a person has under such an id is read as any other.
+MOVED_PROFILES: dict[str, str] = {
+    "binance_perp": "equitysi/binance-perp",
+    "vn_futures_vn30": "equitysi/vn-futures-vn30",
+    "vn_stock_hose": "equitysi/vn-stock-hose",
+    "vn_stock_hnx": "equitysi/vn-stock-hnx",
+    "vn_stock_upcom": "equitysi/vn-stock-upcom",
+}
 #: The largest profile file that is read; a profile is a few hundred bytes.
 MAX_PROFILE_BYTES = 1 << 20
 _E = TypeVar("_E", bound=Exception)
@@ -120,11 +131,15 @@ def profile_files(settings: Settings | None) -> dict[str, ProfileFile]:
     return dict(sorted(files.items()))
 
 
-def _missing(error: _E, profile_id: str) -> _E:
-    """The refusal of a profile no file has; it names the plugin that serves the id, if one does."""
-    from vector_trading.services.plugin_starter import refused
+def _missing(error: _E, profile_id: str, needed_by: str | None = None) -> _E:
+    """The refusal of a profile no file has; it names the plugin that serves the id, if one does,
+    and with ``needed_by`` what extends it."""
+    from vector_trading.services.plugin_starter import refused, serving
 
-    return refused(error, "profile", profile_id)
+    out = refused(error, "profile", profile_id)
+    if needed_by is not None and serving("profile", profile_id) is not None:
+        out.args = (f"{out} ({needed_by} extends it)",)
+    return out
 
 
 def is_path(reference: str) -> bool:
@@ -137,11 +152,12 @@ def _merged(
     files: dict[str, ProfileFile],
     chain: tuple[str, ...],
     seen: frozenset[Path],
+    path: Path | None = None,
 ) -> dict[str, Any]:
     """``data`` with its ``extends`` chain applied.
 
     ``chain`` holds the ids already visited (for the message) and ``seen`` their resolved files,
-    so a cycle is found even when one file is reached by two ids.
+    so a cycle is found even when one file is reached by two ids. ``path`` is the file of ``data``.
     """
     if EXTENDS not in data:
         return data
@@ -165,6 +181,7 @@ def _merged(
                 f"Available: {', '.join(files) or 'none'}."
             ),
             parent_id,
+            f"the profile '{market_id}'" if path is None else path.name,
         )
     parent_path = files[parent_id].path.resolve()
     if parent_id in chain or parent_path in seen:
@@ -175,7 +192,7 @@ def _merged(
         raise ProfileValidationError(
             f"market_id: must differ from the extended profile '{parent_id}'."
         )
-    base = _merged(parent, files, (*chain, market_id), seen | {parent_path})
+    base = _merged(parent, files, (*chain, market_id), seen | {parent_path}, parent_path)
     return {**base, **fields}
 
 
@@ -184,7 +201,7 @@ def _applied(
 ) -> dict[str, Any]:
     """The mapping of the file ``path`` (or of YAML text) with its ``extends`` chain applied."""
     seen = frozenset() if path is None else frozenset({path.resolve()})
-    return _merged(data, files, (), seen)
+    return _merged(data, files, (), seen, path)
 
 
 def _profile(data: dict[str, Any], files: dict[str, ProfileFile], path: Path | None = None) -> Any:

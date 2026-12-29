@@ -9,6 +9,7 @@ import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider, LOCALE_KEY, type Locale } from "../src/lib/i18n";
 import { Profiles } from "../src/pages/Profiles";
 import { profilesRoutes } from "../src/routes/profiles";
+import { GENERAL_LIMITS, limitsOf } from "../src/screens/profiles/words";
 
 // Profiles (S-16, Spec 16 section 18.16) on a fake transport: the table and the open profile from `profiles list`, the
 // validator over `profiles validate -` (the YAML on stdin, as before), the address, the loading parts, and every text in
@@ -208,6 +209,16 @@ describe("the list", () => {
     const sheet = screen.getByRole("region", { name: "Rules of binance_perp" });
     expect(within(sheet).getByText("Binance perpetual")).toBeInTheDocument();
     expect(within(sheet).getByText(/Backtest with this profile/)).toBeInTheDocument();
+  });
+
+  it("says only what every profile leaves out of a market whose profile left the core", async () => {
+    for (const id of ["binance_perp", "vn_stock_hose", "vn_stock_hnx", "vn_stock_upcom", "vn_futures_vn30", "binance_spot"]) {
+      expect(limitsOf(id), id).toEqual({ own: [], general: GENERAL_LIMITS });
+    }
+    expect(GENERAL_LIMITS).toHaveLength(5);
+    await open(pc(), "/research/profiles?profile=binance_perp");
+    const sheet = screen.getByRole("region", { name: "Rules of binance_perp" });
+    expect(within(sheet).queryByText("Not modelled")).toBeNull();
   });
 
   it("shows the problems of a file that does not load, by field", async () => {

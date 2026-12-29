@@ -1,4 +1,5 @@
-"""What the example book reads besides ``example_sim`` (Spec 18 section 8.2, step 14)."""
+"""The example profiles, and what the example book reads besides ``example_sim`` (Spec 18 section
+8.2)."""
 
 from __future__ import annotations
 
@@ -64,17 +65,31 @@ def _futures_dataset(settings: Settings) -> None:
     )
 
 
-def prepare_book(settings: Settings) -> None:
-    """What the example book reads besides ``example_sim``: its two profiles in the home's
-    profiles folder and the dataset ``example_fut``, and the book itself as ``example_book.yaml``
-    in the home, for ``vth backtest --book``. A file that exists stays as it is."""
+def copy_profiles(settings: Settings, *ids: str) -> None:
+    """Writes the example profiles ``ids`` that the home's profiles folder does not hold; a file
+    that exists stays as it is."""
     settings.profiles_dir.mkdir(parents=True, exist_ok=True)
-    for market_id, text in example_book.PROFILES.items():
+    for market_id in ids:
         with (
             contextlib.suppress(FileExistsError),
             (settings.profiles_dir / f"{market_id}.yaml").open("x", encoding="utf-8") as file,
         ):
-            file.write(text)
+            file.write(example_book.PROFILES[market_id])
+
+
+def remove_profile(settings: Settings, market_id: str) -> None:
+    """Removes an example profile from the home's profiles folder while it is what vth wrote."""
+    path = settings.profiles_dir / f"{market_id}.yaml"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if path.read_text(encoding="utf-8") == example_book.PROFILES[market_id]:
+            path.unlink()
+
+
+def prepare_book(settings: Settings) -> None:
+    """What the example book reads besides ``example_sim``: its two profiles in the home's
+    profiles folder and the dataset ``example_fut``, and the book itself as ``example_book.yaml``
+    in the home, for ``vth backtest --book``. A file that exists stays as it is."""
+    copy_profiles(settings, example_book.STOCK_PROFILE, example_book.FUTURE_PROFILE)
     name = example_book.FUTURES_DATASET
     if not (settings.data_dir / f"{name}.parquet").is_file():
         _futures_dataset(settings)

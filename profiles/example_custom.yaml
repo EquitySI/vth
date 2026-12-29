@@ -1,6 +1,6 @@
 # A custom market profile (Spec 07): copy it, change market_id and the fields, then use the id
-# in a backtest. Built-in profiles: binance_spot, vn_stock_hose, vn_stock_hnx, vn_stock_upcom,
-# vn_futures_vn30.
+# in a backtest. The built-in profile is binance_spot; the profiles of other
+# markets are plugins (README.md, "Market profiles").
 market_id: example_custom
 description: Example custom venue
 currency: USD
