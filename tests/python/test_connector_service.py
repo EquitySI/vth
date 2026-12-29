@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -19,7 +21,16 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from venue_double import CLASSES, CREDENTIALS, Exchange, on_mock, serve
+from venue_double import (
+    ANSWER,
+    CLASSES,
+    CREDENTIALS,
+    TOLD_FILE,
+    Exchange,
+    on_mock,
+    serve,
+    write_site,
+)
 
 from vector_trading.connectors import service as service_module
 from vector_trading.connectors.auth import AccountAlert
@@ -37,6 +48,7 @@ from vector_trading.connectors.errors import (
     ConnectorEnvironmentUnavailable,
     ConnectorNotFound,
     ConstraintViolation,
+    OrderRejected,
     RateLimited,
     UnknownOrderState,
     VenueUnavailable,
@@ -53,6 +65,7 @@ from vector_trading.connectors.models import (
     Instrument,
     OrderAck,
     OrderRequest,
+    OrderType,
     Quote,
     Side,
 )
@@ -2382,3 +2395,186 @@ def test_an_interruption_of_the_check_says_that_nothing_was_sent(
         assert "before anything left. Nothing was sent." in row["error"]["message"]
 
     asyncio.run(run())
+
+
+# -- the send time of each order, for a connector that asks (Spec 33 section 5.3) ----------------------
+
+
+class ToldVenue(FakeConnector):
+    """A venue that keeps no client id. ``told`` is what the core gives it, call by call."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.told: list[tuple[str, dict[str, Any]]] = []
+
+    def remember_orders(self, orders: Any) -> None:
+        self.told.append(("orders", dict(orders)))
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        if order.client_order_id == "no":
+            raise OrderRejected("no")
+        if order.client_order_id == "lost":
+            raise VenueUnavailable("no answer")
+        return await super().submit(order)
+
+
+class TimedVenue(ToldVenue):
+    """The same venue, and it asks for the send times."""
+
+    def remember_send_times(self, times: Any) -> None:
+        self.told.append(("times", dict(times)))
+
+
+class NamedVenue(ToldVenue):
+    names_by_client_id = True
+
+
+class NamedTimedVenue(TimedVenue):
+    names_by_client_id = True
+
+
+L1 = OrderRequest("l1", "BTCUSDT", Side.BUY, OrderType.LIMIT, Decimal("0.01"), Decimal("20000"))
+L2 = replace(L1, client_order_id="l2")
+
+
+async def told_by_each_call(
+    home: Path, store: MemoryStore, clock: Clock, cls: type[ToldVenue]
+) -> list[list[tuple[str, dict[str, Any]]]]:
+    """What a new process tells the connector in ``open_orders``, ``fills`` and ``cancel``."""
+    svc = make(home, store, clock, {"fake": cls})
+    await svc.auth("fake:main")
+    heard = []
+    for call in (
+        lambda: svc.open_orders("fake:main"),
+        lambda: svc.fills("fake:main"),
+        lambda: svc.cancel("fake:main", "l1"),
+    ):
+        venue(svc).told.clear()
+        with contextlib.suppress(UnknownOrderState):  # the book of the fake is another process's
+            await call()
+        heard.append(list(venue(svc).told))
+    return heard
+
+
+async def two_orders(home: Path, store: MemoryStore, clock: Clock) -> dict[str, str]:
+    """``l1`` acknowledged at 09:00:00 and ``l2`` at 09:01:00, and what gives no time: a dry run, a
+    submit that is refused, one that the venue rejects and one without an answer. The venue's ids."""
+    svc = make(home, store, clock, {"fake": ToldVenue})
+    await ready(svc, max_order_value="1000")
+    submit = functools.partial(svc.submit, "fake:main")
+    first = await submit(LIMIT, dry_run=False)
+    await submit({**LIMIT, "client_order_id": "dry"})
+    with pytest.raises(ConstraintViolation):
+        await submit({**LIMIT, "client_order_id": "refused", "qty": "1"}, dry_run=False)
+    for name, error in (("no", OrderRejected), ("lost", VenueUnavailable)):
+        with pytest.raises(error):
+            await submit({**LIMIT, "client_order_id": name}, dry_run=False)
+    clock.advance(minutes=1)
+    second = await submit({**LIMIT, "client_order_id": "l2"}, dry_run=False)
+    clock.advance(minutes=5)
+    return {name: ack["ack"]["venue_order_id"] for name, ack in (("l1", first), ("l2", second))}
+
+
+@sync
+async def test_a_connector_that_asks_gets_the_send_times_right_before_the_orders(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    ids = await two_orders(tmp_path, store, clock)
+    times = {"l1": T0, "l2": T0 + timedelta(minutes=1)}
+    orders = {"l1": (ids["l1"], L1), "l2": (ids["l2"], L2)}
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    assert heard == [[("times", times), ("orders", orders)]] * 3
+
+
+@sync
+async def test_a_connector_without_the_method_is_called_as_before(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """The calls and their content are written out, so they hold on a core without the send times
+    too. One with ``names_by_client_id`` gets no times, whether it has the method or not."""
+    ids = await two_orders(tmp_path, store, clock)
+    orders = {"l1": (ids["l1"], L1), "l2": (ids["l2"], L2)}
+    heard = await told_by_each_call(tmp_path, store, clock, ToldVenue)
+    assert heard == [[("orders", orders)]] * 3
+    without = {name: ("", replace(L1, client_order_id=name)) for name in ("no", "lost")}
+    for cls in (NamedVenue, NamedTimedVenue):
+        heard = await told_by_each_call(tmp_path, store, clock, cls)
+        assert heard == [[("orders", {**orders, **without})]] * 3
+
+
+@sync
+async def test_a_row_that_is_no_acknowledged_order_of_this_environment_gives_no_time(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """The rows of ``two_orders`` and one of ``LIVE``. An unreadable time leaves its order there."""
+    ids = await two_orders(tmp_path, store, clock)
+    path = make(tmp_path, store, clock).audit("fake:main").path
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    other = json.loads(json.dumps(rows[0]).replace('"l1"', '"live"'))
+    other |= {"environment": "LIVE"}
+    other["result"]["venue_order_id"] = "live-1"
+    rows[-1]["result"]["submitted_at"] = "2026-11-24T09:01:00"  # no zone
+    path.write_text("".join(json.dumps(row) + "\n" for row in (*rows, other)))
+    orders = {"l1": (ids["l1"], L1), "l2": (ids["l2"], L2)}
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    assert heard == [[("times", {"l1": T0}), ("orders", orders)]] * 3
+
+
+@pytest.mark.parametrize("last", ["2026-11-24T10:30:00Z", None])
+@sync
+async def test_an_id_that_an_older_release_sent_twice_has_the_time_of_its_last_row(
+    tmp_path: Path, store: MemoryStore, clock: Clock, last: str | None
+) -> None:
+    """Its order is that of the last row too; an earlier time would be a guess."""
+    ids = await two_orders(tmp_path, store, clock)
+    path = make(tmp_path, store, clock).audit("fake:main").path
+    again = json.loads(path.read_text().splitlines()[0])
+    again["result"] |= {"venue_order_id": "again-1", "submitted_at": last}
+    with path.open("a") as file:
+        file.write(json.dumps(again) + "\n")
+    times = {"l2": T0 + timedelta(minutes=1)}
+    times |= {} if last is None else {"l1": T0 + timedelta(minutes=90)}
+    orders = {"l1": ("again-1", L1), "l2": (ids["l2"], L2)}
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    assert heard == [[("times", times), ("orders", orders)]] * 3
+
+
+def test_vth_gives_the_connector_the_send_times_first_in_every_new_process(tmp_path: Path) -> None:
+    """``vth connectors orders``, ``fills`` and ``cancel``, each a process of its own on one home."""
+    target, told = "dnse-sandbox:main", tmp_path / "told"
+    paths = write_site(tmp_path / "site", tmp_path / "book", tmp_path / "wire", "dnse-sandbox")
+    environ = {name: value for name, value in os.environ.items() if not name.startswith("VT_")}
+    environ |= {"HOME": str(tmp_path), "PYTHONPATH": paths, TOLD_FILE: str(told)}
+    program = str(Path(sys.executable).parent / "vth")
+
+    def vth(*args: str, given: Any = None, code: int = 0) -> Any:
+        done = subprocess.run(
+            [program, "connectors", *args, "--json", "--home", str(tmp_path / "home")],
+            input="" if given is None else json.dumps(given),
+            capture_output=True,
+            text=True,
+            env=environ,
+            timeout=600,
+        )
+        assert done.returncode == code, done.stdout + done.stderr
+        return json.loads(done.stdout)
+
+    vth("add", "dnse-sandbox", "--account", "main", "--fields-file", "-", given=CREDENTIALS)
+    vth("auth", target, code=6)
+    vth("auth", target, "--fields-file", "-", given=ANSWER)
+    vth("enable", target, "--max-order-value", "10000000", "--caps-currency", "VND")
+    order = {"client_order_id": "h1", "symbol": "HPG", "side": "BUY", "type": "LIMIT"}
+    order |= {"tif": "DAY", "qty": "200", "limit_price": "20000"}
+    vth("submit", target, "--order", "-", given=order)  # a dry run
+    ack = vth("submit", target, "--order", "-", "--live", given=order)["data"]["ack"]
+    assert not told.exists()
+    at = datetime.fromisoformat(ack["submitted_at"]).isoformat()
+    for call in (
+        ("orders", target, "--open"),
+        ("fills", target),
+        ("cancel", target, "--client-order-id", "h1"),
+    ):
+        vth(*call)
+        heard = [json.loads(line) for line in told.read_text().splitlines()]
+        assert heard == [["times", {"h1": at}], ["orders", {"h1": ack["venue_order_id"]}]], call
+        told.unlink()

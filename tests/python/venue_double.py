@@ -74,6 +74,8 @@ SESSION_LASTS = timedelta(hours=8)
 CODE_LASTS = timedelta(minutes=2)
 START = datetime(2026, 3, 24, 3, tzinfo=UTC)
 OPEN = ("NEW", "PARTIALLY_FILLED", "PENDING", "UNKNOWN")
+#: Names the file to which a ``CodedVenue`` of another process writes what the core tells it.
+TOLD_FILE = "VENUE_DOUBLE_TOLD"
 WRITES = ("POST", "DELETE")
 
 
@@ -755,7 +757,10 @@ class OrderFill(Fill):
 
 
 class CodedVenue(_Venue):
-    """A venue that keeps no client order id, and whose orders need the session of a code."""
+    """A venue that keeps no client order id, and whose orders need the session of a code.
+
+    It asks for the send times too, and the core must give them right before the orders.
+    """
 
     currency = "VND"
     fill_class = OrderFill
@@ -777,6 +782,8 @@ class CodedVenue(_Venue):
         #: The venue's number of an order, and the core's id and the order that was sent.
         self._sent: dict[str, tuple[str, OrderRequest]] = {}
         self._numbers: dict[str, str] = {}
+        #: The send times it was told last; ``None`` while the core owes them.
+        self._times: dict[str, datetime] | None = None
 
     def _headers(self, method: str) -> dict[str, str]:
         found = super()._headers(method)
@@ -873,7 +880,19 @@ class CodedVenue(_Venue):
 
     # -- orders --
 
+    def _told(self, call: str, given: dict[str, str]) -> None:
+        if path := os.environ.get(TOLD_FILE):
+            with open(path, "a", encoding="utf-8") as lines:
+                lines.write(json.dumps([call, given]) + "\n")
+
+    def remember_send_times(self, times: Mapping[str, datetime]) -> None:
+        self._told("times", {name: at.isoformat() for name, at in times.items()})
+        self._times = dict(times)
+
     def remember_orders(self, orders: Mapping[str, tuple[str, OrderRequest]]) -> None:
+        self._told("orders", {name: number for name, (number, _) in orders.items()})
+        assert self._times is not None, "the core gave the orders before their send times"
+        self._times = None
         for order_id, (number, order) in orders.items():
             if order_id not in self._acks:
                 self._note(order_id, number, order)
