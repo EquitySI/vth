@@ -257,7 +257,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await expect(row(page, "Tight spot").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
   await row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" }).click();
-  await expect(dialog.getByText("api.dnse.com.vn").first()).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("vendor.example").first()).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("The symbols, the interval and the date range.")).toBeVisible();
   await confirm(dialog, /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Downloaded kimnt93/vn30 1.0.0");
   await expect(row(page, "VN30 daily").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });

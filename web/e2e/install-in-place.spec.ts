@@ -120,7 +120,7 @@ test("a dataset installs in place on Datasets: pair, confirm, the percent and th
   await pair(row, before);
   await expect(row.getByRole("heading", { name: "Confirm the install of VN30 daily 1.0.0" })).toBeVisible({ timeout: 30_000 });
   await expect(row.getByText("Paired")).toBeVisible();
-  await expect(row.getByText("https://api.dnse.com.vn")).toBeVisible();
+  await expect(row.getByText("https://vendor.example")).toBeVisible();
   // Nothing ran before the confirm button.
   expect(seen.applies()).toBe(0);
   await row.getByRole("button", { name: "Confirm and install" }).click();

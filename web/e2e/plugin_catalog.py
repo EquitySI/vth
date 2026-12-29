@@ -169,7 +169,7 @@ RECIPE = {
             "start": "2015-01-01",
         }
     ],
-    "hosts": ["https://api.dnse.com.vn"],
+    "hosts": ["https://vendor.example"],
     "sends": "The symbols, the interval and the date range.",
 }
 
@@ -381,7 +381,7 @@ def build(work: Path) -> Path:
                 files, vn30, "VN30 daily",
                 "Daily bars of the VN30 basket.", (220, 38, 38),
             ),
-            "hosts": ["https://api.dnse.com.vn"],
+            "hosts": ["https://vendor.example"],
         },
     ]  # fmt: skip
     if V2:
@@ -426,6 +426,28 @@ def _show(repo: Path, what: str) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def _source() -> None:
+    """A made-up source under the id the dataset of the repository asks for, as if its plugin were
+    installed. Nothing here downloads from it."""
+    from vector_trading.services.sources import SOURCES
+    from vector_trading.services.sources.base import Chunk, DownloadRequest, Market, Source
+
+    class Vendor(Source):
+        id = "dnse"
+        name = "DNSE"
+        description = "A made-up market for the browser tests."
+        hosts = ("vendor.example",)
+        markets = (
+            Market("hose", "HOSE", "stock", "VND", "Asia/Ho_Chi_Minh", ("1m", "1d"), close="14:45"),
+        )
+
+        def plan(self, request: DownloadRequest) -> list[Chunk]:
+            return [Chunk(symbol, request.start, request.end) for symbol in request.symbols]
+
+    len(SOURCES)  # read the installed ones first
+    SOURCES["dnse"] = Vendor  # type: ignore[index]
+
+
 def _use(work: Path, repo: Path) -> None:
     """Replace the shipped source list with the repository: its files are read from the working
     tree, or with a commit from ``git show``, never from the network, and git stages its folders
@@ -455,6 +477,7 @@ def _use(work: Path, repo: Path) -> None:
     origin = RawSource("github", REPO, cache=work / "cache", http=Local(), stage_url=repo.as_uri())
     registry.sources = lambda: (origin,)  # type: ignore[assignment]
     plugin_manager.GIT_PROTOCOL = "file"
+    _source()
 
 
 def _venv(work: Path) -> Path:
