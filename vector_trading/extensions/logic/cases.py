@@ -102,7 +102,7 @@ def _draw(rng: Draws, shape: Shape, number: int) -> Case:
     if shape.history:
         every = timedelta(seconds=seconds)
         history = tuple(
-            (start - timedelta(days=day) + every * slot, price, Decimal(rng.randint(1, 50)))
+            (start - timedelta(days=day) + every * (slot + 1), price, Decimal(rng.randint(1, 50)))
             for day in range(_PAST_DAYS, 0, -1)
             for slot in range(slots)
         )
