@@ -1,8 +1,8 @@
 [
   {
     "id": "equitysi/dnse-sandbox",
-    "version": "2.0.2",
-    "commit": "883e9285756e5df6df5b44f07120bb53a45c46f7"
+    "version": "2.0.4",
+    "commit": "7d2479b806b8ebf985e9ea787c767dffa9d812ad"
   },
   {
     "id": "equitysi/binance-demo",
@@ -53,5 +53,20 @@
     "id": "equitysi/vn-stock-upcom",
     "version": "1.1.0",
     "commit": "72a84b7dd9a26cf4818cad85af6c44915313a8e6"
+  },
+  {
+    "id": "equitysi/twap",
+    "version": "1.0.0",
+    "commit": "50e627a125821367ec9078e658cae1374cc5322b"
+  },
+  {
+    "id": "equitysi/vwap",
+    "version": "1.0.0",
+    "commit": "50e627a125821367ec9078e658cae1374cc5322b"
+  },
+  {
+    "id": "equitysi/best-bid-ask",
+    "version": "1.0.0",
+    "commit": "50e627a125821367ec9078e658cae1374cc5322b"
   }
 ]
