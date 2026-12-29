@@ -8,6 +8,8 @@ worked out here from the drawn case, never by the code that is tested.
 
 from __future__ import annotations
 
+import functools
+import json
 import os
 import shutil
 import tempfile
@@ -209,3 +211,117 @@ def test_snt_r1_the_send_time_of_each_order(story: tuple[Step, ...]) -> None:
             reader = here.process() if step.new_process else sender
             orders = {name: (number, sent) for number, (name, sent) in owner.items()}
             assert here.told_by(reader, step.call) == [("times", times), ("orders", orders)]
+
+
+# -- SNT-R2: the rows of an audit as any release or a hand may have left them --------------------------
+
+#: What ``submitted_at`` of a row holds, and the time that it gives; ``...`` is a row without the key.
+EIGHT = datetime(2026, 12, 28, 8, tzinfo=UTC)
+STAMPS: tuple[tuple[Any, datetime | None], ...] = (
+    ("2026-12-28T08:00:00Z", EIGHT),
+    ("2026-12-28T08:00:00+00:00", EIGHT),
+    ("2026-12-28T15:00:00+07:00", EIGHT),
+    ("2026-12-28T08:00:00.250Z", EIGHT + timedelta(milliseconds=250)),
+    ("2026-12-27T23:59:59Z", datetime(2026, 12, 27, 23, 59, 59, tzinfo=UTC)),
+    (..., None),
+    (None, None),
+    ("", None),
+    ("yesterday", None),
+    ("2026-12-28", None),
+    ("2026-12-28T08:00:00", None),
+    ("2026-12-28T25:00:00Z", None),
+    ("0001-01-01T00:00:00+14:00", None),
+    ("9999-12-31T23:59:59-14:00", None),
+    (1_798_444_800, None),
+    (True, None),
+    ({"at": "2026-12-28T08:00:00Z"}, None),
+    (["2026-12-28T08:00:00Z"], None),
+)
+#: What a row is, and what of it differs from the row of an acknowledged order.
+ROWS: dict[str, dict[str, Any]] = {
+    "acked": {},
+    "a dry run": {"dry_run": True, "sent": False},
+    "refused": {"sent": False},
+    "of another environment": {"environment": "LIVE"},
+    "a cancel": {"action": "cancel"},
+    "without an answer": {"result": None},
+}
+
+
+class Row(NamedTuple):
+    kind: str
+    stamp: int  # a place in ``STAMPS``
+    number: int
+
+
+def an_audit(draw: Drawn) -> tuple[Row, ...]:
+    kinds = ("acked",) * 6 + tuple(ROWS)
+    return tuple(
+        Row(draw.choice(kinds), draw.randint(0, len(STAMPS) - 1), draw.randint(1, 9))
+        for _ in range(draw.randint(1, 6))
+    )
+
+
+@functools.cache
+def a_real_row() -> str:
+    """The audit row that the service writes for an acknowledged order."""
+    with home() as here:
+        here.desk.answer = OrderAck("c-1", "1", OrderStatus.NEW, TEN)
+        service = here.process()
+        RUN(service.submit(TARGET, {**LIMIT_BUY, "client_order_id": "c-1"}, dry_run=False))
+        return service.audit(TARGET).path.read_text(encoding="utf-8")
+
+
+def line_of(place: int, row: Row) -> str:
+    made = json.loads(a_real_row())
+    made["client_order_id"] = made["request"]["client_order_id"] = f"c-{place}"
+    stamp = STAMPS[row.stamp][0]
+    made["result"] |= {"client_order_id": f"c-{place}", "venue_order_id": str(row.number)}
+    made["result"] |= {} if stamp is ... else {"submitted_at": stamp}
+    if stamp is ...:
+        del made["result"]["submitted_at"]
+    return json.dumps({**made, **ROWS[row.kind]}) + "\n"
+
+
+@every(
+    drawn(an_audit),
+    # Three orders, one without a time: three orders and two times.
+    (Row("acked", 0, 1), Row("acked", 5, 2), Row("acked", 4, 3)),
+    # Each row that gives no time, beside one that does.
+    tuple(Row(kind, 0, place) for place, kind in enumerate(ROWS, start=1)),
+    # Every stamp.
+    *(
+        tuple(Row("acked", stamp, stamp - start + 1) for stamp in range(start, start + 6))
+        for start in range(0, len(STAMPS), 6)
+    ),
+)
+def test_snt_r2_a_missing_time_is_left_out(rows: tuple[Row, ...]) -> None:
+    given = list(enumerate(rows, start=1))
+    order = {
+        f"c-{place}": as_sent({**LIMIT_BUY, "client_order_id": f"c-{place}"}) for place, _ in given
+    }
+    acked = [(f"c-{place}", row) for place, row in given if row.kind == "acked"]
+    owner = {str(row.number): name for name, row in acked}
+    orders = {name: (number, order[name]) for number, name in owner.items()}
+    times = {name: at for name, row in acked if (at := STAMPS[row.stamp][1]) is not None}
+    named = {
+        name: (str(row.number) if row.kind != "without an answer" else "", order[name])
+        for name, row in ((f"c-{place}", row) for place, row in given)
+        if row.kind in ("acked", "of another environment", "without an answer")
+    }
+
+    with home() as here:
+        path = here.process().audit(TARGET).path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(line_of(place, row) for place, row in given), encoding="utf-8")
+        before = path.read_bytes()
+
+        def told(base: type[Desk], **attributes: Any) -> list[Call]:
+            here.desk = type("CaseDesk", (base,), {"told": [], **attributes})
+            return here.told_by(here.process(), "orders")
+
+        assert told(TimedDesk) == [("times", times), ("orders", orders)]
+        assert told(Desk) == [("orders", orders)]
+        for base in (Desk, TimedDesk):  # one that names by the client id never gets a time
+            assert told(base, names_by_client_id=True) == [("orders", named)]
+        assert path.read_bytes() == before
