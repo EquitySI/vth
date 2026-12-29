@@ -143,7 +143,8 @@ def _claim_problem(cls: type[Source], package: str) -> str | None:
     if refused is not None or cls.id not in _CORE:
         return refused
     row = MOVED[cls.id]
-    why = install_proof.problem(cls, distribution_of(row.replace("/", ".")))
+    owner = distribution_of(row.replace("/", "."))
+    why = install_proof.problem(cls, owner)
     if why is None:
         return None
     return (
