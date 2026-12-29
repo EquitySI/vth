@@ -266,6 +266,20 @@ class RemembersOrders(Protocol):
 
 
 @runtime_checkable
+class RemembersSendTimes(Protocol):
+    """A ``RemembersOrders`` that also asks when each order was sent: a venue that uses an order
+    number again names an order by its number, its day and its send time.
+
+    Right before each ``remember_orders`` it gets the times. An order whose time cannot be read has
+    none here, and the connector then goes by the number and the content. The core compares no
+    times. One with ``names_by_client_id = True`` is not called.
+    """
+
+    def remember_send_times(self, times: Mapping[str, datetime]) -> None:
+        """Client id -> the time of the venue's acknowledgement, aware, in UTC."""
+
+
+@runtime_checkable
 class FindsOrders(Protocol):
     """A connector that can say what became of an order it was handed, by reading only."""
 
@@ -1274,14 +1288,24 @@ class ConnectorService:
         For a venue that keeps no client id the source is the order audit: a real submit with the
         venue's acknowledgement. A venue id that several client ids were acknowledged with belongs
         to the last of them (a sandbox may start its numbers again), and a row that is not an order
-        is no evidence.
+        is no evidence. The same rows give the send times (``RemembersSendTimes``), one for each
+        acknowledged client id: of its last row, and none when that row has no time to be read.
         """
+
+        def time_of(ack: Mapping[str, Any]) -> datetime | None:
+            try:
+                at = datetime.fromisoformat(ack["submitted_at"])
+                return None if at.utcoffset() is None else at.astimezone(UTC)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+
         if not isinstance(connector, RemembersOrders):
             return
         if getattr(connector, "names_by_client_id", False):
             connector.remember_orders(self._handed_over_orders(ref))
             return
         owner: dict[str, tuple[str, OrderRequest]] = {}
+        sent_at: dict[str, datetime | None] = {}
         for row in self.audit(ref.key).read():
             ack, request = row.get("result"), row.get("request")
             if row.get("action") != "submit" or not row.get("sent") or row.get("dry_run"):
@@ -1296,6 +1320,11 @@ class ConnectorService:
             except ConnectorConfigError:
                 continue
             owner[str(venue_id)] = (order.client_order_id, order)
+            sent_at[order.client_order_id] = time_of(ack)
+        if isinstance(connector, RemembersSendTimes):
+            connector.remember_send_times(
+                {order_id: at for order_id, at in sent_at.items() if at is not None}
+            )
         connector.remember_orders(
             {order_id: (venue_id, order) for venue_id, (order_id, order) in owner.items()}
         )

@@ -253,6 +253,21 @@ Not covered: a real account; a fill whose time DNSE moves to another day; a clai
 after a page that moved no state, because each read is judged by its own page; and a fill with the anchor's
 id from a later day that another reader stored first, while the stored `since` has moved to that day.
 
+A connector may ask the core when each order was sent, to name an order by its number, its day and its send time:
+
+| ID | Rule |
+|---|---|
+| `SNT-R1` | A connector that asks gets, for each acknowledged order of this home, the time of its acknowledgement, in the process that sent it and in a new one. |
+| `SNT-R2` | A time that cannot be read is left out, and nothing else changes. A connector without the method sees the calls of today. |
+
+The code is `_remember_orders` of `service.py` ([Spec 33](33_LIVE_CONNECTORS.md) section 5.3); the tests are in
+`tests/logic/test_send_time_rules.py`. They run the real service with its real files over a connector in memory.
+SNT-R1 draws up to five submits: acknowledged, a dry run, refused, rejected, without an answer, or sent again. After
+each one the process that sent it or a new one lists the orders, reads the fills or cancels, seconds or days later.
+SNT-R2 draws audits of up to six rows with times of 18 forms, rows of another environment and rows that are no order,
+and gives each audit to a connector with and without the method, and with and without `names_by_client_id`.
+Not covered: a real venue, and what a connector does with a time.
+
 ### 3.10 The money of the simulator
 
 | ID | Rule |

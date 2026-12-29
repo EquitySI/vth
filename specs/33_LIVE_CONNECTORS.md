@@ -232,6 +232,19 @@ read from the order audit: `client_order_id`, the venue's order id of the acknow
 order. That id and an unchanged symbol, side, quantity and price are the proof of D9; when a venue id
 was acknowledged twice, the last order owns it.
 
+**The send times (CCR-33-21).** A venue may use an order number again on another day, so a connector may name
+an order by its number, its day and its send time. One that has the optional method
+`remember_send_times(times)`, the `RemembersSendTimes` protocol of `service.py`, gets the send times right
+before each `remember_orders`: `client_order_id` and the time of the venue's acknowledgement
+(`result.submitted_at`), aware and in UTC. They come from the same rows of the order audit: real submits with
+an acknowledgement, in the environment of the account. The core reads no other file for them and sends nothing.
+
+- Every acknowledged order has its time, also one whose number now belongs to a later order. An id with two
+  such rows, which an older release could write, has the time of the last one.
+- A time that is missing, has no zone or cannot be read is left out. The order is still given.
+- The core compares no times: what a time means for a name or a cancel is the connector's rule.
+- A connector without the method, and one with `names_by_client_id`, is called as before.
+
 A cancel is audited with `sent: true` from the moment it is given to `connector.cancel`, whatever comes of
 it. Before that the service gives the connector the order names, runs its `check_cancel` when it has one, and
 reads the account and its order right again. What ends there is audited with `sent: false`: for example a
@@ -1000,6 +1013,7 @@ output.
 | CCR-33-18 | Sections 1, 7, 13, 14.1, 14.7, 14.11 and 15.6 ([D-153](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1192): the sandbox connectors leave the core. An id of the order table is served by the package of its row or by nobody, and `VT_CONNECTORS` takes none; core's own classes are the fakes. The order table, the demo hosts, the protocol, `submit`, `cancel`, the caps, the halt file, the three journals and every account file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-19 | Section 5.7 (#1322): a DNSE fill is identified by its `fill_id` and the DNSE day of its `at`, for the four connector ids of DNSE; every other connector keeps `fill_id`. A known DNSE fill that comes with another symbol, side, quantity or price keeps its first line, gives one warning and moves no state; so does a page that names an order in its optional field `incomplete`, without a warning. The anchor of a DNSE chain counts on the DNSE day of `since` only, and only when the journal held its fill before the page. The line and the state keep their format and version, no line is rewritten, and what an account may claim (`registry.fill_venue`) does not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-20 | Sections 5.2, 5.3, 5.6 and 9 (#1326): the line of the send journal is the one point at which an order counts as sent. A connector may say before the line that it would refuse an order or a cancel: the optional protocol `ChecksBeforeSending` (`check_order`, `check_cancel`), which only reads. New checks `venue_rules` and `order_id`; a dry run says what `--live` would do; contract behaviour 33. A line whose write ended in doubt is audited with `sent: true`. A connector without the methods works as before; the send journal, the caps, the halt file and the order right do not change, no stored line is rewritten, and no contract revision bump. | Spec 33 |
+| CCR-33-21 | Section 5.3 (#1323): a connector may ask for the time at which each order was sent. The optional method `remember_send_times` (the `RemembersSendTimes` protocol) gets, right before `remember_orders`, the time of the acknowledgement of each order in the order audit; a time that cannot be read is left out. A connector without the method, and one with `names_by_client_id`, is called as before. The audit, the send journal, the caps, `submit` and `cancel` do not change; no new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
