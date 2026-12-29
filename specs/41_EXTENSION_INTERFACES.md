@@ -190,6 +190,11 @@ class ExecutionAlgo(Protocol):
 `lint_algo` enforces it) and returns the one decision for this snapshot. The runtime, not the
 algorithm, sends the child order.
 
+An algorithm that prices from the touch adds `needs_touch = True` (optional, absent means `False`; Spec 35
+section 4). Without it a plan with a touch price is refused. It is no member of the protocol, and the
+revision stays 1. An algorithm imports the models and the slicing helpers from
+`vector_trading.services.execution` and nothing private of the core (CCR-35-4).
+
 ### 2.4 Broker call
 
 `Connector` as it is ([Spec 33](33_LIVE_CONNECTORS.md)), every method `async`:
@@ -353,7 +358,7 @@ every request unless the caller passes its own mock. Each raises `ExtensionCheck
 | Function | Checks |
 |---|---|
 | `check_source(cls, *, http=None, request=None)` | `id` (`[a-z0-9]+(-[a-z0-9]+)*`), `name`, `description`, `notes`; `contract_revision`; `markets` (not empty, unique ids; each market: id, kind, currency, an IANA `timezone`, `close` as `HH:MM` or `24:00`, `intervals` in `INTERVAL_SECONDS`); `plan` and `fetch` implemented; `stream` implemented when `streams` is true; `modes` holds `offline`, optionally `realtime`, and holds `realtime` when `streams` is true (CCR-41-17); `load` keeps its signature; the class builds with an `Http`; `plan` returns `Chunk`s with aware UTC `start < end`. With `http`: `load(request)` returns the dataset format of section 2.1 (columns and types, sorted, unique, positive prices, `low <= open, close <= high`, no negative volume, not empty) |
-| `check_algo(algo, *, lint=True)` | the checks of Spec 35 section 12 (name, a built-in name is reserved, `version`, `contract_revision`, `options_schema`, the three methods), and with `lint` the `lint_algo` review of the files of its class and methods. It runs no `decide`: the package's own tests do, with `run_algo` |
+| `check_algo(algo, *, lint=True)` | the checks of Spec 35 section 12 (name, a built-in name passes only for its official package, `version`, `contract_revision`, `options_schema`, `needs_touch` when it is there, the three methods), and with `lint` the `lint_algo` review of the files of its class and methods. It runs no `decide`: the package's own tests do, with `run_algo` |
 | `check_connector(cls)` | the registration rules of the registry (id, `fields`, `auth_steps`, `capabilities`, halves, `contract_revision`); every coroutine of section 2.4 is `async`; `hosts` declared in lower case for every environment the class serves; `base_urls` on those hosts. The behaviours of Spec 33 section 9 stay in `ConnectorContract`, which the package's tests subclass |
 
 A source folder cannot merge into a community repository without passing `check_source`, an
@@ -1297,6 +1302,7 @@ pointer when its owner next edits it.
 | CCR-27-1 | Source ids come from a second place: the entry-point group `vector_trading.sources` ([section 4](#4-entry-points-and-discovery)). `Source` gains `contract_revision` and `load(request, cancel)`; the realtime write is `append_bars`. Sources outside the official four leave core for community packages once install by folder works. | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 (D-59), 3, 4.1 |
 | CCR-33-8 | No change to the contract. `Connector` revision 2 is an extension contract (section 2.4); a broker package declares `[tool.vth] kind = "connector"` and passes `check_connector`. | [Spec 33](33_LIVE_CONNECTORS.md) section 7 |
 | CCR-35-3 | No change to the contract. `ExecutionAlgo` revision 1 is an extension contract (section 2.3); an execution package declares `[tool.vth] kind = "execution"` and passes `check_algo`. | [Spec 35](35_EXECUTION_MODEL.md) section 12 |
+| CCR-35-4 | Section 2.3: `ExecutionAlgo` gains the optional `needs_touch`; its revision stays 1. Section 6: `check_algo` lets the official packages `equitysi.twap`, `equitysi.vwap` and `equitysi.best-bid-ask` declare their names. | [Spec 35](35_EXECUTION_MODEL.md) sections 4 and 12 |
 | CCR-36-1 | Community packages are named `vth_data_<name>`, `vth_exec_<name>` and `vth_broker_<name>` (distribution `vth-data-<name>` and so on); the group `vector_trading.sources` joins `vector_trading.connectors` and `vector_trading.execution` as a name that stays. | [Spec 36](36_PRODUCT_NAMES.md) section 4 |
 | CCR-37-1 | Section 2: the catalog is no longer exactly two rows. The two rows stay valid; any other name is accepted only with `--folder` and a valid `[tool.vth]` manifest. "Unknown name" is refused when neither holds. | [Spec 37](37_PLUGIN_PACKAGES.md) sections 2 and 10 |
 | CCR-37-2 | Section 4: `--folder` (URL source only) and `--dry-run`; the pip requirement is `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`. | Spec 37 section 4 |

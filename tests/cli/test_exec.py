@@ -415,6 +415,11 @@ def test_the_best_bid_ask_warning_names_a_live_half_that_refuses() -> None:
     assert "vth connectors show <id> --json" in refused
     assert "CNX-05" not in refused
 
+    # The algorithm is asked for its touch, and one that cannot be asked costs no report.
+    for silent in ("twap", "market", "nobody-has-this"):
+        other = SimpleNamespace(account="binance:main", algo=silent)
+        assert exec_cmd._touch_warning(_Service("LIVE", False), other) is None
+
     served = exec_cmd._touch_warning(_Service("SANDBOX", True), parent)
     assert served is not None
     assert "SANDBOX half serving 'binance:main'" in served
@@ -568,7 +573,7 @@ def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
 ) -> None:
     installed("xp_good:algorithms", "xp_bad_raises:anything")
     add_account(pbt, cap="100000")
-    out = run(pbt, algo="xp-halves", interval=None, live=True)
+    out = run(pbt, algo="ep1", interval=None, live=True)
     assert out.code == 1, out.stdout + out.stderr
     document = envelope(out)
     assert document["ok"] is False and document["error"]["code"] == "EXEC_PLUGIN"
@@ -576,8 +581,44 @@ def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
     for marker in ("MARKER-plugin-s3cr3t-9f2e", "MARKER-exec-s3cr3t-4c1d", "Traceback"):
         assert marker not in out.stdout + out.stderr
     assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
-    # A built-in run is untouched by the broken package.
+    # A built-in run and a run of a healthy package are untouched by the broken one.
     assert run(pbt).code == 0
+    assert run(pbt, algo="xp-halves", interval=None).code == 0
+
+
+def test_market_closes_a_position_while_three_packages_are_broken(
+    pbt: Pbt, home: Path, installed: Any
+) -> None:
+    """The long position of the fake account is sold in one filled child, and no package is imported.
+
+    The fake reports fixed positions, so what closed is read from the order that it filled."""
+    from vector_trading.connectors import fake
+
+    long = next(row for row in fake._POSITIONS if row.symbol == "BTCUSDT")
+    assert long.qty > 0
+    add_account(pbt, cap="1000000")
+    installed("xp_bad_raises:anything", "xp_bad_builtin:FakeTwap", "xp_missing_module:Algo")
+
+    def close(algo: str) -> Out:
+        return pbt(
+            "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "sell",
+            "--qty", str(long.qty), "--algo", algo, "--window", f"{START}/{END}", "--live", "--json",
+        )  # fmt: skip
+
+    out = close("market")
+    assert out.code == 0, out.stdout + out.stderr
+    data = envelope(out)["data"]
+    assert (data["state"], data["side"]) == ("DONE", "SELL")
+    assert Decimal(data["filled_qty"]) == long.qty and Decimal(data["unfilled_qty"]) == 0
+    assert len(data["slices"]) == 1
+    (order,) = fake_orders(home)["orders"].values()
+    assert (order["status"], order["side"], Decimal(order["qty"])) == ("FILLED", "SELL", long.qty)
+    assert not [name for name in sys.modules if name.startswith("xp_")]
+
+    # The name of a broken package sends nothing.
+    refused = close("ep0")
+    assert (refused.code, envelope(refused)["error"]["code"]) == (1, "EXEC_PLUGIN")
+    assert len(fake_orders(home)["orders"]) == 1
 
 
 # ---------------------------------------------------------------------- --param

@@ -198,24 +198,32 @@ def _market_source(service: Any, settings: Any, max_quote_age_seconds: int) -> A
 
 
 def _touch_warning(service: Any, parent: Any) -> str | None:
-    """The best-bid-ask support sentence for the environment the service resolved (Spec 35 §9).
+    """The support sentence of an algorithm that needs the touch, for the environment the service
+    resolved (Spec 35 §9).
 
     The flag is per half, not per venue: a LIVE account whose half does not set
     ``supports_quote`` is refused with ``EXEC_NO_QUOTE`` even when the venue's core SANDBOX half
     serves a touch. The warning names that environment so the refusal is not blamed on the venue.
+    It never raises: the report of the run is worth more than this sentence.
     """
-    if parent.algo != "best-bid-ask":
+    from vector_trading.services.execution import ExecutionError, get_algo
+    from vector_trading.services.execution.algos import needs_touch
+
+    try:
+        if not needs_touch(get_algo(parent.algo)):
+            return None
+    except ExecutionError:
         return None
     document = service.get_account(parent.account)
     environment = str(document.get("environment") or "?")
     if service.supports_quote(parent.account):
         return (
             f"The {environment} half serving '{parent.account}' declares supports_quote; "
-            "best-bid-ask reads that half's published touch."
+            f"{parent.algo} reads that half's published touch."
         )
     return (
         f"The {environment} half serving '{parent.account}' does not declare supports_quote, so "
-        "best-bid-ask refuses with EXEC_NO_QUOTE and submits nothing. 'vth connectors show "
+        f"{parent.algo} refuses with EXEC_NO_QUOTE and submits nothing. 'vth connectors show "
         "<id> --json' reports the flag under capabilities."
     )
 
