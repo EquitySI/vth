@@ -239,6 +239,81 @@ def test_the_script_stops_with_an_error_and_says_why(
     assert (tmp_path / "out" / plugin_bundle.RECORD).is_file()
 
 
+#: A made-up ``dnse-sandbox``: ``@LOT@`` is the lot its connector knows, or an error of its own.
+MADE_UP = """
+import json
+from types import SimpleNamespace
+from vector_trading.connectors.errors import ConstraintViolation
+
+class DnseSandbox:
+    base_urls = {"SANDBOX": "https://venue.example"}
+
+    def __init__(self, config, http, clock):
+        self.http = http
+
+    async def connect(self): ...
+    async def auth(self, inputs): ...
+
+    async def submit(self, order):
+        if order.qty % (@LOT@):
+            raise ConstraintViolation("part of a lot", problems=[])
+        body = {"symbol": order.symbol, "quantity": int(order.qty), "price": int(order.limit_price)}
+        await self.http.post("/orders", json=body)
+"""
+STAND_IN = """
+import httpx, pytest
+API_KEY, API_SECRET, OTP_CODE = "key", "secret", "123456"
+
+class DnseMock:
+    clock = None
+
+    def __init__(self, as_seen):
+        assert as_seen
+
+    def handler(self, request):
+        return httpx.Response(200, json={})
+"""
+
+
+@pytest.mark.parametrize(
+    ("lot", "said"),
+    [
+        ("100", None),
+        ("open('vn_stock_hose.yaml')", "FileNotFoundError"),
+        ("50", "but these were sent: [('ACB', 100, 25000), ('ACB', 150, 25000)]"),
+        ("1000", "ConstraintViolation"),
+    ],
+    ids=["orders", "reads a file the core lost", "sends part of a lot", "refuses a whole lot"],
+)
+def test_a_bundle_whose_dnse_sandbox_cannot_order_stops_the_build(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    lot: str,
+    said: str | None,
+) -> None:
+    """The check is a process of its own, on the files in ``OUT`` and the stand-in they hold."""
+    out, rows = tmp_path / "out", tmp_path / "rows.json"
+    rows.write_text("[]", encoding="utf-8")
+
+    def build(_rows: Any, into: Path, **_options: Any) -> list[dict[str, Any]]:
+        package = into / "vth" / "community_equitysi" / "dnse_sandbox"
+        (package / "_dnse").mkdir(parents=True)
+        (package / "__init__.py").write_text(MADE_UP.replace("@LOT@", lot), encoding="utf-8")
+        (package / "_dnse" / "testing.py").write_text(STAND_IN, encoding="utf-8")
+        return [{}]
+
+    monkeypatch.setattr(plugin_bundle, "build", build)
+    main = runpy.run_path(str(ROOT / "scripts" / "bundle_plugins.py"))["main"]
+    assert main([str(out), str(rows)]) == (0 if said is None else 1)
+    err = capfd.readouterr().err
+    if said is None:
+        assert err == ""
+    else:
+        assert said in err
+        assert "the bundled equitysi/dnse-sandbox cannot order" in err
+
+
 # ---- the first start ---------------------------------------------------------------------------
 
 

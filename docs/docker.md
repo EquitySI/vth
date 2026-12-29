@@ -88,7 +88,8 @@ gets its variables from the server.
 ```
 
 `docker build` installs each package at its commit, with the checks of `vth plugins install`. A commit the
-catalog does not list stops the build. The build reads the catalog and the repository of the plugins; the
+catalog does not list stops the build, and so does a `equitysi/dnse-sandbox` that cannot place an order on
+the made-up DNSE its package carries. The build reads the catalog and the repository of the plugins; the
 running container sends nothing for them. `vth plugins list` shows them as `included`.
 
 A market profile is copied into `~/.vth/profiles` at the first start of a new home. A home that was used
