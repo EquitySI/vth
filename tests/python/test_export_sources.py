@@ -393,7 +393,7 @@ def _parent(target: str, parent_id: str = "p-1") -> ParentOrder:
         qty=Decimal("0.03"),
         limit_price=None,
         window=WINDOW,
-        algo="twap",
+        algo="even-slices",
         options={"note": CANARY},
     )
 

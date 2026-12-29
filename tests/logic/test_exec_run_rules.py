@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+from exec_algos import SAVED_NAMES
 
 from logic.every import Drawn, drawn, every
 from logic.exec_adapter import EXTERNAL, at
@@ -44,7 +45,6 @@ from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import OrderRequest, OrderType, Side, TimeInForce
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
 FINAL = ("DONE", "EXPIRED", "STOPPED")
 LAST_ROWS = {"run_done": "DONE", "run_expired": "EXPIRED", "run_stopped": "STOPPED"}
@@ -616,11 +616,8 @@ def steps(algo: str) -> list[tuple[str, int]]:
     return [(port, n) for port in ("row", "submit") for n in range(1, calm.book.calls[port] + 1)]
 
 
-BUILT_IN = sorted(BUILTIN_ALGOS)
-
-
 @pytest.mark.parametrize("late", [False, True], ids=["inside the window", "after the window"])
-@pytest.mark.parametrize("algo", BUILT_IN)
+@pytest.mark.parametrize("algo", SAVED_NAMES)
 def test_a_killed_run_is_taken_up_by_the_next(algo: str, late: bool) -> None:
     """SIGKILL after each journal row and each send; then the same command again. With ``late`` the
     window ends in between."""

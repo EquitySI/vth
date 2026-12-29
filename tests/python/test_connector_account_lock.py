@@ -723,7 +723,7 @@ def plan_row(target: str) -> dict[str, Any]:
         qty=Decimal("0.02"),
         limit_price=None,
         window=window,
-        algo="twap",
+        algo="even-slices",
         options={},
     )
     slices = tuple(

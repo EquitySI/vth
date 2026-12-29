@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from exec_algos import EvenSlices, in_core
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 from venue_double import ANSWER, CLASSES, CREDENTIALS, Exchange, serve
@@ -1138,12 +1139,13 @@ def test_dg23_exec_run_live_is_refused_through_the_service(
     live_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VT_DEMO_ONLY", "1")
-    code, body = vth(
-        live_home, "exec", "run", "--account", "binance:main", "--symbol", "BTCUSDT",
-        "--side", "buy", "--qty", "0.001", "--algo", "twap",
-        "--window", "2026-11-24T09:00:00Z/2026-11-24T10:00:00Z", "--interval", "30m",
-        "--live", "--json",
-    )  # fmt: skip
+    with in_core(EvenSlices()):
+        code, body = vth(
+            live_home, "exec", "run", "--account", "binance:main", "--symbol", "BTCUSDT",
+            "--side", "buy", "--qty", "0.001", "--algo", "even-slices",
+            "--window", "2026-11-24T09:00:00Z/2026-11-24T10:00:00Z", "--interval", "30m",
+            "--live", "--json",
+        )  # fmt: skip
     assert code == 1, body
     assert body["error"]["code"] == "CONNECTOR_HALTED"
     assert body["error"]["details"]["reason"] == "demo_only"

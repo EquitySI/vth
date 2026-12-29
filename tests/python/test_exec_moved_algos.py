@@ -8,18 +8,15 @@ import json
 import random
 import subprocess
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
 import pytest
+from exec_algos import installed, stand_in
 from logic.every import drawn, every
 
-from vector_trading.services.execution import plugins
 from vector_trading.services.execution.algos import BUILTIN_ALGOS, get_algo
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "compare_algos.py"
@@ -29,21 +26,6 @@ _spec = importlib.util.spec_from_file_location("compare_algos", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 compare_algos = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(compare_algos)
-
-
-@contextmanager
-def moved(name: str, algo: Any) -> Iterator[None]:
-    """The core without ``name``, and ``algo`` under it as its official package ``equitysi.<name>``."""
-    entry = SimpleNamespace(
-        name=name, value="moved:Algo", dist=SimpleNamespace(name=f"equitysi.{name}")
-    )
-    core = {key: item for key, item in BUILTIN_ALGOS.items() if key != name}
-    with (
-        mock.patch.dict(BUILTIN_ALGOS, core, clear=True),
-        mock.patch.object(plugins, "_entry_points", return_value=[entry]),
-        mock.patch.object(plugins, "_load_entry", return_value=[algo]),
-    ):
-        yield
 
 
 def orders(name: str) -> Any:
@@ -88,7 +70,7 @@ def test_exe_r16_the_core_and_the_plugin_make_the_same_of_an_order(name: str) ->
     @every(orders(name))
     def holds(order: dict[str, Any]) -> None:
         expected = compare_algos.answer(name, order)
-        with moved(name, type(core)()):
+        with installed(stand_in(name)):
             assert get_algo(name) is not core
             got = compare_algos.answer(name, order)
         assert got == expected, f"EXE-R16: {name}, {order}, expected {expected}, got {got}"

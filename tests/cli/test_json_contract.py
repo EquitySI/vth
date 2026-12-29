@@ -309,7 +309,7 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.paper.status.v1": ("paper", "status"),
     "vt.exec.run.v1": (
         "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy",
-        "--qty", "0.301", "--algo", "twap", "--window", WINDOW, "--interval", "30m",
+        "--qty", "0.301", "--algo", "market", "--window", WINDOW, "--interval", "30m",
     ),
     "vt.live.drift.v1": ("live", "drift", "fake:main"),
     "vt.ta.list.v1": ("ta", "list"),
@@ -705,7 +705,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "live stop": (("fake:main",), None),
     "exec run": (
         ("--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty", "0.301",
-         "--algo", "twap", "--window", WINDOW, "--interval", "30m"),
+         "--algo", "market", "--window", WINDOW, "--interval", "30m"),
         None,
     ),
     "export keys create": (("contract",), None),

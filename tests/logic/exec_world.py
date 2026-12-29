@@ -33,6 +33,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn
 
+from exec_algos import stand_in
+
 from logic.exec_adapter import EXTERNAL, SYMBOL
 from logic.exec_adapter import at as moment_at
 from vector_trading.connectors.errors import (
@@ -53,7 +55,6 @@ from vector_trading.connectors.models import (
 )
 from vector_trading.services.execution import journal, plugins, runtime
 from vector_trading.services.execution.algos import (
-    BUILTIN_ALGOS,
     HistoryPlanner,
     history_planner,
 )
@@ -362,7 +363,7 @@ class Ports:
 
     def __init__(self, world: World, content: str) -> None:
         self.world, self.book, self.content = world, world.book, content
-        self.algo: Any = BUILTIN_ALGOS.get(world.algo) or Outside()
+        self.algo: Any = Outside() if world.algo == EXTERNAL else stand_in(world.algo)
         self.name = world.algo
         self.slices: tuple[Slice, ...] = ()
 
@@ -371,13 +372,14 @@ class Ports:
         """These ports in place of the installed algorithms and of the ``os`` of the journal. Plain
         assignments: ``mock.patch`` takes a fifth of the time of a story."""
         real = runtime.get_algo, journal.os
-        plugins._packages[EXTERNAL] = "community"
+        package = "community" if self.name == EXTERNAL else plugins.BUILTIN_PACKAGE
+        plugins._packages[self.name] = package
         runtime.get_algo, journal.os = (lambda name: self), Disk(self)  # type: ignore[assignment]
         try:
             yield
         finally:
             runtime.get_algo, journal.os = real  # type: ignore[assignment]
-            del plugins._packages[EXTERNAL]
+            del plugins._packages[self.name]
 
     def after(self, moment: str) -> None:
         if moment == "dies after":

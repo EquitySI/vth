@@ -25,6 +25,7 @@ from typing import Any, ClassVar
 
 import httpx
 import pytest
+from exec_algos import EvenSlices, in_core
 from venue_double import (
     ANSWER,
     CLASSES,
@@ -878,7 +879,7 @@ def exec_parent(**changes: Any) -> ParentOrder:
         "qty": Decimal("0.3"),
         "limit_price": Decimal("30000"),
         "window": Window(EXEC_T0, EXEC_T0 + timedelta(minutes=30), timedelta(minutes=5)),
-        "algo": "twap",
+        "algo": "even-slices",
         "options": {},
     }
     values.update(changes)
@@ -887,7 +888,8 @@ def exec_parent(**changes: Any) -> ParentOrder:
 
 async def exec_run(engine: ExecutionRuntime, parent: ParentOrder) -> dict[str, Any]:
     try:
-        return await engine.run(parent, dry_run=False)
+        with in_core(EvenSlices()):
+            return await engine.run(parent, dry_run=False)
     except ConnectorError as error:
         return dict(error.details)
 

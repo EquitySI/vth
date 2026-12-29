@@ -7,6 +7,7 @@ fake sleeper, so no test sleeps and no test touches a network.
 import json
 import os
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from exec_algos import KINDS, stand_in
+from exec_algos import installed as install
 
 from vector_trading.cli.commands import exec as exec_cmd
 from vector_trading.services.execution import FakeClock
@@ -78,6 +81,14 @@ def clock(monkeypatch: pytest.MonkeyPatch, home: Path) -> FakeClock:
     monkeypatch.setattr(exec_cmd, "_clock", fake)
     monkeypatch.setattr(exec_cmd, "_sleep_until", fake.sleep_until)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _plugins(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The three slicing algorithms are installed as packages; the core has ``market`` and ``limit``."""
+    with install(*map(stand_in, KINDS)):
+        yield
+        monkeypatch.undo()  # a test patches the same names on top: its patches go first
 
 
 def add_account(pbt: Pbt, *, cap: str | None = None) -> None:
@@ -582,7 +593,7 @@ def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
         assert marker not in out.stdout + out.stderr
     assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
     # A built-in run and a run of a healthy package are untouched by the broken one.
-    assert run(pbt).code == 0
+    assert run(pbt, algo="market").code == 0
     assert run(pbt, algo="xp-halves", interval=None).code == 0
 
 
@@ -729,7 +740,7 @@ def test_a_refused_param_plans_writes_and_sends_nothing(
         ),
     ],
 )
-def test_a_built_in_refuses_a_param_before_any_slice(
+def test_an_algorithm_refuses_a_param_before_any_slice(
     pbt: Pbt, home: Path, algo: str, extra: tuple[str, ...], field: str, words: str
 ) -> None:
     add_account(pbt, cap="100000")

@@ -5,10 +5,10 @@ of issue 1196, before the first change of it."""
 from __future__ import annotations
 
 import pytest
+from exec_algos import stand_in
 
 from logic import builtin_orders
 from logic.exec_adapter import constraints_of, parent_of, units
-from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
 ADVICE = (
     "A bug: fix the code. The saved answers are the code before the change; making them again would "
@@ -35,7 +35,7 @@ def test_exe_r15_ten_in_three_slices_are_3_3_and_4() -> None:
     """The example of the rule: ``twap``, quantity 10, step 1, three slices."""
     case = {"q": 0, "p": 0, "qty": 10, "step": 1, "min_qty": 1, "start": 0, "stop": 180}
     case["interval"] = 60
-    slices = BUILTIN_ALGOS["twap"].plan(parent_of(case, "twap"), constraints_of(case))
+    slices = stand_in("twap").plan(parent_of(case, "twap"), constraints_of(case))
     assert [units(item.qty, 0) for item in slices] == [3, 3, 4]
 
 
