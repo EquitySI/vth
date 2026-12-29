@@ -126,7 +126,7 @@ vth bots schedules runs momentum-specialist`,
     },
     {
       kind: "paragraph",
-      text: "Bên cạnh 5 thuật toán thực thi có sẵn (market, limit, best-bid-ask, twap, vwap), Vector Trading Harness cho phép lập trình viên tự phát triển các thuật toán chia nhỏ lệnh độc quyền (như Iceberg, Sniper, Percent-of-Volume POV) thông qua giao diện ExecutionAlgo protocol:",
+      text: "Bên cạnh hai thuật toán thực thi có sẵn (market và limit) và các plugin equitysi/twap, equitysi/vwap và equitysi/best-bid-ask, Vector Trading Harness cho phép lập trình viên tự phát triển các thuật toán chia nhỏ lệnh độc quyền (như Iceberg, Sniper, Percent-of-Volume POV) thông qua giao diện ExecutionAlgo protocol:",
     },
     {
       kind: "code",

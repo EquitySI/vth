@@ -108,7 +108,7 @@ paper trading agree by construction.
 | Alpha authoring (Python code, Rust engine) | `DataFrame` / `Series` with pandas-like methods (Rust, exposed to Python), `ta` operator library (tier 1 and 2, Rust), `@register_alpha`, `@register_ta` (Python registers its function with the Rust registry) |
 | Simulation, data, store, CLI (Rust) | Ledger, simulated account, reconciler, weight pipeline, stops and breakers, metrics, market rules, optimizer, loader, Binance fetcher, SQLite store, `vth` |
 | Safety | Causality guard, prefix test, lookback measurement (`vth check`) |
-| Markets | Six built-in profiles: Binance spot, Binance perpetuals without funding, HOSE, HNX and UPCOM stocks, VN30 futures ([Spec 07](07_MARKET_PROFILES.md), section 5); custom YAML profiles |
+| Markets | One built-in profile, Binance spot, and five official plugins: Binance perpetuals without funding, HOSE, HNX and UPCOM stocks, VN30 futures ([Spec 07](07_MARKET_PROFILES.md), section 5); custom YAML profiles |
 | Account | One simulated account: cash, signed positions, fees, optional leverage limit. No settlement, margin calls, tax or funding. |
 | Risk | Weight pipeline (position mode, per-asset cap, gross cap), stops, circuit breakers |
 | Backtest | Next-bar execution, slippage, fees, volume cap, metrics, raw vs risk-managed vs benchmark comparison |
@@ -138,7 +138,7 @@ been accepted yet ([Spec 22](22_ROADMAP_AND_MILESTONES.md)).
 | Managing several investor accounts from one signal | Legal and operational scope is too large for this project. |
 | Real accounts: settlement locks, margin calls, liquidation, funding, taxes, tax lots, corporate actions | The backtest and paper accounts are a simulator ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A custom account can implement the `Account` protocol later. |
 | An order sent by the backtest, by paper trading or by an alpha; an order to a venue that is not one of the connectors | The backtest and paper trading simulate, and an alpha returns target weights only. Orders to a venue go through `vth connectors` under the gates of the connector service: the halt file, the caps, the confirm step and the send journal and order audit ([Spec 33](33_LIVE_CONNECTORS.md) section 14.4, [D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Custom brokers are a later extension ([Spec 15](15_PAPER_TRADING.md), section 10). |
-| Options and bonds; the margin, funding and daily settlement of futures and perpetual contracts | Need different pricing and margin models. The built-in `vn_futures_vn30` and `binance_perp` profiles trade futures and perpetuals as plain instruments without them ([Spec 07](07_MARKET_PROFILES.md), section 5; [D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-95](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| Options and bonds; the margin, funding and daily settlement of futures and perpetual contracts | Need different pricing and margin models. The `vn_futures_vn30` and `binance_perp` profiles of the official plugins trade futures and perpetuals as plain instruments without them ([Spec 07](07_MARKET_PROFILES.md), section 5; [D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-95](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Execution algorithms beyond market orders in v1 | Limit orders, TWAP and similar need quote data and a scheduler; revisit later. |
 | A security sandbox for untrusted strategy code | The import check ([Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md)) catches mistakes. It is not a security boundary. Run untrusted code in a container. |
 

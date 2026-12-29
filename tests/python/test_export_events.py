@@ -376,7 +376,7 @@ PARENT = ParentOrder(
     qty=Decimal("0.03"),
     limit_price=None,
     window=WINDOW,
-    algo="twap",
+    algo="even-slices",
     options={"note": POISON["note"]},
 )
 SLICES = tuple(
@@ -401,7 +401,7 @@ def test_execution_plan_row() -> None:
             "symbol": "BTCUSDT",
             "side": "BUY",
             "qty": "0.03",
-            "algo": "twap",
+            "algo": "even-slices",
             "window_start": "2026-11-27T09:00:00Z",
             "window_end": "2026-11-27T09:30:00Z",
             "window_interval_s": 300,

@@ -10,13 +10,13 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from exec_algos import SAVED_NAMES, stand_in
 
 from logic import plugin_world as world
 from logic.every import Drawn, drawn, every
 from logic.exec_adapter import SYMBOL, at, constraints_of
 from logic.plugin_world import OWNERS, Package, Shelf, package, price
 from vector_trading.connectors.models import Quote
-from vector_trading.services.execution.algos import BUILTIN_ALGOS
 from vector_trading.services.execution.models import Snapshot
 
 Case = dict[str, Any]
@@ -141,8 +141,8 @@ def core_case(rng: Drawn) -> Case:
     """Packages that are broken, or that take a name of the core, beside a run of a built-in."""
     found = []
     for owner in range(rng.randint(1, 4)):
-        names = [rng.choice((*BUILTIN_ALGOS, *NAMES))]
-        entry = rng.choice(("door", *BUILTIN_ALGOS))
+        names = [rng.choice((*SAVED_NAMES, *NAMES))]
+        entry = rng.choice(("door", *SAVED_NAMES))
         found.append(package(owner, names, rng.choice(("", *FAILS)), entry))
     return {
         "packages": tuple(found),
@@ -155,7 +155,7 @@ def core_case(rng: Drawn) -> Case:
 THREE = tuple(package(owner, ["market"], fails, "market") for owner, fails in enumerate(FAILS))
 
 
-@pytest.mark.parametrize("algo", sorted(BUILTIN_ALGOS))
+@pytest.mark.parametrize("algo", SAVED_NAMES)
 def test_exe_r22_a_built_in_run_loads_no_package(algo: str) -> None:
     @every(
         drawn(core_case), {"packages": THREE, "side": "SELL", "qty": 5 if algo == "market" else 10}
@@ -164,6 +164,7 @@ def test_exe_r22_a_built_in_run_loads_no_package(algo: str) -> None:
         world.forget()
         order = {"stop": 180} | {key: item for key, item in case.items() if key != "packages"}
         order |= {"limit": 10_500 if case["side"] == "BUY" else 9_500} if algo == "limit" else {}
+        order["built_in"] = stand_in(algo)
         got = world.run(SHELF, case["packages"], algo, **order)
         assert (got.asked, world.imported()) == (0, []), text("EXE-R22", case, "none loaded", got)
         alone = world.run(SHELF, (), algo, **order)
@@ -202,10 +203,11 @@ def check_official(
         installed.append(Package(f"someone.{name}", (name,), other, name, ("market",) * 3))
     case = installed[::-1] if turned else installed
     world.forget()
-    got = world.run(SHELF, case, name, without=() if in_core else (name,), stop=180)
+    core = {"built_in": stand_in(name)} if in_core else {"without": (name,)}
+    got = world.run(SHELF, case, name, **core, stop=180)
     if in_core:
         assert (got.asked, world.imported()) == (0, []), text("EXE-R12", case, "the core", got)
-        alone = world.run(SHELF, (), name, stop=180)
+        alone = world.run(SHELF, (), name, **core, stop=180)
         assert got == alone, text("EXE-R12", case, alone, got)
         if name == "twap":
             assert got.sent == ["3", "3", "4"], text("EXE-R12", case, "3, 3, 4", got)
@@ -284,7 +286,8 @@ def test_exe_r13_no_child_without_a_young_touch(case: Case) -> None:
     slices = len(case["rules"]) if case["algo"] == "joins" else 5
     market = Touches(case["touches"])
     order = {"side": case["side"], "stop": 60 * slices}
-    got = world.run(SHELF, (joins,), case["algo"], market=market, **order)
+    built_in = None if case["algo"] == "joins" else stand_in(case["algo"])
+    got = world.run(SHELF, (joins,), case["algo"], market=market, built_in=built_in, **order)
     reasons = [unusable(touch) for touch in case["touches"][:slices]]
     good = next((index for index, reason in enumerate(reasons) if reason), slices)
     expected = ("DONE", None) if good == slices else ("EXEC_NO_QUOTE", reasons[good])

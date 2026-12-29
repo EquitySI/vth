@@ -5,7 +5,7 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
   order: 5,
   title: "Từ Paper Trading đến Sàn Giao Dịch: Connectors, Risk Guard & Execution Algorithms",
   summary:
-    "Chuyển dịch an toàn từ backtest sang Paper Trading và Live Trading: thiết lập Connectors (Binance, OKX, DNSE, SSI), cơ chế Sandbox vs Live halves, bảo mật thông tin xác thực, chốt chặn rủi ro (kill switch) và các thuật toán thực thi lệnh (TWAP, VWAP, best-bid-ask).",
+    "Chuyển dịch an toàn từ backtest sang Paper Trading và Live Trading: thiết lập Connectors (Binance, OKX, DNSE, SSI), cơ chế Sandbox vs Live halves, bảo mật thông tin xác thực, chốt chặn rủi ro (kill switch) và các thuật toán thực thi lệnh (market và limit có sẵn; TWAP, VWAP và best-bid-ask nằm trong plugin).",
   level: "intermediate",
   topic: "usage",
   readMinutes: 20,
@@ -48,7 +48,7 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       items: [
         "Bước 1 - Backtest: Kiểm tra giả lập trên dữ liệu lịch sử tĩnh (đã đóng). Giúp kiểm chứng logic toán học và phân tích thống kê.",
         "Bước 2 - Paper Trading: Chạy chiến lược theo luồng dữ liệu thời gian thực (realtime feed), sinh tín hiệu và đặt lệnh ảo (mock fills) theo đúng độ trễ và order book (sổ lệnh) của sàn giao dịch mà không dùng tiền thật.",
-        "Bước 3 - Live Execution: Kết nối tài khoản sàn thật thông qua Connectors có chốt chặn rủi ro (risk guards), áp dụng thuật toán chia nhỏ lệnh (TWAP, VWAP, best-bid-ask) để tối ưu chi phí thực thi.",
+        "Bước 3 - Live Execution: Kết nối tài khoản sàn thật thông qua Connectors có chốt chặn rủi ro (risk guards), gửi lệnh market và limit đơn giản, và dùng thuật toán chia nhỏ lệnh từ plugin (TWAP, VWAP, best-bid-ask) để tối ưu chi phí thực thi.",
       ],
     },
     {
@@ -66,7 +66,8 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       code: `# Khởi động phiên paper trading theo dataset được cập nhật bởi 'vth data live' (bắt buộc có --max-order-value)
 vth paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
-# Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
+# Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL]);
+# binance nằm trong plugin equitysi/binance-market-data
 vth paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Kiểm tra trạng thái hoạt động của phiên paper trading hiện tại
@@ -169,31 +170,31 @@ vth connectors resume binance:main`,
     },
     {
       kind: "paragraph",
-      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ order book (sổ lệnh), gây ra trượt giá slippage khổng lồ. Lệnh vth exec run cho phép chia nhỏ lệnh mẹ thành các lát lệnh con (child slices) theo các thuật toán thông minh:",
+      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ order book (sổ lệnh), gây ra trượt giá slippage khổng lồ. Lệnh vth exec run nhận lệnh mẹ và một thuật toán. market và limit có sẵn và gửi một lệnh duy nhất; ba thuật toán còn lại chia lệnh mẹ thành các lát lệnh con (child slices), mỗi thuật toán nằm trong một plugin mà bạn cài một lần:",
     },
     {
       kind: "bullets",
       items: [
         "market: Khớp ngay lập tức toàn bộ khối lượng tại giá thị trường.",
         "limit: Đặt lệnh giới hạn theo mức giá quy định trên thang bước giá tick size.",
-        "best-bid-ask: Đặt lệnh bám sát mức giá chào mua tốt nhất (best bid) hoặc chào bán tốt nhất (best ask). Hỗ trợ hai chế độ: touch join (đặt lệnh bị động phía sau hàng đợi với thời hạn GTC - Good 'Til Cancelled) hoặc touch take (chủ động ăn qua bước giá spread của phe đối ứng với thời hạn IOC - Immediate Or Cancel).",
-        "TWAP (Time-Weighted Average Price): Chia đều khối lượng cần mua/bán theo các lát cắt thời gian bằng nhau (ví dụ: mỗi 5 phút gửi 1 slice) để làm phẳng tác động thị trường.",
-        "VWAP (Volume-Weighted Average Price): Phân bổ khối lượng theo hồ sơ phân bố khối lượng giao dịch lịch sử trong ngày (historical volume profile), mua nhiều ở các khung giờ thanh khoản cao và mua ít ở các khung giờ thanh khoản cạn kiệt.",
+        "best-bid-ask (plugin equitysi/best-bid-ask): Đặt lệnh bám sát mức giá chào mua tốt nhất (best bid) hoặc chào bán tốt nhất (best ask). Hỗ trợ hai chế độ: touch join (đặt lệnh bị động phía sau hàng đợi với thời hạn GTC - Good 'Til Cancelled) hoặc touch take (chủ động ăn qua bước giá spread của phe đối ứng với thời hạn IOC - Immediate Or Cancel).",
+        "twap (plugin equitysi/twap), Time-Weighted Average Price: Chia đều khối lượng cần mua/bán theo các lát cắt thời gian bằng nhau (ví dụ: mỗi 5 phút gửi 1 slice) để làm phẳng tác động thị trường.",
+        "vwap (plugin equitysi/vwap), Volume-Weighted Average Price: Phân bổ khối lượng theo hồ sơ phân bố khối lượng giao dịch lịch sử trong ngày (historical volume profile), mua nhiều ở các khung giờ thanh khoản cao và mua ít ở các khung giờ thanh khoản cạn kiệt.",
       ],
     },
     {
       kind: "code",
       language: "bash",
-      title: "Thực thi thuật toán TWAP: Thử nghiệm dry-run trước khi bắn lệnh live",
+      title: "Lệnh limit: thử nghiệm dry-run trước khi gửi lệnh live",
       code: `# Bước 1: Chạy mô phỏng trước (dry-run là chế độ mặc định an toàn)
-# Lệnh sẽ lên kế hoạch (plan) chi tiết từng lát cắt mà không gửi bất kỳ lệnh nào lên sàn
+# Lệnh sẽ lên kế hoạch (plan) chi tiết mà không gửi bất kỳ lệnh nào lên sàn
 vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
-  --algo twap \\
+  --algo limit \\
+  --limit-price 90000 \\
   --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
-  --interval 5m \\
   --dry-run
 
 # Bước 2: Thực thi chính thức trên sàn thật với cờ --live
@@ -201,10 +202,27 @@ vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
+  --algo limit \\
+  --limit-price 90000 \\
+  --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
+  --live`,
+    },
+    {
+      kind: "code",
+      language: "bash",
+      title: "Chạy TWAP: cài plugin trước, rồi thử nghiệm dry-run",
+      code: `# twap không có sẵn: cài plugin của nó một lần
+vth plugins install equitysi/twap
+
+# Các lát cắt bằng nhau, 5 phút một lát; thêm --live khi kế hoạch đã đúng
+vth exec run --account binance:main \\
+  --symbol BTCUSDT \\
+  --side buy \\
+  --qty 0.5 \\
   --algo twap \\
   --window 2026-11-25T12:00:00Z/2026-11-25T14:00:00Z \\
   --interval 5m \\
-  --live`,
+  --dry-run`,
     },
     {
       kind: "table",
@@ -232,15 +250,15 @@ vth exec run --account binance:main \\
         },
         {
           term: "TWAP",
-          meaning: "Thuật toán thực thi trung bình hoá theo thời gian, chia đều khối lượng qua các khoảng cách đều đặn.",
+          meaning: "Thuật toán thực thi trung bình hoá theo thời gian, chia đều khối lượng qua các khoảng cách đều đặn. Nằm trong plugin equitysi/twap.",
         },
         {
           term: "VWAP",
-          meaning: "Thuật toán thực thi tỷ lệ thuận theo đường cong phân bố khối lượng giao dịch lịch sử của thị trường.",
+          meaning: "Thuật toán thực thi tỷ lệ thuận theo đường cong phân bố khối lượng giao dịch lịch sử của thị trường. Nằm trong plugin equitysi/vwap.",
         },
         {
           term: "best-bid-ask",
-          meaning: "Chiến lược thực thi bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh).",
+          meaning: "Chiến lược thực thi bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh). Nằm trong plugin equitysi/best-bid-ask.",
         },
         {
           term: "join",

@@ -221,7 +221,7 @@ theorem exe_r8_reached : EXE_R8.Reached := by
   have := largest.1
   simp only [shortWalk] at small; omega
 
-/-! ## The plan of `twap` -/
+/-! ## The plan of an algorithm that calls `standard_slices` -/
 
 /-- What the loop writes at place `i`. -/
 theorem sliced (c : TwapCase) (each : Int) : ∀ (left : Nat) (first given : Int) (i : Nat) (s : Slice),

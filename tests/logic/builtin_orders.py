@@ -29,11 +29,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from exec_algos import SAVED_NAMES, in_core, stand_in
+
 from logic.exec_adapter import SYMBOL, at, constraints_of, number, parent_of, units
 from logic.exec_cases import Case, Draws, often, twap_case
 from vector_trading.connectors.models import Constraints, OrderRequest, Quote
 from vector_trading.services.execution import runtime
-from vector_trading.services.execution.algos import BUILTIN_ALGOS
 from vector_trading.services.execution.errors import ExecutionError
 from vector_trading.services.execution.models import (
     Decision,
@@ -46,7 +47,7 @@ from vector_trading.services.execution.models import (
     Wait,
 )
 
-ALGOS = ("best-bid-ask", "limit", "market", "twap", "vwap")
+ALGOS = SAVED_NAMES
 PER_ALGO = 1_000
 SAVED = Path(__file__).parent / "saved" / "builtin_orders.jsonl"
 MEMORY = Path("/dev/shm")  # noqa: S108 - TemporaryDirectory makes a private folder in it
@@ -250,7 +251,7 @@ async def _run(case: Case, parent: ParentOrder, home: Path, watched: Watched, dr
 
     venue = Venue(case["fills"])
     engine = runtime.ExecutionRuntime(venue, Market(case), lambda: clock[0], sleep_until, home)
-    with mock.patch.object(runtime, "get_algo", return_value=watched):
+    with in_core(watched), mock.patch.object(runtime, "get_algo", return_value=watched):
         try:
             report = await engine.run(parent, dry_run=dry)
         except ExecutionError as error:
@@ -263,7 +264,7 @@ def answer(case: Case) -> dict[str, Any]:
     """What the code that is checked out makes of one order: the ``plan`` or the code of its refusal,
     the ``decisions`` of the live run, its ``state``, and the ``digest`` of both reports, of what was
     handed to the service and of the journal, which holds the plan's hash."""
-    algo = BUILTIN_ALGOS[case["algo"]]
+    algo = stand_in(case["algo"])
     parent = replace(parent_of(case, algo.name), options=case["options"])
     folder = MEMORY if MEMORY.is_dir() else None
     with tempfile.TemporaryDirectory(dir=folder, prefix="vth-orders-") as name:

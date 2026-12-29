@@ -194,7 +194,7 @@ describe("the dataset the form downloads", () => {
 
   it("says which plugin the dataset comes from, and its symbol list", async () => {
     open("/research/datasets/download?dataset=binance_spot_1d");
-    expect(await screen.findByText("Built in. No plugin adds it.")).toBeInTheDocument();
+    expect(await screen.findByText("No plugin adds this dataset. Its bars come from a data source plugin.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Symbol list: Top 100, 1 added" }));
     await waitFor(() => expect(address()).toBe("/research/datasets/lists/binance_spot"));
     cleanup();

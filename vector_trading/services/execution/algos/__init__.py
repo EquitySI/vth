@@ -1,4 +1,5 @@
-"""The five built-in algorithms, registered by name (Spec 35 section 8)."""
+"""The two built-in algorithms, ``market`` and ``limit``, by name (Spec 35 section 8). Every other
+algorithm is an installed package (section 12)."""
 
 from __future__ import annotations
 
@@ -12,11 +13,8 @@ from vector_trading.services.execution.algos.base import (
     history_planner,
     needs_touch,
 )
-from vector_trading.services.execution.algos.best_bid_ask import BestBidAskAlgo
 from vector_trading.services.execution.algos.limit import LimitAlgo
 from vector_trading.services.execution.algos.market import MarketAlgo
-from vector_trading.services.execution.algos.twap import TwapAlgo
-from vector_trading.services.execution.algos.vwap import VwapAlgo
 from vector_trading.services.execution.errors import ExecutionParam
 
 __all__ = [
@@ -33,21 +31,15 @@ __all__ = [
     "needs_touch",
 ]
 
-_BUILTINS: tuple[ExecutionAlgo, ...] = (
-    MarketAlgo(),
-    LimitAlgo(),
-    BestBidAskAlgo(),
-    TwapAlgo(),
-    VwapAlgo(),
-)
+_BUILTINS: tuple[ExecutionAlgo, ...] = (MarketAlgo(), LimitAlgo())
 
 BUILTIN_ALGOS: dict[str, ExecutionAlgo] = {algo.name: algo for algo in _BUILTINS}
 
 
 #: The names that stay in the core: no package may declare one (Spec 35 section 12).
 CORE_NAMES = frozenset({"market", "limit"})
-#: The names of the core that belong to one package each. While the core has the algorithm, the
-#: core's runs; the package may be installed beside it. This is the only copy of the table.
+#: The names that the core had until they moved to a package, and the only package that may declare
+#: each. This is the only copy of the table.
 OFFICIAL_PACKAGES: Mapping[str, str] = MappingProxyType(
     {
         "best-bid-ask": "equitysi.best-bid-ask",
@@ -80,7 +72,9 @@ def get_algo(name: str) -> ExecutionAlgo:
 
     A built-in name never reaches discovery, so a built-in run imports no package. A name that a
     broken package claims, that two packages declare, or that nobody has while a package is broken
-    is ``EXEC_PLUGIN`` before any order; every other installed algorithm runs.
+    is ``EXEC_PLUGIN`` before any order; every other installed algorithm runs. A name of
+    ``OFFICIAL_PACKAGES`` whose package is not installed is ``EXEC_PARAM`` with the command that
+    installs it, whatever other package is broken. No other algorithm ever stands in for it.
     """
     algo = BUILTIN_ALGOS.get(name)
     if algo is not None:

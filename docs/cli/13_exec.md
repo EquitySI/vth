@@ -15,7 +15,7 @@ the report.
 
 ```text
 vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
-             --algo market|limit|best-bid-ask|twap|vwap|<installed> --window START/END
+             --algo market|limit|<installed> --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
@@ -33,15 +33,15 @@ the command.
 | `--symbol` | required | The instrument, exactly as the connector lists it. |
 | `--side` | required | `buy` or `sell` (case-insensitive). |
 | `--qty` | required | The parent quantity as a decimal; it must be a multiple of the instrument's `step_size`. Never rounded silently. |
-| `--algo` | required | `market`, `limit`, `best-bid-ask`, `twap` or `vwap`, or an algorithm an installed package adds (§11). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
+| `--algo` | required | `market` or `limit`, which are built in, or an algorithm an installed package adds (§11), such as `twap`, `vwap` and `best-bid-ask` (§1.2). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
 | `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
-| `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Required by `twap`, `vwap` and `best-bid-ask`; ignored by `market` and `limit`. |
+| `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Ignored by `market` and `limit`; required by `twap`, `vwap` and `best-bid-ask`. |
 | `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` refuses it. |
 | `--parent-id` | derived | `[a-z0-9-]{1,32}`. Absent, it is `x-<sha256(canonical parent)[:12]>`, so the same command repeats the same id. |
 | `--max-quote-age-seconds` | `5` | A touch older than this many seconds is stale. `--max-quote-age` is an alias. |
-| `--touch` | `join` | `best-bid-ask` only: `join` (passive side, GTC) or `take` (aggressive side, IOC). |
-| `--lookback-days` | `5` | `vwap` only: prior sessions in the volume profile, 1 to 20. |
-| `--fallback` | none | `vwap` only: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. |
+| `--touch` | `join` | For `best-bid-ask` of the plugin `equitysi/best-bid-ask`: `join` (passive side, GTC) or `take` (aggressive side, IOC). The same as `--param touch=`. |
+| `--lookback-days` | `5` | For `vwap` of the plugin `equitysi/vwap`: prior sessions in the volume profile, 1 to 20. The same as `--param lookback_days=`. |
+| `--fallback` | none | For `vwap` of the plugin `equitysi/vwap`: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. The same as `--param fallback=`. |
 | `--param` | none | `KEY=VALUE`, repeatable: an option the algorithm declares in its `options_schema` (§1.1), such as an installed algorithm's own. |
 | `--dry-run` / `--live` | dry run | The mode. A dry run never advances the clock, never sleeps and never writes a venue order. |
 | `--json` | text | One `{"ok", "schema", "data"}` envelope (01 §4). |
@@ -50,7 +50,9 @@ the command.
 
 `--param KEY=VALUE` sets one option the algorithm declares, by the name and kind of its
 `options_schema` (§11): an installed iceberg algorithm's `clip_qty` is `--param clip_qty=0.15`.
-The built-in options can be given this way too (`--param lookback_days=7` is `--lookback-days 7`).
+`--touch`, `--lookback-days` and `--fallback` are other ways to write one: `--lookback-days 7` is
+`--param lookback_days=7`. They reach any algorithm that declares the option, and one that does not
+declare it, such as `market`, refuses the flag.
 Every `--param` is checked against the algorithm before the service is built, so a refused one plans,
 writes and sends nothing:
 
@@ -65,6 +67,30 @@ writes and sends nothing:
 
 The options are part of the parent: they go into the derived id, the plan row and the plan hash, so
 another value is another parent. A run without `--param` is unchanged.
+
+### 1.2 The algorithms
+
+| `--algo` | From | What it does |
+|---|---|---|
+| `market` | built in | the whole quantity at once at the market price |
+| `limit` | built in | the whole quantity at `--limit-price`, cancelled at the end of the window |
+| `twap` | the plugin `equitysi/twap` | equal slices over the window |
+| `vwap` | the plugin `equitysi/vwap` | slices in proportion to the volume of the last sessions |
+| `best-bid-ask` | the plugin `equitysi/best-bid-ask` | equal slices at the best bid or ask |
+
+Install a plugin in a terminal: `vth plugins install equitysi/twap`. Without it the run stops before
+anything is planned or sent, dry or live, with exit code `1`:
+
+```text
+Error [EXEC_PARAM]: The algorithm 'twap' is in the plugin 'equitysi/twap'. Run: vth plugins install equitysi/twap
+```
+
+No other algorithm takes its place.
+
+**Upgrading from a version that had the three built in.** Finish or stop the open runs first, then
+upgrade and run `vth plugins install --missing`. A schedule with one of the three fails with the message
+above and sends nothing until its plugin is there. A run that was stopped halfway goes on with the
+plugin: the same plan, and no child twice.
 
 The derived id uses the parent fields except the id itself, as JSON with sorted keys, money as decimal
 strings, datetimes ending in `Z` and no whitespace. `--parent-id` is used as given.
@@ -94,9 +120,9 @@ strings, datetimes ending in `Z` and no whitespace. `--parent-id` is used as giv
 
 - The window is `[start, end)`, aware UTC, and `end > start`. A datetime with sub-second precision is
   refused (`CONFIG_ERROR`): the plan, the journal and the report are whole seconds.
+- `market` and `limit` take one slice at `window.start` and ignore `--interval`.
 - `twap`, `vwap` and `best-bid-ask` use `n = floor((end - start) / interval)` slices, `n >= 1`; a
-  window shorter than one interval is `EXEC_PARAM`. `market` and `limit` take one slice at
-  `window.start` and ignore `--interval`.
+  window shorter than one interval is `EXEC_PARAM`.
 - TWAP quantities are `floor_to_step(qty / n)` with the remainder on the last slice, so the slices sum
   to `qty` exactly. A slice below `min_qty` or `min_notional` is `EXEC_SLICE_TOO_SMALL`, whose
   `details.max_n` names the largest workable slice count; the runtime never lowers `n` silently.
@@ -151,7 +177,7 @@ the `vt.exec.run.v1` document and the exit code carries the cause. Read `errors[
 `errors[-1].details`, and the slice rows for what was sent. This is the same convention as
 `vth live run` ([12_live.md](12_live.md) §2).
 
-## 6. Worked example: a dry TWAP plan
+## 6. Worked example: a dry market plan
 
 The fake account needs only credentials and a cap; a dry run sends nothing.
 
@@ -160,13 +186,13 @@ vth connectors add fake --account main --env sandbox --fields-file -
 vth connectors auth fake:main
 vth connectors enable fake:main --max-order-value 100000 --caps-currency USDT
 vth exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
-  --algo twap --window 2026-01-05T09:00:00Z/2026-01-05T10:00:00Z --interval 30m --json
+  --algo market --window 2026-01-05T09:00:00Z/2026-01-05T10:00:00Z --json
 ```
 
 The window must still be open at the reading. A window that has already ended is still planned, but
 the one snapshot is after `window.end`: the first unsent slice is `skipped` with reason `window-end`,
-the later slices stay `not_sent` (for this two-slice plan: `totals.skipped` 1, `totals.not_sent` 1),
-and the dry run still exits `0`. Use a current window to see `would_submit`.
+any later slices stay `not_sent` (for this plan of one slice: `totals.skipped` 1), and the dry run still
+exits `0`. Use a current window to see `would_submit`.
 
 The default is a dry run, so this exits `0` and prints (with a current window):
 
@@ -179,7 +205,7 @@ The default is a dry run, so this exits `0` and prints (with a current window):
     "parent_id": "x-…",
     "attempt": 1,
     "state": "PLANNED",
-    "algo": "twap",
+    "algo": "market",
     "profile": "uniform",
     "connector": "fake",
     "account": "main",
@@ -189,7 +215,7 @@ The default is a dry run, so this exits `0` and prints (with a current window):
     "window": {
       "start": "2026-01-05T09:00:00Z",
       "end": "2026-01-05T10:00:00Z",
-      "interval": 1800
+      "interval": null
     },
     "filled_qty": "0",
     "unfilled_qty": "0.301",
@@ -201,22 +227,7 @@ The default is a dry run, so this exits `0` and prints (with a current window):
         "index": 0,
         "client_order_id": "x-…-0000",
         "due_at": "2026-01-05T09:00:00Z",
-        "qty": "0.150",
-        "price_rule": "market",
-        "price": null,
-        "reference_price": "31000.00",
-        "plan_status": "would_submit",
-        "order_status": null,
-        "filled_qty": "0",
-        "duplicate": false,
-        "would_submit": true,
-        "error": null
-      },
-      {
-        "index": 1,
-        "client_order_id": "x-…-0001",
-        "due_at": "2026-01-05T09:30:00Z",
-        "qty": "0.151",
+        "qty": "0.301",
         "price_rule": "market",
         "price": null,
         "reference_price": "31000.00",
@@ -229,9 +240,9 @@ The default is a dry run, so this exits `0` and prints (with a current window):
       }
     ],
     "totals": {
-      "planned": 2,
+      "planned": 1,
       "sent": 0,
-      "would_submit": 2,
+      "would_submit": 1,
       "duplicate": 0,
       "skipped": 0,
       "failed": 0,
@@ -248,6 +259,9 @@ The default is a dry run, so this exits `0` and prints (with a current window):
 
 `plan_status: "would_submit"` says the service guard would accept the slice; the audit row the service
 wrote has `dry_run: true` and `sent: false`, and the fake's order book is empty.
+
+With the plugin `equitysi/twap` installed, `--algo twap --interval 30m` splits the same quantity over the
+same window into two slices: `0.150` at 09:00 and `0.151` at 09:30.
 
 ## 7. Worked example: a live limit
 
@@ -281,8 +295,9 @@ report is `STOPPED` with that error, one audit row has `sent: false`, and the co
 
 ## 8. The touch source per connector and half
 
-`best-bid-ask`, and an installed algorithm that declares `needs_touch`, needs a venue touch. The touch comes from the **half serving the account's
-environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
+An installed algorithm that declares `needs_touch`, such as `best-bid-ask` of the plugin
+`equitysi/best-bid-ask`, needs a venue touch; `market` and `limit` do not declare it. The touch comes
+from the **half serving the account's environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
 through `ConnectorService.quote`; the report's `profile` is `touch`. The command's help names the
 rule, and every such run names the environment that answered in its warning.
 
@@ -335,15 +350,13 @@ class (created with no arguments) or a zero-argument callable returning those or
 my-algos = "my_algos:algorithms"
 ```
 
-`--algo <name>` looks for a built-in first, so a run of `market`, `limit`, `best-bid-ask`, `twap` or
-`vwap` never imports a package. Any other name loads the installed packages, each on its own, and
+`--algo <name>` looks for a built-in first, so a run of `market` or `limit` never imports a package. Any other name loads the installed packages, each on its own, and
 checks each one before anything is planned:
 
 - before the package's code runs, `lint_algo` reads every `.py` file of the entry point's top-level
   module or package; after loading, it also reads the file that defines each algorithm's class;
 - `name` matches `[a-z0-9-]+` and is not a built-in name. Only `equitysi.twap`, `equitysi.vwap` and
-  `equitysi.best-bid-ask` may declare the name that they are called after, and while the core has the
-  algorithm, the core's runs;
+  `equitysi.best-bid-ask` may declare the name that they are called after;
 - `version` is a non-empty string and `contract_revision` is the core's `EXEC_CONTRACT_REVISION`
   (`1`);
 - `options_schema` maps `[a-z0-9_]+` keys to `int`, `decimal`, `str` or `enum`, and `validate`,
@@ -372,7 +385,8 @@ more cases are `EXEC_PLUGIN`:
 
 - a name that two packages declare: it runs from neither, and the message names both. Uninstall one;
 - a name that nobody has, while a package is broken: it may be the one you meant. With no broken package
-  it is `EXEC_PARAM` and lists the names you can use.
+  it is `EXEC_PARAM` and lists the names you can use. For `twap`, `vwap` and `best-bid-ask` only their own
+  plugin can be the one you meant, so another broken package leaves the message of §1.2.
 
 `vth plugins list` shows which package is broken and why.
 

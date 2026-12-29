@@ -84,8 +84,9 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
 > **`dataset`** to the existing download job. A profile install reads one YAML at the pinned
 > commit, runs the core's own profile validation, writes `<profiles dir>/<market_id>.yaml` and
 > nothing else, and refuses the `market_id` of a built-in profile and an existing file of another
-> origin; the six built-in profiles are listed as official entries with a `built_in` locator and
-> have no install. A dataset install runs the requests of its recipe through the download job the
+> origin; the built-in profile `binance_spot` is listed as an official entry with a `built_in` locator
+> and has no install, and the five profiles that left the core install from their official plugins
+> ([Spec 07](07_MARKET_PROFILES.md) section 5.0). A dataset install runs the requests of its recipe through the download job the
 > Datasets page already has, to the hosts the recipe names and the core knows for those sources.
 > Nothing here adds a repository, a host or a source to the core. These install kinds are built
 > (PLG-28: `plugin_profiles.py`, `plugin_datasets.py`).

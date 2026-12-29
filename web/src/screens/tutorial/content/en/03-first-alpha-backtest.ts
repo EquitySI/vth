@@ -43,7 +43,8 @@ vth data sample
 vth data inspect data/sample_panel.parquet
 vth data show sample_panel
 
-# 3. Or download real data from Binance Spot (market spot-usdt, 1-day bars)
+# 3. Or download real data from Binance Spot (market spot-usdt, 1-day bars); install the plugin of the source once
+vth plugins install equitysi/binance-market-data
 vth data download --source binance --market spot-usdt --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1d --id crypto_1d
 
 # 4. Sync the downloaded datasets into the shared OHLCV store

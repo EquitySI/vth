@@ -671,7 +671,7 @@ def _write_real_stores(home: Path) -> None:
         qty=Decimal("0.03"),
         limit_price=None,
         window=window,
-        algo="twap",
+        algo="even-slices",
         options={"note": CANARY},
     )
     journal = ExecJournal(journal_path(home, "fake", "main"))

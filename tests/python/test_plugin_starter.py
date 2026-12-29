@@ -32,7 +32,7 @@ from vector_trading.services.bots.commands import CommandRegistry
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.bots.triggers import TriggerInput
-from vector_trading.services.execution.algos import BUILTIN_ALGOS, get_algo
+from vector_trading.services.execution.algos import BUILTIN_ALGOS, OFFICIAL_PACKAGES, get_algo
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.plugin_review_facts import distribution_of
 from vector_trading.services.plugin_sources import lookup
@@ -71,7 +71,7 @@ def without(
             (folder / f"{market}.yaml").unlink(missing_ok=True)
         patch.setattr(profiles, "BUILTIN_DIR", folder)
     for name in algos:
-        patch.delitem(BUILTIN_ALGOS, name)
+        patch.delitem(BUILTIN_ALGOS, name, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +129,7 @@ def test_the_profile_and_algorithm_rows_name_ids_the_core_had() -> None:
         for kind in ("profile", "execution")
     }
     assert held["profile"] == set(profiles.MOVED_PROFILES)
-    assert held["execution"] == set(BUILTIN_ALGOS) - {"market", "limit"}
+    assert held["execution"] == set(OFFICIAL_PACKAGES)
     for row in plugin_starter.rows():
         if row.kind == "profile":
             assert row.provides == (row.plugin.partition("/")[2].replace("-", "_"),)

@@ -56,7 +56,7 @@ Every rule holds. Section 3.7 says what happens to one that the code breaks.
 | `EXE-R3` | A sent child is the plan's next unsent slice (index, qty, price rule, planned price), and a LIMIT price is never worse than the parent limit. Anything else is `EXEC_PLUGIN` before the submit |
 | `EXE-R4` | A parent whose qty is off the step is refused with `EXEC_PARAM` before the plan row, whatever the algorithm. An accepted plan sums to qty exactly, is indexed 0..n−1, falls due in [start, end) and has every slice > 0 |
 | `EXE-R5` | `EXEC_SLICE_TOO_SMALL` names the largest workable n |
-| `EXE-R6` | EXE-R4 for every parent a built-in algorithm plans. TWAP gives `floor_to_step(qty/n)` per slice with the remainder on the last |
+| `EXE-R6` | EXE-R4 for every parent a built-in algorithm plans. `standard_slices` gives `floor_to_step(qty/n)` per slice with the remainder on the last |
 | `EXE-R7` | EXE-R5 when the walk down from the bound takes at most 1,024 steps |
 | `EXE-R8` | EXE-R7 when `min_qty` is above 0 |
 
@@ -83,7 +83,9 @@ priced a child again on a rerun, the sent child got `ORDER_DUPLICATE`, and the c
 never sent. Now the priced child is in the journal before it is handed over, and a rerun repeats it.
 EXE-R9 is the same rule for the prices that the plan fixes; its tests also hold for `best-bid-ask` that
 nothing is sent before the plan row, and nothing twice. The cases of #1201 are tests of their own, and
-the runtime is really killed after every journal row and every send, for every built-in algorithm.
+the runtime is really killed after every journal row and every send, for each of these algorithms.
+`twap`, `vwap` and `best-bid-ask` are in plugins now (section 3.2.2): here the test algorithms of
+`tests/exec_algos.py` run under these names, on the helpers that the core kept.
 
 **The world.** `tests/logic/exec_world.py` runs the real `ExecutionRuntime` with a real journal
 file. The connector service, the market source, the algorithm and the sleeper are ports that work,
@@ -142,6 +144,10 @@ the scripted service with the real one.
 | `EXE-R13` | An algorithm with `needs_touch` sends no child without a usable touch that is young enough. |
 | `EXE-R14` | A plan with a touch price rule is accepted only from an algorithm with `needs_touch`. |
 | `EXE-R15` | The five built-ins plan and decide as before this change. |
+| `EXE-R16` | 1,000 random orders per algorithm give the same plan and the same child orders from the core class (base commit) and the released plugin (head). |
+| `EXE-R17` | A run of a moved name without its plugin sends nothing and plans nothing. |
+| `EXE-R18` | A run that the core's algorithm began is finished by the plugin with each child sent once. |
+| `EXE-R19` | `market` and `limit` send one child with the whole quantity; `limit` never at a price worse than the limit. |
 
 These rules are property tests on the real discovery and the real runtime
 (`tests/logic/test_exec_plugin_rules.py`, `tests/logic/test_exec_builtin_rules.py`). A case installs up to
@@ -153,16 +159,37 @@ disk; the venue counts the orders. Each case is a whole run, so the full gate dr
   algorithms runs.
 - "Stops only a run of a name it claims" is about names that a healthy package has. A name that nobody has
   is `EXEC_PLUGIN` while a package is broken, because the broken one may be the one that was meant, and
-  `EXEC_PARAM` otherwise.
+  `EXEC_PARAM` otherwise. For a name of an official package, only that package can have been meant: beside
+  any other broken package the name is still `EXEC_PARAM`, with the command that installs it.
 - EXE-R12: a package of another owner that declares `twap` is refused and claims nothing against
   `equitysi.twap`. "Official" compares the name of the distribution, as pip compares two names. It does
   not prove who made the package; the install does that ([Spec 37](37_PLUGIN_PACKAGES.md)).
 - EXE-R13: "young enough" is measured at the reading of the clock that the decision belongs to.
 - EXE-R15 compares a run with answers that the code of commit `2e1e7605` gave, before the first change:
   the plan, each decision, both reports, what was handed to the connector service and the journal with its
-  plan hash. The file is never made again to get a pass.
+  plan hash. The file is never made again to get a pass. For `market` and `limit` the core answers. For
+  `twap`, `vwap` and `best-bid-ask` the test algorithms answer, so the rule holds the helpers of the core
+  to the old answers; EXE-R16 holds the plugins to them.
 - Not covered: a package whose code hangs, ends the process or changes the core from inside. It runs in the
   process of the command, and `lint_algo` is a review gate, not a wall (Spec 35 section 12).
+
+### 3.2.2 The algorithms that moved to plugins
+
+EXE-R16 to EXE-R19 are tests of `tests/python/test_exec_moved_algos.py`, on the real runtime, discovery and
+journal. CI installs no plugin: there a test algorithm of `tests/exec_algos.py` stands in for each one.
+
+- EXE-R16 was shown with the real plugins, by hand, when the algorithms left the core:
+  `python scripts/compare_algos.py twap --count 1000 --seed 5517`, once where the core had the class and
+  once with the plugin installed, wrote two files that are equal byte for byte; the same for `vwap` and
+  `best-bid-ask`. A line has the plan, its hash, every decision, every order, every cancel and the journal.
+  In CI the same comparison runs between a test algorithm in the core and the same one installed as the
+  package. Run the command again before a plugin release that must not change an order.
+- EXE-R17 is a table: three names, a dry run and a live run, with no package, with a healthy or broken one
+  of another name, and with a broken or foreign one that claims the name.
+- EXE-R18 stops a run after each child, before and after the journal has it, and lets the package go on. It
+  compares every order at the venue with those of a run that nobody stopped. The service of the test
+  refuses to send an id twice, as the real one does.
+- EXE-R19 draws orders for `market` and `limit` and works out by itself which of them can be sent.
 
 ### 3.3 The market data append
 
@@ -317,11 +344,12 @@ the specs and no Lean proof.
 
 **The numbers.** `vector_trading/extensions/logic/ranges.json` holds the ranges that REC-R1 to ACC-R2 are
 proved over: each number of a profile from the smallest value that a profile may have to the largest one
-of a built-in profile, with at most 12 decimal places, and the cash buffer, the price in ticks and the
-lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of 5 %, because a package
-may have more than the 5 of the built-in profiles. The generators read the file. `logic_ranges.rs` fails
-when they draw anything else, when a built-in profile lies outside, or when another range ends elsewhere
-than at the largest built-in value. Outside these ranges nothing is claimed.
+of the six profiles of vth, which are the built-in one and the five of the official plugins
+([Spec 07](07_MARKET_PROFILES.md) section 5), with at most 12 decimal places, and the cash buffer, the
+price in ticks and the lots of an order. `max_leverage` is the one exception: it ends at 20, a margin of
+5 %, because a package may have more than the 5 of these six. The generators read the file.
+`logic_ranges.rs` fails when they draw anything else, when one of the six lies outside, or when another
+range ends elsewhere than at their largest value. Outside these ranges nothing is claimed.
 
 What the rules mean here:
 
@@ -732,8 +760,8 @@ writes.
 - [x] `make logic` with no proved file changed prints the not-run line and passes without a gate.
 - [x] A change of only the Rust files runs only the Rust manifest, one of only the Python files only
       `logic.json`.
-- [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold every
-      built-in profile.
+- [x] Each generator of the money rules draws exactly the ranges of `ranges.json`, which hold the
+      built-in profile and the five of the official plugins.
 - [x] `market` closes a position on the fake connector while three installed packages are broken, and imports
       none of them.
 - [x] A changed proved file without `LOGIC_GATE` fails and names the gate's source and commit.
@@ -749,4 +777,4 @@ writes.
 - [x] A wheel installed in an empty environment runs the check on its own `off-step` fixture, exits 1
       and prints PKG-EXE-R2.
 - [x] A connector made from the venue template passes the check of a connector package.
-- [x] Every built-in profile passes the check of a profile package.
+- [x] The built-in profile and the five of the official plugins pass the check of a profile package.

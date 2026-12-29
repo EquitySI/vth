@@ -324,6 +324,8 @@ Markdown: `## Paper session stopped` with the same fields as a record table.
 
 ### Examples
 
+A feed of `binance` needs the source's plugin: `vth plugins install equitysi/binance-market-data`.
+
 ```bash
 vth paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
                 --from 2025-01-01 --speed max --cash 10000 --max-order-value 2000

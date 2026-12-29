@@ -1,11 +1,14 @@
-"""Spec 35 section 8: the five algorithms on a scripted source, no sleep and no network."""
+"""Spec 35 section 8: ``market``, ``limit`` and the shared helpers of the slicing algorithms, on a
+scripted source, no sleep and no network. ``exec_algos`` has the algorithms that slice."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from exec_algos import TEST_ALGOS, in_core
 
 from vector_trading.connectors.models import (
     Constraints,
@@ -52,6 +55,12 @@ QUOTE = Quote(
 )
 
 
+@pytest.fixture(autouse=True)
+def _algorithms() -> Iterator[None]:
+    with in_core(*TEST_ALGOS):
+        yield
+
+
 def parent(algo: str, **changes: object) -> ParentOrder:
     values: dict[str, object] = {
         "parent_id": f"{algo}-1",
@@ -81,8 +90,8 @@ def snapshot(
 def vwap_plan(
     order: ParentOrder, history: tuple[tuple[datetime, Decimal, Decimal], ...]
 ) -> tuple[Slice, ...]:
-    """The declared optional planner of ``vwap``; ``None`` here is a broken built-in."""
-    planner = get_algo("vwap").plan_with_history
+    """The declared optional planner of the algorithm that weighs its slices."""
+    planner = get_algo("weighted-slices").plan_with_history
     assert planner is not None
     return planner(order, CONSTRAINTS, history)
 
@@ -138,7 +147,7 @@ def test_market_and_limit_accept_a_window_without_an_interval() -> None:
     assert limit_decision.child.tif is TimeInForce.GTC
 
 
-@pytest.mark.parametrize("name", ["twap", "vwap", "best-bid-ask"])
+@pytest.mark.parametrize("name", ["even-slices", "weighted-slices", "follow-touch"])
 def test_slicing_algorithms_require_an_interval(name: str) -> None:
     order = parent(name, window=Window(T0, T0 + timedelta(minutes=30)))
     with pytest.raises(ExecutionParam) as caught:
@@ -180,8 +189,8 @@ def test_limit_requires_its_price_and_rests_gtc() -> None:
 
 
 def test_twap_slices_sum_exactly_and_put_the_remainder_last() -> None:
-    order = parent("twap")
-    slices = get_algo("twap").plan(order, CONSTRAINTS)
+    order = parent("even-slices")
+    slices = get_algo("even-slices").plan(order, CONSTRAINTS)
     assert [item.due_at for item in slices] == [T0 + timedelta(minutes=5 * i) for i in range(6)]
     assert [item.qty for item in slices] == [
         Decimal("0.166"),
@@ -193,7 +202,7 @@ def test_twap_slices_sum_exactly_and_put_the_remainder_last() -> None:
     ]
     assert sum((item.qty for item in slices), Decimal("0")) == order.qty
     decisions = run_algo(
-        get_algo("twap"),
+        get_algo("even-slices"),
         order,
         [snapshot(T0 + timedelta(minutes=5 * i)) for i in range(6)],
     )
@@ -201,8 +210,8 @@ def test_twap_slices_sum_exactly_and_put_the_remainder_last() -> None:
 
 
 def test_twap_with_a_parent_limit_is_a_limit_ioc() -> None:
-    order = parent("twap", limit_price=Decimal("31000"))
-    decision = run_algo(get_algo("twap"), order, [snapshot()])[0]
+    order = parent("even-slices", limit_price=Decimal("31000"))
+    decision = run_algo(get_algo("even-slices"), order, [snapshot()])[0]
     assert isinstance(decision, Send)
     assert decision.child.order_type is OrderType.LIMIT
     assert decision.child.price == Decimal("31000")
@@ -211,7 +220,7 @@ def test_twap_with_a_parent_limit_is_a_limit_ioc() -> None:
 
 def test_qty_off_the_step_names_both_neighbours() -> None:
     with pytest.raises(ExecutionParam) as caught:
-        get_algo("twap").validate(parent("twap", qty=Decimal("1.0005")), CONSTRAINTS)
+        get_algo("even-slices").validate(parent("even-slices", qty=Decimal("1.0005")), CONSTRAINTS)
     assert caught.value.details["field"] == "qty"
     assert "1.000" in str(caught.value)
     assert "1.001" in str(caught.value)
@@ -219,7 +228,7 @@ def test_qty_off_the_step_names_both_neighbours() -> None:
 
 def test_a_slice_below_min_qty_names_the_largest_workable_n() -> None:
     with pytest.raises(ExecutionSliceTooSmall) as caught:
-        get_algo("twap").plan(parent("twap", qty=Decimal("0.005")), CONSTRAINTS)
+        get_algo("even-slices").plan(parent("even-slices", qty=Decimal("0.005")), CONSTRAINTS)
     assert caught.value.code == "EXEC_SLICE_TOO_SMALL"
     assert caught.value.details["n"] == 6
     assert caught.value.details["max_n"] == 5
@@ -234,16 +243,16 @@ def test_a_slice_below_min_notional_refuses_before_submitting() -> None:
 
 
 def test_wait_is_never_in_the_past() -> None:
-    order = parent("twap")
+    order = parent("even-slices")
     early = snapshot(T0 - timedelta(seconds=1))
-    decisions = run_algo(get_algo("twap"), order, [early])
+    decisions = run_algo(get_algo("even-slices"), order, [early])
     assert isinstance(decisions[0], Wait)
     assert decisions[0].until == T0
 
 
 def test_finish_when_the_plan_is_complete_or_the_window_ends() -> None:
-    algo = get_algo("twap")
-    order = parent("twap")
+    algo = get_algo("even-slices")
+    order = parent("even-slices")
     done = run_algo(
         algo,
         order,
@@ -255,65 +264,69 @@ def test_finish_when_the_plan_is_complete_or_the_window_ends() -> None:
 
 
 def test_vwap_weights_follow_the_prior_sessions() -> None:
-    order = parent("vwap")
+    order = parent("weighted-slices")
     history = sessions((Decimal("10"),) * 6)
     slices = vwap_plan(order, history)
     assert all(item.price_rule is PriceRule.MARKET for item in slices)
     assert sum((item.weight for item in slices if item.weight), Decimal("0")) == Decimal("1")
     assert sum((item.qty for item in slices), Decimal("0")) == order.qty
-    assert get_algo("vwap").profile(order, history) == "volume"
+    assert get_algo("weighted-slices").profile(order, history) == "volume"
     snapshot_with_history = snapshot(history=history)
-    decisions = run_algo(get_algo("vwap"), order, [snapshot_with_history])
+    decisions = run_algo(get_algo("weighted-slices"), order, [snapshot_with_history])
     assert isinstance(decisions[0], Send)
 
 
 def test_vwap_ignores_the_current_session_and_reads_only_prior_days() -> None:
-    order = parent("vwap")
+    order = parent("weighted-slices")
     history = sessions((Decimal("10"),) * 6)
     noisy = (*history, (T0 - timedelta(hours=1), Decimal("100"), Decimal("1000000")))
     assert vwap_plan(order, history) == (
-        get_algo("vwap").plan_with_history(order, CONSTRAINTS, noisy)
+        get_algo("weighted-slices").plan_with_history(order, CONSTRAINTS, noisy)
     )
 
 
 def test_vwap_refuses_fewer_than_three_sessions() -> None:
-    order = parent("vwap")
+    order = parent("weighted-slices")
     two = sessions((Decimal("10"),) * 6)[12:]
     with pytest.raises(ExecutionNoProfile) as caught:
-        get_algo("vwap").plan_with_history(order, CONSTRAINTS, two)
+        get_algo("weighted-slices").plan_with_history(order, CONSTRAINTS, two)
     assert caught.value.details == {"symbol": "BTCUSDT", "sessions": 2, "empty_buckets": []}
 
 
 def test_vwap_names_empty_buckets() -> None:
-    order = parent("vwap")
+    order = parent("weighted-slices")
     partial = sessions((Decimal("10"), Decimal("10")))  # buckets 2..5 have no bar
     with pytest.raises(ExecutionNoProfile) as caught:
-        get_algo("vwap").plan_with_history(order, CONSTRAINTS, partial)
+        get_algo("weighted-slices").plan_with_history(order, CONSTRAINTS, partial)
     assert caught.value.details["empty_buckets"] == [2, 3, 4, 5]
 
 
 def test_vwap_fallback_twap_is_explicit_and_uniform() -> None:
-    order = parent("vwap", options={"fallback": "twap"})
-    slices = get_algo("vwap").plan_with_history(order, CONSTRAINTS, ())
+    order = parent("weighted-slices", options={"fallback": "twap"})
+    slices = get_algo("weighted-slices").plan_with_history(order, CONSTRAINTS, ())
     weights = [item.weight for item in slices]
     assert all(item is not None for item in weights)
     assert sum((item for item in weights if item is not None), Decimal("0")) == Decimal("1")
-    assert get_algo("vwap").profile(order, ()) == "uniform"
-    decisions = run_algo(get_algo("vwap"), order, [snapshot()])
+    assert get_algo("weighted-slices").profile(order, ()) == "uniform"
+    decisions = run_algo(get_algo("weighted-slices"), order, [snapshot()])
     assert isinstance(decisions[0], Send)
 
 
 def test_vwap_rejects_an_implicit_fallback() -> None:
     with pytest.raises(ExecutionNoProfile):
-        vwap_plan(parent("vwap"), ())
+        vwap_plan(parent("weighted-slices"), ())
     with pytest.raises(ExecutionParam) as caught:
-        get_algo("vwap").validate(parent("vwap", options={"fallback": "market"}), CONSTRAINTS)
+        get_algo("weighted-slices").validate(
+            parent("weighted-slices", options={"fallback": "market"}), CONSTRAINTS
+        )
     assert caught.value.details["field"] == "fallback"
 
 
 def test_vwap_lookback_is_bounded() -> None:
     with pytest.raises(ExecutionParam) as caught:
-        get_algo("vwap").validate(parent("vwap", options={"lookback_days": 21}), CONSTRAINTS)
+        get_algo("weighted-slices").validate(
+            parent("weighted-slices", options={"lookback_days": 21}), CONSTRAINTS
+        )
     assert caught.value.details["field"] == "lookback_days"
 
 
@@ -343,14 +356,14 @@ def test_best_bid_ask_joins_takes_and_clamps_on_the_tick(
     tif: TimeInForce,
 ) -> None:
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         side=side,
         limit_price=limit,
         options={"touch": touch},
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
         qty=Decimal("1"),
     )
-    algo = get_algo("best-bid-ask")
+    algo = get_algo("follow-touch")
     slices = algo.plan(order, CONSTRAINTS)
     assert slices[0].price_rule is rule
     decision = run_algo(algo, order, [snapshot(quote=QUOTE)])[0]
@@ -361,14 +374,14 @@ def test_best_bid_ask_joins_takes_and_clamps_on_the_tick(
 
 
 def test_best_bid_ask_refuses_without_a_touch() -> None:
-    order = parent("best-bid-ask")
-    decisions = run_algo(get_algo("best-bid-ask"), order, [snapshot()])
+    order = parent("follow-touch")
+    decisions = run_algo(get_algo("follow-touch"), order, [snapshot()])
     assert isinstance(decisions[0], Refuse)
     assert decisions[0].code == "EXEC_NO_QUOTE"
 
 
 def test_best_bid_ask_refuses_an_inverted_touch() -> None:
-    order = parent("best-bid-ask")
+    order = parent("follow-touch")
     inverted = Quote(
         "BTCUSDT",
         bid=Decimal("100.02"),
@@ -377,18 +390,18 @@ def test_best_bid_ask_refuses_an_inverted_touch() -> None:
         ask_size=Decimal("1"),
         at=T0,
     )
-    decisions = run_algo(get_algo("best-bid-ask"), order, [snapshot(quote=inverted)])
+    decisions = run_algo(get_algo("follow-touch"), order, [snapshot(quote=inverted)])
     assert isinstance(decisions[0], Refuse)
     assert decisions[0].code == "EXEC_NO_QUOTE"
 
 
 def test_every_builtin_plans_the_whole_parent() -> None:
-    for name in ("market", "limit", "best-bid-ask", "twap", "vwap"):
+    for name in ("market", "limit", *(algo.name for algo in TEST_ALGOS)):
         order = parent(
             name,
             window=ONE_SLICE if name in {"market", "limit"} else WINDOW,
             limit_price=Decimal("31000") if name == "limit" else None,
-            options={"fallback": "twap"} if name == "vwap" else {},
+            options={"fallback": "twap"} if name == "weighted-slices" else {},
         )
         algo = get_algo(name)
         algo.validate(order, CONSTRAINTS)
@@ -404,25 +417,35 @@ def test_every_builtin_plans_the_whole_parent() -> None:
 def test_a_param_reaches_a_built_in_option_as_its_own_flag_would() -> None:
     from vector_trading.cli.commands.exec import param_options
 
-    assert param_options(get_algo("vwap"), ["lookback_days=7"], {}) == {"lookback_days": 7}
-    assert param_options(get_algo("vwap"), ["fallback=twap"], {}) == {"fallback": "twap"}
-    assert param_options(get_algo("best-bid-ask"), ["touch=take"], {}) == {"touch": "take"}
-    assert param_options(get_algo("twap"), [], {}) == {}
-    order = parent("vwap", options=param_options(get_algo("vwap"), ["fallback=twap"], {}))
-    get_algo("vwap").validate(order, CONSTRAINTS)
+    assert param_options(get_algo("weighted-slices"), ["lookback_days=7"], {}) == {
+        "lookback_days": 7
+    }
+    assert param_options(get_algo("weighted-slices"), ["fallback=twap"], {}) == {"fallback": "twap"}
+    assert param_options(get_algo("follow-touch"), ["touch=take"], {}) == {"touch": "take"}
+    assert param_options(get_algo("even-slices"), [], {}) == {}
+    order = parent(
+        "weighted-slices", options=param_options(get_algo("weighted-slices"), ["fallback=twap"], {})
+    )
+    get_algo("weighted-slices").validate(order, CONSTRAINTS)
 
 
 @pytest.mark.parametrize(
     ("name", "items", "given", "field", "words"),
     [
-        ("twap", ["touch=join"], {}, "touch", "Known options: none"),
+        ("even-slices", ["touch=join"], {}, "touch", "Known options: none"),
         ("market", ["lookback_days=5"], {}, "lookback_days", "has no option"),
-        ("vwap", ["lookback_days=7.5"], {}, "lookback_days", "must be an int"),
-        ("vwap", ["lookback_days=true"], {}, "lookback_days", "must be an int"),
-        ("vwap", ["lookback_days=five"], {}, "lookback_days", "must be an int"),
-        ("vwap", ["fallback="], {}, "fallback", "needs a value"),
-        ("vwap", ["lookback_days=5"], {"lookback_days": 5}, "lookback_days", "more than once"),
-        ("best-bid-ask", ["touch=join", "touch=take"], {}, "touch", "more than once"),
+        ("weighted-slices", ["lookback_days=7.5"], {}, "lookback_days", "must be an int"),
+        ("weighted-slices", ["lookback_days=true"], {}, "lookback_days", "must be an int"),
+        ("weighted-slices", ["lookback_days=five"], {}, "lookback_days", "must be an int"),
+        ("weighted-slices", ["fallback="], {}, "fallback", "needs a value"),
+        (
+            "weighted-slices",
+            ["lookback_days=5"],
+            {"lookback_days": 5},
+            "lookback_days",
+            "more than once",
+        ),
+        ("follow-touch", ["touch=join", "touch=take"], {}, "touch", "more than once"),
     ],
 )
 def test_a_param_the_algorithm_does_not_declare_as_given_is_exec_param(
@@ -441,13 +464,15 @@ def test_a_param_without_a_name_and_an_equals_sign_is_a_config_error(item: str) 
     from vector_trading.errors import ConfigError
 
     with pytest.raises(ConfigError, match="must look like name=value"):
-        param_options(get_algo("vwap"), [item], {})
+        param_options(get_algo("weighted-slices"), [item], {})
 
 
 def test_a_param_out_of_the_algorithms_range_is_refused_by_validate() -> None:
     from vector_trading.cli.commands.exec import param_options
 
-    options = param_options(get_algo("vwap"), ["lookback_days=21"], {})
+    options = param_options(get_algo("weighted-slices"), ["lookback_days=21"], {})
     with pytest.raises(ExecutionParam) as caught:
-        get_algo("vwap").validate(parent("vwap", options=options), CONSTRAINTS)
+        get_algo("weighted-slices").validate(
+            parent("weighted-slices", options=options), CONSTRAINTS
+        )
     assert caught.value.details["field"] == "lookback_days"

@@ -29,13 +29,13 @@ exec_app = typer.Typer(
     no_args_is_help=True,
 )
 
-#: The binding support sentence Spec 35 section 13 requires in the help and on every
-#: best-bid-ask run. It names the half, not the venue: the flag is per environment.
+#: The binding support sentence Spec 35 section 13 requires in the help. It names the half, not the
+#: venue: the flag is per environment.
 _TOUCH_SOURCES = (
-    "The algorithm 'best-bid-ask' needs the half serving the account's environment to declare "
-    "capabilities.supports_quote; 'vth connectors show <id> --json' reports it under "
-    "capabilities. A SANDBOX or LIVE half without the flag refuses with EXEC_NO_QUOTE and "
-    "submits nothing."
+    "The algorithm 'best-bid-ask' of the plugin equitysi/best-bid-ask needs the half serving the "
+    "account's environment to declare capabilities.supports_quote; 'vth connectors show <id> "
+    "--json' reports it under capabilities. A SANDBOX or LIVE half without the flag refuses with "
+    "EXEC_NO_QUOTE and submits nothing."
 )
 
 _PARENT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -116,8 +116,9 @@ def param_options(algo: Any, items: list[str] | None, given: Mapping[str, Any]) 
     (``common.parse_params``). A value is read by the kind ``options_schema`` declares: an
     ``int`` as a JSON integer, a ``decimal``, ``str`` or ``enum`` as its text. An unknown key, a
     value of another kind, an empty value, a decimal that is not finite and a key given twice
-    (in ``--param`` or also by its own flag, ``given``) are ``EXEC_PARAM`` naming the option. A
-    value's range is the algorithm's own ``validate``, which the runtime calls before the plan.
+    (in ``--param`` or also by its own flag, ``given``) are ``EXEC_PARAM`` naming the option. So is
+    a flag of ``given`` that the algorithm does not declare. A value's range is the algorithm's own
+    ``validate``, which the runtime calls before the plan.
     """
     from vector_trading.cli.commands.common import parse_params
     from vector_trading.services.execution import ExecutionParam
@@ -144,11 +145,11 @@ def param_options(algo: Any, items: list[str] | None, given: Mapping[str, Any]) 
                 f"option '{key}' of '{name}' needs a value: --param {key}=VALUE.", details=details
             )
         found[key] = value if schema.get(key) == "int" else raw
-    for key, parsed in parse_options(name, schema, found).items():
+    for key, parsed in parse_options(name, schema, {**given, **found}).items():
         if isinstance(parsed, Decimal) and not parsed.is_finite():
             raise ExecutionParam(
                 f"option '{key}' of '{name}' must be a finite decimal.",
-                details={"field": key, "value": found[key]},
+                details={"field": key, "value": found.get(key, str(parsed))},
             )
     return found
 
@@ -341,8 +342,9 @@ def add(app: typer.Typer) -> None:
             typer.Option(
                 "--algo",
                 help=(
-                    "market, limit, best-bid-ask, twap or vwap, or an algorithm an installed "
-                    "package adds (entry point group vector_trading.execution)."
+                    "market or limit, or an algorithm an installed package adds (entry point "
+                    "group vector_trading.execution): twap, vwap and best-bid-ask are in the "
+                    "plugins equitysi/twap, equitysi/vwap and equitysi/best-bid-ask."
                 ),
             ),
         ],
@@ -368,15 +370,33 @@ def add(app: typer.Typer) -> None:
         ] = 5,
         touch: Annotated[
             str | None,
-            typer.Option("--touch", help="best-bid-ask only: join (default) or take."),
+            typer.Option(
+                "--touch",
+                help=(
+                    "join (default) or take, for best-bid-ask of the plugin "
+                    "equitysi/best-bid-ask; the same as --param touch=."
+                ),
+            ),
         ] = None,
         lookback_days: Annotated[
             int | None,
-            typer.Option("--lookback-days", help="vwap only: prior sessions (1 to 20, default 5)."),
+            typer.Option(
+                "--lookback-days",
+                help=(
+                    "Prior sessions (1 to 20, default 5), for vwap of the plugin equitysi/vwap; "
+                    "the same as --param lookback_days=."
+                ),
+            ),
         ] = None,
         fallback: Annotated[
             str | None,
-            typer.Option("--fallback", help="vwap only: twap for an explicit uniform profile."),
+            typer.Option(
+                "--fallback",
+                help=(
+                    "twap for equal slices when there is no volume profile, for vwap of the "
+                    "plugin equitysi/vwap; the same as --param fallback=."
+                ),
+            ),
         ] = None,
         param: Annotated[
             list[str] | None,

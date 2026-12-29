@@ -7,7 +7,7 @@ import functools
 import json
 import logging
 import stat
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from exec_algos import TEST_ALGOS, EvenSlices, in_core
 
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.fake import FakeConnector
@@ -62,6 +63,12 @@ CONSTRAINTS = Constraints(
 )
 WINDOW = Window(T0, T0 + timedelta(minutes=30), timedelta(minutes=5))
 TOUCH = Quote("BTCUSDT", Decimal("30990"), Decimal("31010"), Decimal("5"), Decimal("5"), T0)
+
+
+@pytest.fixture(autouse=True)
+def _algorithms() -> Iterator[None]:
+    with in_core(*TEST_ALGOS):
+        yield
 
 
 class MemoryFake(FakeConnector):
@@ -164,7 +171,7 @@ async def make_service(
     return service
 
 
-def parent(algo: str = "twap", **changes: object) -> ParentOrder:
+def parent(algo: str = "even-slices", **changes: object) -> ParentOrder:
     values: dict[str, object] = {
         "parent_id": "exec-1",
         "account": TARGET,
@@ -427,7 +434,7 @@ async def test_a_duplicate_with_other_content_stops_on_its_own_journal_row(
 async def test_a_cap_refusal_skips_and_keeps_later_slices(tmp_path: Path) -> None:
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock, max_order_value=Decimal("150"))
-    order = parent("vwap", qty=Decimal("0.03"))
+    order = parent("weighted-slices", qty=Decimal("0.03"))
     # Bucket 2 carries ten times the volume, so its slice breaks the cap; the others do not.
     with pytest.raises(ExecutionUnfilled) as caught:
         await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
@@ -450,7 +457,7 @@ async def test_a_vwap_dry_run_before_the_window_still_plans_the_profile(
     clock = FakeClock(T0 - timedelta(hours=1))
     service = await make_service(tmp_path, clock)
     report = await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
-        parent("vwap", qty=Decimal("0.03"))
+        parent("weighted-slices", qty=Decimal("0.03"))
     )
     assert report["state"] == "PLANNED"
     assert report["profile"] == "volume"
@@ -557,12 +564,15 @@ async def test_a_journal_from_before_the_priced_row_still_loads(tmp_path: Path) 
     service = await make_service(tmp_path, clock)
     engine = runtime(service, FixedSource(), clock, tmp_path)
     order = parent(
-        qty=Decimal("0.2"), window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5))
+        "twap",
+        qty=Decimal("0.2"),
+        window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
     )
-    digest = (await engine.run(order))["journal"]["plan_hash"]
-    path = journal_path(tmp_path, "fake", "main")
-    path.write_text(OLD_JOURNAL % digest, encoding="utf-8")
-    report = await engine.run(order, dry_run=False)
+    with in_core(EvenSlices("twap")):
+        digest = (await engine.run(order))["journal"]["plan_hash"]
+        path = journal_path(tmp_path, "fake", "main")
+        path.write_text(OLD_JOURNAL % digest, encoding="utf-8")
+        report = await engine.run(order, dry_run=False)
     assert (report["attempt"], report["state"]) == (2, "DONE")
     assert writes(service) == 2
     assert [row["row"] for row in journal_rows(tmp_path)][3:] == [
@@ -587,7 +597,7 @@ async def test_a_child_is_in_the_journal_as_priced_before_it_is_sent(tmp_path: P
 
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock, venue_cls=Looking)
-    order = parent("twap", limit_price=Decimal("31000.50"), qty=Decimal("0.6"))
+    order = parent("even-slices", limit_price=Decimal("31000.50"), qty=Decimal("0.6"))
     with pytest.raises(ExecutionUnfilled):
         await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
     assert len(seen) == 6
@@ -703,7 +713,7 @@ async def test_no_touch_after_the_window_still_cancels_what_rests(tmp_path: Path
 
     source.on_snapshot = late
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         qty=Decimal("0.2"),
         window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
     )
@@ -913,7 +923,7 @@ async def test_a_halt_does_not_cancel_a_resting_child(tmp_path: Path) -> None:
             service.halt(TARGET, reason="mid-window")
 
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
     )
     report = await runtime(
@@ -983,14 +993,14 @@ async def test_a_slow_algorithm_past_the_window_end_keeps_what_was_filled(
     """Child 0 is filled, then the algorithm thinks past the end about child 1."""
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock)
-    twap = runtime_module.get_algo("twap")
+    even = EvenSlices()
 
     class Slow:
         def __getattr__(self, name: str) -> Any:
-            return getattr(twap, name)
+            return getattr(even, name)
 
         def decide(self, snapshot: Snapshot, state: ParentState) -> Any:
-            decision = twap.decide(snapshot, state)
+            decision = even.decide(snapshot, state)
             if state.next_index == 1 and isinstance(decision, Send):
                 clock.advance(minutes=20)
             return decision
@@ -1027,7 +1037,7 @@ async def test_a_slow_cancel_past_the_window_end_holds_the_next_child_back(tmp_p
         at=T0,
     )
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
     )
     with pytest.raises(ExecutionUnfilled) as caught:
@@ -1092,7 +1102,7 @@ async def test_a_best_bid_ask_without_a_touch_refuses_with_zero_sends(tmp_path: 
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock)
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
     )
     report = await runtime(service, FixedSource(quote=None), clock, tmp_path).run(
@@ -1114,7 +1124,7 @@ async def test_a_connector_without_a_touch_is_unsupported_with_zero_sends(
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock, venue_cls=NoQuoteMemoryFake)
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
     )
     report = await runtime(service, FixedSource(quote=None), clock, tmp_path).run(
@@ -1144,7 +1154,7 @@ async def test_a_stale_touch_is_a_no_quote_refusal(tmp_path: Path) -> None:
             return _snapshot(at, quote, Decimal("31000"), ())
 
     order = parent(
-        "best-bid-ask",
+        "follow-touch",
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
     )
     report = await runtime(service, StaleSource(), clock, tmp_path).run(order, dry_run=False)

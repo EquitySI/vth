@@ -251,6 +251,7 @@ describe("the review of a change", () => {
 
   it.each([
     ["a built-in id", TIGHT, "'x' is the id of a built-in profile", "This profile cannot be installed: its id is a built-in one"],
+    ["an id of an official profile", TIGHT, "binance_perp belongs to the official profile equitysi/binance-perp", "This profile cannot be installed: its id belongs to an official profile"],
     ["a file that is there", TIGHT, "the profiles folder already holds vn_tight.yaml", "This profile cannot be installed: a file with its id is there already"],
     ["a dataset", VN30, "the recipe names no host", "This dataset cannot be changed"],
     ["a package", EXEC, "the wheel is not signed", "This package cannot be changed"],

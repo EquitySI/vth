@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from exec_algos import EvenSlices
 
 from vector_trading.connectors.models import Constraints, OrderType, Quote, Side, TimeInForce
 from vector_trading.services.execution.errors import (
@@ -275,8 +276,6 @@ def test_every_exec_error_exits_one_with_json_details() -> None:
 
 
 def test_an_unknown_option_is_an_exec_param_naming_it() -> None:
-    from vector_trading.services.execution.algos.twap import TwapAlgo
-
     with pytest.raises(ExecutionParam) as caught:
-        TwapAlgo().validate(_parent(options={"nope": 1}), CONSTRAINTS)
+        EvenSlices("twap").validate(_parent(options={"nope": 1}), CONSTRAINTS)
     assert caught.value.details["field"] == "nope"
