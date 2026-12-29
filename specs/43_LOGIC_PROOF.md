@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -190,6 +190,30 @@ journal. CI installs no plugin: there a test algorithm of `tests/exec_algos.py` 
   compares every order at the venue with those of a run that nobody stopped. The service of the test
   refuses to send an id twice, as the real one does.
 - EXE-R19 draws orders for `market` and `limit` and works out by itself which of them can be sent.
+
+### 3.2.3 What a venue does not have
+
+| ID | Rule |
+|---|---|
+| `EXE-R23` | A LIMIT child keeps its time in force when the venue has it. GTC or IOC that the venue lacks becomes DAY when the venue has DAY. Anything else is not sent. |
+| `EXE-R24` | A replaced child that is still open is cancelled before the next slice and at the window end. The sum handed over, over all attempts, is at most the order's quantity. |
+| `EXE-R25` | A plan with a MARKET slice on a venue without MARKET ends before the plan row. `market` with a price runs there as `limit`, and only there. |
+| `EXE-R26` | Only a reported gap of a sandbox is "no touch". A failed read of the touch stops the run. |
+
+They are tests of `tests/logic/test_exec_venue_rules.py` on the real runtime. EXE-R23, EXE-R25 and EXE-R26 are
+tables: every set of times in force that a venue can declare, every algorithm with and without a price on both
+kinds of venue, and every mix of an environment, a gap and an error, each in a dry run and a live one.
+EXE-R26 also runs on the real connector service and market source. EXE-R24 draws stories: orders that fill in
+part at any call, cancels that come late, fail or are lost, halts, refusals of the caps, crashes and up to
+three reruns.
+
+- A **replaced** child is a DAY order in place of the GTC or IOC that the algorithm asked for.
+- EXE-R24: when the venue still lists a replaced child after its cancel, or the account was halted, the next
+  slice is not sent and the run is `STOPPED`. "The next slice" is the next one that goes out: a rerun may send
+  a slice that the caps refused before while a later one is open, and then it cancels that one first.
+- EXE-R24: a run that is `STOPPED` cancels nothing (Spec 35 section 6), so there a replaced child may rest until
+  a rerun.
+- Not covered: a MARKET child on a venue that has MARKET but not its DAY. It goes out as before.
 
 ### 3.3 The market data append
 
