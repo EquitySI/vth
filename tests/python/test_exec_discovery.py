@@ -206,6 +206,23 @@ def test_an_unknown_name_is_exec_plugin_only_while_a_package_is_broken(
     refused(home, "nobody", "abe.alpha")
 
 
+@pytest.mark.parametrize("file", ["METADATA", "entry_points.txt"])
+@pytest.mark.parametrize("text", [b"\xff\xfe", b"[vector_trading.execution]\njust words\n"])
+def test_a_package_with_a_damaged_description_blocks_only_itself(
+    packages: Packages, home: Path, file: str, text: bytes
+) -> None:
+    """A half-finished install: a file of ``alpha`` is unreadable or malformed. Without the list of
+    its entry points it cannot run; without a name it is known by its module, as it always was."""
+    packages.add("abe.alpha", whole("alpha"))
+    packages.add("ann.iceberg", ICEBERG, "IcebergAlgo")
+    (packages.folder / "abe.alpha-1.0.0.dist-info" / file).write_bytes(text)
+    assert sizes(home, "iceberg", qty=Decimal(10), options={"clip_qty": "2"}) == ["2"] * 5
+    if file == "METADATA":
+        assert sizes(home / "alpha", "alpha", qty=Decimal(5)) == ["5"]
+    else:
+        refused(home / "alpha", "alpha", "abe.alpha")
+
+
 # ---------------------------------------------------------------------- one name, two packages
 
 

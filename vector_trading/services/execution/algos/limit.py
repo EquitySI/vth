@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from vector_trading.connectors.models import Constraints, OrderType, TimeInForce
 from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
@@ -15,14 +14,17 @@ from vector_trading.services.execution.algos.common import (
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.execution.models import (
     Child,
+    Constraints,
     Decision,
     Finish,
+    OrderType,
     ParentOrder,
     ParentState,
     PriceRule,
     Send,
     Slice,
     Snapshot,
+    TimeInForce,
     Wait,
 )
 

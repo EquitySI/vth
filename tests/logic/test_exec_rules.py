@@ -17,6 +17,7 @@ from logic import saved
 from logic.every import drawn, every
 from logic.exec_adapter import (
     EXTERNAL,
+    SYMBOL,
     External,
     answer,
     at,
@@ -29,7 +30,7 @@ from logic.exec_adapter import (
     units,
 )
 from logic.exec_cases import child_case, plan_case, twap_case, workable_case
-from vector_trading.connectors.models import Constraints, OrderType, TimeInForce
+from vector_trading.connectors.models import Constraints, OrderType, Quote, TimeInForce
 from vector_trading.services.execution.algos import BUILTIN_ALGOS, history_planner
 from vector_trading.services.execution.errors import (
     ExecutionError,
@@ -136,13 +137,16 @@ def test_exe_r3_a_deviating_child_is_refused_before_the_submit(
     """The whole runtime with a journal on disk: ``EXEC_PLUGIN`` and 0 writes to the venue."""
     order = PLACES | {"p": 2, "qty": 5, "step": 1, "limit": 10_000, "stop": 600}
     parent, constraints = parent_of(order, EXTERNAL), constraints_of(order)
-    market = Snapshot(at(0), constraints, None, (), Decimal(100))
+    touch = Quote(SYMBOL, Decimal("99.95"), Decimal("100.05"), Decimal(1), Decimal(1), at(0))
+    market = Snapshot(at(0), constraints, touch, (), Decimal(100))
     clock, venue = FakeClock(at(0)), Venue()
     source = ScriptedSource([market])
     runtime = ExecutionRuntime(venue, source, clock, clock.sleep_until, tmp_path)
     with installed(Deviating(qty, price)), pytest.raises(ExecutionPluginError) as refused:
         asyncio.run(runtime.run(parent, dry_run=dry_run))
     assert (refused.value.code, venue.submitted) == ("EXEC_PLUGIN", [])
+    reason = "price rule" if qty == "5" else "plan deviation"
+    assert refused.value.details["reason"] == reason
 
 
 # ---------------------------------------------------------------------- the plan of a parent

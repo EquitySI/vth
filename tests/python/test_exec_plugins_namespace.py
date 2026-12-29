@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from vector_trading.services.execution import ExecutionPluginError, discover_algos, plugins
+from vector_trading.services.execution import (
+    ExecutionPluginError,
+    discover_algos,
+    get_algo,
+    plugins,
+)
 
 ALGO = "vth/community_ann/slicer"
 OTHER = "vth/community_bob/venue"
@@ -109,8 +114,9 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
 
 def refused() -> str:
     """The message of the lint refusal, after a check that none of the package ran."""
+    assert "ann-slicer" not in discover_algos()
     with pytest.raises(ExecutionPluginError) as caught:
-        discover_algos()
+        get_algo("ann-slicer")
     assert caught.value.details == {"package": "ann.slicer", "reason": "lint"}
     assert "vth.community_ann.slicer" not in sys.modules
     return str(caught.value)
@@ -172,6 +178,7 @@ def test_a_broken_package_is_named_when_a_good_one_shares_the_namespace(site: Si
     assert list(discover_algos()) == ["zed-good"]
     site.algo({f"{ALGO}/net.py": "import socket\n"})
     assert "imports socket" in refused()
+    assert list(discover_algos()) == ["zed-good"]
 
 
 # ---------------------------------------------------------------------- its own files

@@ -37,7 +37,6 @@ from vector_trading.extensions.contracts import (
 )
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.execution import plugins as execution_plugins
-from vector_trading.services.execution.algos import BUILTIN_ALGOS
 from vector_trading.services.execution.errors import ExecutionPluginError
 from vector_trading.services.sources.base import MODES, bars_frame
 
@@ -341,6 +340,15 @@ def check_source(
 # -------------------------------------------------------------------------------- algo
 
 
+def _distribution(module: str) -> str:
+    """The package a module belongs to, which says whose a name of ``OFFICIAL_PACKAGES`` is:
+    ``<owner>.<slug>`` for ``vth.community_<owner>.<slug>``, else the top-level name."""
+    parts = module.split(".")
+    if len(parts) > 2 and parts[0] == "vth" and parts[1].startswith("community_"):
+        return f"{parts[1].removeprefix('community_')}.{parts[2]}"
+    return parts[0] or "package"
+
+
 def check_algo(algo: Any, *, lint: bool = True) -> None:
     """Check an ``ExecutionAlgo`` (a class made with no arguments, or an instance) against the
     seam of Spec 35 section 12: name, version, ``contract_revision``, ``options_schema``, the
@@ -354,10 +362,10 @@ def check_algo(algo: Any, *, lint: bool = True) -> None:
             _name(algo),
             [f"creating it with no arguments failed: {type(exc).__name__}: {exc}"],
         ) from exc
-    package = type(instance).__module__.partition(".")[0] or "package"
+    package = _distribution(type(instance).__module__)
     problems: list[str] = []
     try:
-        execution_plugins._check_algo(instance, package, BUILTIN_ALGOS)
+        execution_plugins._check_algo(instance, package)
     except ExecutionPluginError as exc:
         problems.append(str(exc))
     if lint and not problems:

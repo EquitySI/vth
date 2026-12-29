@@ -15,7 +15,13 @@ from vector_trading.services.execution.models import (
     Snapshot,
 )
 
-__all__ = ["EXEC_CONTRACT_REVISION", "ExecutionAlgo", "HistoryPlanner", "history_planner"]
+__all__ = [
+    "EXEC_CONTRACT_REVISION",
+    "ExecutionAlgo",
+    "HistoryPlanner",
+    "history_planner",
+    "needs_touch",
+]
 
 #: The execution algorithm contract this core implements (Spec 35 section 12).
 EXEC_CONTRACT_REVISION = 1
@@ -25,7 +31,11 @@ HistoryPlanner = Callable[[ParentOrder, Constraints, History], tuple[Slice, ...]
 
 
 class ExecutionAlgo(Protocol):
-    """One scheduling algorithm: pure plan and decide, no connector, service, clock or I/O."""
+    """One scheduling algorithm: pure plan and decide, no connector, service, clock or I/O.
+
+    One more field is optional: ``needs_touch = True`` says that it prices from the touch
+    (:func:`needs_touch`). It is no member here, so an algorithm without it still has this type.
+    """
 
     name: str
     version: str
@@ -49,3 +59,9 @@ def history_planner(algo: ExecutionAlgo) -> HistoryPlanner | None:
     """The algorithm's optional history-aware planner, or ``None`` when it does not declare one."""
     planner = getattr(algo, "plan_with_history", None)
     return planner if callable(planner) else None
+
+
+def needs_touch(algo: ExecutionAlgo) -> bool:
+    """Whether the algorithm declares ``needs_touch = True``; absent means ``False``. The runtime
+    then checks the quote before every child, and only such an algorithm may plan a touch price."""
+    return getattr(algo, "needs_touch", False) is True
