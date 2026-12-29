@@ -7,10 +7,10 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError as DesignError } from "../design/contract/common";
 import type * as Design from "../design/contract/connectors";
 import type * as Orders from "../design/contract/orders";
-import { type Envelope, flag, run, unwrapEnvelope } from "./cli";
+import { type Envelope, flag, run, stream, unwrapEnvelope } from "./cli";
 import { asScreenError } from "./settings";
 import type { AccountStrategy } from "../design/contract/strategies";
-import { transport } from "./transport";
+import { type StreamHandle, transport } from "./transport";
 
 export type FieldKind = "text" | "password" | "secret" | "otp" | "select";
 export type Environment = "SANDBOX" | "LIVE";
@@ -462,6 +462,39 @@ export function driftOf(data: DriftData): Design.DriftReport | null {
   return { alert: data.alert?.state ?? "unknown", weighted_bps: weighted, fill_rate: rate, orders: data.summary?.orders ?? 0, sent: data.summary?.sent ?? 0, reason };
 }
 
+const PARTS: readonly Design.AccountPart[] = ["orders", "account"];
+
+/** `connectors watch KEY` as a stream. It takes the names of the parts from an event and nothing else. */
+const watchAccount: Design.AccountDetailApi["watch"] = (key, onChanged, onEnd) => {
+  let left = false;
+  let handle: StreamHandle | null = null;
+  const follow = async (): Promise<boolean> => {
+    handle = await stream([C, "watch", key], (event) => {
+      if (left) {
+        // The app can cancel a command only once it has said its id.
+        if (event.event === "start") handle?.cancel();
+      } else if (event.event === "changed" && Array.isArray(event.parts)) {
+        const named = event.parts as unknown[];
+        const parts = PARTS.filter((part) => named.includes(part));
+        if (parts.length > 0) onChanged(parts);
+      }
+    });
+    if (left) handle.cancel();
+    const { error } = await handle.done;
+    return !(error?.code === "CONNECTOR_CONFIG" && error.details?.field === "supports_stream");
+  };
+  // A connection that broke is no error for the page: it goes on without the stream.
+  void follow()
+    .catch(() => true)
+    .then((streams) => {
+      if (!left) onEnd(streams);
+    });
+  return () => {
+    left = true;
+    handle?.cancel();
+  };
+};
+
 /** The account detail's calls (`AccountDetailApi`): each read loads and fails on its own. */
 export const accountDetailApi: Design.AccountDetailApi = {
   head: (key) => readHead(key),
@@ -490,6 +523,7 @@ export const accountDetailApi: Design.AccountDetailApi = {
         if (row.key === key) onEvent({ type: "status", head });
       }, () => undefined);
     }),
+  watch: watchAccount,
 };
 
 /** `connectors halt KEY` or `resume KEY`: the answer is the account as it is now. */

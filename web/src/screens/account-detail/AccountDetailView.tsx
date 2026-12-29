@@ -17,6 +17,7 @@ import {
   Divider,
   Grid,
   Heading,
+  Icon,
   KeyValue,
   Notice,
   Screen,
@@ -52,6 +53,7 @@ import {
   sideWord,
 } from "./format";
 import { hasMoreFills, needsConnect, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live, type VersionBlocks } from "./screen";
+import type { ReadTime } from "./useFollow";
 
 // S-19: Account detail with halt (Spec 16 section 18.19). A pure view of six ScreenStates, one for the
 // account and one for each block that loads on its own. Enabling trading and the limits are set at the
@@ -60,6 +62,8 @@ import { hasMoreFills, needsConnect, type AccountAction, type AccountBlocks, typ
 export interface AccountDetailViewProps {
   accountKey: string;
   blocks: AccountBlocks;
+  /** When what is shown was read; null until the account has answered. */
+  time: ReadTime | null;
   ui: AccountUi;
   live: Live;
   /** The way back to the list. */
@@ -378,8 +382,27 @@ function ResumeDialog({ account, onCancel, onConfirm }: { account: AccountHead |
   );
 }
 
+/** When the page was read. Values that could not be read again are never taken for new ones: other words, a mark and the
+ * warning tone, read out once. The time of a round that went well is not read out: it moves every minute. */
+function TimeLine({ time }: { time: ReadTime }) {
+  if (!time.missed) {
+    return <Text size="sm" tone="muted">{`Updated ${formatClock(time.at)} UTC`}</Text>;
+  }
+  return (
+    <Stack direction="row" gap={1} align="center">
+      <Text size="sm" tone="warning"><Icon name="alert" size={16} /></Text>
+      <Text size="sm" tone="warning" announce>{`Could not update. Showing ${formatClock(time.at)} UTC`}</Text>
+    </Stack>
+  );
+}
+
+/** The notices of the newest fills, the newest first. The page follows the account all day: older ones make room, and their
+ * rows stay marked New in the table. */
+const NOTICES = 3;
+const newestNotes = (notes: Live["notes"]): Live["notes"] => [...notes].sort((a, b) => Date.parse(b.fill.at) - Date.parse(a.fill.at)).slice(0, NOTICES);
+
 export function AccountDetailView(props: AccountDetailViewProps) {
-  const { accountKey, blocks, ui, live, onBack, onRetry, onMoreFills, onAsk, onCancel, onConfirm, onNewOrder } = props;
+  const { accountKey, blocks, time, ui, live, onBack, onRetry, onMoreFills, onAsk, onCancel, onConfirm, onNewOrder } = props;
   const { head } = blocks;
   const now = useNow();
   const back = onBack ? { label: "Accounts", onPress: onBack } : undefined;
@@ -399,9 +422,9 @@ export function AccountDetailView(props: AccountDetailViewProps) {
   const connecting = ui.connect?.phase === "connecting";
   const connect = account !== null && unavailable === null && props.onConnect !== undefined && needsConnect(account, now);
   const aside =
-    head.fetched_at || connect ? (
+    time || connect ? (
       <>
-        {head.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(head.fetched_at)} UTC`}</Text> : null}
+        {time ? <TimeLine time={time} /> : null}
         {connect && props.onConnect ? (
           <Button variant="primary" icon="plug" label={connecting ? "Connecting..." : "Connect"} context={accountKey} busy={connecting} disabled={connecting || ui.connect?.phase === "code"} onPress={props.onConnect} />
         ) : null}
@@ -439,7 +462,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           Its balances, open orders and fills are read again now.
         </Notice>
       ) : null}
-      {live.notes.map((note) => (
+      {newestNotes(live.notes).map((note) => (
         <Notice key={note.fill.fill_id} tone="info" title={`${sideWord(note.fill.side)} order on ${note.fill.symbol} filled${note.fill.price === null ? "" : ` at ${amount(note.fill.price)}`}`}>
           {`${amount(note.fill.qty)} ${note.fill.symbol} filled. The order left the open orders, and the balances and the drift were updated.`}
         </Notice>

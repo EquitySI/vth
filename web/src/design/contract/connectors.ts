@@ -280,6 +280,10 @@ export type AccountEvent =
     }
   | { type: "status"; head: AccountHead };
 
+/** What an event of `connectors watch` says to read again: `orders` (the open orders, the fills, the drift) or `account` (the
+ * account with its limits, the money and the holdings). An event carries no value. */
+export type AccountPart = "orders" | "account";
+
 /** Each read below loads and fails on its own: they call the venue or a journal separately (Spec 16 section 18.19). */
 export interface AccountDetailApi {
   head: (key: string, signal?: AbortSignal) => Promise<AccountHead>;
@@ -296,6 +300,9 @@ export interface AccountDetailApi {
   resume: (key: string, signal?: AbortSignal) => Promise<AccountHead>;
   /** Live changes while the page is open: an order fills, the status changes. Returns the stop. */
   subscribe: (key: string, onEvent: (event: AccountEvent) => void) => () => void;
+  /** `connectors watch KEY`: the parts that changed, until the stop it returns. `onEnd` says that it ended by itself, with
+   * false when the connector has no stream: only then does another try not help. */
+  watch: (key: string, onChanged: (parts: AccountPart[]) => void, onEnd: (streams: boolean) => void) => () => void;
 }
 
 export interface ChallengeWay {

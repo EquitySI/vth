@@ -26,10 +26,11 @@ import {
   type BlockName,
   type RunningMembers,
 } from "./screen";
+import { readTime, useFollow, useFollowed } from "./useFollow";
 
 // The container of S-19: loads the account and its five blocks, each on its own, applies what the PC
-// reports while the page is open, and runs the halt flow. It gets the API and the clock as props, so it
-// never imports a mock.
+// reports while the page is open, reads the account again as it changes (`useFollow`), and runs the halt flow.
+// It gets the API and the clock as props, so it never imports a mock.
 
 export interface AccountDetailProps {
   api: AccountDetailApi;
@@ -78,12 +79,12 @@ export function AccountDetail(props: AccountDetailProps) {
   const [switched, setSwitched] = useState(0);
   const readRunAgain = () => setSwitched((count) => count + 1);
 
-  const head = useResource((signal) => api.head(accountKey, signal), { now });
-  const snapshot = useResource((signal) => api.snapshot(accountKey, signal), { now });
-  const orders = useResource((signal) => api.openOrders(accountKey, signal), { now, isEmpty: (list) => list.length === 0 });
-  const fills = useResource((signal) => api.fills(accountKey, ui.fillRows, signal), { now, isEmpty: (list) => list.length === 0 });
+  const head = useFollowed((signal) => api.head(accountKey, signal), { now });
+  const snapshot = useFollowed((signal) => api.snapshot(accountKey, signal), { now });
+  const orders = useFollowed((signal) => api.openOrders(accountKey, signal), { now, isEmpty: (list) => list.length === 0 });
+  const fills = useFollowed((signal) => api.fills(accountKey, ui.fillRows, signal), { now, isEmpty: (list) => list.length === 0 });
   const doctor = useResource((signal) => api.doctor(accountKey, signal), { now });
-  const drift = useResource((signal) => api.drift(accountKey, signal), { now });
+  const drift = useFollowed((signal) => api.drift(accountKey, signal), { now });
   const history = useResource((signal) => strategies.history(accountKey, HISTORY_ROWS, signal).then((answer) => answer.items), { now, isEmpty: (list) => list.length === 0 });
   const choices = useResource((signal) => strategies.list(signal).then((view) => view.items), { now });
   const active = head.state.data?.strategy?.active ?? null;
@@ -128,6 +129,15 @@ export function AccountDetail(props: AccountDetailProps) {
       }),
     [api, accountKey, patchHead, patchSnapshot, patchOrders, patchFills, patchDrift, refreshDoctor, refreshFills],
   );
+
+  const account = head.state.data;
+  const readable = account === null ? null : !account.unavailable && account.session.present;
+  useFollow({
+    api,
+    accountKey,
+    readable,
+    read: (part) => Promise.all(part === "account" ? [head.reread(), snapshot.reread()] : [orders.reread(), fills.reread(), drift.reread()]),
+  });
 
   // A fill a later read found (a refresh, a sign-in, a status the PC reported) is New, with its notice. The first read is
   // what the account had: nothing in it is new, and nor is an older fill that More fills brought in.
@@ -277,6 +287,8 @@ export function AccountDetail(props: AccountDetailProps) {
     <AccountDetailView
       accountKey={accountKey}
       blocks={blocks}
+      // An account that is not read has no other time than its own.
+      time={head.state.fetched_at === null ? null : readTime(readable ? [head, snapshot, orders, fills, drift] : [head])}
       ui={ui}
       live={live}
       onBack={onBack}

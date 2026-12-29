@@ -19,6 +19,7 @@ export const connectors: Readonly<Record<string, string>> = {
   "Connecting... {}": "Đang kết nối... {}",
   "Connection added": "Đã thêm kết nối",
   "Connection name": "Tên kết nối",
+  "Could not update. Showing {} UTC": "Chưa cập nhật được. Đang hiện dữ liệu lúc {} UTC",
   "Crypto perpetuals": "Hợp đồng vĩnh cửu crypto",
   "Crypto spot": "Crypto giao ngay",
   "Current": "Hiện tại",

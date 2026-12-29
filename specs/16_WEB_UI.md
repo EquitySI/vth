@@ -2331,9 +2331,36 @@ the PC."; while sent, the button shows "Halting..."; after it, the status badge 
 **Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
 expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
 connector's default; a refused code clears the code and keeps the choice. The halt question names the
-version the account runs and how many orders are open. The balances, positions, orders and fills are
-read again every 30 s while the page is open. A fill whose price or fee the venue does not give says so
-and is never shown as 0.
+version the account runs and how many orders are open. A fill whose price or fee the venue does not
+give says so and is never shown as 0.
+
+**The page follows the account** (`web/src/screens/account-detail/useFollow.ts`). It has two parts, read
+again together: `account` (the account with its limits, the money and the positions) and `orders` (the
+open orders, the fills and the drift). The health check is not read again.
+
+- **Timed reads.** While the page is visible both parts are read again every 60 s, quietly: the values
+  stay until the new ones are in, and nothing says "Updating".
+- **The stream.** While the page is visible and the account is signed in, the page runs
+  `["connectors", "watch", KEY]` ([Spec 33](33_LIVE_CONNECTORS.md) section 14.12) as a stream. A
+  `changed` event reads the parts it names at once. The page takes the names of the parts from the
+  event and no value.
+- **One round at a time.** What is asked for during a round is one round after it, and two rounds start
+  at least 2 s apart.
+- **No stream.** A connector without one (`CONNECTOR_CONFIG`, field `supports_stream`), a second page
+  of the same account (field `account`), a lost connection and an older vth leave the timed reads. The
+  page says nothing of it, and runs the command again with every timed read, except when the connector
+  has no stream.
+- **Hidden or closed**, the page stops the timer and ends the command. Visible again, it reads both
+  parts at once. An account that needs a sign-in, or that no connector serves, is not read; it is read
+  at once when somebody has signed in.
+- **What it says.** "Updated 10:00:05 UTC" is the time of the newest answer. When a quiet read fails the
+  values stay, and in its place stands "Could not update. Showing 10:00:05 UTC", the time of the oldest
+  values shown, with a mark and in the warning tone; it is read out once. The warning on a block ("The
+  fills could not be refreshed", with Try again) is only for a read that a person asked for. The time
+  of a round that went well is not read out.
+- A fill that a round found is marked New and has a notice above the account; the notices of the newest
+  three are shown. An open dialog, a typed value, the older fills asked for with "Show 100 more" and
+  the scroll position stay. An answer that was asked for before a halt or another change is not used.
 
 **On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
 tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
