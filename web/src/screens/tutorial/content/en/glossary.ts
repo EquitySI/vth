@@ -252,7 +252,7 @@ export const glossaryEn: GlossaryItem[] = [
     id: "best-bid-ask",
     term: "best-bid-ask",
     topic: "usage",
-    meaning: "An execution strategy that stays close to the highest bid or the lowest ask of the order book.",
+    meaning: "An execution strategy that stays close to the highest bid or the lowest ask of the order book. In the plugin equitysi/best-bid-ask.",
   },
   {
     id: "touch",
@@ -276,13 +276,13 @@ export const glossaryEn: GlossaryItem[] = [
     id: "twap",
     term: "TWAP",
     topic: "usage",
-    meaning: "Time-Weighted Average Price: an execution algorithm that splits the parent order evenly across equal slices of time.",
+    meaning: "Time-Weighted Average Price: an execution algorithm that splits the parent order evenly across equal slices of time. In the plugin equitysi/twap.",
   },
   {
     id: "vwap",
     term: "VWAP",
     topic: "usage",
-    meaning: "Volume-Weighted Average Price: an execution algorithm that splits the size in proportion to the historical distribution of volume.",
+    meaning: "Volume-Weighted Average Price: an execution algorithm that splits the size in proportion to the historical distribution of volume. In the plugin equitysi/vwap.",
   },
   {
     id: "gtc",

@@ -408,7 +408,8 @@ A connector may publish a **touch** of a symbol: bid, ask, the size at each and 
 (`Quote`, [Spec 35](../../specs/35_EXECUTION_MODEL.md) C20). `Capabilities.supports_quote` says
 whether the **connector that serves the account** does; `ConnectorService.quote` returns
 `None` for a connector that has the flag false without asking it. The execution source reads
-the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE` when there is none.
+the touch through that service call. An algorithm that needs it, such as `best-bid-ask` of the plugin
+`equitysi/best-bid-ask`, is refused with `EXEC_NO_QUOTE` when there is none.
 
 | Connector | Touch endpoint | `supports_quote` |
 |---|---|---|
@@ -421,12 +422,12 @@ the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE
 The touch comes from the connector that serves the account, not from the venue: the endpoint in the
 table is the one its plugin reads. The live connectors of binance, okx and dnse declare
 `supports_quote` and read the same endpoint at the venue's live host. The live-only `ssi` connector
-does not declare it, so a best-bid-ask run against an `ssi` account refuses with `EXEC_NO_QUOTE` and
+does not declare it, so a `best-bid-ask` run against an `ssi` account refuses with `EXEC_NO_QUOTE` and
 submits nothing. A touch does not cross the environment fence: each connector answers for its own
 environment.
 
 A quote read is a read: it writes no order and no audit row, and it is allowed while the account is
 halted because the halt stops submits, not reads. A venue whose API publishes no touch keeps the
-flag false; best-bid-ask then refuses with `EXEC_NO_QUOTE` and submits nothing — never a market order
+flag false; `best-bid-ask` then refuses with `EXEC_NO_QUOTE` and submits nothing — never a market order
 and never a last-trade price. A published inverted or non-positive touch is returned as the venue
 sent it, and the executor refuses it rather than repairing it.

@@ -126,7 +126,7 @@ vth bots schedules runs momentum-specialist`,
     },
     {
       kind: "paragraph",
-      text: "Besides the 5 built-in execution algorithms (market, limit, best-bid-ask, twap, vwap), Vector Trading Harness lets a developer write private order-splitting algorithms (such as Iceberg, Sniper or Percent-of-Volume, POV) through the ExecutionAlgo protocol:",
+      text: "Besides the two built-in execution algorithms (market and limit) and the plugins equitysi/twap, equitysi/vwap and equitysi/best-bid-ask, Vector Trading Harness lets a developer write private order-splitting algorithms (such as Iceberg, Sniper or Percent-of-Volume, POV) through the ExecutionAlgo protocol:",
     },
     {
       kind: "code",

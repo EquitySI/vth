@@ -55,8 +55,9 @@ Decision = Send(child) | Wait(until) | Finish(reason) | Refuse(code, message)
 - `Decimal` everywhere money, price, quantity and weight appear; a `float` at construction is
   `TypeError` (D5). `to_dict()` writes money as decimal strings and datetimes as `YYYY-MM-DDTHH:MM:SSZ`.
 - `Window`: aware UTC; `end > start`; the optional `interval` is a positive whole number of seconds
-  when present. `twap`, `vwap` and `best-bid-ask` require it and name `--interval` when it is absent;
-  `market` and `limit` ignore it. The numbers of slices are computed in section 8.
+  when present. `market` and `limit` ignore it. An algorithm on the grid, such as `twap`, `vwap` and
+  `best-bid-ask` of their plugins, requires it and names `--interval` when it is absent. The numbers of
+  slices are computed in section 8.
 - `ParentOrder.account` is the `--account` target `<connector>:<account>`; `parent_id` is required by
   the model and derived by the CLI when absent (section 7). `limit_price` is `None` or a `Decimal` on
   the instrument's tick. `options` is a JSON-native mapping validated against the algorithm's
@@ -117,7 +118,7 @@ The protocol has one required planner (`plan`) and one optional history-aware pl
 latter when it is declared and the source supplied history, and falls back to `plan` otherwise.
 
 One more field is optional: `needs_touch`, `True` or `False`, and absent means `False`. An algorithm
-that prices from the touch declares `needs_touch = True`, as `best-bid-ask` does; the runtime asks the
+that prices from the touch declares `needs_touch = True`, as `best-bid-ask` of its plugin does; the runtime asks the
 algorithm and compares no name. With it, no child is decided without a usable touch that is young enough
 (section 9), and the report's `profile` is `touch`. Without it, a plan with a `TOUCH_JOIN`, `TOUCH_TAKE` or
 `TOUCH_CLAMPED` slice is refused before the plan row: `EXEC_PLUGIN` for an installed algorithm,
@@ -125,7 +126,7 @@ algorithm and compares no name. With it, no child is decided without a usable to
 algorithm without it keeps the type, and the revision stays 1.
 
 An algorithm needs nothing private of the core. `vector_trading.services.execution` exports the models,
-`Constraints` and `Side`, and the helpers that the built-ins use: `parse_options`, `check_parent`, `grid`,
+`Constraints` and `Side`, and the helpers of the built-ins and of the three official plugins (section 8): `parse_options`, `check_parent`, `grid`,
 `standard_slices`, `uniform_weights`, `vwap_slices`, `slice_too_small` and `resolve_standard`.
 
 ## 5. Runtime
@@ -236,25 +237,31 @@ PLANNED ──▶ RUNNING ──▶ DONE
   `max(ask or bid, reference_price)`) from a touch it reads itself, and a `LIMIT` child's value ignores
   it. The cap decision is recomputed from the service row's `risk.price`, `risk.price_source` and
   `risk.quote`, not from `reference_price`.
-- **Parent limit.** `market` with a `limit_price` is `EXEC_PARAM`. For `twap` and `vwap`, a child is
+- **Parent limit.** `market` with a `limit_price` is `EXEC_PARAM`. For `twap` and `vwap` of their plugins, a child is
   `LIMIT@limit_price IOC` when the parent has a limit (the cap, never worse) and `MARKET/DAY` when it has
   none. For `best-bid-ask`, the touch price is clamped to the parent limit — never above it for a buy,
   never below for a sell — and the slice records `price_rule: "touch-clamped"`.
 - The `note` is the one field that carries the parent id (`exec:<parent_id>`); it is sanitized like any
   venue string when it comes back (D7).
+- **The hash does not say where an algorithm comes from.** It has the name, the options and the slices, not
+  the package. So a run that began with an algorithm of the core goes on with the plugin of the same name:
+  the same plan, the same child ids, no child twice.
 
 ## 8. Algorithms
 
-Five built-ins live in `algos/`, one small class each, registered by name. Each has `validate`, `plan`,
-`decide` and a table-driven test on `run_algo`.
+Two built-ins live in `algos/`, one small class each, registered by name: `market` and `limit`. Every other
+algorithm is an installed package (section 12). `twap`, `vwap` and `best-bid-ask` are in the official plugins
+`equitysi/twap`, `equitysi/vwap` and `equitysi/best-bid-ask`; their rows and rules below are what these
+plugins do with the helpers of `algos/common.py`, which stay in the core. Each algorithm has `validate`,
+`plan`, `decide` and a table-driven test on `run_algo`.
 
-| Name | Slices | Price rule | TIF |
-|---|---|---|---|
-| `market` | 1, due at `window.start` | `MARKET` | `DAY` |
-| `limit` | 1, due at `window.start` | `LIMIT@limit_price` (required) | `GTC`; the runtime cancels it at window end |
-| `best-bid-ask` | the TWAP grid | `join` (default): buy `LIMIT@bid`, sell `LIMIT@ask`; `take`: buy `LIMIT@ask`, sell `LIMIT@bid` | `GTC` for join, `IOC` for take |
-| `twap` | `n = floor((end - start) / interval)`, `n >= 1`; slice `i` due at `start + i * interval` | `MARKET/DAY`, or `LIMIT@limit_price IOC` with a parent limit | per price rule |
-| `vwap` | the same grid | weights from the volume profile; `MARKET/DAY`, or `LIMIT@limit_price IOC` | per price rule |
+| Name | From | Slices | Price rule | TIF |
+|---|---|---|---|---|
+| `market` | the core | 1, due at `window.start` | `MARKET` | `DAY` |
+| `limit` | the core | 1, due at `window.start` | `LIMIT@limit_price` (required) | `GTC`; the runtime cancels it at window end |
+| `best-bid-ask` | `equitysi/best-bid-ask` | the TWAP grid | `join` (default): buy `LIMIT@bid`, sell `LIMIT@ask`; `take`: buy `LIMIT@ask`, sell `LIMIT@bid` | `GTC` for join, `IOC` for take |
+| `twap` | `equitysi/twap` | `n = floor((end - start) / interval)`, `n >= 1`; slice `i` due at `start + i * interval` | `MARKET/DAY`, or `LIMIT@limit_price IOC` with a parent limit | per price rule |
+| `vwap` | `equitysi/vwap` | the same grid | weights from the volume profile; `MARKET/DAY`, or `LIMIT@limit_price IOC` | per price rule |
 
 - **TWAP quantity.** `q = floor_to_step(qty / n)` with `ROUND_DOWN` on `step_size`; the remainder goes
   on the last slice, so the sum equals `qty` exactly. `q < min_qty`, or `q * reference_price <
@@ -275,6 +282,11 @@ Five built-ins live in `algos/`, one small class each, registered by name. Each 
   next slice and at window end; every cancel is an audited row. It never cancels another order.
 - `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`);
   `market` and `limit` ignore it, because one slice at `window.start` needs no schedule.
+- **A moved name without its plugin** stops before the plan row: `EXEC_PARAM`, `The algorithm 'twap' is in
+  the plugin 'equitysi/twap'. Run: vth plugins install equitysi/twap`. Nothing is planned, journaled or sent,
+  in a dry run and in a live one, and no other algorithm stands in for it: a parent sliced over an hour must
+  never become one market order. `vth plugins install --missing` installs the plugins that the saved
+  schedules need.
 - Every plan is deterministic and complete before the first send; `decide` may only resolve a touch
   price or wait for the next due time.
 
@@ -454,11 +466,13 @@ guard and `order_status: null`. It exits 0 even when a slice is `skipped`.
 - **A name that two packages declare** runs from neither, whatever the order; the error names both, and
   the other algorithms of both still run.
 - **A name that nobody has** is `EXEC_PARAM` with the known names. While a package is broken it is
-  `EXEC_PLUGIN` naming that package, because it may be the one that was meant.
+  `EXEC_PLUGIN` naming that package, because it may be the one that was meant. For `twap`, `vwap` and
+  `best-bid-ask` only their official package can be meant: a broken package that is not it and does not claim
+  the name leaves the sentence of section 8, `EXEC_PARAM`.
 - **The built-in names.** No package may declare `market` or `limit`. `twap`, `vwap` and `best-bid-ask`
-  belong to `equitysi.twap`, `equitysi.vwap` and `equitysi.best-bid-ask`: while the core has the algorithm
-  the core's runs, and its official package beside it is no error; without it only the official package's
-  runs. A package of anybody else that declares one is broken, and claims nothing against the official one.
+  belong to `equitysi.twap`, `equitysi.vwap` and `equitysi.best-bid-ask`, and only the official package's
+  runs. In a core that still has the algorithm the core's runs, and its official package beside it is no
+  error. A package of anybody else that declares one is broken, and claims nothing against the official one.
   The table is written once, `OFFICIAL_PACKAGES` in `algos/__init__.py`, and `check_algo` reads it. Two
   distribution names are one when pip calls them one.
 - An algorithm receives only `(snapshot, state)`. It has no service, connector, clock or sleeper in
@@ -483,7 +497,7 @@ reference price stays the decision bar's close; this spec does not migrate it on
 
 ```
 vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
-             --algo market|limit|best-bid-ask|twap|vwap --window START/END
+             --algo market|limit|<installed> --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
@@ -496,6 +510,11 @@ service: an item without `name=value` is `CONFIG_ERROR`; an unknown key, a value
 text) and a key given twice, or also by its own flag, are `EXEC_PARAM` naming the option. A value out
 of range is the algorithm's `validate` (section 4), before the plan row. A refused `--param` plans,
 writes and sends nothing. The options are part of the parent, its derived id and its plan hash.
+
+`--touch`, `--lookback-days` and `--fallback` are other ways to write `--param touch=`,
+`--param lookback_days=` and `--param fallback=`, the options of `best-bid-ask` and `vwap` of the plugins
+(section 8). They reach any algorithm that declares the option; one that does not refuses the flag as it
+refuses the `--param`.
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
@@ -533,8 +552,8 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-1 | The Rust order checks stay authoritative for `vth live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 | CCR-35-3 | `vth exec run` takes `--param KEY=VALUE` for an option the algorithm declares, checked before the service is built; `ParentOrder.options`, `options_schema` and the algorithms are unchanged. | This section, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.1 |
-
 | CCR-35-4 | Sections 4, 9 and 12 (FINAL-5515). Each algorithm package is judged alone: a broken one blocks only the names it claims, and `algo_problems()` lists it. The official packages of `twap`, `vwap` and `best-bid-ask` may declare those names. `ExecutionAlgo` gains the optional `needs_touch`, and a touch price needs it. The helpers of the built-ins are public. `EXEC_CONTRACT_REVISION` stays 1. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 2.3, [Spec 43](43_LOGIC_PROOF.md) section 3.2.1 |
+| CCR-35-5 | Sections 3, 4, 7, 8, 12, 13 and 14 (FINAL-5517). `twap`, `vwap` and `best-bid-ask` leave the core for their official plugins; the core has `market` and `limit`. A moved name without its plugin is `EXEC_PARAM` with the command that installs it, also beside a broken package that has nothing to do with it, and sends nothing. The helpers, the plan hash and `EXEC_CONTRACT_REVISION` (1) are unchanged, so an open run goes on with the plugin. | This spec, [Spec 43](43_LOGIC_PROOF.md) section 3.2.2, [docs/cli/13_exec.md](../docs/cli/13_exec.md) |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
@@ -546,11 +565,13 @@ is a data statement, not a connector limitation.
 | Test | Proves |
 |---|---|
 | `tests/python/test_execution_models.py` | `Decimal` only (a float is `TypeError`), aware UTC, `to_dict()` strings and `Z`, the four `Decision` values. |
-| `tests/python/test_execution_algos.py` | Table-driven plans on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
+| `tests/exec_algos.py` | No test: the algorithms of the tests, with names of their own, on the helpers of the core. They take the place of the three plugins, which CI does not install. |
+| `tests/python/test_exec_moved_algos.py` | EXE-R16 to EXE-R19 ([Spec 43](43_LOGIC_PROOF.md) section 3.2.2): the same plan, orders and journal from the core and from the plugin; a moved name without its plugin plans and sends nothing; the plugin finishes a run that the core began; `market` and `limit` send one child. |
+| `tests/python/test_execution_algos.py` | Table-driven plans of `market`, `limit` and the algorithms of the tests on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
 | `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
 | `tests/python/test_exec_discovery.py` | Each package is judged alone: a broken one of any kind stops only the names it claims, two packages with one name are refused in both orders, and the names of the core belong to the core and to the official packages; a touch price needs `needs_touch`; a copy of each built-in passes `check_algo`. |
-| `tests/cli/test_exec.py` | `market` closes a position while three packages are broken. A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
+| `tests/cli/test_exec.py` | `market` and `limit` open and close a position with no plugin and while other packages are broken. A moved name without its plugin stops with no order. `--touch`, `--lookback-days` and `--fallback` reach an installed algorithm that declares the option. A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |
 
 Checklist:
