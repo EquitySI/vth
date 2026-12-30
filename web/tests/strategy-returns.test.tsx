@@ -152,7 +152,7 @@ describe("Combine of a Returns view", () => {
     expect(step(/^Results/)).toBeEnabled();
     fireEvent.click(step(/^Combine/));
     expect(await screen.findByRole("button", { name: "Combine the returns" })).toBeInTheDocument();
-    expect(address()).toContain("step=combine");
+    await waitFor(() => expect(address()).toContain("step=combine"));
     expect(address()).toContain("mode=returns");
     // No correlation check, no fit: a Returns view starts no job.
     expect(pc.calls.filter((argv) => argv[1] === "fit")).toEqual([]);
@@ -160,6 +160,7 @@ describe("Combine of a Returns view", () => {
     open(RETURNS.replace("step=candidates", "step=correlation"));
     expect(await screen.findByRole("button", { name: "Show returns" })).toBeInTheDocument();
     cleanup();
+    forgetBuilderDraft();
     open(RETURNS.replace("candidates=mom_demo,rev_demo&", ""));
     await screen.findByRole("button", { name: "Show returns" });
     for (const name of [/^Combine/, /^Results/]) expect(step(name)).toBeDisabled();
@@ -175,7 +176,7 @@ describe("Combine of a Returns view", () => {
     expect(screen.getByRole("textbox", { name: "Cap per member" })).toHaveAttribute("readonly");
     await act(async () => free());
     expect(await screen.findByRole("table", { name: "Figures of the combination" })).toBeInTheDocument();
-    expect(address()).toContain("step=results");
+    await waitFor(() => expect(address()).toContain("step=results"));
     expect(combinations()).toEqual([asked("equal", LIMITS)]);
   });
 
@@ -218,7 +219,7 @@ describe("Combine of a Returns view", () => {
       expect(await screen.findByText(REFUSAL[reason].title)).toBeInTheDocument();
       expect(screen.getByText(REFUSAL[reason].todo)).toBeInTheDocument();
       expect(screen.getByText(REFUSALS[reason][0]?.message ?? "")).toBeInTheDocument();
-      expect(address()).toContain("step=combine");
+      await waitFor(() => expect(address()).toContain("step=combine"));
       fireEvent.click(step(/^Results/));
       expect(screen.getByText("Combine the returns first")).toBeInTheDocument();
       fireEvent.click(step(/^Candidates/));

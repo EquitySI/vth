@@ -1,3 +1,4 @@
+import type { ReturnsCombined } from "../../api/strategies";
 import { ApiError } from "../../design/contract/common";
 import type { ContributionPoint, EquityPoint, StrategyFit, StrategySeries } from "../../design/contract/strategies";
 import type { StrategiesClient } from "./client";
@@ -47,6 +48,18 @@ export function holdoutLines({ equity, equal_weight }: HoldoutSeries): ChartSeri
   ];
 }
 
+/** The lines of a combined Returns view: its growth beside equal weight, and its drawdown. */
+export function combinedLines({ dates, equity, equal_weight, drawdown }: ReturnsCombined["series"]): { equity: ChartSeries[]; drawdown: ChartSeries[] } {
+  const points = (values: readonly number[]) => dates.map((day, at) => ({ t: time(day), v: values[at] ?? null }));
+  return {
+    equity: [
+      { id: "combined", label: "Combined", color: "s1", points: points(equity) },
+      { id: "equal_weight", label: "Equal weight", color: "s2", dashed: true, points: points(equal_weight) },
+    ],
+    drawdown: [{ id: "combined", label: "Combined", color: "s1", points: points(drawdown) }],
+  };
+}
+
 const MEMBER_COLORS: readonly SeriesColor[] = ["s1", "s2", "s3", "s4", "s5"];
 /** Members drawn by name; the rest are one line. */
 export const NAMED_LINES = MEMBER_COLORS.length;
@@ -82,7 +95,7 @@ export function pointLabels(points: readonly EquityPoint[], folds: StrategyFit["
   };
 }
 
-export const foldStarts = (folds: StrategyFit["folds"]) => folds.map((fold) => time(fold.test.start));
+export const foldStarts = (folds: readonly { test: { start: string } }[]) => folds.map((fold) => time(fold.test.start));
 
 /** How each member is drawn, the same on both member charts: the same colour and pattern, and past
  * `NAMED_LINES` + 1 members, the five with the largest next weight by name and the others as one line. */

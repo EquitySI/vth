@@ -6,11 +6,14 @@ import { type Job, startJob } from "./jobs";
 import type {
   AssignHistory,
   AssignPreview,
+  MetricsBlock,
+  Period,
   StrategiesView,
   StrategyDiff,
   StrategyFitRequest,
   StrategyShow,
   StrategyVersion,
+  WeightMethod,
 } from "../design/contract/strategies";
 
 /** `strategies list` (`vt.strategies.list.v1`). */
@@ -42,6 +45,33 @@ export interface ReturnsCandidate {
   total_return: number | null;
 }
 
+/** `combined` of a Returns view: its candidates mixed with weights fitted walk-forward (Spec 40 section 18). */
+export interface ReturnsCombined {
+  method: WeightMethod;
+  weights: { cap: number; floor: number; max_change: number };
+  walk_forward: { mode: string; window_days: number; step_days: number; embargo_days: number };
+  folds: {
+    fold: number;
+    train: Period;
+    test: Period;
+    method_used: WeightMethod;
+    members: { candidate: string; target: number; weight: number }[];
+    dropped: { candidate: string; reason: string; of: string | null }[];
+  }[];
+  next: { method_used: WeightMethod; members: { candidate: string; weight: number }[] };
+  metrics: { out_of_sample: MetricsBlock; in_sample: MetricsBlock; equal_weight: MetricsBlock };
+  /** The growth of 10,000 over the days of every test period. */
+  series: { dates: string[]; equity: number[]; equal_weight: number[]; drawdown: number[] };
+}
+
+/** How the candidates are combined; a limit left out is the command's default. */
+export interface ReturnsWeights {
+  method: WeightMethod;
+  cap?: number | undefined;
+  floor?: number | undefined;
+  max_change?: number | undefined;
+}
+
 /** `strategies returns` (`vt.strategies.returns.v1`): research only, never saved, never assignable. */
 export interface ReturnsView {
   id: string;
@@ -58,12 +88,20 @@ export interface ReturnsView {
   dates: string[];
   returns: Record<string, (number | null)[]>;
   correlation: { names: string[]; matrix: (number | null)[][] };
+  /** Null without `--method`. */
+  combined: ReturnsCombined | null;
   notes: string[];
 }
 
-/** `strategies returns --target SYMBOL --candidates a,b,c`. A refusal is `STRATEGY_INVALID` whose problems carry the reason. */
-export const strategiesReturns = (target: string, candidates: readonly string[]) =>
-  run<ReturnsView>(["strategies", "returns", "--target", target.trim(), "--candidates", candidates.join(",")]);
+/** `strategies returns --target SYMBOL --candidates a,b,c`, and `--method M` with its limits to combine them. A refusal is
+ *  `STRATEGY_INVALID` whose problems carry the reason. */
+export const strategiesReturns = (target: string, candidates: readonly string[], weights?: ReturnsWeights) =>
+  run<ReturnsView>([
+    ...["strategies", "returns", "--target", target.trim(), "--candidates", candidates.join(",")],
+    ...(weights
+      ? [...opt("method", weights.method), ...opt("cap", weights.cap), ...opt("floor", weights.floor), ...opt("max-change", weights.max_change)]
+      : []),
+  ]);
 
 /** One finding of `strategies method-check`, at a line and a column of the source. */
 export interface MethodProblem {

@@ -17,16 +17,14 @@ import { FIVE_HINTS, FIVE_LABELS, fiveMetrics } from "../runs/metrics";
 import { EMPTY, formatCount, plural } from "../shared/format";
 import { dayText } from "../strategy-shared/words";
 import { Refused, StepBar, problemOf } from "./parts";
-import { ReturnsPanel, useReturnsView } from "./ReturnsPanel";
+import { filtered, hasFilters, sorted } from "./library";
+import { ReturnsPanel, type ReturnsState } from "./ReturnsPanel";
 import { ReturnsNote } from "./ReturnsNote";
 import { returnsBlocked, targetsOf } from "./returns";
 import {
   MAX_CANDIDATES,
   NO_FILTERS,
   busy,
-  filtered,
-  hasFilters,
-  sorted,
   type BuilderAction,
   type BuilderModel,
 } from "./model";
@@ -37,9 +35,15 @@ export interface CandidatesStepProps {
   choices: BuilderChoices;
   model: BuilderModel;
   dispatch: (action: BuilderAction) => void;
-  /** On to the correlation check, or past it for a strategy of one alpha. */
+  /** On to the correlation check, or past it for a strategy of one alpha or a Returns view. */
   onNext: () => unknown;
+  /** The returns of the candidates as they are ticked now, and whether they are combined. */
+  returns: ReturnsState;
+  combined: boolean;
+  onShowReturns: () => unknown;
 }
+
+type Form = Pick<CandidatesStepProps, "choices" | "model" | "dispatch">;
 
 const SHARPE = ["0", "0.5", "1", "1.5"];
 const DRAWDOWN = ["10", "20", "30", "40"];
@@ -61,7 +65,7 @@ const MEANING = {
   returns: "The daily returns of alphas that trade one symbol, side by side.",
 } as const;
 
-function Product({ model, dispatch }: Pick<CandidatesStepProps, "model" | "dispatch">) {
+function Product({ model, dispatch, combined }: Pick<CandidatesStepProps, "model" | "dispatch" | "combined">) {
   return (
     <Stack gap={1}>
       <Stack direction="row" gap={3} align="center" wrap>
@@ -77,13 +81,13 @@ function Product({ model, dispatch }: Pick<CandidatesStepProps, "model" | "dispa
         />
         <Text size="sm" tone="muted">{MEANING[model.product]}</Text>
       </Stack>
-      {model.product === "returns" ? <ReturnsNote /> : null}
+      {model.product === "returns" ? <ReturnsNote combined={combined} /> : null}
     </Stack>
   );
 }
 
 /** The dataset and the profile every candidate runs on; for a Returns view the target symbol, and no profile. */
-function Where({ choices, model, dispatch }: Omit<CandidatesStepProps, "onNext">) {
+function Where({ choices, model, dispatch }: Form) {
   const locked = busy(model);
   if (model.product === "returns") {
     return (
@@ -136,7 +140,7 @@ function Where({ choices, model, dispatch }: Omit<CandidatesStepProps, "onNext">
   );
 }
 
-function Filters({ choices, model, dispatch, matching }: Omit<CandidatesStepProps, "onNext"> & { matching: number }) {
+function Filters({ choices, model, dispatch, matching }: Form & { matching: number }) {
   const { filters } = model;
   const datasets = [...new Set(choices.library.flatMap((row) => row.datasets))].sort();
   const tags = [...new Set(choices.library.flatMap((row) => row.tags))].sort();
@@ -269,7 +273,7 @@ function columns(model: BuilderModel): DenseColumn<LibraryRow>[] {
   ];
 }
 
-export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesStepProps) {
+export function CandidatesStep({ choices, model, dispatch, onNext, returns, combined, onShowReturns }: CandidatesStepProps) {
   const matching = sorted(filtered(choices.library, model), model.sort);
   const rows = matching.slice(0, model.shown);
   const more = matching.length - rows.length;
@@ -277,17 +281,19 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
   const locked = busy(model);
   const tickable = matching.filter((row) => !row.error && !model.candidates.includes(row.name)).map((row) => row.name);
   const problem = problemOf(model, "candidates");
-  const returns = useReturnsView();
   const making = model.product === "returns";
   const blocked = returnsBlocked(model.candidates, model.target);
-  const showReturns = () => returns.show(model.target, model.candidates);
+  const reading = returns.status === "loading";
+  const shown = returns.status === "ready";
   return (
     <>
       <Refused model={model} kind="fit" />
       <Refused model={model} kind="correlation" />
-      <Product model={model} dispatch={dispatch} />
+      <Product model={model} dispatch={dispatch} combined={combined} />
       <Where choices={choices} model={model} dispatch={dispatch} />
-      {making ? <ReturnsPanel state={returns.state} onRetry={showReturns} onMakeStrategy={() => dispatch({ type: "product", product: "strategy" })} /> : null}
+      {making ? (
+        <ReturnsPanel state={returns} combined={combined} onRetry={onShowReturns} onMakeStrategy={() => dispatch({ type: "product", product: "strategy" })} />
+      ) : null}
       <Filters choices={choices} model={model} dispatch={dispatch} matching={matching.length} />
       {rows.length === 0 ? (
         <EmptyState icon="search" title="No alphas match these filters" action={{ label: "Clear filters", onPress: () => dispatch({ type: "filter", patch: NO_FILTERS }), variant: "secondary" }}>
@@ -339,7 +345,10 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
         ) : null}
         {count > 0 ? <Button label="Clear ticks" variant="ghost" disabled={locked} onPress={() => dispatch({ type: "untick-all" })} /> : null}
         {making ? (
-          <Button label="Show returns" busy={returns.state.status === "loading"} disabled={blocked !== null || returns.state.status === "loading"} onPress={showReturns} />
+          <>
+            <Button label="Show returns" variant={shown ? "secondary" : "primary"} busy={reading} disabled={blocked !== null || reading} onPress={onShowReturns} />
+            {shown ? <Button label="Continue to Combine" onPress={onNext} /> : null}
+          </>
         ) : (
           <Button label={count === 1 ? "Continue to Combine" : "Check correlation"} disabled={count === 0 || locked} onPress={onNext} />
         )}

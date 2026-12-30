@@ -20,6 +20,8 @@ import {
   type BuilderModel,
   type JobStep,
 } from "./model";
+import { useReturnsView } from "./ReturnsPanel";
+import { combineKey } from "./returns";
 import { CLOSED, nameOf, nameProblems, saveReducer } from "./save";
 
 // S-40 as a container: loads the choices, keeps the person's choices in step with the address, starts and
@@ -40,6 +42,7 @@ export interface StrategyBuilderProps {
 }
 
 const noop = () => undefined;
+const NO_RETURNS = { view: { status: "idle" }, combination: { status: "idle" }, onShow: noop, onCombine: noop } as const;
 const NO_CHOICES = { datasets: [], profiles: [], library: [] };
 
 export function StrategyBuilder(props: StrategyBuilderProps) {
@@ -53,6 +56,7 @@ export function StrategyBuilder(props: StrategyBuilderProps) {
       state={state}
       model={initialModel(NO_CHOICES, placeOf(props.query))}
       save={CLOSED}
+      returns={NO_RETURNS}
       dispatch={noop}
       onSaveAction={noop}
       onSaveConfirm={noop}
@@ -91,6 +95,11 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
   const [model, dispatch] = useReducer(builderReducer, null, () => initialModel(choices, place, memory?.read() ?? null));
   const [save, dispatchSave] = useReducer(saveReducer, CLOSED);
   const [attempt, setAttempt] = useState(0);
+  const returns = useReturnsView();
+  const combineReturns = () => {
+    const key = combineKey(model);
+    return returns.combine(model)?.then((view) => (view ? dispatch({ type: "combined", key }) : undefined));
+  };
 
   useEffect(() => {
     memory?.write(model);
@@ -139,8 +148,8 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
 
   const step = (to: BuilderStep) => {
     dispatch({ type: "step", step: to });
-    // Opening the correlation step is asking for it; an out-of-date result waits for Run again.
-    if (to === "correlation" && model.candidates.length > 1 && (!model.correlation || (model.step === "candidates" && correlationChanges(model).length > 0))) {
+    // Opening the correlation step is asking for it; an out-of-date result waits for Run again. A Returns view has no check.
+    if (to === "correlation" && model.product === "strategy" && model.candidates.length > 1 && (!model.correlation || (model.step === "candidates" && correlationChanges(model).length > 0))) {
       return run("correlation");
     }
     return undefined;
@@ -149,7 +158,7 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
   // A reload on a later step: the check that step needs is not in the address, so it runs again.
   const started = useRef(false);
   const restore = useEffectEvent(() => {
-    const needs = model.step === "correlation" || model.step === "combine";
+    const needs = model.product === "strategy" && (model.step === "correlation" || model.step === "combine");
     if (needs && !model.fitRun && !model.correlation && model.candidates.length > 1) {
       run("correlation");
     }
@@ -218,6 +227,7 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
       model={model}
       save={save}
       results={model.fit ? <Results key={model.fit.run} api={api} fit={model.fit} now={props.now} /> : null}
+      returns={{ view: returns.viewOf(model), combination: returns.combinationOf(model), onShow: () => returns.show(model.target, model.candidates), onCombine: combineReturns }}
       dispatch={dispatch}
       onSaveAction={dispatchSave}
       onSaveConfirm={confirmSave}

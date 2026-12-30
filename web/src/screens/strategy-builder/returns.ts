@@ -1,16 +1,17 @@
 import { ApiError as CliApiError } from "../../api/cli";
-import type { ReturnsView } from "../../api/strategies";
+import type { ReturnsView, ReturnsWeights } from "../../api/strategies";
+import type { StepLineItem } from "../../design/primitives";
 import { formatDate, formatPercent, formatRatio } from "../shared/format";
 
 // The Returns view of the builder (`strategies returns`): the daily returns of alphas that trade one symbol, side by side.
-// Research only: it has no profile, is never saved and cannot run on an account. Everything here is pure: the refusal a
-// problem's reason names, and the words of the answer.
+// Research only: it has no profile, is never saved and cannot run on an account. Everything here is pure: what is asked, the
+// steps, the refusal a problem's reason names, and the words of the answer.
 
 /** What the builder makes: a strategy (fit, save, run) or a Returns view (look only). */
 export type Product = "strategy" | "returns";
 
 /** The reasons `strategies returns` refuses with (`details.reason`, and the `code` of each problem), in its order. */
-export const RETURNS_REASONS = ["candidates", "no_backtest", "mixed_targets", "mixed_datasets", "mixed_timezones", "too_few_days"] as const;
+export const RETURNS_REASONS = ["candidates", "no_backtest", "mixed_targets", "mixed_datasets", "mixed_timezones", "too_few_days", "walk_forward", "weights"] as const;
 export type ReturnsReason = (typeof RETURNS_REASONS)[number];
 
 /** Each refusal in words: what is wrong and what to do. */
@@ -39,6 +40,14 @@ export const REFUSAL: Record<ReturnsReason, { title: string; todo: string }> = {
     title: "The candidates share too few days",
     todo: "Backtest them over a longer common period: the view needs at least 120 shared days.",
   },
+  walk_forward: {
+    title: "The candidates share too few days to combine",
+    todo: "Backtest them over a longer common period: a combination needs at least 315 shared days.",
+  },
+  weights: {
+    title: "The limits of the weights were refused",
+    todo: "Raise the cap, lower the floor or tick more candidates, then combine again.",
+  },
 };
 
 export interface ReturnsRefusal {
@@ -65,6 +74,34 @@ export function refusalOf(error: unknown): ReturnsRefusal | null {
   });
   const reason = problems.map((problem) => problem.code).find(isReason) ?? null;
   return { reason, problems: problems.map(({ field, message }) => ({ field, message })), message: error.message };
+}
+
+/** What the person chose of a Returns view: a part of the builder's model. */
+export interface ReturnsChoice {
+  target: string;
+  candidates: readonly string[];
+  settings: { method: ReturnsWeights["method"]; cap: string; floor: string; max_change: string };
+}
+
+/** The method and its limits as they are sent; one candidate holds weight 1, so no limit applies. */
+export const weightsOf = ({ candidates, settings }: ReturnsChoice): ReturnsWeights =>
+  candidates.length === 1
+    ? { method: settings.method }
+    : { method: settings.method, cap: Number(settings.cap), floor: Number(settings.floor), max_change: Number(settings.max_change) };
+
+/** The question of the view, and of its combination: an answer to another question is not shown. */
+export const viewKey = ({ target, candidates }: Pick<ReturnsChoice, "target" | "candidates">) => JSON.stringify([target.trim(), candidates]);
+export const combineKey = (choice: ReturnsChoice) => JSON.stringify([viewKey(choice), weightsOf(choice)]);
+
+/** The steps after Candidates: no correlation check of its own, then Combine and Results. `combined`: there is a combination
+ * of this choice. */
+export function returnsSteps(choice: ReturnsChoice, combined: boolean): StepLineItem[] {
+  const needs = choice.candidates.length === 0 ? "Needs ticks" : choice.target.trim() === "" ? "Needs a target" : null;
+  return [
+    { id: "correlation", label: "Correlation", note: "Shown with the returns", state: "locked" },
+    { id: "combine", label: "Combine", note: needs ?? (combined ? "Set" : "Ready"), state: needs ? "locked" : combined ? "done" : "todo" },
+    { id: "results", label: "Results", note: needs ?? (combined ? "Combined" : "Needs a combination"), state: needs ? "locked" : combined ? "done" : "todo" },
+  ];
 }
 
 /** The candidate a `candidates[i]` problem names. */
