@@ -12,6 +12,7 @@ import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
 import { authorName, failedReply } from "./format";
 import { engineOf, engineValue } from "./pickers";
+import { SessionNotice } from "./SessionNotice";
 import { lineOf, ranText, switchedText, type SlashName } from "./slash";
 import {
   SEARCH_DELAY_MS,
@@ -437,5 +438,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onConfirm: confirm,
     onClose: () => dispatch({ type: "closeDialog" }),
   };
-  return <ChatView state={list.state} ui={ui} selected={open} context={context} embedded={embedded} handlers={handlers} dialog={dialog} />;
+  const bot = active?.session.bot_id ?? null;
+  const notice = bot === null ? undefined : <SessionNotice key={bot} bot={bot} now={now} navigate={navigate} />;
+  return <ChatView state={list.state} ui={ui} selected={open} context={context} embedded={embedded} handlers={handlers} dialog={dialog} notice={notice} />;
 }
