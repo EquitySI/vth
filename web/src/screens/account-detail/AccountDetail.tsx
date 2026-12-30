@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { HaltSheet } from "../../components/halt/HaltSheet";
 import type { AccountDetailApi } from "../../design/contract/connectors";
+import { isDemoAccount } from "../../design/contract/liveSession";
 import type { AssignTarget } from "../../design/contract/strategies";
 import { connectApi, type ConnectApi, type ConnectOutcome } from "../connectors/connect";
 import { RemoveAccount } from "../connectors/RemoveAccount";
@@ -12,6 +13,7 @@ import { SwitchDialog } from "../switch-version/SwitchDialog";
 import { AccountDetailView } from "./AccountDetailView";
 import { doctorSteps as streamDoctor, type DoctorSteps } from "./doctorSteps";
 import { RunCardSection } from "./RunCardSection";
+import { SessionCard } from "./SessionCard";
 import {
   FILLS_PAGE,
   HISTORY_ROWS,
@@ -74,10 +76,12 @@ export function AccountDetail(props: AccountDetailProps) {
   const [ui, dispatch] = useReducer(accountReducer, FILLS_PAGE, initialAccountUi);
   const [removing, setRemoving] = useState(false);
   const [live, setLive] = useState(NO_LIVE);
-  /** Counts what changes the account (a switch, a status the PC reported, a sign-in, a halt): the Run card reads its slot
-   * again on each. */
+  /** Counts what changes the account (a switch, a stop, a status the PC reported, a sign-in, a halt): the Run card reads its
+   * slot again on each, and the session's card its session. */
   const [switched, setSwitched] = useState(0);
   const readRunAgain = () => setSwitched((count) => count + 1);
+  /** Counts the changes the Run card made itself: it has read its slot, the session's card has not read its session. */
+  const [runChanged, setRunChanged] = useState(0);
 
   const head = useFollowed((signal) => api.head(accountKey, signal), { now });
   const snapshot = useFollowed((signal) => api.snapshot(accountKey, signal), { now });
@@ -327,10 +331,12 @@ export function AccountDetail(props: AccountDetailProps) {
             onChanged={() => {
               head.refresh();
               history.refresh();
+              setRunChanged((count) => count + 1);
             }}
           />
         ) : undefined
       }
+      session={isDemoAccount(accountKey) && !head.state.data?.unavailable ? <SessionCard account={accountKey} now={now} onSignIn={onSignIn} changed={switched + runChanged} /> : undefined}
       dialog={
         removing ? (
           <RemoveAccount account={accountKey} onRemoved={() => {

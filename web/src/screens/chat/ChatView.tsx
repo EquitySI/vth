@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { ChatSession, ChatView as ChatData } from "../../design/contract/chat";
 import { Avatar, Badge, Button, EmptyState, Menu, Notice, Select, SessionSwitch, SessionTabs, Skeleton, Text, useDevice, type MenuGroup } from "../../design/primitives";
@@ -53,6 +53,8 @@ export interface ChatViewProps {
   open?: ChatOpen | undefined;
   /** The Sessions tab of an agent's page. */
   embedded?: boolean | undefined;
+  /** A line above the message box that is no part of the transcript (`SessionNotice`). */
+  notice?: ReactNode | undefined;
 }
 
 /** The New session menu: Renew Home (an agent's chat only), then a session with each harness, one that cannot answer off. */
@@ -72,7 +74,7 @@ export function newSessionGroups(data: Pick<ChatData, "harnesses">, home: ChatSe
   ];
 }
 
-export function ChatView({ state, ui, selected, context, handlers, dialog, open, embedded }: ChatViewProps) {
+export function ChatView({ state, ui, selected, context, handlers, dialog, open, embedded, notice }: ChatViewProps) {
   const [sheet, setSheet] = useState<SwitchStep | null>(null);
   const { platform } = useDevice();
   const now = useNow();
@@ -241,7 +243,14 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
           ) : undefined
         }
         bare={conversation !== null}
-        footer={conversation ? <Footer {...conversation} /> : undefined}
+        footer={
+          conversation ? (
+            <>
+              {notice}
+              <Footer {...conversation} />
+            </>
+          ) : undefined
+        }
       >
         {conversation ? (
           <Messages key={conversation.active.session.id} {...conversation} />

@@ -68,6 +68,8 @@ const LABEL: Record<string, string> = {
   done: "Steps done",
   failed: "Steps failed",
   skipped: "Steps skipped",
+  code: "Code",
+  bar: "Last bar",
 };
 
 const CAUSE: Record<string, string> = {
@@ -81,6 +83,34 @@ const STOP_REASON: Record<string, string> = {
   data_end: "The feed ran out of bars",
   cancelled: "Cancelled",
   error: "Ended on an error",
+};
+
+/** Why a live session waited (`wait.reason`): an alert tells of a wait that lasted, or that is over. */
+const WAIT_REASON: Record<string, string> = {
+  VENUE: "The venue did not answer",
+  SETTLING: "An order was not settled",
+  FEED: "No new bar came",
+  SIGN_IN: "The account needed a sign-in",
+  RESTART: "The process of the session was gone",
+};
+
+/** Why a live session ended, by its code (Spec 33 sections 14.8 and 14.9); the code itself stands behind the words. */
+const STOP_CODE: Record<string, string> = {
+  LIVE_SESSION_HALTED: "The account is halted",
+  LIVE_SESSION_STOPPED: "Its process was ended, or its request cannot be read",
+  LIVE_SESSION_DEMO_ONLY: "The account is not proved to be a demo account",
+  LIVE_SESSION_CLOCK: "The clock of the PC does not fit the bars",
+  LIVE_SESSION_UNSETTLED: "The result of an order is not known",
+  LIVE_SESSION_CRASHING: "It crashed five times within an hour",
+  LIVE_SESSION_FAILING: "Bars failed in a row, or the venue gave no good answer",
+  LIVE_SESSION_ERROR: "An error the session does not go on after",
+};
+
+/** The reasons of the kinds that have words for them. */
+const REASON_OF_KIND: Partial<Record<Alert["kind"], Record<string, string>>> = {
+  paper_stopped: STOP_REASON,
+  live_session_waiting: WAIT_REASON,
+  live_session_back: WAIT_REASON,
 };
 
 export interface DetailLine {
@@ -105,8 +135,15 @@ function valueOf(alert: Alert, key: string, value: string | number | null): stri
     if (key === "cause") {
       return CAUSE[value] ?? value;
     }
-    if (key === "reason" && alert.kind === "paper_stopped") {
-      return STOP_REASON[value] ?? value;
+    if (key === "reason") {
+      return REASON_OF_KIND[alert.kind]?.[value] ?? value;
+    }
+    if (key === "code") {
+      const words = STOP_CODE[value];
+      return words ? `${words} (${value})` : value;
+    }
+    if (key === "bar") {
+      return localTime(value);
     }
     return value;
   }
