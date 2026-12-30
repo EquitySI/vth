@@ -14,7 +14,8 @@ risk state and order ids. A bar that was already processed is never decided twic
 
 The loop holds the write lock of the file for one bar at a time, never while the alpha runs, and
 the file is in WAL mode while a session has it open, so a reader never waits for the loop. The
-``STOP`` file beside it ends a session also when the control row cannot be written.
+``STOP`` file beside it ends a session also when the control row cannot be written. While the feed
+has no new bar the session looks at both several times a second (:class:`_Waiting`).
 
 The one-shot signal path (:func:`signal_bar`) is the same alpha and ``Simulator.step`` call for a
 single bar; ``vth signal`` and ``vth live run`` both use it.
@@ -99,6 +100,13 @@ MAX_ALPHA_ERRORS = 3
 STOP_SECONDS = 5.0
 #: How long ``--new-session`` waits for a session that is ending to close the old state file.
 CLOSE_SECONDS = 10.0
+#: The longest time between two looks at the control while a session waits for a bar. An
+#: eighth, so that the steps of a wait add up to whole seconds exactly.
+LOOK_SECONDS = 0.125
+#: How long a session that is stopped in that wait tries to write that it stopped, and how long any
+#: session that ends waits for a reader to close the state file. One look and both waits leave time
+#: for the process to exit in the second that a stop has (Spec 15 section 8).
+END_SECONDS = 0.25
 #: Bars of the history stored in one transaction.
 HISTORY_BARS = 200
 
@@ -243,7 +251,7 @@ def _session_file(path: Path) -> Iterator[sqlite3.Connection]:
         finally:
             conn.rollback()
             with suppress(sqlite3.Error, PaperError):
-                _single_file(conn, 1.0)
+                _single_file(conn, END_SECONDS)
 
 
 # -- feeds ----------------------------------------------------------------------------------------
@@ -281,6 +289,9 @@ class DatasetFeed:
         self.poll = poll
         self.sleep = sleep
         self.seen: set[datetime] = set()
+        #: Asked every ``LOOK_SECONDS`` while the feed waits for a bar; True ends the feed. A paper
+        #: session sets it. Without it the feed sleeps ``poll`` seconds at a time.
+        self.over: Callable[[], bool] | None = None
 
     def describe(self) -> str:
         return f"dataset:{self.dataset_id}" + (":follow" if self.follow else "")
@@ -298,6 +309,30 @@ class DatasetFeed:
             by_time[when].append((row[1], row[2], row[3], row[4], row[5], row[6]))
         return [Batch(t, rows) for t, rows in sorted(by_time.items())]
 
+    def _file(self) -> tuple[int, int, int] | None:
+        """Which file the dataset is now: a writer replaces it, so new bars are another file."""
+        try:
+            found = data_service._path(self.settings, self.dataset_id).stat()
+        except OSError:  # replaced just now: it is read, as without this look
+            return None
+        return found.st_ino, found.st_mtime_ns, found.st_size
+
+    def _wait(self, cancel: Any) -> bool:
+        """Wait until it is time to look for bars again; True when ``over`` ended the feed."""
+        if self.over is None:
+            self.sleep(self.poll)
+            return False
+        left = self.poll
+        while True:
+            step = min(left, LOOK_SECONDS)
+            if self.over():
+                return True
+            self.sleep(step)
+            cancel.check()
+            left -= step
+            if left <= 0:  # once more, so that a stop does not have to wait for the read
+                return self.over()
+
     def history(self) -> list[Batch]:
         """Batches before the start (all existing ones when following)."""
         batches = self._batches()
@@ -313,9 +348,14 @@ class DatasetFeed:
     def batches(self, cancel: Any) -> Iterator[Batch]:
         """The batches to trade on, oldest first. A following feed never ends."""
         last_signature: tuple[datetime, int] | None = None
+        read: tuple[int, int, int] | None = None
+        fresh: list[Batch] = []
         while True:
             cancel.check()
-            fresh = [b for b in self._batches() if b.time not in self.seen]
+            file = None if self.over is None else self._file()
+            if file is None or file != read:  # the same file has the same bars: a wait is cheap
+                fresh = [b for b in self._batches() if b.time not in self.seen]
+                read = file
             if not self.follow:
                 for b in fresh:
                     self.seen.add(b.time)
@@ -331,7 +371,9 @@ class DatasetFeed:
             for b in ready:
                 self.seen.add(b.time)
                 yield b
-            self.sleep(self.poll)
+            fresh = fresh[len(ready) :]
+            if self._wait(cancel):
+                return
 
 
 def parse_live_feed(text: str) -> dict[str, Any]:
@@ -799,6 +841,8 @@ def _run_session(
         errors_in_row = 0
         bars_done = 0
         stopping = False
+        waiting = _Waiting(conn, db_path, sim, clock, say)
+        feed.over = waiting.over
         for batch in feed.batches(cancel):
             cancel.check()
             stamp = _iso(batch.time)
@@ -905,7 +949,9 @@ def _run_session(
                 session.stopped_by = control.by
                 break
         final = sim.account()
-        if not stopping:  # the feed ended; a stop after its last bar still counts as one
+        if waiting.ended is not None:
+            stopping, session.stopped_by = True, waiting.ended.by
+        elif not stopping:  # the feed ended; a stop after its last bar still counts as one
             last = _control(conn, db_path)
             stopping, session.stopped_by = last.state == "stopped", last.by
         return {
@@ -1179,18 +1225,75 @@ def _write_stopped(conn: sqlite3.Connection, db: Path, clock: Callable[[], datet
 
 
 def _end_stopped(
-    conn: sqlite3.Connection, db: Path, clock: Callable[[], datetime], say: Emit
+    conn: sqlite3.Connection,
+    db: Path,
+    clock: Callable[[], datetime],
+    say: Emit,
+    flatten: bool = False,
+    seconds: float | None = None,
 ) -> None:
     """Write that the session stopped. It has stopped also when that cannot be written."""
     try:
         if not conn.in_transaction:
-            _begin(conn, STOP_SECONDS)
+            _begin(conn, STOP_SECONDS if seconds is None else seconds)
         _write_stopped(conn, db, clock)
-        _log_event(conn, "STOPPED", {"flatten": False})
+        _log_event(conn, "STOPPED", {"flatten": flatten})
         conn.commit()
     except (sqlite3.Error, PaperError) as exc:
         conn.rollback()
         say("notice", {"message": f"the session stopped; its state file does not say so: {exc}"})
+
+
+#: What a flatten says while it needs bars that are not there yet, to whoever gave the stop and in
+#: the output of the session.
+_FLATTEN_WAITS = (
+    "The positions close at the open of the next bars, so a session that waits for a bar goes on "
+    "until those bars come. `vth paper stop` without --flatten ends it now and keeps the positions."
+)
+
+
+@dataclass
+class _Waiting:
+    """What a session does while its feed has no new bar: it looks at the control. It decides
+    nothing, and it writes nothing until it ends."""
+
+    conn: sqlite3.Connection
+    db: Path
+    sim: Any
+    clock: Callable[[], datetime]
+    say: Emit
+    #: The control that was last told to the person: its state, and whether it flattens.
+    told: tuple[str, bool] = ("running", False)
+    #: The stop that ended the session in the wait.
+    ended: _Control | None = None
+
+    def over(self) -> bool:
+        """True when a stop ends the session now."""
+        try:
+            control: _Control = _within(self.conn, 0, lambda: _control_now(self.conn, self.db))
+        except PaperError:  # no STOP file, and the row is locked: the next look reads it
+            return False
+        flatten = control.state == "stopped" and control.flatten
+        if control.ends or (flatten and self._flat()):
+            _end_stopped(self.conn, self.db, self.clock, self.say, flatten, END_SECONDS)
+            self.ended = control
+            return True
+        if (control.state, flatten) != self.told:
+            self.told = control.state, flatten
+            self.say("notice", {"message": self._message(control.state)})
+        return False
+
+    def _flat(self) -> bool:
+        """Nothing is held, and no order waits for the open of the next bar."""
+        return not self.sim.account()["positions"] and not self.sim.pending()
+
+    @staticmethod
+    def _message(state: str) -> str:
+        if state == "stopped":
+            return _FLATTEN_WAITS
+        if state == "paused":
+            return "paused: nothing is traded until `vth paper resume`"
+        return "running: the next bar is traded"
 
 
 def _set_aside(db: Path, stop: tuple[int, int] | None) -> None:
@@ -1227,7 +1330,8 @@ def set_control(
     """Tell the running loop what to do: the answer is its status.
 
     A stop writes the STOP file first, then the control row. If the row cannot be written the
-    answer has a ``warning`` that says so: the STOP file ends the session without it.
+    answer has a ``warning`` that says so: the STOP file ends the session without it. A flatten that
+    needs the open of a later bar says that in the ``warning`` too.
     """
     if state not in ("running", "paused", "stopped"):
         raise ConfigError("state must be running, paused or stopped.")
@@ -1294,10 +1398,22 @@ def _stop(db: Path, flatten: bool, by: str) -> dict[str, Any]:
             )
     try:
         shown = status(db, STOP_SECONDS)
+        if flatten and (shown["positions"] or _ordered(db)):
+            warning = _FLATTEN_WAITS if warning is None else f"{warning} {_FLATTEN_WAITS}"
     except (sqlite3.Error, PaperError):
         shown = _no_status(check_stop_file(db))
     answer = {**_answer(shown), "control_state": "stopped", "flatten_on_stop": flatten}
     return answer if warning is None else {**answer, "warning": warning}
+
+
+def _ordered(db: Path) -> bool:
+    """True when the last bar decided to hold something: its orders fill at the next open."""
+    with connect(db, STOP_SECONDS) as conn:
+        found = conn.execute(
+            "SELECT 1 FROM decisions WHERE target_weight != 0"
+            " AND datetime = (SELECT MAX(datetime) FROM equity) LIMIT 1"
+        ).fetchone()
+    return found is not None
 
 
 def _answer(shown: dict[str, Any]) -> dict[str, Any]:
