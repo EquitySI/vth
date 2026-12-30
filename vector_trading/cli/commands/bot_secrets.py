@@ -62,7 +62,10 @@ def _require_bot(env: Env, bot_id: str) -> None:
 def _read_value(env: Env, name: str) -> str:
     """The value from standard input, or from a hidden prompt when that is a terminal."""
     if env.call.stdin is None and sys.stdin is not None and sys.stdin.isatty():
-        value: str = typer.prompt(f"Value of {name}", hide_input=True, err=True)
+        from vector_trading.cli.commands import plugins_cancel
+
+        with plugins_cancel.asking(env):
+            value: str = typer.prompt(f"Value of {name}", hide_input=True, err=True)
         return value
     text = env.stdin_text()
     if text.endswith("\r\n"):

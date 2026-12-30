@@ -15,17 +15,20 @@ This module does not use ``from __future__ import annotations``: Typer reads the
 annotation objects.
 """
 
+from collections.abc import Callable
 from typing import Annotated, Any
 
 import typer
 
 from vector_trading.cli import render, runner
 from vector_trading.cli.commands import (
+    plugins_cancel,
     plugins_catalog,
     plugins_desktop,
     plugins_set,
     plugins_source,
 )
+from vector_trading.cli.commands.plugins_remove import remove as _remove_asking
 from vector_trading.cli.commands.plugins_text import (
     _js_change_text,
     _js_list_text,
@@ -136,7 +139,7 @@ JsAll = Annotated[
 ]
 Yes = Annotated[
     bool,
-    typer.Option("--yes", help="Remove without a prompt, also when accounts use the plugin."),
+    typer.Option("--yes", help="Remove without a prompt, also when something uses the plugin."),
 ]
 Starter = Annotated[
     bool, typer.Option("--starter", help="Install a starter group, or all four without a name.")
@@ -190,6 +193,11 @@ def _change(data: dict[str, Any]) -> Result:
     return Result("vt.plugins.change.v1", data, text, exit_code=EXIT_USER if failed else 0)
 
 
+def _changed(env: Env, work: Callable[[plugins_cancel.Progress], dict[str, Any]]) -> Result:
+    """The result of ``work``; a Ctrl-C during it is said as a cancel."""
+    return _change(plugins_cancel.change(env, work))
+
+
 def _js_exit(data: dict[str, Any]) -> int:
     """2 when an update waits for ``--accept-changes``; 1 when a plugin of ``--all`` failed."""
     docs = data.get("items", [data])
@@ -204,6 +212,10 @@ def _js_result(data: dict[str, Any]) -> Result:
     )
 
 
+def _js_changed(env: Env, work: Callable[[plugins_cancel.Progress], dict[str, Any]]) -> Result:
+    return _js_result(plugins_cancel.change(env, work))
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(plugins_app, name="plugins")
     plugins_source.add(plugins_app)
@@ -213,9 +225,14 @@ def add(app: typer.Typer) -> None:
     @cmd(plugins_app, "list", "vt.plugins.list.v1", group="plugins")
     def plugins_list(env: Env) -> Result:
         """List the plugin packages: installed, version, source and whether they load."""
-        from vector_trading.services import plugin_manager, plugin_starter
+        from vector_trading.services import plugin_manager, plugin_packages, plugin_starter
 
-        data = {**plugin_manager.list_plugins(), "starter": plugin_starter.group_rows()}
+        listed = plugin_manager.list_plugins()
+        items = [
+            item for item in listed["items"]
+            if item["status"] != "not_installed" or plugin_packages.offered(item["name"])
+        ]  # fmt: skip
+        data = {**listed, "items": items, "starter": plugin_starter.group_rows()}
         return Result("vt.plugins.list.v1", data, lambda: _list_text(data))
 
     @cmd(
@@ -265,19 +282,17 @@ def add(app: typer.Typer) -> None:
 
             if commit is not None or folder is not None:
                 raise ConfigError("--commit and --folder work only with --url")
-            data = plugin_install.install(
+            return _changed(env, lambda progress: plugin_install.install(
                 str(name), version, settings=env.settings, allow_yanked=allow_yanked,
-                dry_run=dry_run, notice=env.notice, progress=env.progress,
-            )  # fmt: skip
-            return _change(data)
+                dry_run=dry_run, notice=env.notice, progress=progress,
+            ))  # fmt: skip
         from vector_trading.services import plugin_install
 
-        data = plugin_install.install_from(
+        return _changed(env, lambda progress: plugin_install.install_from(
             name, url=url, path=path, version=version, commit=commit, folder=folder,
             allow_yanked=allow_yanked, dry_run=dry_run, settings=env.settings, notice=env.notice,
-            progress=env.progress,
-        )  # fmt: skip
-        return _change(data)
+            progress=progress,
+        ))  # fmt: skip
 
     @cmd(
         plugins_app,
@@ -300,17 +315,10 @@ def add(app: typer.Typer) -> None:
         _typed_on_terminal("update", name)
         from vector_trading.services import plugin_install
 
-        return _change(
-            plugin_install.update(
-                name,
-                version,
-                settings=env.settings,
-                commit=commit,
-                allow_yanked=allow_yanked,
-                notice=env.notice,
-                progress=env.progress,
-            )
-        )
+        return _changed(env, lambda progress: plugin_install.update(
+            name, version, settings=env.settings, commit=commit, allow_yanked=allow_yanked,
+            notice=env.notice, progress=progress,
+        ))  # fmt: skip
 
     @cmd(plugins_app, "pin", "vt.plugins.change.v1", group="plugins", gateway=False)
     def plugins_pin(env: Env, name: Name, version: PinVersion = None) -> Result:
@@ -352,18 +360,10 @@ def add(app: typer.Typer) -> None:
     )
     def plugins_remove(env: Env, name: Name, yes: Yes = False) -> Result:
         """Remove what is installed under a name (terminal only): a package, a JS plugin, or a
-        profile or dataset vth installed from the catalog; it reads no catalog. When accounts use
-        a connector package, it names them and asks first."""
+        profile or dataset vth installed from the catalog; it reads no catalog. It names what uses
+        the plugin (accounts, datasets, profiles, alphas, strategies, bots, schedules) and asks."""
         _typed_on_terminal("remove", name)
-        from vector_trading.services import plugin_install
-
-        name = plugin_install.typed_name(name, "remove", env.notice)
-        plugins_set.confirm_accounts(env, name, yes)
-        return _change(
-            plugin_install.remove(
-                name, settings=env.settings, notice=env.notice, progress=env.progress
-            )
-        )
+        return _change(_remove_asking(env, name, yes))
 
     @cmd(plugins_app, "migrate", "vt.plugins.migrate.v1", group="plugins", gateway=False)
     def plugins_migrate(env: Env) -> Result:
@@ -444,25 +444,17 @@ def add(app: typer.Typer) -> None:
             from vector_trading.services.plugin_sources.install import js_install_from_catalog
 
             with reading(not dry_run):
-                data = js_install_from_catalog(
-                    name, version, dry_run=dry_run, notice=env.notice, progress=env.progress
-                )
-            return _js_result(data)
+                return _js_changed(env, lambda progress: js_install_from_catalog(
+                    name, version, dry_run=dry_run, notice=env.notice, progress=progress
+                ))  # fmt: skip
         if version is not None:
             raise ConfigError("--version works with an install by id: leave out --url and --path")
         from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_versions.js_install(
-            name,
-            url=url,
-            commit=commit,
-            path=path,
-            folder=folder,
-            dry_run=dry_run,
-            notice=env.notice,
-            progress=env.progress,
-        )
-        return _js_result(data)
+        return _js_changed(env, lambda progress: plugin_js_versions.js_install(
+            name, url=url, commit=commit, path=path, folder=folder, dry_run=dry_run,
+            notice=env.notice, progress=progress,
+        ))  # fmt: skip
 
     @cmd(
         plugins_app,
@@ -489,11 +481,10 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import plugin_js_update, plugin_readme_store
 
         with plugin_readme_store.reading():
-            data = plugin_js_update.js_update(
+            return _js_changed(env, lambda progress: plugin_js_update.js_update(
                 name, to=to, accept_changes=accept_changes, notice=env.notice,
-                progress=env.progress, emit=lambda doc: env.event("change", document=doc),
-            )  # fmt: skip
-        return _js_result(data)
+                progress=progress, emit=lambda doc: env.event("change", document=doc),
+            ))  # fmt: skip
 
     @cmd(
         plugins_app,

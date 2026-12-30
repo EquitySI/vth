@@ -79,7 +79,7 @@ export const schedules: Readonly<Record<string, string>> = {
   "Edit": "Sửa",
   "Edit {}": "Sửa {}",
   "{} is on": "{} đang bật",
-  "Bot disabled": "Bot đang tắt",
+  "Agent disabled": "Agent đang tắt",
   "All paused": "Tạm dừng hết",
   "Paused": "Đã tạm dừng",
   "Timed out": "Quá giờ",
@@ -132,6 +132,11 @@ export const schedules: Readonly<Record<string, string>> = {
   "Duration": "Thời lượng",
   "Trigger": "Kích hoạt",
   "By hand": "Thủ công",
+  // the log of a command run
+  "Due": "Đến hạn",
+  "Timed out after {n} min.": "Quá giờ sau {} phút.",
+  "Timed out after {n} s.": "Quá giờ sau {} giây.",
+  "The script and its child processes were stopped.": "Script và các tiến trình con của nó đã được dừng.",
   "Schedule · {}": "Lịch chạy · {}",
   "By hand · {}": "Thủ công · {}",
   "{} · Schedule": "{} · Lịch chạy",
@@ -192,7 +197,7 @@ export const schedules: Readonly<Record<string, string>> = {
   "Run once when the PC is back": "Chạy một lần khi PC bật lại",
   "Run once when the PC is back, within {n} h": "Chạy một lần khi PC bật lại, trong vòng {} giờ",
   "Run once when the PC is back, within {n} min": "Chạy một lần khi PC bật lại, trong vòng {} phút",
-  "The bot's own": "Theo bot",
+  "The agent's own": "Theo agent",
 
   // the form
   "Edit schedule": "Sửa lịch chạy",
@@ -253,10 +258,8 @@ export const schedules: Readonly<Record<string, string>> = {
   "The run took longer than {n} minutes and was stopped.": "Lượt chạy quá {} phút nên đã bị dừng.",
 
   // The design's words this file did not have yet (UX-08c).
-  "Agent disabled": "Agent đang tắt",
   "Change the agent or the state.": "Đổi agent hoặc trạng thái.",
   "Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.": "Lịch chạy củan agent không được kích hoạt cho đến khi bật agent. Lượt bị lỡ theo quy tắc bên dưới.",
-  "The agent's own": "Theo agent",
   "Pick an agent": "Chọn agent",
   "Each run opens a new chat with the agent and sends this.": "Mỗi lượt mở một chat mới với agent và gửi nội dung này.",
   "Pick the agent that runs it.": "Chọn agent sẽ chạy.",

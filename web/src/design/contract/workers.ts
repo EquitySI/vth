@@ -177,6 +177,8 @@ export interface WorkerReady {
   plugins: ReadyPlugin[];
   /** The worker's result spool as it answered now (DIST-08); null when it holds none or did not answer. */
   spool?: Worker["spool"] | undefined;
+  /** Whether it runs command schedules, as it answered now; null when it did not say. */
+  accepts_commands?: boolean | null | undefined;
 }
 
 // ---- jobs: `vth jobs list|show|cancel|retry` (DIST-01, DIST-04) ----

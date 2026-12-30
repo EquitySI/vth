@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services.plugin_sources.base import FileTooLarge
+from vector_trading.services.plugin_sources.network import unreachable
 
 __all__ = [
     "CATALOG_BYTES",
@@ -138,6 +139,6 @@ class RawHttp:
                 raise FileTooLarge(f"{path.rsplit('/', 1)[-1]} is larger than {limit} bytes")
             return Reply(200, response.getheader("ETag"), body)
         except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
-            raise DataError(f"cannot read {RAW_HOST}: {type(exc).__name__}") from None
+            raise unreachable(RAW_HOST, exc) from None
         finally:
             connection.close()

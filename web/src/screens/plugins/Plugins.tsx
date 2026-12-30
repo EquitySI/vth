@@ -7,7 +7,7 @@ import { ErrorNotice } from "../overview/ErrorNotice";
 import { useTicker } from "../devices/useTicker";
 import { NowProvider } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
-import { marketAddress, pluginsAddress, type PluginsAddress } from "./address";
+import { marketAddress, NO_FILTERS, pluginsAddress, type PluginsAddress } from "./address";
 import { CreatePlugin } from "./CreatePlugin";
 import { Loaded, marketLine } from "./Loaded";
 import { INITIAL, pluginsUi, withPairing } from "./pageState";
@@ -21,8 +21,8 @@ import { type PluginListProps } from "./PluginList";
 import { markIncluded, readIncluded, readInstalled, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
-// catalog: `/plugins` lists every installed plugin of all five kinds (`installed.ts`), with the Create a plugin
-// section (`?create=1`); `/plugins/marketplace` shows every entry as a card, with its filters. It reads the catalog and
+// catalog: `/plugins` lists every installed plugin of all five kinds (`installed.ts`), or only those of `?kind=`, with the
+// Create a plugin section (`?create=1`); `/plugins/marketplace` shows every entry as a card, with its filters. It reads the catalog and
 // what this machine offers on load, on Refresh and on Check for updates; nothing polls but a change that runs. A click on Install, Update, a version,
 // or Remove only changes the address; the address opens the review, which `prepare` reads and only its main button
 // applies. A change that runs is looked at once a second until it ends. A package, a profile or a dataset needs a page
@@ -411,10 +411,10 @@ export function Plugins(props: PluginsProps) {
     reading: { error: catalog.state.error, slow: catalog.state.slow, retry: catalog.retry },
   };
   // ---- with nothing installed the marketplace is where Plugins opens ----
-  // Only the plain address: a detail, a change, the withdrawn versions or the Create section stay where they were asked
-  // for, and so does a change that runs or ended here.
+  // Only the plain address: the kinds a person asked for, a detail, a change, the withdrawn versions or the Create section
+  // stay where they were asked for, and so does a change that runs or ended here.
   const count = installedCount(listing?.entries ?? null, hosted.state.data, held.state.data);
-  const plain = address.page === "list" && !address.create && !address.yanked && change === null && address.item === null && Object.keys(ui.jobs).length === 0;
+  const plain = address.page === "list" && address.filters.kinds.length === 0 && !address.create && !address.yanked && change === null && address.item === null && Object.keys(ui.jobs).length === 0;
   const leave = useEffectEvent(() => navigate(marketAddress(), { replace: true }));
   useEffect(() => {
     if (plain && count === 0) {
@@ -452,6 +452,7 @@ export function Plugins(props: PluginsProps) {
       ) : null}
     </Stack>
   );
+  const createKind = (address.filters.kinds.length === 1 ? address.filters.kinds[0] : null) ?? "page";
   const countLine = count === null ? undefined : count === 0 ? "Nothing is installed yet" : `${count} installed`;
   return (
     <NowProvider now={clock}>
@@ -465,7 +466,13 @@ export function Plugins(props: PluginsProps) {
         <Stack gap={4}>
           {market ? null : <StarterNotice starter={starter} />}
           {!market && address.create ? (
-            <CreatePlugin copied={ui.copied} onCopy={onCopy} onClose={() => navigate(here({ create: false }), { replace: true })} />
+            <CreatePlugin
+              kind={createKind}
+              onKind={(kind) => navigate(here({ filters: { ...NO_FILTERS, kinds: [kind] } }), { replace: true })}
+              copied={ui.copied}
+              onCopy={onCopy}
+              onClose={() => navigate(here({ create: false }), { replace: true })}
+            />
           ) : null}
           {catalog.state.data === null ? (
             catalog.state.status === "error" && catalog.state.error ? (

@@ -429,7 +429,9 @@ says at which call of a port the process dies, before or after it or in the midd
 gets no answer, is refused, hangs, or is lost; when the venue is away and when the sign-in ends and returns; and how
 late the PC wakes from a sleep. A process that died comes back with `comeback=True`. The rules are judged by what
 the venue saw and what was on disk, never by what the session says of itself, and after the trouble each later bar
-must be decided with every order known: a session that does nothing breaks no "never". Besides the drawn stories,
+must be decided with every order known: a session that does nothing breaks no "never". An answer can also come
+6 s after the session gave its question up: a refusal of the sign-in then counts for LIV-R19, and any other one
+settles nothing and shows nothing. Besides the drawn stories,
 five of them die at every single step, once and twice.
 
 **The model.** `proofs/tla/LiveSession.tla` holds LIV-R10 and LIV-R14: one action is one write of a file or one
@@ -703,7 +705,7 @@ reference, which needs Java.
 6. A rule, a generator, a time limit or an outcome count is never weakened to get a pass. A rule that
    the code breaks is a bug: fix it, or mark it `known_broken` with the link of an open issue.
 7. Each pytest suite of a manifest has the option `-o faulthandler_timeout=0`. Every other pytest run
-   prints all stacks when a test takes over 120 s; with Python 3.11 to 3.13 that print can crash the
+   prints all stacks when a test takes over 300 s; with Python 3.11 to 3.13 that print can crash the
    worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 8. The gate runs up to six suites at once, and a suite ends with its slowest worker. A pytest-xdist worker
    holds the test it runs and the next one, and no other worker takes that one over. So the suites of

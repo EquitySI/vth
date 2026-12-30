@@ -46,4 +46,14 @@ export const chat: Readonly<Record<string, string>> = {
   "Untitled": "Chưa đặt tên",
   "{} is off": "{} đang tắt",
   "Wait for it, or stop it, before you start a new session.": "Hãy đợi, hoặc dừng nó, trước khi bắt đầu phiên mới.",
+  // the line of a live session above the message box
+  "{} waits:": "{} đang chờ:",
+  "{} stopped:": "{} đã dừng:",
+  "the venue does not answer.": "venue không trả lời.",
+  "the venue needs a sign-in.": "venue cần đăng nhập.",
+  "an order is not settled yet.": "một lệnh chưa rõ kết quả.",
+  "the price stream is not there.": "không có luồng giá.",
+  "the session starts again.": "phiên đang được chạy lại.",
+  "Open the account": "Mở tài khoản",
+  "Open the account {}": "Mở tài khoản {}",
 };

@@ -12,7 +12,10 @@ export type AlertKind =
   | "needs_sign_in"
   | "run_finished"
   | "run_failed"
-  | "examples_done";
+  | "examples_done"
+  | "live_session_waiting"
+  | "live_session_back"
+  | "live_session_stopped";
 
 /** `critical` means trading stopped or a session died and a person must act. Shown as a word with an icon. */
 export type Severity = "info" | "warning" | "critical";
