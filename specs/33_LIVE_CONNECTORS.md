@@ -1029,6 +1029,71 @@ same data in local mode only and takes no file path.
 | tracking error (bps) | The sample standard deviation (n - 1) across decision bars of each bar's weighted shortfall; `null` below 2 bars. |
 | unknown | A summary or symbol value is `null`, with its reason in `fills.reasons`, when any of its sent orders is `not_read` (counted in `fills.orders_not_read`) or any filled order lacks the value: never a mean over the rest, never `0`. Per-order values stay for the orders that are read. `fills.state` is `unknown` with no journal (the v1 block of six keys), `read` when the claim holds, is settled for the newest sent order and leaves no sent order `not_read`, else `stale` with `reason` and, when a read can help, `next`: the `vth connectors fills` command that reads on from the stored cursor. |
 
+### 10.3 Profit and loss of an account (read only)
+
+`connectors account` and `connectors positions` say what a position gained, and `connectors account KEY
+--day` what the trading day brought (`services/connector_figures.py`, `services/connector_positions.py`).
+Each figure comes from the account's snapshot or its fill journal (section 5.7). One that cannot be known
+is `null`, and `unknown` beside it has `{field: reason}`. Nothing is stored or converted between
+currencies, and no percentage is made. The rules are `PNL-R1` to `PNL-R11`
+([Spec 43](43_LOGIC_PROOF.md) section 3.18). `--day` is refused to the phone: its `connectors account` has no option.
+
+**Numbers.** `Decimal` with 50 digits, half-even, written as strings. A sum is made first and rounded
+last, to 12 decimals, without an exponent and without `-0`.
+
+**A position** (each of `connectors account`, each row of `positions --by account`) also has:
+
+| Field | Value |
+|---|---|
+| `notional` | The size of `market_value` |
+| `unrealized_pnl` | `qty` x (`market_price` - `avg_price`) |
+| `mark_at` | The time of the read: a venue gives a mark no time of its own. It has whole seconds, as the snapshot's `at` |
+| `mark_source`, `average_source` | `venue`, or `null` without a mark and without a cost |
+
+`connectors account` also has `totals: {notional, unrealized_pnl, unknown}` in the account's currency: `null`
+when one part is, `"0"` without a position. `positions --by symbol` has `notional`, `unrealized_pnl`,
+`market_price`, `mark_at` and `unknown` for each symbol and currency; the mark is the newest usable one of its accounts.
+
+The average is trusted for the fill venues `fake` and `dnse` (`registry.fill_venue`), when it is above
+0. Every other venue has `average_source` and `unrealized_pnl` `null`; `avg_price` stays as the venue's
+connector gives it. Another venue joins in an issue of its own, with a recorded answer that has a cost.
+
+| Reason | When |
+|---|---|
+| `no_mark` | The venue gave no price |
+| `bad_mark` | The price is NaN, infinite, zero or negative (`REC-R3`) |
+| `stale_mark` | The read is more than `QUOTE_MAX_AGE` (5 seconds) from the clock right after it, in either direction |
+| `no_average_price` | The venue gives no cost |
+| `other_value` | `market_value` is not `qty` x `market_price`: a multiplier is in it that the core does not know |
+| `fills_not_complete` | The journal does not claim every fill from the start of the day to the read |
+| `older_position` | The realized figure needs the cost of a position from before the claim |
+| `open_at_day_start` | The symbol was held at the start of the day, and no price of that moment is stored |
+| `fee_in_asset` | A fee was paid in the asset itself, so the quantity and the fills differ |
+| `other_currency` | The amount is not known to be in the account's currency |
+| `moving` | A fill came during the read, twice |
+| `different_venues` | By symbol only: the accounts are of more than one venue |
+
+**The day** (`day`): `date`, `timezone` and `start` (from 00:00 `Asia/Ho_Chi_Minh` for `dnse`, else 00:00
+`UTC`, on the day of the snapshot), `read_through` (the end of the claim), `realized_pnl`, `fees`, `fees_included` and
+`total_pnl`, each the sum over `symbols`, and one row in `symbols` for each symbol held or traded that day.
+
+- **Reads.** A venue that cannot claim its fills is not asked for them. Else: the fills from the journal's
+  cursor to an empty page, at most 50 pages; the snapshot; one more page, which must be empty. A fill in that
+  page, one that another process stored meanwhile, or one that is newer than the snapshot repeats
+  the whole read once; then the figures are `null` with `moving`. A failed fill read leaves them `null` with
+  `fills_not_complete`, and the positions are shown. These are the reads of `connectors fills` and
+  `connectors account`, with the same rights, and none writes to a venue.
+- **Realized.** Average cost, less the fees. The fills since the start of the claim are replayed by `at`, then
+  `fill_id`, from the quantity now less all of them. The cost is known from the first moment the quantity is 0 or
+  the position turns over. When it is not, but the day only made the position smaller and some of it is
+  still held, the cost is the venue's average. A day without a fill realized `"0"`. A `null` with
+  `other_value` hides the realized figure of a day with fills too.
+- **Fees.** A fee in another currency is not taken off and never counted as zero: `fees` is `null` and
+  `fees_included` false, and the two profits are before fees.
+- **Total.** `qty` x mark - buys + sells - fees, only when nothing was held at the start of the day.
+- **Pairs.** A venue other than `fake` and `dnse` may name a position by its coin (`BTC`, in USD) and its fills
+  by their pair (`BTC-USDT`, in USDT). Then neither has a figure on a day with such a fill: `other_currency`.
+
 ## 11. Waves, review rule
 
 | Wave | Cards | Gate |

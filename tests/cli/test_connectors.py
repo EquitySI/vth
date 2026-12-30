@@ -929,6 +929,7 @@ def test_accounts_account_and_remove(pbt: Pbt) -> None:
     snapshot = ok(pbt("connectors", "account", "fake:main", "--json"))
     assert snapshot["key"] == "fake:main" and snapshot["currency"] == "USDT"
     assert isinstance(snapshot["cash"], str)
+    assert [row["unrealized_pnl"] for row in snapshot["positions"]] == ["500", "200"]
     refused = failed(pbt("connectors", "remove", "fake:main", "--json"), "CONNECTOR_CONFIG", 1)
     assert refused["details"]["field"] == "yes"
     removed = ok(pbt("connectors", "remove", "fake:main", "--yes", "--json"))
@@ -1052,11 +1053,36 @@ def test_positions_by_account_list_each_account_and_name_the_unread_ones(pbt: Pb
     assert "Not read" in text and "fake:cold" in text and MARKER not in text
 
 
+def test_the_day_of_an_account_needs_a_symbol_that_was_bought_today(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test connector holds 0.5 BTCUSDT whatever is bought: 0.5 bought reads as opened today."""
+    monkeypatch.setenv("VT_HOME", str(home))  # where it keeps its orders from call to call
+    authed(pbt)
+    ok(pbt("connectors", "enable", "fake:main", "--caps-currency", "USDT", "--max-order-value",
+           "20000", "--json"))  # fmt: skip
+    assert "day" not in ok(pbt("connectors", "account", "fake:main", "--json"))
+
+    def day() -> dict[str, dict[str, Any]]:
+        data = ok(pbt("connectors", "account", "fake:main", "--day", "--json"))
+        return {row["symbol"]: row for row in data["day"]["symbols"]}
+
+    ok(submit(pbt, "--live", order={**ORDER, "qty": "0.5"}))
+    rows = day()
+    assert (rows["BTCUSDT"]["total_pnl"], rows["BTCUSDT"]["fees"]) == ("-15.5", "15.5")
+    assert rows["ETHUSDT"]["unknown"] == {"total_pnl": "open_at_day_start"}
+    text = pbt("connectors", "account", "fake:main", "--day").stdout
+    assert "-15.5" in text and "- (open_at_day_start)" in text
+    ok(submit(pbt, "--live", order={**ORDER, "client_order_id": "c2", "qty": "0.5"}))
+    assert day()["BTCUSDT"]["unknown"]["total_pnl"] == "open_at_day_start"
+
+
 def test_positions_by_symbol_sum_quantities_and_values_exactly(pbt: Pbt) -> None:
     authed(pbt, "fake:main")
     authed(pbt, "fake:second")
     data = ok(pbt("connectors", "positions", "--by", "symbol", "--json"))
     assert data["by"] == "symbol" and data["errors"] == []
+    assert all(row.pop("mark_at").endswith("Z") for row in data["positions"])
     assert data["positions"] == [
         {
             "symbol": "BTCUSDT",
@@ -1064,6 +1090,10 @@ def test_positions_by_symbol_sum_quantities_and_values_exactly(pbt: Pbt) -> None
             "qty": "1.0",
             "avg_price": "30000",
             "market_value": "31000",
+            "market_price": "31000",
+            "notional": "31000",
+            "unrealized_pnl": "1000",
+            "unknown": {},
             "accounts": ["fake:main", "fake:second"],
         },
         {
@@ -1072,6 +1102,10 @@ def test_positions_by_symbol_sum_quantities_and_values_exactly(pbt: Pbt) -> None
             "qty": "4",
             "avg_price": "1900",
             "market_value": "8000",
+            "market_price": "2000",
+            "notional": "8000",
+            "unrealized_pnl": "400",
+            "unknown": {},
             "accounts": ["fake:main", "fake:second"],
         },
     ]
@@ -1080,22 +1114,32 @@ def test_positions_by_symbol_sum_quantities_and_values_exactly(pbt: Pbt) -> None
 
 
 def test_a_symbol_held_in_two_currencies_is_never_summed_across_them() -> None:
+    from vector_trading.services.connector_figures import with_figures
     from vector_trading.services.connector_positions import by_symbol
 
-    def position(qty: str, value: str | None) -> dict[str, Any]:
-        return {"symbol": "BTC", "qty": qty, "avg_price": "10", "market_value": value}
+    at = datetime(2026, 12, 31, tzinfo=UTC)
+
+    def account(key: str, currency: str, qty: str, value: str | None) -> tuple[str, dict[str, Any]]:
+        position = {"symbol": "BTC", "qty": qty, "avg_price": "10", "market_value": value}
+        position["market_price"] = None if value is None else "12"
+        seen = {"currency": currency, "positions": [position], "at": "2026-12-31T00:00:00Z"}
+        return key, with_figures(key, seen, at)
 
     rows = by_symbol(
         [
-            ("a:usd", {"currency": "USD", "positions": [position("1", "11")]}),
-            ("b:vnd", {"currency": "VND", "positions": [position("2", None)]}),
-            ("c:usd", {"currency": "USD", "positions": [position("0.5", "6")]}),
+            account("fake:a", "USD", "1", "12"),
+            account("fake:b", "VND", "2", None),
+            account("fake:c", "USD", "0.5", "6"),
         ]
     )
     assert [(r["currency"], r["qty"], r["market_value"], r["accounts"]) for r in rows] == [
-        ("USD", "1.5", "17", ["a:usd", "c:usd"]),
-        ("VND", "2", None, ["b:vnd"]),
+        ("USD", "1.5", "18", ["fake:a", "fake:c"]),
+        ("VND", "2", None, ["fake:b"]),
     ]
+    assert [r["unrealized_pnl"] for r in rows] == ["3", None]
+    assert rows[1]["unknown"] == dict.fromkeys(
+        ("notional", "unrealized_pnl", "market_price", "mark_at"), "no_mark"
+    )
 
 
 def test_venues_count_the_accounts_of_a_venue(pbt: Pbt, binance_plugin: None) -> None:

@@ -70,6 +70,7 @@ __all__ = [
     "FillReport",
     "OrderFacts",
     "Snapshot",
+    "claim",
     "expected_profile",
     "measure_fills",
     "read_snapshot",
@@ -246,7 +247,7 @@ def expected_profile(
         return None, reference, f"profile '{reference}' did not resolve ({type(exc).__name__})"
 
 
-def _claim(connector: str, snap: Snapshot) -> tuple[tuple[datetime | None, datetime] | None, str]:
+def claim(connector: str, snap: Snapshot) -> tuple[tuple[datetime | None, datetime] | None, str]:
     """``(since, read_through)`` of a claim this report may use, or ``None`` and why."""
     state = snap.state
     if snap.problem is not None:
@@ -436,7 +437,7 @@ def measure_fills(
 ) -> FillReport:
     """The fill metrics of ``orders`` against one snapshot of the journal."""
     connector = account.partition(":")[0]
-    claim, why = _claim(connector, snap)
+    claimed, why = claim(connector, snap)
     by_order: dict[str, list[dict[str, Any]]] = {}
     for row in [] if snap.damaged else snap.rows:
         by_order.setdefault(row["client_order_id"], []).append(row)
@@ -444,7 +445,7 @@ def measure_fills(
         measured = [_Measured(facts) for facts in orders]
         for m in measured:
             fills = by_order.get(m.facts.client_order_id, [])
-            _measure(m, fills, claim, why, profile, profile_reason)
+            _measure(m, fills, claimed, why, profile, profile_reason)
         sent = [m for m in measured if m.facts.sent]
         rate, rate_why, shortfall, short_why = _rates(sent)
         filled = [m for m in sent if m.filled is not None and m.filled > 0]
@@ -461,12 +462,12 @@ def measure_fills(
             symbols[symbol] = {"shortfall_bps": _number(own_short), "fill_rate": _number(own_rate)}
     not_read = [m for m in sent if m.state == "not_read"]
     newest = max((m.facts.at for m in sent if m.facts.at is not None), default=None)
-    if claim is None:
+    if claimed is None:
         state, reason = "stale", why
-    elif newest is not None and claim[1] < newest + timedelta(seconds=SETTLE_SECONDS):
+    elif newest is not None and claimed[1] < newest + timedelta(seconds=SETTLE_SECONDS):
         state = "stale"
         reason = (
-            f"fills read through {_iso(claim[1])},"
+            f"fills read through {_iso(claimed[1])},"
             f" less than {SETTLE_SECONDS} s after the newest order"
         )
     elif not_read:
