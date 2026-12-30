@@ -878,13 +878,13 @@ describe("the order ticket", () => {
       dry_run: { would_submit: true, problems: [], risk: { ok: true, currency: "USDT", cap: "50", order_value: "48.00", price_source: "limit" as const, checks: [] } },
       audit: { action: "submit" as const, client_order_id: draft.client_order_id, at: "2026-12-10T09:00:00Z", dry_run: true, sent: false, order_value: "48.00", currency: "USDT", price_source: "limit" as const, file: "connectors/fake-main.orders.jsonl" },
     };
-    let ui: TicketUi = initialTicket(draft, "20261210");
+    let ui: TicketUi = initialTicket(draft);
     expect(ticketState(ui)).toBe("idle");
     ui = ticketReducer(ui, { type: "dryRun" });
     ui = ticketReducer(ui, { type: "dryRunDone", request: 1, answer: passed });
     expect(ticketState(ui)).toBe("dry_run_passed");
     // Submit asked with nothing current is refused; asked after the dry run it opens the question.
-    expect(ticketState(ticketReducer(ticketReducer(initialTicket(draft, "20261210"), { type: "ask" }), { type: "ask" }))).toBe("idle");
+    expect(ticketState(ticketReducer(ticketReducer(initialTicket(draft), { type: "ask" }), { type: "ask" }))).toBe("idle");
     const asked = ticketReducer(ui, { type: "ask" });
     expect(ticketState(asked)).toBe("confirming");
     for (const field of ["symbol", "side", "type", "qty", "limit_price"] as const) {
@@ -902,9 +902,8 @@ describe("the order ticket", () => {
   });
 
   it("opens each ticket on an id of its own, so a later ticket never reuses an id the service has seen", () => {
-    expect(firstOrderId("2026-12-10T00:00:00Z")).toBe("ui-20261210-0001");
-    expect(firstOrderId("2026-12-10T09:05:07Z")).toBe("ui-20261210-32708");
-    expect(firstOrderId("2026-12-10T09:05:07Z")).not.toBe(firstOrderId("2026-12-10T09:05:08Z"));
+    expect(firstOrderId("2026-12-10T09:05:07Z")).toMatch(/^ui-20261210-[0-9a-f]{12}-1$/);
+    expect(firstOrderId("2026-12-10T09:05:07Z")).not.toBe(firstOrderId("2026-12-10T09:05:07Z"));
   });
 });
 
@@ -949,7 +948,7 @@ function missing(texts: readonly string[]): string[] {
 }
 
 /** What the fixtures name: data the PC sent (a connector's name, a key), which is shown as it is. */
-const DATA = /^(\/live\/accounts.*|ui-[0-9-]+|c-1|[A-Z]{2}|BTCUSDT|ETHUSDT|DNSE|SSI|Alpaca Markets|Interactive Brokers|Binance|OKX|Bybit|Bitget|Gate\.io|HTX|API key|API secret|main|vector-trading-connectors|vth connectors auth [a-z:-]+|Fake connector.*|Fake connector with a one-time code|.* \(sandbox\)|DNSE OpenAPI|Binance Spot|OKX Spot|Bybit|SSI|Updated \d\d:\d\d:\d\d UTC|[a-z-]+:[a-z-]+)$/;
+const DATA = /^(\/live\/accounts.*|ui-[0-9a-f-]+|c-1|[A-Z]{2}|BTCUSDT|ETHUSDT|DNSE|SSI|Alpaca Markets|Interactive Brokers|Binance|OKX|Bybit|Bitget|Gate\.io|HTX|API key|API secret|main|vector-trading-connectors|vth connectors auth [a-z:-]+|Fake connector.*|Fake connector with a one-time code|.* \(sandbox\)|DNSE OpenAPI|Binance Spot|OKX Spot|Bybit|SSI|Updated \d\d:\d\d:\d\d UTC|[a-z-]+:[a-z-]+)$/;
 
 describe("the Vietnamese words", () => {
   it.each(["Sign in", "Verify", "Signing in...", "The sign-in was not completed", "Test connectors", "No network, no money", "Test (no network, no money)"])("has an entry for %s", (text) => {

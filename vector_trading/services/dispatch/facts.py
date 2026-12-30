@@ -12,10 +12,11 @@ a token, a credential or an argument of the job.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,10 +55,13 @@ class Facts:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.path), timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """A connection for one piece of work, as in ``JobRegistry``: closed at its end."""
+        with contextlib.closing(sqlite3.connect(str(self.path), timeout=5.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            with conn:
+                yield conn
 
     def now(self) -> str:
         return self._clock().astimezone(UTC).strftime(_FMT)

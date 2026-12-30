@@ -1,8 +1,9 @@
 import type { AccountHead } from "../../design/contract/connectors";
 import type { Instrument } from "../../design/contract/orders";
-import { Button, Card, Divider, Grid, RowList, Segmented, Spinner, Stack, Text, TextField } from "../../design/primitives";
+import { Button, Card, Divider, Grid, Notice, RowList, Segmented, Spinner, Stack, Text, TextField } from "../../design/primitives";
 import { priceHint, quantityHint } from "./format";
 import { canDryRun, fieldError, type FieldName, type SubmitGate, type TicketUi } from "./ticket";
+import type { SymbolSearch } from "./useSymbols";
 
 // The form of the Order ticket: symbol, side, type, quantity, limit price and the order's id. It says what the
 // instrument demands (tick, step, minimum) next to the fields, and shows the two buttons in the order the person
@@ -11,10 +12,8 @@ import { canDryRun, fieldError, type FieldName, type SubmitGate, type TicketUi }
 export interface OrderFormProps {
   account: AccountHead | null;
   ui: TicketUi;
-  /** The instruments that match what is typed in Symbol. */
-  suggestions: Instrument[];
-  /** What is typed is still being looked up. */
-  searching?: boolean | undefined;
+  /** What the search for the typed symbol found, or why it found nothing. */
+  search: SymbolSearch;
   /** The instrument the typed symbol names exactly. */
   instrument: Instrument | null;
   /** The account takes no order: halted, or no session. */
@@ -22,6 +21,7 @@ export interface OrderFormProps {
   gate: SubmitGate;
   onEdit: (field: FieldName, value: string) => void;
   onPick: (symbol: string) => void;
+  onSearchAgain: () => void;
   onDryRun: () => void;
   onAskSubmit: () => void;
 }
@@ -36,12 +36,12 @@ const TYPES = [
   { value: "MARKET", label: "Market" },
 ];
 
-export function OrderForm({ account, ui, suggestions, searching, instrument, blocked, gate, onEdit, onPick, onDryRun, onAskSubmit }: OrderFormProps) {
+export function OrderForm({ account, ui, search, instrument, blocked, gate, onEdit, onPick, onSearchAgain, onDryRun, onAskSubmit }: OrderFormProps) {
   const { fields } = ui;
   const market = fields.type === "MARKET";
   const locked = blocked || ui.sending !== null;
   const running = ui.dry.phase === "running";
-  const pickable = instrument === null && fields.symbol.trim() !== "" ? suggestions : [];
+  const pickable = instrument === null && search.phase === "found" ? search.items : [];
   return (
     <Card title="New order">
       <Stack gap={4}>
@@ -97,11 +97,17 @@ export function OrderForm({ account, ui, suggestions, searching, instrument, blo
             hint="One id sends one order, ever."
           />
         </Grid>
-        {searching ? (
+        {search.phase === "searching" ? (
           <Stack direction="row" gap={2} align="center">
             <Spinner label="Searching the instruments" />
             <Text size="sm" tone="muted">Searching...</Text>
           </Stack>
+        ) : null}
+        {search.phase === "no-list" ? <Text size="sm" tone="muted" announce>This venue gives no list of symbols. Type the whole symbol; the dry run checks it.</Text> : null}
+        {search.phase === "failed" ? (
+          <Notice tone="warning" title="The symbol search did not work" action={{ label: "Try again", onPress: onSearchAgain }}>
+            {search.error.message}
+          </Notice>
         ) : null}
         {pickable.length > 0 ? (
           <RowList

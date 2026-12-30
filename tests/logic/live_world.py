@@ -399,6 +399,10 @@ class Service:
                 world.note("shown")
             return {"cash": "NaN" if what == "no number" else "1000000", "positions": []}
 
+    async def open_orders(self, key: str) -> list[dict[str, Any]]:
+        """An order of these stories is filled at once, so none rests."""
+        return []
+
     async def find_order(self, key: str, order_id: str) -> dict[str, Any] | None:
         world = self._world
         with world.port("find") as what:

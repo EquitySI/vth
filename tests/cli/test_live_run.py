@@ -345,6 +345,22 @@ def test_signal_and_dry_run_agree_on_weights_and_quantities(ready: Pbt, home: Pa
 # -- idempotency ----------------------------------------------------------------------------------
 
 
+def test_live_run_sends_market_orders_valued_at_the_close(ready: Pbt, home: Path) -> None:
+    """LIV-R23: the LIMIT price of a live session is not for ``live run``: a dry run and a real one keep
+    their MARKET orders, on a demo account too."""
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    for send in (False, True):
+        data = data_of(live(ready, "--max-order-value", "1000", send=send))
+        assert data["orders"] and data["errors"] == []
+        for order in (*data["accepted"], *data["orders"]):
+            assert (order["type"], order["limit_price"]) == ("MARKET", None)
+        assert all(Decimal(order["reference_price"]) > 0 for order in data["orders"])
+    kept = fake_orders(home)["orders"]
+    assert {row["type"] for row in (kept.values() if isinstance(kept, dict) else kept)} == {
+        "MARKET"
+    }
+
+
 def test_a_second_live_run_reports_duplicate_and_does_not_grow_the_book(
     ready: Pbt, home: Path
 ) -> None:
