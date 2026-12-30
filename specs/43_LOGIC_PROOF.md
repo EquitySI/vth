@@ -643,7 +643,9 @@ caps of the account are those of section 3.12, checked by the service for every 
 **The open orders.** `tests/logic/resting_world.py` is the world of section 3.11 with a venue where an order rests
 until it is filled or cancelled. A cancel can be refused, get no answer or change nothing, an order can fill between
 two reads, and the process can die at every step. LIV-R22 is judged by what the venue saw: when a bar is decided no
-order of the session is open there, and no order got two cancels of the session.
+order of the session is open there, and no order got two cancels of the session. One story in four is in doubt: no
+cancel is sent then and the bar is skipped. The log of the gate shows how many cases of each kind the tests of
+LIV-R21 and LIV-R22 ran, in the lines that begin with `DRAWN`.
 
 **The model.** `proofs/tla/LiveLimit.tla` adds the open orders to `LiveSession.tla`: 2 bars of 1 order and 3 bad
 things, then 2 orders. The gate turns off the look before a claim and the mark before a cancel, one at a time, and

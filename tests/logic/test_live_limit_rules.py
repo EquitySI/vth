@@ -40,6 +40,16 @@ from vector_trading.services.paper import SignalBar
 KEY = "dnse-sandbox:main"
 BAR = datetime(2026, 1, 5, 9, tzinfo=UTC)
 PERCENT = Decimal("0.01")
+#: How many cases of each kind a test ran: the log of the gate shows it for each test and part.
+DRAWN: Counter[str] = Counter()
+
+
+@pytest.fixture(autouse=True)
+def counted() -> Iterator[None]:
+    DRAWN.clear()
+    yield
+    if DRAWN:
+        sys.stdout.write(f"DRAWN {json.dumps(DRAWN)}\n")
 
 
 def said(rule: str, case: object, expected: object, got: object) -> str:
@@ -83,6 +93,16 @@ def priced(rng: Drawn) -> Priced:
     case = Priced(rng.choice(("BUY", "SELL")), max(1, close), tick, lot, qty, 1)
     near = qty * rng.choice((limit_of(case), limit_of(case), case.close))
     return case._replace(cap=max(1, near + rng.choice((0, 0, 1, -1, tick, -tick, 10**9))))
+
+
+def class_of(case: Priced) -> str:
+    """The side, where the close lies, the cap against the value at the limit, and the lot."""
+    limit = limit_of(case)
+    over = case.cap - case.qty * limit
+    place = "on a tick" if case.close % case.tick == 0 else "between ticks"
+    cap = {0: "at the value", -1: "1 below"}.get(over, "above" if over > 0 else "below")
+    lot = "whole lots" if case.qty % case.lot == 0 else "odd lot"
+    return ", ".join((case.side, place, f"cap {cap}" if limit else "no price", lot))
 
 
 class Desk:
@@ -163,11 +183,13 @@ AT_THE_CAP = Priced("BUY", 25_040_00, 100_00, 100, 100, 2_510_000_00)
     AT_THE_CAP._replace(cap=2_509_999_00),
     AT_THE_CAP._replace(side="SELL"),
     AT_THE_CAP._replace(qty=101),
+    AT_THE_CAP._replace(side="SELL", close=99_00),
 )
 def test_liv_r21_the_price_and_the_cap(case: Priced) -> None:
     """LIV-R21: LIMIT at the close of the bar, a BUY rounded up to the tick and a SELL down, and only
     when its value at that price is within the cap. Close 25,040, tick 100, 100 shares: BUY at 25,100
     with the cap 2,510,000, and nothing with 2,509,999."""
+    DRAWN.update(["LIV-R21", class_of(case)])
     limit = limit_of(case)
     goes = limit > 0 and case.qty % case.lot == 0 and case.qty * limit <= case.cap
     with pytest.MonkeyPatch.context() as patch:
@@ -201,7 +223,7 @@ def test_saved_limit_answers() -> None:
 # -- LIV-R22: no order rests under a new decision ----------------------------------------------------
 
 #: How often a session calls each new port within a story, about.
-CALLS = {"open": 6, "cancel": 3, "submit": 6}
+CALLS = {"open": 6, "cancel": 3}
 
 
 def rest_of(rng: Drawn) -> Rest:
@@ -214,6 +236,9 @@ def rest_of(rng: Drawn) -> Rest:
         if "hangs" in what and rng.randint(0, 9):  # each costs 50 ms of real time
             what = "no answer"
         plan[(port, rng.randint(1, CALLS[port]))] = what
+    if not rng.randint(0, 3):  # one story in four is in doubt
+        plan.update({("submit", n): "bare" for n in range(1, rng.choice((1, 3)) + 1)})
+        plan[("open", rng.choice((1, 1, 2)))] = "in doubt"
     if rng.randint(0, 2):
         story = story._replace(away=(), out=())
     fills = tuple(rng.choice((-1, -1, 0, 1200, HOUR - 30, HOUR, HOUR + 1500))
@@ -250,6 +275,33 @@ def r22(world: RestingWorld) -> None:
             assert not doubt, f"LIV-R22: {event} in doubt\n{told(world)}"
         if event.what in ("open", "cancel"):
             assert world.signed_in(event.at), f"LIV-R19: {event}\n{told(world)}"
+
+
+def kinds_of(world: RestingWorld) -> list[str]:
+    """What this story had, for the count of the drawn cases."""
+    events, book = world.book.events, world.book
+    looks = [event for event in events if event.what == "open"]
+    rows = {(e.bar, e.number): e.said for e in events if e.what == "cancel_row"}
+    left = [(e.bar, e.number) for e in events if e.what == "cancel"]
+    bars = [e.bar if e.bar > 0 and e.what in ("decide", "state") else 0 for e in events]
+    again = [i for i, event in enumerate(events) if event.what == "start" and event.start > 0]
+    known = {(e.bar, e.number) for e in events if e.what == "settled" and e.said == "at_venue"}
+    known |= {named(row["client_order_id"]) for row in book.audit
+              if (row.get("result") or {}).get("venue_order_id")}  # fmt: skip
+    found = {
+        "an open order": any(look.said[1] for look in looks),
+        "a cancel without a clear answer": any(
+            rows.get(order) not in ("done", "ORDER_REJECTED") for order in left
+        ),
+        "a restart between two bars": any(
+            0 < max(bars[:i], default=0) < max(bars[i:]) for i in again
+        ),
+        "in doubt": any(look.said[0] for look in looks),
+        "in doubt, the earlier fault": any(
+            look.said[0] and known.isdisjoint(look.said[1]) for look in looks
+        ),
+    }
+    return [kind for kind, there in found.items() if there]
 
 
 def goes_on(world: RestingWorld) -> None:
@@ -310,6 +362,7 @@ DOUBT = ONE._replace(plan={("submit", 1): "bare", ("open", 1): "in doubt"})
 )
 def test_liv_r22_no_order_rests_under_a_new_decision(case: Rest) -> None:
     with played(case) as world:
+        DRAWN.update(["LIV-R22", *kinds_of(world)])
         for check in (r22, goes_on, r10, r14, r15, r19):
             check(world)
 
