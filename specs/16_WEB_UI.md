@@ -1560,6 +1560,13 @@ interface RunsView {
  "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
 ```
 
+The headings Alpha, Dataset, Created, Return, Sharpe, MDD and Trades sort the table with `--sort` and
+`--asc`; the first press starts at the end a person looks for (A, the newest, the highest figure, the
+deepest drawdown) and the second turns it. The Sort menu and the app's sheet have "Newest first", "Oldest
+first", "Best total return", "Worst total return", "Best Sharpe", "Deepest drawdown", "Alpha A to Z" and
+"Alpha Z to A". The server sorts all the runs that match, not the page shown; a run without the figure
+shows "-" and is last in both directions. The address keeps the sort (13.2).
+
 Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
 A `running` row shows a progress bar and refreshes every 10 s.
 

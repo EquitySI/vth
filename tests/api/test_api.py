@@ -294,6 +294,32 @@ def test_a_run_prefix_that_names_two_runs_is_a_request_error(client: TestClient,
     assert client.get("/api/v1/runs", params={"page_size": 10}).json()["total"] == 2
 
 
+def test_runs_sort_by_a_figure_with_a_run_without_it_last(client: TestClient, home: Any) -> None:
+    from vector_trading.services.settings import load_settings
+    from vector_trading.services.store import Store
+
+    store = Store(load_settings({"VT_HOME": str(home)}).db_path)
+    figures: dict[str, dict[str, Any] | None] = {
+        "aaaa000000000001": {"total_return": 0.1, "max_drawdown": -0.1},
+        "aaaa000000000002": None,
+        "aaaa000000000003": {"total_return": 0.3, "max_drawdown": -0.3},
+    }
+    for run_id, metrics in figures.items():
+        store.create_run(run_id, "backtest", {})
+        store.finish_run(run_id, "succeeded" if metrics else "failed", 1, metrics=metrics)
+    store.close()
+
+    def ids(**query: Any) -> list[str]:
+        body = client.get("/api/v1/runs", params=query).json()
+        assert body["total"] == 3
+        return [run["id"][-1] for run in body["runs"]]
+
+    assert ids(sort="total_return") == ["3", "1", "2"]
+    assert ids(sort="total_return", desc=False) == ["1", "3", "2"]
+    assert ids(sort="max_drawdown", desc=False) == ["3", "1", "2"]
+    assert sorted(ids(sort="total_return; DROP TABLE runs")) == ["1", "2", "3"]
+
+
 def test_any_other_store_error_stays_an_internal_error(
     client: TestClient, monkeypatch: Any
 ) -> None:
