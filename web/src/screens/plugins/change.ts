@@ -1,8 +1,8 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
-import { KIND_LABEL, shortCommit } from "./model";
+import { compareVersions, familyOf, KIND_LABEL, shortCommit } from "./model";
 import { pairingStep, type Pairing, type PairingAction } from "./pairing";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
@@ -131,7 +131,9 @@ export interface Review {
   connect: string[];
   sends: string;
   credentials: string[];
-  widened: { permissions: string[]; hosts: string[] } | null;
+  /** What the installed version does not have; null when nothing is new. With `compared` false it is all that the version
+   * asks for, because the manifest of the installed one is not known. */
+  widened: { permissions: string[]; hosts: string[]; credentials: string[]; compared: boolean } | null;
   /** A profile: the market it holds the rules of, and the file it is in the profiles folder. */
   market: string | null;
   file: string | null;
@@ -148,7 +150,8 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
   const { review } = prepared;
   const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; file?: unknown; runtime?: unknown } = review.manifest ?? {};
   const widened = review.widened;
-  const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts] } : null;
+  const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts], credentials: [...(widened.credentials ?? [])], compared: review.compared !== false } : null;
+  const asks = added !== null && added.permissions.length + added.hosts.length + added.credentials.length > 0;
   return {
     confirm_id: prepared.confirm_id,
     expires_at: prepared.expires_at,
@@ -170,7 +173,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     sends: manifest.sends ?? "",
     credentials: manifest.credentials ?? [],
     // What an update adds over the installed version; a first install has nothing to widen.
-    widened: review.from_version !== null && added && (added.permissions.length > 0 || added.hosts.length > 0) ? added : null,
+    widened: review.from_version !== null && asks ? added : null,
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
     file: typeof manifest.file === "string" ? manifest.file : null,
     distribution: review.distribution ?? null,
@@ -200,8 +203,15 @@ export function versionText(review: Review): string {
 /** `tier` names the plugin (`shownName`): the catalog item's, or null while the item is not known. */
 type Subject = { action: ChangeAction; id: string; /** A dataset is downloaded, not installed. */ kind?: string | null | undefined; tier: CatalogTier | null; from?: string | null | undefined; version?: string | null | undefined };
 
+/** Whether the change goes to an older version than the installed one, whichever call makes it. */
+const isBack = (action: ChangeAction, from: string | null | undefined, to: string | null | undefined): boolean =>
+  action !== "remove" && Boolean(from) && Boolean(to) && compareVersions(to!, from!) < 0;
+
 export function titleOf({ action, id, kind, tier, from, version }: Subject): string {
   const name = shownName(id, tier);
+  if (isBack(action, from, version)) {
+    return `Roll back ${name} ${from} to ${version}`;
+  }
   switch (action) {
     case "install":
       return `${kind === "dataset" ? "Download" : "Install"} ${name} ${version ?? ""}`.trim();
@@ -221,6 +231,9 @@ export const reviewTitle = (review: Review, tier: CatalogTier | null): string =>
 export function mainLabel(review: Review, tier: CatalogTier | null): string {
   const name = shownName(review.id, tier);
   const commit = review.commit === null ? "" : ` (${shortCommit(review.commit)})`;
+  if (isBack(review.action, review.from, review.to)) {
+    return `Roll back ${name} to ${review.to}${commit}`;
+  }
   switch (review.action) {
     case "install":
       return `${review.kind === "dataset" ? "Download" : "Install"} ${name} ${review.to ?? ""}${commit}`;
@@ -250,7 +263,8 @@ export function doneTitle({ action, id, kind, tier, version }: Subject): string 
 // ---- what must be ticked ----
 
 /** `runs_code`: a package runs code with the person's rights. `yanked`: a withdrawn version chosen on purpose.
- * `widened`: an update adds a permission or a host (its own second box, the terminal's `--accept-changes`). */
+ * `widened`: a permission, a host or a credential that the installed version does not have, or that cannot be compared (its
+ * own second box, the terminal's `--accept-changes`). */
 export type Need = "runs_code" | "yanked" | "widened";
 
 export type Ticks = Readonly<Record<Need, boolean>>;
@@ -273,12 +287,41 @@ export const NEED_TEXT: Record<Need, string> = {
   widened: "I accept the added permissions and hosts",
 };
 
+/** The words of a box for this review: what is new, or all of it when nothing could be compared. */
+export function needText(need: Need, review: Review): string {
+  if (need !== "widened" || review.widened === null) {
+    return NEED_TEXT[need];
+  }
+  if (!review.widened.compared) {
+    return "I accept all that this version asks for";
+  }
+  return review.widened.credentials.length > 0 ? "I accept the added permissions, hosts and credentials" : NEED_TEXT.widened;
+}
+
 export const WAITING_NOTE = "Tick every box above to turn the button on.";
 
-export function addedText(permissions: number, hosts: number): string {
-  return [permissions > 0 ? plural(permissions, "permission") : null, hosts > 0 ? plural(hosts, "host") : null]
-    .filter((part): part is string => part !== null)
-    .join(" and ");
+export function addedText({ permissions, hosts, credentials }: NonNullable<Review["widened"]>): string {
+  const parts = ([[permissions, "permission"], [hosts, "host"], [credentials, "credential"]] as const).flatMap(([names, word]) => (names.length > 0 ? [plural(names.length, word)] : []));
+  return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
+}
+
+// ---- what it reaches ----
+
+/** The sentence about the host list of a package: it is what the author wrote. */
+export const LIST_NOTE = "The list is the author's statement; vth does not enforce it.";
+
+/** "Connects to" with no host. Only a page is kept from the network by its sandbox. */
+const NO_HOST = {
+  js: "Nothing: it cannot reach the internet.",
+  python: `It names no host. ${LIST_NOTE}`,
+  dataset: "It names no host.",
+  profile: "Nothing: it is a file of settings.",
+} as const;
+
+/** What to say of the hosts of a kind: `none` in place of an empty list, and `note` under a list. */
+export function reachOf(kind: string): { none: string; note: string | null } {
+  const family = familyOf(kind as CatalogKind);
+  return { none: NO_HOST[family], note: family === "python" ? LIST_NOTE : null };
 }
 
 // ---- how long a review is good for ----

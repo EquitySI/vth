@@ -5,13 +5,14 @@ import { Badge, Button, Card, KeyValue, Notice, Stack, Text } from "../../design
 import { filledOf, orderStatusWords } from "../account-detail/format";
 import { formatClock } from "../shared/format";
 import { SOURCE_WORDS, modeLine, orderLine, withUnit } from "./format";
+import { CANCEL_UNKNOWN, LostAnswer } from "./LostAnswer";
 import type { OpenOrdersView } from "./openOrders";
 import { OrdersLink } from "./OrdersLink";
 import { Reason } from "./reason";
-import type { Outcome } from "./ticket";
+import { isRefusal, type Outcome } from "./ticket";
 
-// What came back from the last thing the person sent: the order and its audit line, the guard's refusal with its
-// code and field, a cancelled order, or a cancel the venue refused. The mode is in every one of them.
+// What came back from the last thing the person sent: the order and its audit line, a refusal with its code and field, a
+// cancelled order, a cancel that was refused, or no definite answer: then the result is unknown, and it is not called refused.
 
 function auditItems(audit: AuditLine): { label: string; value: string }[] {
   const sent = audit.sent ? "sent" : "nothing sent";
@@ -23,11 +24,12 @@ function auditItems(audit: AuditLine): { label: string; value: string }[] {
   ];
 }
 
-/** How the sent order stands: from the open orders once they were read after it. An order that left them is not said to be
- * filled, and nor is one by the venue's acknowledgement: only the fills say that, and Orders reads them. */
-function statusItems(outcome: Extract<Outcome, { kind: "sent" }>, account: AccountHead | null, orders: OpenOrdersView): { label: string; value: ReactNode }[] {
-  const { status } = outcome.answer.result;
-  const order = orders.current ? orders.state.data?.find((item) => item.client_order_id === outcome.clientOrderId) : undefined;
+type Items = { label: string; value: ReactNode }[];
+
+/** How an order stands in the open orders, or null until they were read after the last answer. An order that left them is
+ * not said to be filled: only the fills say that, and Orders reads them. */
+function readItems(clientOrderId: string, account: AccountHead | null, orders: OpenOrdersView): Items | null {
+  const order = orders.current ? orders.state.data?.find((item) => item.client_order_id === clientOrderId) : undefined;
   if (order) {
     return [
       { label: "Status", value: <Badge label={orderStatusWords(order.status)} tone="info" /> },
@@ -41,12 +43,22 @@ function statusItems(outcome: Extract<Outcome, { kind: "sent" }>, account: Accou
         value: (
           <Stack gap={1}>
             <Text>No longer open.</Text>
-            <OrdersLink label="See Orders for the result." account={account.key} clientOrderId={outcome.clientOrderId} />
+            <OrdersLink label="See Orders for the result." account={account.key} clientOrderId={clientOrderId} />
           </Stack>
         ),
       },
     ];
   }
+  return null;
+}
+
+/** How the sent order stands: as last read, and before that by the venue's acknowledgement, which never says filled. */
+function statusItems(outcome: Extract<Outcome, { kind: "sent" }>, account: AccountHead | null, orders: OpenOrdersView): Items {
+  const read = readItems(outcome.clientOrderId, account, orders);
+  if (read !== null) {
+    return read;
+  }
+  const { status } = outcome.answer.result;
   const filled = status === "FILLED" || status === "PARTIALLY_FILLED";
   return [{ label: "Status", value: <Badge label={filled ? "Sent" : orderStatusWords(status)} tone={status === "NEW" ? "info" : "muted"} /> }];
 }
@@ -55,11 +67,13 @@ export interface OutcomeCardProps {
   outcome: Outcome;
   account: AccountHead | null;
   orders: OpenOrdersView;
+  /** The id on the screen: a send without an acknowledgement keeps it. */
+  clientOrderId: string;
   onAnother: () => void;
   onClose: () => void;
 }
 
-export function OutcomeCard({ outcome, account, orders, onAnother, onClose }: OutcomeCardProps) {
+export function OutcomeCard({ outcome, account, orders, clientOrderId, onAnother, onClose }: OutcomeCardProps) {
   const live = account?.environment === "LIVE";
   switch (outcome.kind) {
     case "sent": {
@@ -92,6 +106,18 @@ export function OutcomeCard({ outcome, account, orders, onAnother, onClose }: Ou
       );
     }
     case "refused": {
+      if (!isRefusal(outcome.error.code)) {
+        return (
+          <LostAnswer
+            title="Result unknown"
+            text="The order may be at the venue. Look at Orders before you send again."
+            error={outcome.error}
+            action={{ label: "Dismiss", onPress: onClose }}
+          >
+            {account ? <OrdersLink label="Open it in Orders" account={account.key} clientOrderId={clientOrderId} /> : null}
+          </LostAnswer>
+        );
+      }
       const field = outcome.error.problems[0]?.field;
       return (
         <Notice
@@ -111,6 +137,14 @@ export function OutcomeCard({ outcome, account, orders, onAnother, onClose }: Ou
         </Notice>
       );
     case "cancel-refused": {
+      if (!isRefusal(outcome.error.code)) {
+        const read = readItems(outcome.id, account, orders);
+        return (
+          <LostAnswer title={CANCEL_UNKNOWN.title} text={CANCEL_UNKNOWN.text} error={outcome.error} action={{ label: "Dismiss", onPress: onClose }}>
+            {read ? <KeyValue items={read} /> : null}
+          </LostAnswer>
+        );
+      }
       const field = outcome.error.problems[0]?.field;
       return (
         <Notice tone="danger" title={`The order was not cancelled: ${outcome.error.code}${field ? `, ${field}` : ""}`} action={{ label: "Dismiss", onPress: onClose }}>

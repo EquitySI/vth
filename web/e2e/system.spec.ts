@@ -202,7 +202,7 @@ test.describe("Plugins", () => {
     // Nothing is installed here, so the plain address opens the marketplace; one that asks for more keeps the list.
     await page.goto("/plugins?show=yanked");
     await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
-    await expect(page.getByText("The plugins did not load").or(page.getByRole("region", { name: "Plugins" })).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("The plugins did not load").or(page.getByText("No plugin is installed", { exact: true })).or(page.getByRole("region", { name: "Plugins" })).first()).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: `${SHOTS}/plugins-list.png` });
     await page.getByRole("button", { name: "New plugin" }).click();
     await expect(page).toHaveURL(/\/plugins\?create=1&show=yanked$/);
@@ -221,7 +221,7 @@ test.describe("Plugins", () => {
 
   test("the marketplace shows every entry, or why it did not load, and opens in place of an empty Plugins", async ({ page }) => {
     await page.goto("/plugins?show=yanked");
-    await page.getByRole("button", { name: "Marketplace" }).click();
+    await page.getByRole("button", { name: "Marketplace", exact: true }).click();
     await expect(page).toHaveURL(/\/plugins\/marketplace$/);
     await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
     await expect(page.getByText("The marketplace did not load").or(page.getByRole("list", { name: "Marketplace" })).or(page.getByText("The repository lists no entries")).first()).toBeVisible({ timeout: 30_000 });

@@ -27,6 +27,10 @@ folder, the package line with ``package`` and a commit per version. The listing 
 the same for both. Its entries describe themselves in a ``README.md``: that of the package belongs
 to the commit its catalog line names, and names a picture the catalog does not list; that of the
 official page plugin places its first screenshot; that of the community page plugin is hostile.
+
+With ``VTH_E2E_RELEASES=1`` (version 1 only) the package has a second release, 1.1.0, to update to
+and roll back from, and the catalog also lists ``kimnt93/old-split``, a package whose only version
+its author withdrew. Without it the listing stays as the other specs count it.
 """
 
 from __future__ import annotations
@@ -46,6 +50,8 @@ from typing import Any
 REPO = "https://github.com/test/community"
 #: The catalog index version the repository is written in: 1 (the default) or 2.
 V2 = os.environ.get("VTH_E2E_CATALOG") == "v2"
+#: One more release of the package, and a package whose only version is withdrawn.
+RELEASES = os.environ.get("VTH_E2E_RELEASES") == "1" and not V2
 #: Where an entry of each kind lives, ``{owner}`` and ``{name}`` filled in.
 BASE = {
     "js": "page/{owner}/{name}" if V2 else "plugins/{owner}/{name}",
@@ -167,7 +173,21 @@ RECIPE = {
             "interval": "1d",
             "group": "VN30",
             "start": "2015-01-01",
-        }
+        },
+        {
+            "source": "dnse",
+            "market": "hose",
+            "interval": "1d",
+            "symbols": ["AAA", "BBB"],
+            "start": "2016-01-01",
+        },
+        {
+            "source": "dnse",
+            "market": "hose",
+            "interval": "1d",
+            "symbols": ["CCC"],
+            "start": "2018-01-01",
+        },
     ],
     "hosts": ["https://vendor.example"],
     "sends": "The symbols, the interval and the date range.",
@@ -357,6 +377,8 @@ def build(work: Path) -> Path:
             "slug": "twap", "name": "kimnt93.twap", "folder": TWAP_DIR,
             "versions": [{"version": "1.0.0", "commit": first}],
         }  # fmt: skip
+    if RELEASES:
+        lines.append(_more_releases(repo, files, twap))
     lines += [
         twap,
         {
@@ -399,6 +421,34 @@ def build(work: Path) -> Path:
     _git(repo, "config", "uploadpack.allowFilter", "true")
     _git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
     return repo
+
+
+def _more_releases(
+    repo: Path, files: dict[str, str | bytes], twap: dict[str, Any]
+) -> dict[str, object]:
+    """Release 1.1.0 of the package ``twap``, and give the line of ``kimnt93/old-split``, the same
+    code under another name, whose only version is withdrawn."""
+    old = "execution/kimnt93.old-split"
+    module = "src/vth/community_kimnt93/{}/__init__.py"
+    for path, text in (("pyproject.toml", PYPROJECT), (module.format("twap"), TWAP)):
+        files[f"{TWAP_DIR}/{path}"] = text.replace("1.0.0", "1.1.0")
+    files[f"{old}/pyproject.toml"] = (
+        PYPROJECT.replace('name = "kimnt93.twap"', 'name = "kimnt93.old-split"')
+        .replace("kimnt93-twap", "kimnt93-old-split")
+        .replace("community_kimnt93.twap:", "community_kimnt93.old_split:")
+    )
+    files[f"{old}/{module.format('old_split')}"] = TWAP.replace("kimnt93-twap", "kimnt93-old-split")
+    _write(repo, files)
+    commit = _commit(repo, "more releases")
+    twap["latest"] = "1.1.0"
+    twap["versions"].append({"version": "1.1.0", "commit": commit})
+    summary = "Two child orders, replaced by TWAP orders."
+    return {
+        "owner": "kimnt93", "slug": "old-split", "name": "kimnt93.old-split", "folder": old,
+        "title": "Old split orders", "kind": "execution", "latest": "1.0.0",
+        "versions": [{"version": "1.0.0", "commit": commit, "yanked": True}],
+        **_entry(files, old, "Old split orders", summary, (100, 116, 139)),
+    }  # fmt: skip
 
 
 def _write(repo: Path, files: dict[str, str | bytes]) -> None:

@@ -127,6 +127,7 @@ export function OptimizeListView(props: OptimizeListViewProps) {
         <EmptyState icon="optimize" title="No optimizations yet" action={{ label: "Open the alphas", onPress: () => props.onOpen("/research/alphas"), variant: "secondary" }}>
           <Text tone="muted">An optimization searches the parameters of an alpha on a grid. Start one from the Optimize tab of an alpha; each run appears here with its best trial.</Text>
         </EmptyState>
+        {props.plugins}
         {dialog}
       </Screen>
     );

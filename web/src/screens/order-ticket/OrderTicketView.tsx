@@ -160,7 +160,7 @@ export function OrderTicketView(props: OrderTicketViewProps) {
             }
             side={
               <>
-                {ui.outcome ? <OutcomeCard outcome={ui.outcome} account={account} orders={orders} onAnother={props.onAnother} onClose={props.onCloseOutcome} /> : null}
+                {ui.outcome ? <OutcomeCard outcome={ui.outcome} account={account} orders={orders} clientOrderId={ui.clientOrderId} onAnother={props.onAnother} onClose={props.onCloseOutcome} /> : null}
                 {ui.sending?.kind === "submit" ? (
                   <Card title={account.environment === "LIVE" ? "Sending the real order..." : "Sending the test order..."}>
                     <Skeleton label="Sending the order" shape="rows" rows={2} />

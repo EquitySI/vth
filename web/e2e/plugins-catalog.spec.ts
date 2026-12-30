@@ -32,37 +32,48 @@ let base = "";
 
 test.describe.configure({ mode: "serial" });
 
-test.beforeAll(async () => {
-  work = mkdtempSync(join(tmpdir(), "vth-plugins-catalog-"));
-  if (!existsSync(join(root, "web", "dist", "index.html"))) {
-    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
-    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
-  }
+/** `plugin_catalog.py <folder> serve <port>` on a free port, once it answers `/healthz`. */
+async function start(folder: string, env: Record<string, string> = {}): Promise<{ child: ChildProcess; at: string }> {
   const port = await freePort();
-  server = spawn(python(), [join(here, "plugin_catalog.py"), work, "serve", String(port)], {
+  const child = spawn(python(), [join(here, "plugin_catalog.py"), folder, "serve", String(port)], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: root },
+    env: { ...process.env, PYTHONPATH: root, ...env },
     stdio: "ignore",
   });
-  base = `http://127.0.0.1:${port}`;
+  const at = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
-      if ((await fetch(`${base}/healthz`)).ok) return;
+      if ((await fetch(`${at}/healthz`)).ok) return { child, at };
     } catch {
       // not up yet
     }
     await new Promise((wait) => setTimeout(wait, 100));
   }
   throw new Error("the server did not answer /healthz");
+}
+
+async function stop(child: ChildProcess | undefined) {
+  if (child && child.exitCode === null) {
+    const gone = new Promise((done) => child.once("exit", done));
+    child.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
+test.beforeAll(async () => {
+  work = mkdtempSync(join(tmpdir(), "vth-plugins-catalog-"));
+  if (!existsSync(join(root, "web", "dist", "index.html"))) {
+    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
+  }
+  const started = await start(work);
+  server = started.child;
+  base = started.at;
 });
 
 test.afterAll(async () => {
-  if (server && server.exitCode === null) {
-    const gone = new Promise((done) => server?.once("exit", done));
-    server.kill("SIGTERM");
-    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
-    if (server.exitCode === null) server.kill("SIGKILL");
-  }
+  await stop(server);
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
@@ -162,13 +173,16 @@ test("the description draws no HTML: a <script> in it is gone, never run, and a 
   await page.close();
 });
 
-/** The command line the detail shows, run as typed by the CLI the person has: a dry run it accepts as it is. */
-function typed(line: string): { status: string | null; name: string | null; stderr: string } {
-  const words = line.split(" ");
-  expect(words.slice(0, 3)).toEqual(["vth", "plugins", "install"]);
-  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), work, "cli", ...words.slice(1), "--dry-run", "--json"], {
+/** A command line of the page, run as typed by the CLI the person has, with `more` after it: its `data` and its stderr. */
+function run(line: string, ...more: string[]): { data: Record<string, unknown>; stderr: string } {
+  return runIn(work, {}, line, ...more);
+}
+
+/** The same against the repository of `folder`. */
+function runIn(folder: string, env: Record<string, string>, line: string, ...more: string[]): { data: Record<string, unknown>; stderr: string } {
+  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), folder, "cli", ...line.split(" ").slice(1), ...more, "--json"], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: root },
+    env: { ...process.env, PYTHONPATH: root, ...env },
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -176,8 +190,14 @@ function typed(line: string): { status: string | null; name: string | null; stde
     .split("\n")
     .reverse()
     .find((text) => text.startsWith("{"));
-  const answer = json ? (JSON.parse(json) as { data?: { status?: string; name?: string } }) : {};
-  return { status: answer.data?.status ?? null, name: answer.data?.name ?? null, stderr: ran.stderr };
+  const answer = json ? (JSON.parse(json) as { data?: Record<string, unknown> }) : {};
+  return { data: answer.data ?? {}, stderr: ran.stderr };
+}
+
+/** The install line of the detail: a dry run that the CLI accepts as it is. */
+function typed(line: string) {
+  expect(line.split(" ").slice(0, 3)).toEqual(["vth", "plugins", "install"]);
+  return run(line, "--dry-run");
 }
 
 for (const [id, version, name] of [
@@ -198,11 +218,36 @@ for (const [id, version, name] of [
     expect(line).toBe(shown);
     expect(line).toBe(`vth plugins install ${id} --version ${version}`);
     const answer = typed(line);
-    expect(answer, answer.stderr).toMatchObject({ status: "dry_run", name: id });
+    expect(answer.data, answer.stderr).toMatchObject({ status: "dry_run", name: id });
     expect(seen.outside()).toEqual([]);
     await context.close();
   });
 }
+
+test("a dataset shows its recipe, and the CLI accepts each download it offers by hand", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins/marketplace?item=kimnt93/vn30");
+  const table = page.getByRole("table", { name: "Recipe of kimnt93/vn30" });
+  await expect(table).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("3 downloads from 1 host. Live feeds are never started.")).toBeVisible();
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await expect(table.getByText("group VN30")).toBeVisible();
+  await expect(table.getByText("AAA, BBB")).toBeVisible();
+  const steps = page.getByRole("region", { name: "How to install" }).getByRole("listitem");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toHaveText("The group VN30 is read from dnse when the recipe runs: use the command above.");
+  const lines = [];
+  for (const at of [1, 2]) lines.push((await steps.nth(at).getByLabel("Command", { exact: true }).innerText()).trim());
+  expect(lines).toEqual([
+    "vth data download --id vn30 --source dnse --market hose --interval 1d --symbols AAA,BBB --start 2016-01-01",
+    "vth data download --id vn30 --source dnse --market hose --interval 1d --symbols CCC --start 2018-01-01 --mode merge",
+  ]);
+  for (const line of lines) {
+    const answer = run(line, "--check");
+    expect(answer.data, answer.stderr).toMatchObject({ dataset_id: "vn30", refusals: [] });
+  }
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
 
 test("a package says why it installs from the terminal, keeps its command, and has no dead button", async ({ browser }) => {
   const { page } = await open(browser, "/plugins/marketplace?item=kimnt93.twap");
@@ -227,5 +272,55 @@ test("a phone (390 px) has no install control, on the list or on a detail", asyn
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(seen.outside()).toEqual([]);
     await page.close();
+  }
+});
+
+// ---- FINAL-7402: a plugin whose only version its author withdrew ----
+
+const SHOTS = "test-results/plugins-7402";
+
+test("a withdrawn plugin is marked on its card and its page, and its command is one the CLI accepts", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const releases = { VTH_E2E_RELEASES: "1" };
+  const folder = mkdtempSync(join(tmpdir(), "vth-plugins-withdrawn-"));
+  const own = await start(folder, releases);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    for (const [locale, badge, note, versions, needs] of [
+      ["en", "Withdrawn", "Not installed", "Versions of kimnt93/old-split", "It names no host. The list is the author's statement; vth does not enforce it."],
+      ["vi", "Đã rút", "Chưa cài", "Các phiên bản của kimnt93/old-split", "Không nêu máy chủ nào. Danh sách này là lời khai của tác giả; vth không bắt buộc gói tuân theo."],
+    ] as const) {
+      await page.goto(`${own.at}/plugins/marketplace?kind=execution`);
+      await page.evaluate((value) => localStorage.setItem("vt-locale", value), locale);
+      await page.reload();
+      const card = row(page, "Old split orders");
+      await expect(card.getByText(badge, { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(card.getByText(note, { exact: true })).toBeVisible();
+      await expect(row(page, "TWAP orders").getByText(badge, { exact: true })).toHaveCount(0);
+      await expect(card).toContainText("vth plugins install kimnt93/old-split --version 1.0.0 --allow-yanked");
+      await page.screenshot({ path: `${SHOTS}/withdrawn-card-${locale}.png` });
+      await page.goto(`${own.at}/plugins/marketplace?item=kimnt93.old-split`);
+      await expect(page.getByRole("heading", { level: 1, name: "kimnt93/old-split", exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(badge, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(needs)).toBeVisible({ timeout: 30_000 }); // the entry was read
+      await expect.poll(async () => (await pictures(page)).every((one) => one.loaded)).toBe(true);
+      await page.screenshot({ path: `${SHOTS}/withdrawn-page-${locale}.png` });
+      const table = page.getByRole("table", { name: versions });
+      await expect(table.getByRole("row").filter({ hasText: "1.0.0" })).toContainText(badge);
+      await table.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/withdrawn-versions-${locale}.png` });
+    }
+    await page.evaluate(() => localStorage.setItem("vt-locale", "en"));
+    await page.reload();
+    const line = (await page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true }).innerText()).trim();
+    expect(line).toBe("vth plugins install kimnt93/old-split --version 1.0.0 --allow-yanked");
+    const answer = runIn(folder, releases, line, "--dry-run");
+    expect(answer.data, answer.stderr).toMatchObject({ status: "dry_run", name: "kimnt93.old-split" });
+    // Without the option of the page's command the terminal refuses it.
+    expect(runIn(folder, releases, line.replace(" --allow-yanked", ""), "--dry-run").data).toEqual({});
+    await page.close();
+  } finally {
+    await stop(own.child);
+    rmSync(folder, { recursive: true, force: true });
   }
 });

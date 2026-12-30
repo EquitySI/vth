@@ -13,14 +13,15 @@ import { Loaded, marketLine } from "./Loaded";
 import { INITIAL, pluginsUi, withPairing } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
 import { changeText, refusalOf, reviewOf, type ChangeAddress, type Job } from "./change";
-import { changeLine, familyOf, installedCount, isClickable, offerOf, type InstalledRow, type Offer } from "./model";
+import { brokenItems, installedCount, installedItems } from "./installed";
+import { changeLine, familyOf, isClickable, offerOf, type InstalledRow, type Offer } from "./model";
 import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
 import { type PairingAction } from "./pairing";
 import { type PluginListProps } from "./PluginList";
 import { markIncluded, readIncluded, readInstalled, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
-// catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
+// catalog: `/plugins` lists every installed plugin of all five kinds (`installed.ts`), with the Create a plugin
 // section (`?create=1`); `/plugins/marketplace` shows every entry as a card, with its filters. It reads the catalog and
 // what this machine offers on load, on Refresh and on Check for updates; nothing polls but a change that runs. A click on Install, Update, a version,
 // or Remove only changes the address; the address opens the review, which `prepare` reads and only its main button
@@ -39,7 +40,7 @@ export interface PluginsProps {
   navigate: (address: string, options?: { replace?: boolean }) => void;
   /** A change ended: what else lists plugins (the sidebar) reads again. */
   onChanged?: (() => void) | undefined;
-  /** Under the list: the installed JS plugins the catalog does not list. */
+  /** Under the list: what the list does not hold, given the ids it does. */
   others?: ((listed: ReadonlySet<string>) => ReactNode) | undefined;
   /** The list's extras (PLG-30): a cover per row and a press on the title. */
   list?: Pick<PluginListProps, "cover" | "onDetail"> | undefined;
@@ -65,7 +66,7 @@ export interface PluginsContext {
   onPin: (item: CatalogItem, pinned: boolean) => void;
   onCopy: (text: string) => void;
   onDismissJob: (id: string) => void;
-  /** The installed JS plugins the host cannot load, by id, with why. */
+  /** The installed plugins that do not load, by id, with why. */
   broken: ReadonlyMap<string, string | null>;
   dialog: ReactNode;
   /** How the catalog's own read stands, for a detail opened before it came. */
@@ -91,11 +92,11 @@ export function Plugins(props: PluginsProps) {
   const offersData = offers.state.data;
   // The JS plugins of this PC as the host reads them: one that does not load says so in its row.
   const hosted = useResource<JsPluginItem[]>(() => api.installedJs(), { now: props.now });
-  // The packages, profiles and datasets of this PC, for the number in the first line: the catalog does not have them all.
+  // The packages, profiles and datasets of this PC: the catalog does not have them all.
   const held = useResource<InstalledRow[]>(() => (props.installed ?? readInstalled)(), { now: props.now });
-  const broken = new Map((hosted.state.data ?? []).filter((one) => one.status === "broken").map((one) => [one.id, one.error]));
   const fromApp = useIncluded(offersData?.install_mode === "frozen_sidecar", props.included ?? readIncluded);
   const items = markIncluded(catalog.state.data?.entries ?? [], fromApp);
+  const broken = brokenItems(items, hosted.state.data ?? [], held.state.data ?? []);
   const offerFor = (item: CatalogItem): Offer => offerOf(offersData, familyOf(item.kind));
   const itemOf = (id: string) => items.find((item) => item.id === id) ?? null;
 
@@ -476,6 +477,13 @@ export function Plugins(props: PluginsProps) {
             <Loaded
               {...props}
               listing={{ ...catalog.state.data, entries: items }}
+              held={installedItems(items, hosted.state.data, held.state.data, new Set(Object.keys(ui.jobs)))}
+              heldError={hosted.state.error ?? held.state.error}
+              whole={count !== null}
+              onReadHeld={() => {
+                hosted.refresh();
+                held.refresh();
+              }}
               ui={ui}
               context={context}
               staleError={catalog.state.stale ? catalog.state.error : null}

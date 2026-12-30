@@ -234,7 +234,12 @@ class ChangeService:
             "commit": kw["commit"],
             "source_url": kw["source_url"],
             "manifest": kw["manifest"],
-            "widened": kw.get("widened") or widened(kw["old"], kw["manifest"]),
+            "widened": widened(kw["old"], kw["manifest"]),
+            # a profile names no host, so there is nothing to compare
+            "compared": kw["from_version"] is None
+            or kw["manifest"] is None
+            or kw["old"] is not None
+            or kind == "profile",
             "yanked": kw.get("yanked", False),
             "runs_code": kind in PYTHON_KINDS,
             "files": kw.get("files", 0),

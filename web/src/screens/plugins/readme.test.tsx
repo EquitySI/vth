@@ -172,6 +172,105 @@ describe("which text", () => {
   });
 });
 
+const NEEDS: NonNullable<CatalogEntryText["needs"]> = { hosts: [], permissions: [], credentials: [], sends: "" };
+const notes = (...versions: string[]) => versions.map((version) => ({ version, text: `Note of ${version}.` }));
+const section = (name: string) => screen.getByRole("heading", { level: 2, name }).parentElement!;
+const part = (name: string) => within(section("What it needs")).getByRole("heading", { level: 3, name }).parentElement!;
+
+describe("the changelog", () => {
+  const SEVEN = ["1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"];
+
+  it("has a block for each version, newest first: 5 of 7, then all, then 5 again", async () => {
+    open(() => entry("Text.", {}, { changes: notes(...SEVEN) }));
+    const list = await screen.findByRole("list", { name: "Changelog" });
+    const versions = () => within(list).getAllByRole("listitem").map((block) => block.textContent!.slice(0, 5));
+    expect(versions()).toEqual(SEVEN.slice(0, 5));
+    expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Note of 1.6.0.");
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 7/ }));
+    expect(versions()).toEqual(SEVEN);
+    fireEvent.click(screen.getByRole("button", { name: /^Show fewer/ }));
+    expect(versions()).toEqual(SEVEN.slice(0, 5));
+  });
+
+  it("has no button for 5 versions", async () => {
+    open(() => entry("Text.", {}, { changes: notes(...SEVEN.slice(0, 5)) }));
+    expect(within(await screen.findByRole("list", { name: "Changelog" })).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: /^Show (all|fewer)/ })).toBeNull();
+  });
+
+  it("marks the version on the page and a withdrawn one, and no other", async () => {
+    const versions = ITEM.versions.map((row) => ({ ...row, yanked: row.version === "1.0.0" }));
+    open(() => entry("Text.", {}, { changes: notes("1.2.0", "1.1.0", "1.0.0") }), { item: { ...ITEM, versions } });
+    const blocks = within(await screen.findByRole("list", { name: "Changelog" })).getAllByRole("listitem");
+    expect(blocks.map((block) => [within(block).queryByText("Shown") !== null, within(block).queryByText("Withdrawn") !== null])).toEqual([
+      [false, false],
+      [true, false],
+      [false, true],
+    ]);
+  });
+
+  it("is plain text: a tag and markdown are the characters they are", async () => {
+    open(() => entry("Text.", {}, { changes: [{ version: "1.1.0", text: "<b>Faster</b>\n**now** <img src=x>" }] }));
+    const block = within(await screen.findByRole("list", { name: "Changelog" })).getByRole("listitem");
+    expect(block).toHaveTextContent("<b>Faster</b> **now** <img src=x>");
+    expect(block.querySelector("b, strong, img")).toBeNull();
+  });
+
+  it("says when there is none, and shows the one text of a version 1 entry", async () => {
+    const { show } = open((version) => (version === "1.1.0" ? entry("Text.", {}, { changes: [], changelog: null }) : entry("Text.", null, { changes: [], changelog: "All of it." })));
+    expect(await screen.findByText("The author wrote no changelog.")).toBeInTheDocument();
+    show("1.0.0");
+    expect(await screen.findByRole("group", { name: "Changelog" })).toHaveTextContent("All of it.");
+    expect(screen.queryByText("The author wrote no changelog.")).toBeNull();
+  });
+});
+
+describe("what it needs", () => {
+  it("is what the manifest of the version says: hosts, permissions, credentials and the author's words", async () => {
+    const needs = { hosts: ["wss://stream.example"], permissions: ["market.read"], credentials: ["API_KEY"], sends: "The <b>symbols</b> you chart." };
+    open(() => entry("Text.", {}, { needs }), { item: { ...ITEM, hosts: ["https://latest.example"], permissions: ["usage.read"] } });
+    await screen.findByText("API_KEY");
+    expect(within(part("Connects to")).getByRole("list")).toHaveTextContent("wssstream.example");
+    expect(part("Permissions")).toHaveTextContent("market.read");
+    expect(part("Credentials")).toHaveTextContent("API_KEY");
+    expect(part("What it sends").querySelector("blockquote")).toHaveTextContent("The <b>symbols</b> you chart.");
+    expect(section("What it needs")).not.toHaveTextContent(/latest\.example|usage\.read|As the catalog lists it/);
+  });
+
+  it.each([
+    ["js", "Nothing: it cannot reach the internet.", "Nothing leaves this computer."],
+    ["connector", "It names no host. The list is the author's statement; vth does not enforce it.", "The author names nothing."],
+    ["execution", "It names no host. The list is the author's statement; vth does not enforce it.", "The author names nothing."],
+    ["source", "It names no host. The list is the author's statement; vth does not enforce it.", "The author names nothing."],
+    ["dataset", "It names no host.", "The author names nothing."],
+    ["profile", "Nothing: it is a file of settings.", "Nothing leaves this computer."],
+  ] as const)("says it in words when a %s names nothing", async (kind, host, sends) => {
+    const plugin_kind = kind === "js" ? "page" : kind === "source" ? "dataset" : kind;
+    open(() => entry("Text.", {}, { needs: NEEDS }), { item: { ...ITEM, kind, plugin_kind, hosts: ["https://latest.example"] } });
+    await waitFor(() => expect(part("Connects to")).toHaveTextContent(new RegExp(`^Connects to${host.replace(/[.]/g, "\\.")}$`)));
+    expect(part("Credentials")).toHaveTextContent(/^CredentialsNone\.$/);
+    expect(part("What it sends")).toHaveTextContent(`What it sends${sends}`);
+    expect(within(section("What it needs")).queryByRole("heading", { name: "Permissions" }) !== null).toBe(kind === "js");
+    if (kind === "js") expect(part("Permissions")).toHaveTextContent("It asks for no permission.");
+  });
+
+  it("keeps the part of the catalog line when the manifest is not known, and says so", async () => {
+    open(() => entry("Text.", {}, { needs: null }), { item: { ...ITEM, hosts: ["https://latest.example"] } });
+    await screen.findByText("Text.");
+    expect(section("What it needs")).toHaveTextContent("As the catalog lists it for the latest version. The review before a change shows what the chosen version asks for.");
+    expect(part("Connects to")).toHaveTextContent("latest.example");
+    expect(part("Permissions")).toHaveTextContent("market.read");
+    expect(within(section("What it needs")).queryByRole("heading", { name: /Credentials|What it sends/ })).toBeNull();
+  });
+
+  it("has every sentence in Vietnamese", async () => {
+    open(() => entry("Text.", {}, { needs: NEEDS, changes: notes(...["9.0.0", "8.0.0", "7.0.0", "6.0.0", "5.0.0", "1.1.0"]) }), { item: { ...ITEM, kind: "connector", plugin_kind: "connector" }, lang: "vi" });
+    expect(await screen.findByText("Không nêu máy chủ nào. Danh sách này là lời khai của tác giả; vth không bắt buộc gói tuân theo.")).toBeInTheDocument();
+    expect(screen.getByText("Tác giả không nêu gì.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Hiện cả 6/ })).toBeInTheDocument();
+  });
+});
+
 describe("the pictures", () => {
   it("stand where the author put them, read once from the address the server gave, and are not shown again below", async () => {
     const shot = { file: "assets/shot-1.png", url: url("shot-1.png") };

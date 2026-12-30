@@ -122,7 +122,7 @@ describe("what the page says around its list", () => {
   });
 
   it("gives `git --version` to copy when this PC has no git", async () => {
-    const { copy } = view(fakeApi({ offers: NO_GIT }));
+    const { copy } = view(fakeApi({ offers: NO_GIT }), "/plugins/marketplace");
     const notice = (await find(() => screen.getByText(/Page plugins need git 2.43 or newer, and no git was found/))).closest("[role=status], [role=alert], section, div") as HTMLElement;
     expect(notice).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Copy.*Command that shows the git version|Command that shows the git version/ }));
@@ -154,7 +154,7 @@ describe("a JS plugin that does not load", () => {
 describe("a new version while the page is open", () => {
   it("reads the catalog again every few minutes and says which version came out, until dismissed", async () => {
     const api = fakeApi();
-    view(api);
+    view(api, "/plugins/marketplace");
     await find(() => screen.getByText("Yahoo chart"));
     expect(api.catalog).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("A new version came out")).toBeNull();

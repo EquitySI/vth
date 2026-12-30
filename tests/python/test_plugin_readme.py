@@ -101,6 +101,10 @@ def _line(entry: str, *versions: dict[str, Any], **more: Any) -> dict[str, Any]:
     return line | {"latest": versions[-1]["version"], "versions": list(versions)}
 
 
+#: What the page of the latest release reads: its README and its manifest.
+READ_ONCE = [
+    f"/test/community/{NEW}/{DEMO}/{file}" for file in ("README.md", "src/vth-plugin.json")
+]
 V3 = _line(DEMO, {"version": "1.0.0", "commit": OLD}, {"version": "1.0.1", "commit": NEW})
 
 
@@ -173,7 +177,7 @@ def test_the_readme_of_the_latest_release_is_read_at_its_commit(machine: Machine
             }
         ],
     }  # fmt: skip
-    assert machine.files_asked() == [(f"/test/community/{NEW}/{DEMO}/README.md", None)]
+    assert machine.files_asked() == [(path, None) for path in READ_ONCE]
 
 
 def test_each_version_has_its_own_readme(machine: Machine) -> None:
@@ -203,7 +207,10 @@ def test_a_version_2_package_is_read_at_its_commit_and_a_page_on_main(machine: M
     assert (entry["description"], entry["commit"]) == ("the page\n", None)
     assert (entry["readme"]["from"], entry["readme"]["commit"]) == ("branch", None)
     assert [path for path, _etag in machine.files_asked()] == [
-        f"/test/community/{OTHER}/{FEED}/README.md", f"/test/community/main/{DEMO}/README.md",
+        f"/test/community/{OTHER}/{FEED}/README.md",
+        f"/test/community/{OTHER}/{FEED}/1.0.0/pyproject.toml",
+        f"/test/community/main/{DEMO}/README.md",
+        f"/test/community/main/{DEMO}/1.0.0/vth-plugin.json",
     ]  # fmt: skip
 
 
@@ -256,7 +263,9 @@ def test_a_readme_at_a_commit_is_asked_for_once_for_good(machine: Machine) -> No
     machine.clock.after(400 * 86_400)
     machine.host.files.pop(f"{NEW}/{DEMO}/README.md")
     assert machine.entry()["readme"] == first["readme"]
-    assert machine.files_asked() == [(f"/test/community/{NEW}/{DEMO}/README.md", None)]
+    readme, manifest = READ_ONCE
+    # this release has no manifest, which is asked for again like any file that is not there
+    assert machine.files_asked() == [(readme, None), (manifest, None), (manifest, None)]
 
 
 def test_a_readme_on_main_is_asked_again_with_its_etag(machine: Machine) -> None:
@@ -264,11 +273,11 @@ def test_a_readme_on_main_is_asked_again_with_its_etag(machine: Machine) -> None
     machine.put("main", f"{DEMO}/README.md", "one\n")
     machine.entry()
     machine.entry()
-    assert len(machine.files_asked()) == 1
+    assert len(machine.files_asked()) == 2, "the README and the manifest"
     machine.clock.after(FRESH_SECONDS + 1)
     machine.put("main", f"{DEMO}/README.md", "two\n")
     assert machine.entry()["description"] == "two\n"
-    [first, second] = [etag for _path, etag in machine.files_asked()]
+    [first, second] = [e for path, e in machine.files_asked() if path.endswith("README.md")]
     assert first is None and second is not None
 
 
@@ -276,7 +285,8 @@ def test_a_readme_on_main_is_asked_again_with_its_etag(machine: Machine) -> None
 def test_a_missing_readme_is_asked_for_again_after_ten_minutes(machine: Machine, ref: str) -> None:
     if ref == "main":
         machine.publish(_line(DEMO, {"version": "1.0.0", "folder": f"{DEMO}/1.0.0"}), schema="v2")
-    asked = [(f"/test/community/{ref}/{DEMO}/README.md", None)]
+    manifest = "src/vth-plugin.json" if ref == NEW else "1.0.0/vth-plugin.json"
+    asked = [(f"/test/community/{ref}/{DEMO}/{file}", None) for file in ("README.md", manifest)]
     nothing = {
         "state": "missing", "from": None, "version": None, "commit": None, "cut": False,
         "pictures": [],
@@ -366,13 +376,33 @@ def test_the_real_transport_sends_the_path_and_the_fixed_headers(machine: Machin
         server.shutdown()
         server.server_close()
     assert [seen for seen, _headers in server.seen] == [
-        f"{path}/README.md", f"{path}/assets/a.png", f"{path}/assets/b.png",
+        f"{path}/README.md", f"{path}/src/vth-plugin.json", f"{path}/assets/a.png",
+        f"{path}/assets/b.png",
     ]  # fmt: skip
     for _path, headers in server.seen:
         assert headers == {
             "Host": f"127.0.0.1:{server.server_port}", "User-Agent": "vth-plugins",
             "Accept-Encoding": "identity",
         }  # fmt: skip
+
+
+def test_a_redirect_of_the_manifest_is_refused_and_the_readme_stays(machine: Machine) -> None:
+    server: Any = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Local)
+    path = f"/test/community/{NEW}/{DEMO}"
+    server.seen, server.files = [], {
+        f"{path}/README.md": _readme("text").encode(),
+        f"{path}/src/vth-plugin.json": f"http://127.0.0.1:{server.server_port}/elsewhere",
+    }  # fmt: skip
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        machine.source._http = RawHttp(host="127.0.0.1", port=server.server_port, secure=False)
+        entry = machine.entry()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (entry["readme"]["state"], entry["needs"]) == ("ready", None)
+    asked = [seen for seen, _headers in server.seen]
+    assert asked == [f"{path}/README.md", f"{path}/src/vth-plugin.json"]
 
 
 # ------------------------------------------------------------------------- the text of a README
@@ -653,7 +683,7 @@ def test_a_picture_of_a_release_is_served_from_one_request(
         assert set(reply.headers) == {*HEADERS, "content-type", "content-length"}
         machine.clock.after(86_400)
         machine.host.down = True
-    asked = [f"/test/community/{NEW}/{DEMO}/{file}" for file in ("README.md", f"assets/{name}")]
+    asked = [*READ_ONCE, f"/test/community/{NEW}/{DEMO}/assets/{name}"]
     assert machine.files_asked() == [(path, None) for path in asked]
 
 
@@ -789,7 +819,7 @@ def test_an_entry_of_version_1_has_two_text_files_and_no_readme(
     entry = machine.entry()
     assert (entry["version"], entry["commit"], entry["readme"]) == ("1.0.0", None, None)
     asked = [path.rsplit("/", 1)[-1] for path, _etag in machine.files_asked()]
-    assert asked == ["DESCRIPTION.txt", "CHANGELOG.md"]
+    assert asked == ["DESCRIPTION.txt", "CHANGELOG.md", "vth-plugin.json"]
     path = f"{listing.entry_dir}/assets/a.png"
     assert machine.picture(path, OTHER).status_code == 404
 
@@ -832,3 +862,20 @@ def test_two_threads_never_share_a_scratch_file(machine: Machine, tmp_path: Path
 
     each(write)
     assert wrong == [] and [path.name for path in tmp_path.glob("*x.body*")] == ["x.body"]
+
+
+@pytest.mark.parametrize(("over", "cut"), [(0, 0), (1, 1)], ids=["at the limit", "one more"])
+def test_a_change_log_of_the_longest_text_is_whole_and_a_longer_one_is_cut(
+    over: int, cut: int
+) -> None:
+    head = "## 1.1.0\nnew\n\n## 1.0.0\n"
+    note = "x" * (readme.CHANGELOG_CHARS - len(head) - 1 + over)
+    front = f'changelog:\n  "1.1.0": new\n  "1.0.0": {note}\n'
+    kept = note[: len(note) - cut]
+    assert readme.changes(front) == [
+        {"version": "1.1.0", "text": "new"},
+        {"version": "1.0.0", "text": kept},
+    ]
+    shown = readme.changelog(front) or ""
+    assert shown == f"{head}{kept}\n"
+    assert len(shown) == readme.CHANGELOG_CHARS

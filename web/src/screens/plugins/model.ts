@@ -1,4 +1,4 @@
-import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogVersion, type ChangeAction, type ChangeOffers, type JsPluginItem, type KindOffer, type PluginKind } from "../../api/plugins";
+import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogTier, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
 import { displayId } from "../../design/contract/pluginIds";
 
 export { displayId, ownerOf, slugOf } from "../../design/contract/pluginIds";
@@ -53,40 +53,26 @@ export const KIND_ICON = {
 export const shownKind = (of: CatalogKind | PluginKind | Pick<CatalogItem, "kind" | "plugin_kind">): PluginKind =>
   typeof of === "string" ? pluginKindOfCatalog(of) : pluginKindOf(of);
 
-export type PluginsTab = "all" | Family;
-
-export const PLUGINS_TABS: readonly PluginsTab[] = ["all", "js", "python", "profile", "dataset"];
-
-export const itemsOfTab = (items: readonly CatalogItem[], tab: PluginsTab): CatalogItem[] =>
-  tab === "all" ? [...items] : items.filter((item) => familyOf(item.kind) === tab);
-
 // ---- what is installed ----
 
 /** One spelling for the two an id has: `owner/name`, and `owner.name` for a package. */
 export const spelled = (id: string): string => id.replace("/", ".").toLowerCase();
 
-/** A row of `vth plugins list`. */
+/** A row of `vth plugins list`: a package (once per group of entry points), a profile or a dataset. */
 export interface InstalledRow {
   name: string;
   installed: boolean;
-  owner?: string | null;
-  slug?: string | null;
-}
-
-/** How many plugins this machine has, of all five kinds and however they were installed: the installed entries of the
- * catalog, the pages the host reads and the rows of `vth plugins list`, each plugin once. Null while one of the three
- * is not known: a part of the number would be a wrong number. */
-export function installedCount(entries: readonly CatalogItem[] | null, pages: readonly Pick<JsPluginItem, "id">[] | null, rows: readonly InstalledRow[] | null): number | null {
-  if (entries === null || pages === null || rows === null) {
-    return null;
-  }
-  const ids = [
-    ...entries.filter((item) => item.installed).map((item) => item.id),
-    ...pages.map((page) => page.id),
-    // An old package keeps its pip name in `name`; its owner and slug are the id the catalog has.
-    ...rows.filter((row) => row.installed).map((row) => (row.owner && row.slug ? `${row.owner}/${row.slug}` : row.name)),
-  ];
-  return new Set(ids.map(spelled)).size;
+  kind?: string | undefined;
+  /** The entry point group of a package; null for a profile and a dataset. */
+  group?: string | null | undefined;
+  owner?: string | null | undefined;
+  slug?: string | null | undefined;
+  tier?: CatalogTier | null | undefined;
+  version?: string | null | undefined;
+  status?: string | undefined;
+  error?: string | null | undefined;
+  pinned?: boolean | undefined;
+  included?: boolean | undefined;
 }
 
 // ---- what this machine offers ----
@@ -148,9 +134,12 @@ export function offerOf(offers: ChangeOffers | null, family: Family): Offer {
 
 export const isBuiltIn = (item: CatalogItem): boolean => item.versions.length > 0 && item.versions.every((row) => row.built_in !== null);
 
+/** The version an install takes is one its author withdrew: every version of the item is. */
+export const isWithdrawn = (item: CatalogItem): boolean => item.versions.some((row) => row.version === item.latest && row.yanked);
+
 export type ItemStatus = "built_in" | "not_installed" | "broken" | "current" | "update" | "pinned" | "yanked";
 
-/** `broken`: installed, but the host cannot load it (a JS plugin whose manifest or a file is gone). */
+/** `broken`: installed, but it does not load (a page whose manifest or a file is gone, a package that fails to import). */
 export function statusOf(item: CatalogItem, broken = false): ItemStatus {
   if (isBuiltIn(item)) {
     return "built_in";
@@ -223,10 +212,11 @@ export interface VersionChoice {
   action: ChangeAction | null;
 }
 
-/** The version menu: newest first, a withdrawn version only with Show yanked (or when it is the installed one). */
+/** The version menu: newest first, a withdrawn version only with Show yanked, or when it is the installed one or the one an
+ * install takes. */
 export function versionChoices(item: CatalogItem, showYanked: boolean): VersionChoice[] {
   return newestFirst(item.versions)
-    .filter((row) => showYanked || !row.yanked || row.version === item.current)
+    .filter((row) => showYanked || !row.yanked || row.version === item.current || row.version === item.latest)
     .map((row) => {
       const marks = [row.version === item.latest ? "Latest" : null, row.version === item.current ? "Installed" : null].filter((mark): mark is string => mark !== null);
       return {
@@ -250,16 +240,19 @@ export interface RowPrimary {
   tone: "primary" | "secondary";
 }
 
-/** The row's main button: Install (the latest), Install again (one that does not load), Update to the latest, or
+/** The main button of an item whose latest version is withdrawn. */
+export const INSTALL_WITHDRAWN = "Install a withdrawn version";
+
+/** The row's main button: Install (the latest), Install again (a page that does not load), Update to the latest, or
  * nothing. */
 export function primaryOf(item: CatalogItem, broken = false): RowPrimary | null {
   if (isBuiltIn(item)) {
     return null;
   }
   if (!item.installed) {
-    return { action: "install", version: item.latest, label: "Install", off: null, tone: "primary" };
+    return { action: "install", version: item.latest, label: isWithdrawn(item) ? INSTALL_WITHDRAWN : "Install", off: null, tone: isWithdrawn(item) ? "secondary" : "primary" };
   }
-  if (broken) {
+  if (broken && item.kind === "js") {
     return { action: "install", version: item.current ?? item.latest, label: "Install again", off: null, tone: "secondary" };
   }
   if (item.update_available || (item.pinned && item.current !== null && compareVersions(item.latest, item.current) > 0)) {
@@ -271,13 +264,14 @@ export function primaryOf(item: CatalogItem, broken = false): RowPrimary | null 
 
 // ---- the command line ----
 
-/** The command the click runs, as a person types it: built from the catalog id and version, never from author text. */
+/** The command the click runs, as a person types it: built from the catalog id and version, never from author text. The
+ * terminal refuses a withdrawn version without its option. */
 export function cliLine(item: CatalogItem, version: string): string {
   const row = item.versions.find((candidate) => candidate.version === version);
   if (row?.built_in) {
     return `vth profiles show ${row.built_in}`;
   }
-  return `vth plugins install ${displayId(item.id)} --version ${version}`;
+  return `vth plugins install ${displayId(item.id)} --version ${version}${row?.yanked ? " --allow-yanked" : ""}`;
 }
 
 /** The command of one change, for a page that cannot make it by click: a remove, or the install of a version. */

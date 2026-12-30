@@ -156,8 +156,35 @@ export interface EntryReadme {
   pictures: EntryPicture[];
 }
 
+/** What a version needs, from its own manifest. A field that the manifest of its kind does not have is empty. */
+export interface EntryNeeds {
+  hosts: string[];
+  permissions: string[];
+  credentials: string[];
+  /** The author's sentence of what is sent. */
+  sends: string;
+}
+
+/** One download of a dataset recipe: its `symbols`, or the `group` that its source lists when the recipe runs. */
+export interface RecipeRequest {
+  source: string;
+  market: string;
+  interval: string;
+  symbols: string[];
+  group: string | null;
+  start: string;
+}
+
+/** What a dataset recipe downloads, the hosts it reaches and the limits of a recipe. */
+export interface EntryRecipe {
+  requests: RecipeRequest[];
+  hosts: string[];
+  limits: { requests: number; symbols: number };
+}
+
 /** `vt.plugins.entry.v1` of one version: the README without its front matter as `description` (markdown, drawn without
- *  HTML), the changelog, and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
+ *  HTML), the changelog as one text and as `changes` (a note per version, newest first), what the version `needs` (null when
+ *  its manifest is not known), the `recipe` of a dataset recipe (null for any other kind, and when it is not known) and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
  *  a description and no README. `source` and `revision` name the catalog copy the asset route serves its pictures from. */
 export interface CatalogEntryText {
   id: string;
@@ -170,6 +197,9 @@ export interface CatalogEntryText {
   title: string;
   description: string | null;
   changelog: string | null;
+  changes?: { version: string; text: string }[] | undefined;
+  needs?: EntryNeeds | null | undefined;
+  recipe?: EntryRecipe | null | undefined;
   cover: { url: string; alt: string } | null;
   screenshots: { url: string; alt: string }[];
 }
@@ -198,6 +228,8 @@ export interface ChangeReview {
   source_url: string | null;
   manifest: { permissions?: string[]; connect?: string[]; hosts?: string[]; sends?: string; host_api?: number; credentials?: string[] } | null;
   widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
+  /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
+  compared?: boolean | undefined;
   yanked: boolean;
   runs_code: boolean;
   files: number;

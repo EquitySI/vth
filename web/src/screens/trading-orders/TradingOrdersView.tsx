@@ -2,6 +2,8 @@ import type { ErrorView, ScreenState } from "../../design/contract/common";
 import type { TradingOrder, TradingRows } from "../../design/contract/trading";
 import { CellFill, CellLink, CellText, DataTable, EmptyState, ListToolbar, Menu, Notice, SideChip, Skeleton, Stack, StatusChip, Text, TypeChip, useColumnChoice, type DataColumn, type StatusTone } from "../../design/primitives";
 import { CancelDialog } from "../order-ticket/Confirm";
+import { CANCEL_UNKNOWN, LostAnswer } from "../order-ticket/LostAnswer";
+import { isRefusal } from "../order-ticket/ticket";
 import { formatDateTime, plural } from "../shared/format";
 import type { FillNote } from "../trading-shared/changes";
 import { FillNotices } from "../trading-shared/FillNotices";
@@ -113,6 +115,15 @@ function ResultUnknown({ orders }: { orders: readonly TradingOrder[] }) {
   );
 }
 
+/** A cancel that failed: refused, or without a definite answer, and then the order may still be open or be cancelled. */
+function CancelFailed({ error }: { error: ErrorView }) {
+  return isRefusal(error.code) ? (
+    <Notice tone="danger" title="The order was not cancelled">{error.message}</Notice>
+  ) : (
+    <LostAnswer title={CANCEL_UNKNOWN.title} text={CANCEL_UNKNOWN.text} error={error} />
+  );
+}
+
 /** A cell of an order whose id is all the PC knows. */
 const EMPTY_CELL = <CellText tone="muted">-</CellText>;
 
@@ -189,7 +200,7 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
           );
         return (
           <Stack gap={2}>
-            {props.failure ? <Notice tone="danger" title="The order was not cancelled">{props.failure.message}</Notice> : null}
+            {props.failure ? <CancelFailed error={props.failure} /> : null}
             <ResultUnknown orders={book.orders.filter((order) => order.status === RESULT_UNKNOWN)} />
             <FillNotices fills={props.fills ?? []} />
             <Unread accounts={book.accounts} part="orders" onRetryAccount={props.onRetryAccount} />
