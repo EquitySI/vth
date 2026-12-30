@@ -2355,6 +2355,25 @@ the PC."; while sent, the button shows "Halting..."; after it, the status badge 
 **Profit and loss** (PC). Under the balances stand Unrealized P&L, Realized P&L (day), Day P&L and Notional total
 (`totals` and `day` of the answer), and the table of the positions has the column P&L. They read as 18.40 says.
 
+**The Run card and its change flow** (PC, `web/src/screens/account-detail/RunCard.tsx` and
+`web/src/screens/switch-version/`). The card reads `["live", "slot", KEY]` (`vt.live.slot.v1`, [Spec 40](40_STRATEGIES.md)
+section 11.1): what runs, its gates as numbers and the change that waits for its bar. Change opens five
+steps at `run=change`: Run source, Pick, Target, Mode and Review.
+
+- **Target.** A version whose `targets.mode` is `pick` asks for one symbol, in a list with a search; Next
+  is off until one is chosen. A symbol of a futures profile has the badge Futures. A `fixed` version shows
+  its symbols, read only.
+- **Mode.** Paper or Live ([Spec 40](40_STRATEGIES.md) section 10.6), Paper chosen at first. Paper is off
+  while the version is not reproduced. Live is off with "Live is locked" and the gates still open, or with
+  the `reason` of `modes`. Each says what it does with orders.
+- **Review.** It shows the choice in words with the symbol, and the preview of
+  `strategies assign KEY NAME@V --mode M [--symbol S]`. Assign sends the same words with `--confirm`.
+- **The card** says "Paper: no order is sent" or "Live: orders go to the demo venue", with the chosen
+  symbol. A row without a choice, and an account of real money, keep the words they had.
+- **Another pick** clears the symbol and goes back to Paper.
+- **An older `vth`** answers without `modes`: the steps ask for neither, and the command has neither.
+- **A slot with `later: true`** (a portfolio) cannot be changed: Change, Roll back and Stop are off.
+
 **Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
 expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
 connector's default; a refused code clears the code and keeps the choice. The halt question names the
@@ -3166,13 +3185,13 @@ interface AlertsView {
    "subject": "Paper session p_406287ca stopped",
    "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
    "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
-   "ref": "p_406287ca", "link": "/paper",
+   "ref": "p_406287ca", "link": "/research/runs?kind=paper",
    "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
                "error": null, "equity": 8578.57, "bars": 1204}},
   {"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
    "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
    "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
-   "ref": "binance:main", "link": "/connectors?account=binance:main",
+   "ref": "binance:main", "link": "/live/accounts?account=binance:main",
    "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}]}
 ```
 
