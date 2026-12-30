@@ -1066,6 +1066,7 @@ def last_flatten(script: Plan, at: int) -> Plan:
     HELD,
     ((1, "bar"), (45, "bar")),
     ((1, "bar"), (45, "bar"), (90, "bar"), (160, "bar"), (200, "bar")),
+    ((1, "part"), (81, "bar"), (82, "bar"), (121, "part")),
 )
 def test_pap_r11_a_flatten_in_the_wait_closes_at_the_next_bars_only(
     wait: Any, script: Plan
@@ -1089,9 +1090,15 @@ def test_pap_r11_a_flatten_in_the_wait_closes_at_the_next_bars_only(
     assert w.rows("SELECT details FROM events WHERE code = 'STOPPED'") == [
         ('{"flatten": true}',)
     ], f"PAP-R11: {script}"
-    times = {paper._iso(batch.time) for batch in BATCHES[OLD : w.bars]}
-    filled = {when for (when,) in w.rows("SELECT datetime FROM fills")}
-    assert filled <= times, f"PAP-R11: a fill without its bar {filled - times}: {script}"
+    # Every fill has its row in the dataset, and the open of that row but for the slippage.
+    frame = pl.read_parquet(w.settings.data_dir / "followed.parquet")
+    opens = {(paper._iso(at), symbol): price for at, symbol, price in
+             frame.select("datetime", "symbol", "open").iter_rows()}  # fmt: skip
+    for when, symbol, price in w.rows("SELECT datetime, symbol, price FROM fills"):
+        there = opens.get((when, symbol))
+        assert there and abs(price / there - 1) < 0.001, (
+            f"PAP-R11: {symbol} filled at {price} at {when}, its bar has {there}: {script}"
+        )
 
 
 @every(
