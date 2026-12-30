@@ -8,6 +8,8 @@ account, no network.
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
@@ -20,7 +22,7 @@ from hypothesis import strategies as st
 
 from tests.logic.every import CASES, PHASES
 from vector_trading import _core
-from vector_trading.errors import PaperError
+from vector_trading.errors import CancelledError, PaperError
 from vector_trading.services import data, paper, sqlite_wait
 from vector_trading.services.settings import Settings, load_settings
 
@@ -131,6 +133,42 @@ def test_a_session_ends_while_the_lock_stays_with_another_program(
         assert other.in_transaction
 
     assert (summary["bars_processed"], summary["stopped"]) == (5, True)
+
+
+def test_a_session_that_waits_for_a_bar_ends_within_two_seconds_after_the_stop(
+    settings: Settings, tmp_path: Path
+) -> None:
+    db = tmp_path / "paper.sqlite3"
+    opts = paper.PaperOptions(
+        alpha="stop_probe", dataset="sample_panel", max_order_value=1e9, follow=True, db=db
+    )
+    waits, token, ended = threading.Event(), _core.CancelToken(), []
+
+    def rest(seconds: float) -> None:
+        waits.set()
+        time.sleep(seconds)
+
+    # No bar comes: nobody writes to the dataset.
+    feed = paper.DatasetFeed(settings, "sample_panel", follow=True, sleep=rest)
+
+    def work() -> None:
+        with suppress(CancelledError):
+            ended.append(paper.run_paper(settings, opts, feed, token))
+
+    run = threading.Thread(target=work, daemon=True)
+    run.start()
+    try:
+        assert waits.wait(30)
+        paper.set_control(db, "stopped")
+        run.join(2)
+        assert not run.is_alive(), "the session still runs 2 s after the stop"
+    finally:
+        token.cancel()
+        run.join(30)
+    assert (ended[0]["stopped"], ended[0]["bars_processed"]) == (True, 0)
+    # The files are free: nothing is left beside the state and the STOP file.
+    assert {p.name for p in tmp_path.iterdir()} == {"paper.sqlite3", "STOP"}
+    assert paper.status(db)["control_state"] == "stopped"
 
 
 def test_the_write_lock_is_free_while_the_alpha_runs(
