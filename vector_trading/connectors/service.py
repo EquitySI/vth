@@ -101,7 +101,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -126,7 +126,7 @@ from vector_trading.connectors.audit_scan import (
     unchecked,
 )
 from vector_trading.connectors.auth import AccountAlert, AuthMachine, OnAlert, notify
-from vector_trading.connectors.base import Connector
+from vector_trading.connectors.base import Connector, one_sentence
 from vector_trading.connectors.caller import Gone, caller_left, queue
 from vector_trading.connectors.credentials import (
     AccountDocument,
@@ -169,6 +169,7 @@ from vector_trading.connectors.reconcile_text import RECONCILE_WITH
 from vector_trading.connectors.send_journal import (
     Reservation,
     SendJournal,
+    acknowledged,
     counted_sends,
     reservations,
     same_order,
@@ -1291,6 +1292,9 @@ class ConnectorService:
         to the last of them (a sandbox may start its numbers again), and a row that is not an order
         is no evidence. The same rows give the send times (``RemembersSendTimes``), one for each
         acknowledged client id: of its last row, and none when that row has no time to be read.
+
+        An order that was settled as ``at_venue`` is told too, with the time of its send journal
+        line; an acknowledgement goes first (SEND-R12). Only a demo account has such lines.
         """
 
         def time_of(ack: Mapping[str, Any]) -> datetime | None:
@@ -1307,7 +1311,8 @@ class ConnectorService:
             return
         owner: dict[str, tuple[str, OrderRequest]] = {}
         sent_at: dict[str, datetime | None] = {}
-        for row in self.audit(ref.key).read():
+        rows = self.audit(ref.key).read()
+        for row in rows:
             ack, request = row.get("result"), row.get("request")
             if row.get("action") != "submit" or not row.get("sent") or row.get("dry_run"):
                 continue
@@ -1322,6 +1327,14 @@ class ConnectorService:
                 continue
             owner[str(venue_id)] = (order.client_order_id, order)
             sent_at[order.client_order_id] = time_of(ack)
+        demo = connector.environment is Environment.SANDBOX
+        settled = self._settled_orders(ref, rows) if demo else {}
+        for order_id, (venue_id, line) in settled.items():
+            with contextlib.suppress(ConnectorConfigError):
+                order = _order_request(line.request or {})
+                if order.client_order_id == order_id and order_id not in sent_at:
+                    owner[venue_id] = (order_id, order)
+                    sent_at[order_id] = datetime.fromisoformat(line.at)
         if isinstance(connector, RemembersSendTimes):
             connector.remember_send_times(
                 {order_id: at for order_id, at in sent_at.items() if at is not None}
@@ -1329,6 +1342,42 @@ class ConnectorService:
         connector.remember_orders(
             {order_id: (venue_id, order) for venue_id, (order_id, order) in owner.items()}
         )
+
+    def _names(self, ref: AccountRef, source: Callable[[], T], nothing: T) -> T:
+        """What a file of the account says about the names of its orders; ``nothing`` when it cannot
+        be read, which is logged and stops no read of the venue."""
+        try:
+            return source()
+        except (ConnectorError, OSError, ValueError, RecursionError) as exc:
+            logger.warning(
+                "%s: the sent orders could not all be read (%s); an order id may show as the "
+                "venue has it",
+                ref.key,
+                type(exc).__name__,
+            )
+            return nothing
+
+    def _settled_orders(
+        self, ref: AccountRef, rows: Iterable[Mapping[str, Any]]
+    ) -> dict[str, tuple[str, Reservation]]:
+        """The orders that the session journal settled as ``at_venue``: client id -> (the venue's
+        id, the send journal line). ``rows`` is the order audit, whose names go first.
+
+        ``live_journal`` builds on this module, so it is imported here and not above.
+        """
+        from vector_trading.services.live_journal import Journal, settled_at_venue
+
+        nothing: dict[str, dict[str, Any]] = {}
+        settled = self._names(ref, Journal(self._home, ref).settled, nothing)
+        names = settled_at_venue(settled, acknowledged(rows))
+        if not names:
+            return {}
+        sends: dict[str, Reservation] = self._names(ref, self.send_journal(ref.key).read, {})
+        return {
+            order_id: (venue_id, sends[order_id])
+            for order_id, venue_id in names.items()
+            if order_id in sends
+        }
 
     def _handed_over_orders(self, ref: AccountRef) -> dict[str, tuple[str, OrderRequest]]:
         """Every order this home handed over: client id -> (the venue's id or ``""``, the order).
@@ -1339,25 +1388,15 @@ class ConnectorService:
         account lock is not taken: a read must not wait for a submit.
         """
 
-        def read(source: Callable[[], T], nothing: T) -> T:
-            try:
-                return source()
-            except (ConnectorConfigError, OSError, ValueError, RecursionError) as exc:
-                logger.warning(
-                    "%s: the sent orders could not all be read (%s); an order id may show as the "
-                    "venue has it",
-                    ref.key,
-                    type(exc).__name__,
-                )
-                return nothing
-
-        rows: list[dict[str, Any]] = read(self.audit(ref.key).read, [])
-        journal: dict[str, Reservation] = read(self.send_journal(ref.key).read, {})
+        rows: list[dict[str, Any]] = self._names(ref, self.audit(ref.key).read, [])
+        journal: dict[str, Reservation] = self._names(ref, self.send_journal(ref.key).read, {})
         acks = {
             str(row.get("client_order_id")): row["result"].get("venue_order_id")
             for row in rows
             if row.get("action") == "submit" and isinstance(row.get("result"), dict)
         }
+        for order_id, (venue_id, _) in self._settled_orders(ref, rows).items():
+            acks[order_id] = acks.get(order_id) or venue_id
         orders: dict[str, tuple[str, OrderRequest]] = {}
         for order_id, sent in reservations(journal, rows).items():
             with contextlib.suppress(ConnectorConfigError):
@@ -2419,11 +2458,8 @@ class ConnectorService:
         not_applicable = constraints.not_applicable(request, market_price=price)
         violations = constraints.ok(request, market_price=price)
         problems = [item for violation in violations for item in violation.problems]
-        detail = (
-            "the request meets the instrument constraints"
-            if not problems
-            else "; ".join(item["message"] for item in problems)
-        )
+        meets = "the request meets the instrument constraints"
+        detail = one_sentence(problems).removesuffix(".") if problems else meets
         if price is not None:
             detail += f" at price {price}"
         if not_applicable:
@@ -2431,6 +2467,8 @@ class ConnectorService:
                 f" (not applicable: {', '.join(not_applicable)}; "
                 "the order has no trusted price to value it)"
             )
+        if problems:
+            detail += "."
         check(
             "constraints",
             not problems,

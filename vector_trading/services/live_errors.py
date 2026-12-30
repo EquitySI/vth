@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from vector_trading.connectors.send_journal import NOT_PLACED
 from vector_trading.services.live_session_base import TIMEOUT
 
 __all__ = ["NOT_PLACED", "Action", "Pauses", "action"]
@@ -33,9 +34,6 @@ class Action:
 _GO_ON: Final = Action("go_on")
 _END: Final = Action("end")
 _SETTLE: Final = Action("settle", "SETTLING", settle=True)
-
-#: The venue or vth refused the order, so it is known not to be at the venue.
-NOT_PLACED: Final = frozenset({"ORDER_CONSTRAINT", "ORDER_REJECTED"})
 
 #: Code: (nothing of the bar was handed over, an order was handed over and has no answer).
 _TABLE: Final[dict[str, tuple[Action, Action]]] = {

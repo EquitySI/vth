@@ -15,15 +15,14 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.connectors import account_files
-from vector_trading.connectors.send_journal import Reservation, stored_ack
+from vector_trading.connectors.send_journal import Reservation, answered
 from vector_trading.connectors.service import AccountRef
 from vector_trading.services.bots._lock import FileLock
-from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     STATE,
     Files,
@@ -32,7 +31,7 @@ from vector_trading.services.live_session_base import (
 )
 from vector_trading.services.paper import _parse
 
-__all__ = ["EVENTS", "RESULTS", "Journal", "unanswered"]
+__all__ = ["EVENTS", "RESULTS", "Journal", "of_a_session", "settled_at_venue", "unanswered"]
 
 EVENTS: Final = frozenset({"started", "waiting", "resumed", "back", "stopped", "settled"})
 #: How an order without an answer was settled.
@@ -140,29 +139,44 @@ def _check(line: Any) -> None:
     _parse(line["at"])
 
 
+def of_a_session(ref: AccountRef, order_id: str) -> bool:
+    """Whether the id has the form of a runner's order, ``<connector>-<account>-<bar>-...``. The
+    orders of ``vth live run`` have it too."""
+    return re.match(re.escape(f"{ref.connector}-{ref.account}-") + r"\d+-", order_id) is not None
+
+
 def unanswered(
     sends: Mapping[str, Reservation], audit: Iterable[Mapping[str, Any]], journal: Journal
 ) -> list[str]:
     """The runner's order ids without a known result, in the order they were handed over.
 
-    ``sends`` is the send journal and ``audit`` the rows of the order audit. A result is the
-    venue's acknowledgement, a definite refusal of every send, or a ``settled`` line. It is
-    worked out from the files each time, so no crash can lose it; whatever cannot be read as a
-    result leaves the order here.
+    ``sends`` is the send journal and ``audit`` the rows of the order audit. A result is one that
+    the audit holds (``send_journal.answered``) or a ``settled`` line. It is worked out from the
+    files each time, so no crash can lose it; whatever cannot be read as a result leaves the order
+    here.
     """
-    runner = re.compile(re.escape(f"{journal.ref.connector}-{journal.ref.account}-") + r"\d+-")
-    known = set(journal.settled())
-    refused: dict[str, bool] = {}
-    for row in audit:
-        order_id = str(row.get("client_order_id") or "")
-        if stored_ack((row,), order_id):
-            known.add(order_id)
-        elif row.get("action") == "submit" and row.get("sent"):
-            error = row.get("error")
-            code = error.get("code") if isinstance(error, Mapping) else None
-            refused[order_id] = refused.get(order_id, True) and code in NOT_PLACED
+    known = answered(audit) | set(journal.settled())
     return [
         order_id
         for order_id in sends
-        if runner.match(order_id) and order_id not in known and not refused.get(order_id, False)
+        if of_a_session(journal.ref, order_id) and order_id not in known
     ]
+
+
+def settled_at_venue(
+    settled: Mapping[str, Mapping[str, Any]], taken: Container[str]
+) -> dict[str, str]:
+    """Order id -> the venue's id, of each order settled as ``at_venue`` (SEND-R12).
+
+    A venue id gives one name at most: one that an acknowledgement has (``taken``) stays with that
+    order, and one that two ``settled`` lines have names neither.
+    """
+    owners: dict[str, list[str]] = {}
+    for order_id, line in settled.items():
+        if line["result"] == "at_venue" and line["venue_order_id"]:
+            owners.setdefault(line["venue_order_id"], []).append(order_id)
+    return {
+        ids[0]: venue_id
+        for venue_id, ids in owners.items()
+        if len(ids) == 1 and venue_id not in taken
+    }
