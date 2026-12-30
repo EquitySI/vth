@@ -42,11 +42,10 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 8. `--instruments` is never auto-detected, even though `data/sample_instruments.csv` ships next to the
    sample panel.
 9. `--curve-points` downsamples evenly and keeps the first and last point.
-10. Flags missing from the specs: `--data-dir` (dataset commands), `--state` (paper), `--base-url`
-    (`data fetch`), `--overwrite` (`data sample`, `data convert`), `--force` (`alphas new`,
-    `profiles init`), `--instruments-out` (`data sample`), `--profile` on `data inspect`, risk flags on
-    `signal` and `paper start`.
-11. `data fetch` requires `-o`; with `--append`, `--from` is ignored and `--symbols`/`--interval` must match.
+10. Flags missing from the specs: `--data-dir` (dataset commands), `--state` (paper),
+    `--overwrite` (`data sample`), `--force` (`alphas new`, `profiles init`), `--instruments-out`
+    (`data sample`), `--profile` on `data inspect`, risk flags on `signal` and `paper start`.
+11. (Resolved.) `data download` takes `--id` for its output, and `--mode merge` adds to a dataset.
 12. `runs export` defaults: `--what equity`, variant `main` else `train`, format from `-o` else `csv`;
     CSV to stdout is raw data (not Markdown); parquet needs `-o`.
 13. `data sample` default bars for `5m` (8640) and the instruments file location.
@@ -58,8 +57,8 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 ### B3. Schemas
 
 17. Schemas with no definition in Spec 13 §5: `vt.runs.export.v1`, `vt.runs.delete.v1`, `vt.alphas.new.v1`,
-    `vt.alphas.lint.v1`, `vt.profiles.init.v1`, `vt.profiles.calendar.v1`, `vt.data.convert.v1`,
-    `vt.data.sample.v1`, `vt.paper.control.v1`; and `data refresh` reusing `vt.data.fetch.v1`.
+    `vt.alphas.lint.v1`, `vt.profiles.init.v1`, `vt.profiles.calendar.v1`,
+    `vt.data.sample.v1`, `vt.paper.control.v1`.
 18. Inner shapes not defined: `events[]`, `Mismatch`, `split.train/test`, `Run`, `Session`, `OpenOrder`,
     `ta list params`.
 19. Additive fields: `in_sample_only` (optimize), `severity` (data problems), `modified` (datasets),

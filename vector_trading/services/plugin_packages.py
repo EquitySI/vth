@@ -60,6 +60,7 @@ __all__ = [
     "identity",
     "install_from_catalog",
     "install_package",
+    "offered",
     "pin_package",
     "place_package",
     "unpin_package",
@@ -169,6 +170,16 @@ def cached_entry(name: str) -> CatalogEntry | None:
         if listing is not None and listing.entry.kind in PACKAGE_KINDS:
             return listing.entry
     return None
+
+
+def offered(name: str) -> bool:
+    """Whether a source holds the package ``name``, so that ``vth plugins install`` could find it:
+    by the local copy of the catalog, or by the list of the core while there is no copy."""
+    if lookup.lines():
+        return cached_entry(name) is not None
+    from vector_trading.services.plugin_starter import rows
+
+    return any(dist_name(row.plugin) == name for row in rows())
 
 
 def choose(entry: CatalogEntry, version: str | None, allow_yanked: bool) -> CatalogVersion:
