@@ -143,9 +143,9 @@ export function fieldError(field: "qty" | "limit_price", text: string): string |
   return field === "qty" ? "Use digits and a point, like 0.00050" : "Use digits and a point, like 96000.00";
 }
 
-/** The codes that settle a send: the service or the venue refused the order. After any other one, such as a lost
- * connection or `ORDER_UNKNOWN`, the order may be at the venue. */
-const REFUSED = /^(CONNECTOR_\w+|ORDER_(REJECTED|CONSTRAINT|DUPLICATE|NOT_SENT)|CANCELLED)$/;
+/** The codes that say the order is not at the venue. After any other one, such as a lost connection or `ORDER_UNKNOWN`, it
+ * may be there. */
+const REFUSED = /^ORDER_(REJECTED|CONSTRAINT|DUPLICATE|NOT_SENT)$/;
 
 /** The service says that the id on the screen was used for another order: one refused or lost here, one that was taken, or
  * one of somebody else. Null when it does not, and for the same order after a lost answer, which never gets a new id.

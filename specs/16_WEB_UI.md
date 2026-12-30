@@ -2398,7 +2398,7 @@ interface OrderTicketView {
 
 ```json
 {"key": "binance:main", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "qty": "0.00050", "limit_price": "96000.00",
- "client_order_id": "ui-20261206-0001",
+ "client_order_id": "ui-20261206-9f2c41d07ab3-1",
  "instrument": {"tick_size": "0.01", "step_size": "0.00001", "min_qty": "0.00001", "max_qty": "9000", "min_notional": "5", "quote": "USDT"},
  "dry_run": {"would_submit": true, "problems": [],
              "risk": {"ok": true, "currency": "USDT", "cap": "50", "order_value": "48.00", "price_source": "limit",
@@ -2409,6 +2409,40 @@ interface OrderTicketView {
 
 States: Send is disabled until a dry run passed for exactly these values; any change clears the dry
 run. A refusal shows the guard's code and `problems[0].field` (Spec 33 D8).
+
+**The ticket sends nothing by itself**: an order, a cancel or a repeat goes out only when a person presses the
+button.
+
+**The order id** is `ui-<YYYYMMDD>-<12 hex digits>-<n>`: the UTC day and 48 random bits
+(`crypto.getRandomValues`), drawn once when the ticket opens, and a number from 1. At most 32 characters up to
+n = 99999.
+
+- `TKT-R1`: two tickets never start with the same id, and one ticket repeats its id only for the same try.
+- The next number comes with **New order**, or with the first change of the form after the order was taken.
+- After a refusal or an answer that did not arrive the id stays, also when the form changes. When the service then
+  answers that the id is used for another order, the ticket says so and offers **New order**; after a lost answer it
+  also says to look at Orders first, because the first order may be at the venue. The same order after a lost answer is
+  never offered a new id.
+
+**The open orders** (`["connectors", "orders", KEY, "--open"]`) are read as the ticket opens, 2, 5 and 10 s after the
+answer to a send or a cancel (a refusal and a lost answer count too), and every 60 s, only while the page is visible and
+the account has a session. One read at a time; the rows stay until the new ones are in.
+
+- `TKT-R2`: a read that began before the last answer to a send or a cancel does not change the rows.
+- A read that fails keeps the rows and says "Could not update. Showing 10:00:05 UTC", the time of the last good read, read
+  out once. A good read is not read out.
+- The question before a cancel keeps the order it was asked for, whatever the rows do.
+
+**The card of a sent order** follows the open orders: while the order is in them, its status and how much is filled; once a
+read after the send does not have it, "No longer open. See Orders for the result." with a link to that order on Orders.
+Until such a read it shows the venue's acknowledgement, and "Sent" when that says filled: only the fills say "Filled".
+
+**The symbol search always ends.** A venue without a list (`CONNECTOR_CONFIG`) is not asked again: "This venue gives no list
+of symbols. Type the whole symbol; the dry run checks it." Any other error shows its text and **Try again**. The dry run
+needs no list.
+
+**Words.** Every check the service names has a label, and its reasons are in the Vietnamese catalog, each sentence and part
+on its own. A name or a sentence that the web does not know shows as the service wrote it.
 
 ### 18.21 Bots (S-21)
 
@@ -3523,7 +3557,16 @@ interface OrderRow {
 The rows: every order of `open_orders` (`open` true), then each order the audit sent (a `submit` row
 with `sent` true) that is not open, newest first. A past order's status is `FILLED` when its fills add
 up to its quantity, `CANCELED` when a `cancel` row of the audit names it and was sent, and otherwise the
-status of its audit `result`; `UNKNOWN` stays `UNKNOWN` and is never guessed (Spec 33 D9). Columns:
+status of its audit `result`; `UNKNOWN` stays `UNKNOWN` and is never guessed (Spec 33 D9).
+
+Orders without a result (`unknown` of `connectors orders`, Spec 33 section 5.7) are rows too, also when the audit has none
+for them; each id is one row. The open orders, the fills that add up and a sent cancel come first, as above. Then the
+state: `result unknown` is "Result unknown", with the notice "vth asks the venue. Do not send it again." above the table
+and "-" for what is filled when no fill names it; `at_venue` is "At the venue", or "Partly filled" when fills name a part;
+`not_at_venue` "Not at the venue"; `day_over` "Its day is over"; `by_person` "Settled by a person". A line that holds only
+the id shows "-" for its symbol, side, type and quantity. An older vth gives no `unknown`, and the page works without it.
+
+Columns:
 Symbol, Account, Side, Filled of quantity, Price, State, Updated (UTC), Client order id, and Cancel on
 an open order. Filters, in the address (13.2): account, state (all, open, filled, canceled) and a part
 of the symbol in any case. 100 rows, then "Show 100 more". A failed cancel shows "The order was not

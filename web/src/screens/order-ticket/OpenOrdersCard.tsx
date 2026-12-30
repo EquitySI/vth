@@ -40,12 +40,12 @@ function OrdersTable({ orders, rows, sending, quote, onAskCancel, onMore }: Omit
             primary: true,
             cell: (order: OpenOrder) => (
               <Stack direction="row" gap={2} align="baseline" wrap>
-                <Text weight="medium">{order.symbol}</Text>
+                <Text weight="medium" nowrap>{order.symbol}</Text>
                 <Text size="sm" tone="muted">{sideWord(order.side)}</Text>
               </Stack>
             ),
           },
-          { key: "type", header: "Type", cell: (order) => <Text size="sm">{typeWord(order.type)}</Text> },
+          { key: "type", header: "Type", cell: (order) => <Text size="sm" nowrap>{typeWord(order.type)}</Text> },
           { key: "qty", header: "Filled of quantity", align: "end", cell: (order) => <Text variant="number">{filledOf(order)}</Text> },
           { key: "limit", header: "Limit price", align: "end", cell: (order) => <Text variant="number">{withUnit(order.limit_price, quote)}</Text> },
           {

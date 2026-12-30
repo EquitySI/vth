@@ -138,7 +138,7 @@ function orderColumns(open: (account: string) => void): DataColumn<TradingOrder>
     { id: "price", label: "Price", hint: "The limit price, or the average price of a filled order", align: "end", priority: 1, width: 104, sortable: true, render: (o) => <CellText number>{amount(o.price)}</CellText> },
     { id: "filled", label: "Filled", hint: "How much of the target has filled", align: "end", priority: 1, width: 112, sortable: true, render: (o) => (knownFill(o) === null ? EMPTY_CELL : <CellFill ratio={filledShare(o)}>{amount(o.filled_qty)}</CellFill>) },
     { id: "target", label: "Target", hint: "The quantity asked for, in the venue's unit", align: "end", priority: 1, width: 104, sortable: true, render: (o) => <CellText number>{o.bare ? "-" : amount(o.qty)}</CellText> },
-    { id: "status", label: "Status", priority: 1, width: 124, render: (o) => <StatusChip label={stateWords(o.status)} tone={toneOf(o)} /> },
+    { id: "status", label: "Status", priority: 1, width: 156, render: (o) => <StatusChip label={stateWords(o.status)} tone={toneOf(o)} /> },
     { id: "id", label: "Client order id", priority: 3, width: 220, title: (o) => o.client_order_id, render: (o) => <CellText mono tone="muted">{o.client_order_id}</CellText> },
   ];
 }
