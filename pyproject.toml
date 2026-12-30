@@ -129,8 +129,9 @@ ignore_errors = true
 minversion = "8.0"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers -m \"not slow\""
-# A test that stalls prints every thread's stack after 120 s instead of hanging silently.
-faulthandler_timeout = 120
+# A test that stalls prints every thread's stack after 300 s instead of hanging silently. The print
+# itself can end Python 3.11 to 3.13, so it must stay far above the slowest test of the checks.
+faulthandler_timeout = 300
 # The temporary folders are on disk (tests/conftest.py): a passed test's folder goes at once, and
 # one finished run with a failure is kept.
 tmp_path_retention_count = 1
