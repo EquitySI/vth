@@ -4,8 +4,8 @@ DNSE numbers the fills of an order `<order number>-<cumulative quantity>` and ma
 number again on another day. So a DNSE fill is known by its id and the DNSE day of its time, which
 starts at 00:00 UTC+7 (``FIL-R1``). A fill that is read again is one line (``FIL-R2``), and one that
 comes with other content moves no state (``FIL-R3``). The key is no claim (``FIL-R4``), the anchor
-counts on its day (``FIL-R5``), and a page that names an order moves no state (``FIL-R6``). Spec 33
-section 5.7.
+counts on its day (``FIL-R5``), and a page that names an order moves no state (``FIL-R6``). A day with
+a known fill that came with other content is not moved over (``FIL-R7``). Spec 33 section 5.7.
 
 The journal is the real one, called as the connector service calls it, in a folder of its own for
 each case. The pages are made up; no test opens a socket. What a rule expects is worked out here
@@ -571,3 +571,146 @@ def test_fil_r6_a_named_order_moves_no_state(case: Turns) -> None:
             assert len(lines(journal)) == count, "FIL-R6: a fill of the page is not stored"
         files = [path.read_bytes() for path in journal.path.parent.iterdir() if path.is_file()]
         assert not any(b"c-100" in content for content in files), "FIL-R6: a name is stored"
+
+
+# ----------------------------------------------------------------------------------------- FIL-R7
+
+DAY = timedelta(days=1)
+
+
+class Look(NamedTuple):
+    """One read of an account, and what its page has."""
+
+    days: int  # from the read before
+    second: int  # into its day; a read is at least 45 s after the one before
+    page: str  # "empty", "new", "other", "two contents" or "named"
+    beside: int  # new fills beside it
+    known: int  # which known fill comes with other content
+    change: int  # what is other: the price, a little of it, the quantity, the symbol, the side
+    from_start: bool  # not from the stored cursor: the page lists every fill of its day
+    new_process: bool
+
+
+class Looks(NamedTuple):
+    connector: str
+    reads: tuple[Look, ...]
+
+
+def some_looks(draw: Drawn) -> Looks:
+    return Looks(
+        draw.choice(DNSE),
+        tuple(
+            Look(
+                draw.choice((0, 0, 0, 0, 1, 2)),
+                draw.choice(SECONDS),
+                draw.choice(("empty", "empty", "empty", "new", "other", "two contents", "named")),
+                draw.choice((0, 0, 1)),
+                draw.randint(0, 5),
+                draw.randint(0, 4),
+                draw.randint(0, 2) == 0,
+                bool(draw.randint(0, 1)),
+            )
+            for _ in range(draw.randint(2, 7))
+        ),
+    )
+
+
+def with_other_content(part: Part, change: int) -> Fill:
+    changes: tuple[dict[str, Any], ...] = (
+        {"price": Decimal(part.price + 3_000)},
+        {"price": Decimal(part.price) + Decimal("0.01")},
+        {"qty": Decimal(part.quantity + 100)},
+        {"symbol": "HPG"},
+        {"side": Side.SELL},
+    )
+    return part.fill(**changes[change])
+
+
+def day_start(moment: datetime) -> datetime:
+    return moment.astimezone(VIETNAM).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def files(journal: FillJournal) -> list[bytes]:
+    """The bytes of the journal and of its state."""
+    paths = (journal.path, journal.state_path)
+    return [path.read_bytes() if path.exists() else b"" for path in paths]
+
+
+def look(days: int, second: int, page: str, new_process: bool = False) -> Look:
+    return Look(days, second, page, 0, 0, 0, False, new_process)
+
+
+#: 10:00 one fill, 10:01 an empty page, 11:01 the fill with another price, 11:02 an empty page.
+IN_DOUBT = (look(0, 36_000, "new"), look(0, 36_060, "empty"), look(0, 39_660, "other"))
+
+
+@every(
+    drawn(some_looks, size=96),
+    Looks("dnse-sandbox", (*IN_DOUBT, look(0, 39_720, "empty"))),
+    Looks("dnse-sandbox", (*IN_DOUBT, look(0, 39_720, "empty", new_process=True))),
+    # The next DNSE day moves as today, from its first second.
+    Looks("dnse", (*IN_DOUBT, look(0, 86_399, "empty", True), look(1, 0, "empty", True))),
+    Looks("dnse-sandbox", (look(0, 36_000, "two contents"), look(0, 36_060, "empty"))),
+)
+def test_fil_r7_a_day_in_doubt_is_not_moved_over(case: Looks) -> None:
+    claims = case.connector in CLAIMING
+    with a_journal(case.connector) as journal:
+        wanted, known, in_doubt = FillState(None, None), [], set()
+        at = MONDAY
+        for number, read in enumerate(case.reads):
+            if read.new_process:
+                new_process()
+            asked = day_start(at) + read.days * DAY + timedelta(seconds=read.second)
+            at = max(at + timedelta(seconds=45), asked) if number else asked
+            today = day_start(at)
+            day, second = (today - MONDAY).days, (at - today).seconds
+            other = read.page == "other" and bool(known)
+            new = [
+                Part(5001 + len(known) + n, 100, day, second)
+                for n in range(read.beside + (read.page in ("new", "two contents")))
+            ]
+            cursor = None if read.from_start else wanted.cursor
+            old = [part for part in known if part.day == day] if read.from_start else []
+            fills = [part.fill() for part in (*old, *new)]
+            if other:
+                fills.append(with_other_content(known[read.known % len(known)], read.change))
+            if read.page == "two contents":
+                fills.append(with_other_content(new[-1], read.change))
+            after = f"p{number + 1}" if fills else cursor
+            names = ("c-9001",) if read.page == "named" else ()
+            page = NamingPage(tuple(fills), after, incomplete=names)
+            before = files(journal)
+            journal.record_locked(cursor, page, at)
+
+            # What the state must be, from the case alone.
+            listed = {part.fill_id for part in old}
+            known += new
+            if other or read.page == "two contents":
+                in_doubt.add(today)
+            elif read.page != "named":
+                last = fills[-1].fill_id if fills else None
+                since = wanted.since
+                restarts = claims and cursor is None and since is not None and since < today
+                if fills and restarts:
+                    wanted = FillState(after, None, today, last)
+                elif fills and (
+                    cursor == wanted.cursor
+                    or (claims and since == today and wanted.anchor in listed)
+                ):
+                    first = today if claims and wanted == FillState(None, None) else since
+                    wanted = replace(wanted, cursor=after, anchor=last, since=first)
+                elif not fills and claims and today not in in_doubt:
+                    if restarts:
+                        wanted = FillState(None, at, today, None)
+                    elif cursor == wanted.cursor:
+                        same = wanted.read_through and day_start(wanted.read_through) == today
+                        wanted = replace(wanted, read_through=at, since=since if same else today)
+            state = journal.state()
+            where = f"FIL-R7: read {number + 1} at {at:%d %B %H:%M:%S}"
+            assert state == wanted, f"{where}: the state is {state}, expected {wanted}"
+            stored = files(journal)
+            assert stored[0].startswith(before[0]), f"{where}: a line has changed"
+            assert len(lines(journal)) == len(known), f"{where}: not one line for each fill"
+            if stored[1] != before[1]:
+                named = "doubted" in json.loads(stored[1])
+                assert named == (today in in_doubt), f"{where}: the state is {stored[1]!r}"
