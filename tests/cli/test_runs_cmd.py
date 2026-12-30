@@ -1180,6 +1180,30 @@ def test_reading_where_runs_ran_creates_no_file(home: Path, vth: Callable[..., A
     assert not (home / "remote").exists()
 
 
+# ---- FINAL-7505: the zone of the end of a run's period (end_zone) ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("end", "zone"),
+    [("2024-04-30", "unknown"), ("2024-05-01T00:00:00Z", "known"), (None, None)],
+)
+def test_show_says_whether_the_zone_of_the_end_is_known(
+    vth: Callable[..., Any], db: Path, end: str | None, zone: str | None
+) -> None:
+    conn = sqlite3.connect(db)
+    inputs = json.dumps({"kind": "backtest", "to": end})
+    conn.execute("UPDATE runs SET config_json=? WHERE id=?", (inputs, BACKTEST))
+    conn.commit()
+    stored = conn.execute("SELECT * FROM runs WHERE id=?", (BACKTEST,)).fetchone()
+    shown = _data(vth("show", BACKTEST, "--json"))["run"]
+    assert "end_zone" in shown and shown["end_zone"] == zone
+    lines = [line.split() for line in vth("show", BACKTEST).stdout.splitlines()]
+    assert (["end_zone", "unknown"] in lines) == (zone == "unknown")
+    assert any(line[:1] == ["end_zone"] for line in lines) == (zone == "unknown")
+    assert conn.execute("SELECT * FROM runs WHERE id=?", (BACKTEST,)).fetchone() == stored
+    conn.close()
+
+
 # ---- BACK-04: only a run with no live owner is marked interrupted ---------------------------------
 
 DEAD = "0dead0dead0dead0"

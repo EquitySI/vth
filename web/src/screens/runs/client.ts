@@ -94,6 +94,7 @@ export function runOf(row: RunRow): Run {
     progress: typeof row.progress === "number" ? row.progress : null,
     book: row.book ?? null,
     ...(row.ran_on ? { ran_on: ranOnOf(row.ran_on) } : {}),
+    ...(row.end_zone ? { end_zone: row.end_zone } : {}),
   };
 }
 

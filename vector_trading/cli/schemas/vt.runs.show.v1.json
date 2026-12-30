@@ -68,7 +68,8 @@
         "metrics",
         "diagnostics",
         "events",
-        "book"
+        "book",
+        "end_zone"
       ],
       "properties": {
         "id": {
@@ -223,6 +224,14 @@
             }
           },
           "additionalProperties": false
+        },
+        "end_zone": {
+          "description": "Whether the end of the period has a zone: \"unknown\" for a run whose end was a time of the computer that made it; null without an end, for a run that did not succeed and for a kind without a range.",
+          "enum": [
+            "known",
+            "unknown",
+            null
+          ]
         }
       },
       "additionalProperties": true
