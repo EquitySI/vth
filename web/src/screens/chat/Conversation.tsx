@@ -1,5 +1,6 @@
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ChatMessageRow, ChatSession, ChatTurn, ChatView as ChatData, HarnessChoice, PageContextChoice } from "../../design/contract/chat";
-import { Button, Code, Notice, ReplyBar, Stack, Text, useDevice } from "../../design/primitives";
+import { Button, Code, Notice, ReplyBar, Stack, Text, useDevice, type ReplyPicture } from "../../design/primitives";
 import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { ChatTranscript } from "./Transcript";
@@ -8,7 +9,7 @@ import { modelDetailsOf, type AddedFile } from "./client";
 import { Composer } from "./Composer";
 import type { OutgoingMessage } from "./composerModel";
 import { authorName, elapsedText, footnoteText, isRunning, limitText, tokensOf } from "./format";
-import { transcriptOf, type TurnOverlay } from "./items";
+import { pictureIds, transcriptOf, type TurnOverlay } from "./items";
 import { engineOf } from "./pickers";
 import type { SlashName } from "./slash";
 import { useSlashContext } from "./useSlash";
@@ -27,6 +28,8 @@ export interface ConversationHandlers {
   onSend: (message?: OutgoingMessage) => void;
   /** Store a file the person attached in the open chat; left out, the composer offers no upload. */
   onUpload?: ((name: string, base64: string) => Promise<AddedFile>) | undefined;
+  /** Read the pictures of a session that its answers name. Left out, each one says "Picture not available". */
+  onPictures?: ((session: string, ids: readonly string[]) => Promise<ReplyPicture[]>) | undefined;
   onStop: () => void;
   onSendAgain: () => void;
   /** The failure row's "Switch harness": the next harness that can answer. Left out, the row does not offer it. */
@@ -92,6 +95,34 @@ export const modelNameIn =
   (harness: string, model: string): string =>
     modelDetailsOf(harnesses.find((entry) => entry.name === harness)).find((entry) => entry.id === model)?.name ?? model;
 
+const waiting = (id: string): ReplyPicture => ({ id, src: "", width: 16, height: 9, preview: "loading" });
+
+/** The pictures the answers of a chat name, each read once; `writing` is the answer that still streams, whose pictures are
+ * read when it is complete. After a lost connection they are read again with the next read of the chat. */
+function usePictures(session: string, answers: readonly string[], writing: string, read: ConversationHandlers["onPictures"]): readonly ReplyPicture[] | undefined {
+  const [found, setFound] = useState<ReadonlyMap<string, ReplyPicture>>(new Map());
+  const asked = useRef(new Set<string>());
+  const named = useMemo(() => pictureIds(answers), [answers]);
+  const key = (id: string) => `${session}/${id}`;
+  const load = useEffectEvent(() => {
+    const ids = named.filter((id) => !asked.current.has(key(id)));
+    if (!read || ids.length === 0) {
+      return;
+    }
+    ids.forEach((id) => asked.current.add(key(id)));
+    const keep = (pictures: readonly ReplyPicture[]) => setFound((old) => new Map([...old, ...pictures.map((picture) => [key(picture.id), picture] as const)]));
+    read(session, ids).then(keep, () => {
+      ids.forEach((id) => asked.current.delete(key(id)));
+      keep(ids.map((id) => ({ ...waiting(id), preview: "failed" })));
+    });
+  });
+  useEffect(() => load(), [session, named]);
+  return useMemo(
+    () => (read ? [...new Set([...named, ...pictureIds([writing])])].map((id) => found.get(`${session}/${id}`) ?? waiting(id)) : undefined),
+    [read, session, named, writing, found],
+  );
+}
+
 export function Messages(props: ConversationProps) {
   const { data, active, ui, turn, open } = props;
   const now = useNow();
@@ -115,6 +146,9 @@ export function Messages(props: ConversationProps) {
     sent: (ui.sent[active.session.id] ?? []).map((entry) => ({ ...entry, at: entry.at - hidden })),
   });
   const running = isRunning(turn);
+  const partial = local && !running ? local.turn.text : "";
+  const answers = useMemo(() => [...active.messages.filter((message) => message.role === "assistant").map((message) => message.content), partial], [active.messages, partial]);
+  const pictures = usePictures(active.session.id, answers, running ? turn.text : "", props.onPictures);
   const opened = active.session.schedule_run;
   const head = opened ? (
     <Text size="sm" tone="muted" align="center">
@@ -142,6 +176,7 @@ export function Messages(props: ConversationProps) {
       onSwitchHarness={props.onSwitchHarness}
       onDefaultHarness={props.onDefaultHarness}
       bots={data.bots}
+      pictures={pictures}
       busy={running}
       head={head}
       tail={

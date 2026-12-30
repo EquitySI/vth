@@ -16,6 +16,7 @@ import {
   UserBubble,
   WINDOW_SIZE,
   windowOf,
+  type ReplyPicture,
   type TranscriptRowData,
 } from "../../design/primitives";
 import { clockText, durationText } from "./format";
@@ -47,6 +48,8 @@ export interface ChatTranscriptProps {
   openAway?: boolean | undefined;
   /** The agents, for their pictures on the two ends of a message between them. */
   bots?: readonly ChatBotChoice[] | undefined;
+  /** The pictures the answers name; left out, each one says "Picture not available". */
+  pictures?: readonly ReplyPicture[] | undefined;
 }
 
 function Call({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
@@ -66,7 +69,7 @@ function Item({ item, props }: { item: ChatItem; props: ChatTranscriptProps }) {
       const done = !item.streaming && !item.muted;
       return (
         <OutputMessage label={item.streaming ? `${author}, now` : item.muted ? `${author}, stopped` : author} streaming={item.streaming} copy={done ? item.text : undefined} meta={done ? item.line : undefined}>
-          <RichText text={item.text} onOpen={onNavigate} muted={item.muted} />
+          <RichText text={item.text} onOpen={onNavigate} muted={item.muted} pictures={props.pictures} />
         </OutputMessage>
       );
     }

@@ -2776,6 +2776,11 @@ A tool call shows its `ms`; one without it shows no time.
 section 5.5), each in the language of the page; one that is pressed fills the composer and is not sent. An older server
 gives none, and then the three of a home that has everything are there.
 
+**The pictures of an answer** (the web's Chat page and the agent's page). An answer names one as `![words](img:<id>)`. The page
+lists the pictures of the session (`["chat", "pictures", "--", ID]`), then asks for the named ones with the state `ready`, at
+most 20 in a call and once for each id. While one is read its place says so; one that is missing, too large or no picture
+says "Image could not load". A press opens the picture in the viewer. A picture with a web address is never loaded.
+
 **The files of a question** (the web) are the `attachments` of its stored message, so they are there after a reload and in
 another window: the name and the size of each, or "The file is gone" for one with `present: false`.
 

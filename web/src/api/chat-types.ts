@@ -70,6 +70,18 @@ export interface ChatMessage {
   attachments?: { name: string; kind: string; mime: string; bytes: number; sha256: string; present: boolean }[] | null;
 }
 
+/** A picture of a session, `img:<id>` in an answer: its bytes only when it was asked for by its id. */
+export interface ChatPicture {
+  id: string;
+  ref: string;
+  state: "ready" | "too_large" | "not_picture";
+  mime?: string;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
+  base64?: string;
+}
+
 export interface ChatSearchResult {
   message_id: string;
   session_id: string;

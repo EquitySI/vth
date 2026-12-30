@@ -3,6 +3,7 @@ import { botEdit, botsList } from "../../api/bots";
 import {
   chatHarnessesList,
   chatModels,
+  chatPictures,
   chatSearch,
   chatSessionDelete,
   chatSessionNew,
@@ -39,6 +40,7 @@ import type {
 } from "../../design/contract/chat";
 import { IDLE_TURN } from "../../design/contract/chat";
 import { apiError } from "../../design/contract/common";
+import type { ReplyPicture } from "../../design/primitives";
 import { facesOf } from "../bots/agentsClient";
 import { artOf, type AgentFace } from "../bots/agentsData";
 import { NBSP } from "./format";
@@ -400,6 +402,24 @@ export function sendMessage(
   });
 }
 
+const PICTURE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** The pictures an answer names, for `RichText`: one that is missing, too large or no picture has failed, and so has every
+ * one when the PC refuses. A lost connection is the caller's to try again. */
+async function readPictures(sessionId: string, ids: readonly string[]): Promise<ReplyPicture[]> {
+  const found = await chatPictures(sessionId, ids).catch((error: unknown) => {
+    if (error instanceof CliApiError) {
+      return [];
+    }
+    throw error;
+  });
+  return ids.map((id): ReplyPicture => {
+    const picture = found.find((entry) => entry.id === id);
+    const src = picture?.base64 && PICTURE_TYPES.includes(picture.mime ?? "") ? `data:${picture.mime};base64,${picture.base64}` : "";
+    return { id, src, width: picture?.width || 16, height: picture?.height || 9, ...(src === "" ? { preview: "failed" as const } : {}) };
+  });
+}
+
 /** The hits of `chat search` by chat: a chat is listed once, with the line of its newest matching message. */
 export function hitsOf(found: readonly { session_id: string; session_title: string; content: string; created_at: string }[], owners: ReadonlyMap<string, string | null>): ChatSearchHit[] {
   const hits = new Map<string, ChatSearchHit>();
@@ -435,6 +455,8 @@ export interface ChatPageApi extends ChatApi {
   ): Promise<SendResult>;
   /** `chat files add`: stores a file the person attached in the session. Left out, the composer offers no upload. */
   addFile?: ((sessionId: string, name: string, base64: string) => Promise<AddedFile>) | undefined;
+  /** `chat pictures`: the pictures of a session that its answers name. Left out, each says "Picture not available". */
+  pictures?: ((sessionId: string, ids: readonly string[]) => Promise<ReplyPicture[]>) | undefined;
   /** `chat sessions renew --bot B --if-home H`: the agent's new Home. Left out, the page offers no Renew Home. */
   renew?: ((bot: string, home: string) => Promise<ChatSession>) | undefined;
   /** "Use as the agent's default". Left out, the row of a switched harness offers no default. */
@@ -549,6 +571,7 @@ export function createChatApi(only?: string): ChatPageApi {
     remove: (id) => guard(async () => ({ id: (await chatSessionDelete(id)).id, deleted: true as const })),
     send: (sessionId, ...rest) => live.sending(sessionId, sendMessage(sessionId, ...rest)),
     addFile: (sessionId, name, base64) => guard(() => addChatFile(sessionId, name, base64)),
+    pictures: (sessionId, ids) => guard(() => readPictures(sessionId, ids)),
     renew: (bot, home) => guard(async () => sessionOf((await sessionRenew(bot, home)).home)),
     useAsDefault: (bot, harness, model) =>
       guard(() => useAsDefault(bot, harness, model)),

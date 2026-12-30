@@ -1,6 +1,7 @@
 import type { ChatAttachment, ChatBotChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
 import type { SentFile } from "../../design/primitives";
+import { parseReply } from "../../design/primitives/richparse";
 import { bytesText } from "./composerModel";
 import { clockText, failedReply, tokensOf, tokensText, type TurnReceipt } from "./format";
 
@@ -226,6 +227,11 @@ export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | 
 
 /** The name of a model as the picker says it. */
 export type ModelName = (harness: string, model: string) => string;
+
+/** The pictures these texts draw (`![alt](img:id)`), each once. A web address is no picture, and code is only text. */
+export function pictureIds(texts: readonly string[]): string[] {
+  return [...new Set(texts.flatMap((body) => parseReply(body).flatMap((block) => (block.kind === "image" ? [block.id] : []))))];
+}
 
 const FILE_KINDS: readonly string[] = ["image", "text", "pdf", "data"] satisfies SentFile["kind"][];
 
