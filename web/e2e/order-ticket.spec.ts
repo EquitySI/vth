@@ -72,11 +72,29 @@ async function openTicket(browser: Browser, lang: Lang = "en") {
 }
 
 type Ticket = Awaited<ReturnType<typeof openTicket>>;
-async function send({ page, t }: Ticket) {
+async function press({ page, t }: Ticket) {
   await page.getByRole("button", { name: t("Run dry run") }).click();
   await page.getByRole("button", { name: t("Submit order") }).click();
   await page.getByRole("dialog").getByRole("button", { name: t("Send test order") }).click();
+}
+async function send(ticket: Ticket) {
+  const { page, t } = ticket;
+  await press(ticket);
   await expect(page.getByText(t("Test order sent"), { exact: true })).toBeVisible();
+}
+
+/** Every real send and every cancel of the page reaches vth and is done there, and its answer is lost on the way back. */
+async function loseAnswers(page: Page) {
+  const lost: string[] = [];
+  await page.route("**/api/v1/cli", async (route) => {
+    const { argv } = route.request().postDataJSON() as { argv: string[] };
+    const what = argv.includes("--live") ? "send" : argv[1] === "cancel" ? "cancel" : null;
+    if (what === null) return route.continue();
+    lost.push(what);
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  return lost;
 }
 
 /** The screen at each width, without the frame of the app around it: the frame names the computer. */
@@ -127,6 +145,43 @@ for (const lang of LANGS) {
     await expect(row).toHaveCount(1);
     await expect(row.getByText(t("Result unknown"), { exact: true })).toBeVisible();
     await shots(page, `${lang}-3-result-unknown`);
+    await page.close();
+  });
+
+  test(`a send and a cancel whose answers are lost are never called refused, in ${lang}`, async ({ browser, request }) => {
+    const other = { client_order_id: "ui-20261230-0123456789ab-7", symbol: "ETHUSDT", side: "BUY", type: "LIMIT", qty: "0.01", limit_price: "2000.00", tif: "DAY" };
+    await answer(request, ["connectors", "submit", key, "--order", "-", "--live"], JSON.stringify(other));
+    const ticket = await openTicket(browser, lang);
+    const { page, t, id } = ticket;
+    const lost = await loseAnswers(page);
+    const notice = (title: string) => page.getByRole("status").filter({ hasText: t(title) });
+    const open = page.getByRole("table", { name: t("Open orders") }).last();
+
+    await press(ticket);
+    await expect(notice("Result unknown")).toContainText(t("The order may be at the venue. Look at Orders before you send again."));
+    await expect(page.getByText(lang === "en" ? /refused/i : /từ chối/i)).toHaveCount(0);
+    await expect(page.getByLabel(t("Client order id"), { exact: true })).toHaveValue(id);
+    await expect(open.getByText(id)).toBeVisible({ timeout: 15_000 }); // it is at the venue: "refused" would have been wrong
+    await shots(page, `${lang}-4-lost-send`);
+
+    await open.getByRole("row").filter({ hasText: other.client_order_id }).getByRole("button").click();
+    await page.getByRole("dialog").getByRole("button", { name: t("Cancel order") }).click();
+    const cancel = notice("The result of the cancel is not known");
+    await expect(cancel).toContainText(t("The order may still be open at the venue."));
+    await expect(cancel.getByText(t("No longer open."), { exact: true })).toBeVisible({ timeout: 15_000 });
+    await shots(page, `${lang}-5-lost-cancel`);
+
+    // Orders has the order whose answer was lost, and follows the same rule for a cancel.
+    await page.goto(`/trading/orders?account=${key}&symbol=${id}`);
+    const row = page.getByRole("table", { name: t("Orders") }).getByRole("row").filter({ hasText: "BTCUSDT" });
+    await expect(row.getByText(t("Open"), { exact: true })).toBeVisible();
+    await row.getByRole("button", { name: t(`Actions of ${key}/${id}`) }).click();
+    await page.getByRole("menuitem", { name: t("Cancel order") }).click();
+    await page.getByRole("dialog").getByRole("button", { name: t("Cancel order") }).click();
+    await expect(notice("The result of the cancel is not known")).toContainText(t("The order may still be open at the venue."));
+    await expect(row.getByText(t("Canceled"), { exact: true })).toBeVisible();
+    await shots(page, `${lang}-6-orders-lost-cancel`);
+    expect(lost).toEqual(["send", "cancel", "cancel"]);
     await page.close();
   });
 }
