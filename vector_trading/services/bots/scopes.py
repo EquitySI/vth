@@ -714,6 +714,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "examples status",
         "update check",
         "jobs list",
+        "jobs places",
         "jobs show",
         "connectors list",
         "connectors show",

@@ -118,6 +118,16 @@ vth optimize -a my_momentum -d example_sim -g 'lookback=[10,20,40,60]' --on auto
   download goes to a worker only from a source with no login; a broker market's dataset downloads
   on the main.
 
+To see first which worker can take a job, and what each one lacks:
+
+```
+vth jobs places optimize --alpha my_momentum --dataset example_sim
+```
+
+It asks every worker now and starts nothing. A dataset a worker lacks is sent when the job starts,
+unless it is over 4 GiB; a missing plugin you install at the worker. A worker that does not answer
+is `not checked`, which does not mean that something is missing there.
+
 The answer ends with `ran on box (n_...) (named by you: box), job jb_...`, and the run is in the main's
 store as if it ran there. `vth jobs list` and `vth jobs show ID` show every job, where it ran and
 why; in the web UI they are under Jobs, and the Optimize and Download forms have Run on.

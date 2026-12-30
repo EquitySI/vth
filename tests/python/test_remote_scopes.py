@@ -877,6 +877,7 @@ _DISTRIBUTED = (
     ["jobs", "show", "jb_0123456789ab"],
     ["jobs", "cancel", "jb_0123456789ab"],
     ["jobs", "retry", "jb_0123456789ab"],
+    ["jobs", "places", "setup", "--alpha", "x", "--dataset", "d"],
     ["nodes", "pair-code"],
     ["nodes", "add", "https://192.168.1.20:8765", "--code", "ABCD-EFGH"],
     ["nodes", "list"],
@@ -900,7 +901,7 @@ def test_jobs_and_nodes_are_refused_to_the_phone(argv: list[str]) -> None:
 def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
     from vector_trading.services.bots.scopes import FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY
 
-    assert {"jobs list", "jobs show"} <= FATHER_ALLOWED
+    assert {"jobs list", "jobs places", "jobs show"} <= FATHER_ALLOWED
     assert "jobs cancel" in FATHER_CONFIRM
     assert "jobs retry" in FATHER_DENY
     assert {p for p in runner.REGISTRY if p.startswith("nodes ")} <= FATHER_DENY

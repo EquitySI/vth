@@ -95,13 +95,64 @@ def _report(**extra: Any) -> dict[str, Any]:
 
 
 def test_a_ready_worker_needs_nothing_sent() -> None:
-    assert readiness.verdict(_spec(), _report()) == {"ok": True, "send": [], "reasons": []}
+    assert readiness.verdict(_spec(), _report()) == {
+        "ok": True,
+        "send": [],
+        "reasons": [],
+        "missing_dataset": None,
+        "missing_plugin": None,
+    }
 
 
 def test_a_missing_or_changed_dataset_is_sent() -> None:
     changed = readiness.verdict(_spec(), _report(datasets=[{"id": "d", "fingerprint": "vt1:bb"}]))
     assert changed["ok"] and [d["id"] for d in changed["send"]] == ["d"]
     assert readiness.verdict(_spec(), _report(datasets=[]))["send"][0]["id"] == "d"
+
+
+def test_a_missing_dataset_is_named_and_says_whether_the_main_sends_it() -> None:
+    wanted = {"id": "d", "fingerprint": "vt1:aa", "size_bytes": 10}
+    within = readiness.verdict(_spec(), _report(datasets=[]))
+    assert within["ok"] is True
+    assert within["missing_dataset"] == {**wanted, "sent": True}
+    # the worker's own limit counts too, and so does another content under the same id
+    for report in (
+        _report(datasets=[], max_dataset_bytes=9),
+        _report(datasets=[{"id": "d", "fingerprint": "vt1:bb"}], max_dataset_bytes=9),
+    ):
+        over = readiness.verdict(_spec(), report)
+        assert over["ok"] is False and over["send"] == []
+        assert over["missing_dataset"] == {**wanted, "sent": False}
+    big = _spec(datasets=[{**wanted, "size_bytes": readiness.MAX_DATASET_BYTES + 1}])
+    assert readiness.verdict(big, _report(datasets=[]))["missing_dataset"]["sent"] is False
+
+
+def test_a_missing_plugin_is_named_with_the_version_found_there() -> None:
+    absent = readiness.verdict(_spec(), _report(plugins=[]))
+    assert absent["ok"] is False and absent["missing_dataset"] is None
+    assert absent["missing_plugin"] == {"name": "vth-x", "version": "1.0", "has": None}
+    other = readiness.verdict(_spec(), _report(plugins=[{"name": "VTH-X", "version": "0.9"}]))
+    assert other["missing_plugin"] == {"name": "vth-x", "version": "1.0", "has": "0.9"}
+
+
+def test_only_the_first_lack_of_a_kind_is_named_and_a_path_never_is() -> None:
+    datasets = [
+        {"id": n, "fingerprint": "vt1:aa", "size_bytes": 1, "file": f"{n}.parquet"} for n in "ab"
+    ]
+    plugins = [{"name": n, "version": "1.0"} for n in ("vth-a", "vth-b")]
+    found = readiness.verdict(
+        _spec(datasets=datasets, plugins=plugins), _report(datasets=[], plugins=[])
+    )
+    assert found["missing_dataset"] == {
+        "id": "a", "fingerprint": "vt1:aa", "size_bytes": 1, "sent": True
+    }  # fmt: skip
+    assert found["missing_plugin"]["name"] == "vth-a"
+    assert len(found["reasons"]) == 2
+
+
+def test_a_worker_with_no_report_is_not_said_to_lack_anything() -> None:
+    none = readiness.verdict(_spec(), None)
+    assert (none["missing_dataset"], none["missing_plugin"]) == (None, None)
 
 
 def test_what_a_worker_lacks_is_said(monkeypatch: pytest.MonkeyPatch) -> None:

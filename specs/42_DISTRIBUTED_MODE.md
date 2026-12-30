@@ -170,7 +170,7 @@ failure handling; this section adds only what spans them.
   scope its token was paired with: `mobile`, `operator` or `worker`. Remote mode mounts the web UI
   for `operator` devices only (section 3.3); `vth serve --node` mounts none.
 - **The command surface.** `vth nodes` (`pair-code`, `add`, `list`, `status`, `revoke`, `ready`),
-  `vth jobs` (`list`, `show`, `cancel`, `retry`, `import`) and `--on WORKER|auto|main` on
+  `vth jobs` (`list`, `places`, `show`, `cancel`, `retry`, `import`) and `--on WORKER|auto|main` on
   `backtest`, `optimize` and `data download` (and on `jobs retry`). Without `--on` nothing is placed
   on a worker.
 - **The web UI.** Workers (`/workers`, `/workers/add`, `/workers/:id`), Jobs (`/jobs`,

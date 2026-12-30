@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import sources
+from vector_trading.services import dataset_meta, sources
 from vector_trading.services.dispatch import placement, rules
 from vector_trading.services.dispatch.placement import Candidate, PlacementRefused
 from vector_trading.services.settings import load_settings
@@ -132,6 +132,30 @@ def test_a_download_travels_from_an_installed_source_whose_manifest_needs_no_cre
     # a source of the core needs no package on the worker
     argv[-1] = "synthetic"
     assert rules.job_spec(settings, "data download", argv)["plugins"] == []
+
+
+def test_a_dataset_says_whether_its_download_may_need_a_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    legs = {"free": ["binance"], "mixed": ["yahoo", "secret_vendor"], "imported": []}
+    for name in legs:
+        (settings.data_dir / f"{name}.csv").write_text("datetime,symbol,close\n")
+    monkeypatch.setattr(
+        dataset_meta,
+        "recipe",
+        lambda path: {"legs": [{"source": s} for s in legs[path.name.split(".")[0]]]},
+    )
+    monkeypatch.setattr(sources, "needs_login", lambda name: name not in ("binance", "yahoo"))
+    assert rules.recorded_sources(settings, "mixed") == ["secret_vendor", "yahoo"]
+    asked = {name: rules.download_needs_login(settings, name) for name in (*legs, "not_here")}
+    # a source nobody knows stays on the main, as one that is not installed does
+    assert asked == {"free": False, "mixed": True, "imported": True, "not_here": True}
+    # a broker market has its broker as the source, with or without a file
+    assert rules.download_needs_login(settings, "binance_spot_1d") is False
+    monkeypatch.setattr(sources, "needs_login", lambda name: True)
+    assert rules.download_needs_login(settings, "binance_spot_1d") is True
 
 
 # -- the job spec ---------------------------------------------------------------------------------
