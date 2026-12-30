@@ -114,17 +114,6 @@ def _installed(name: str, kind: str) -> tuple[str, str, str | None, bool]:
     return found, key, record.get("version"), bool(record.get("pinned"))
 
 
-def _manifest_hosts(manifest: Any) -> dict[str, list[str]]:
-    held = manifest if isinstance(manifest, dict) else {}
-    hosts = held.get("hosts") or []
-    credentials = held.get("credentials") or []
-    return {
-        "permissions": [],
-        "hosts": [str(h) for h in hosts][:50],
-        "credentials": [str(c) for c in credentials][:50],
-    }
-
-
 def prepare(
     request: dict[str, Any], settings: Settings, sources: Sequence[PluginSource]
 ) -> dict[str, Any]:
@@ -156,8 +145,9 @@ def prepare(
     return {
         "kind": item.entry.kind, "plugin_id": item.id, "from_version": before.get("version"),
         "to_version": chosen.version, "commit": commit, "source_url": item.source.url,
-        "manifest": doc.get("manifest"), "old": None, "yanked": chosen.yanked,
-        "line": fingerprint(item, chosen.version), "widened": _manifest_hosts(doc.get("manifest")),
+        "manifest": doc.get("manifest"),
+        "old": plugin_readme_store.needs_of_installed(item.id, before),
+        "yanked": chosen.yanked, "line": fingerprint(item, chosen.version),
     }  # fmt: skip
 
 

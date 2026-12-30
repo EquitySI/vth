@@ -17,6 +17,10 @@ order at the venue touch, with that close only as a floor, and the report's ``or
 the service's value. An order with no usable touch is refused and stops a real run. A venue fill
 can differ from either.
 
+On a venue without MARKET orders a live session passes ``order_style="limit_at_close"``: each
+intent is then a LIMIT day order at the close of the decision bar (``services.live_orders``,
+LIV-R21). Nothing else passes it, and ``live run`` keeps its MARKET orders (LIV-R23).
+
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
 ids and the venue (or the persistent fake) answers ``duplicate: true``. A real run stops sending
@@ -30,7 +34,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vector_trading import _core
 from vector_trading.connectors.errors import ConnectorError
@@ -43,6 +47,9 @@ from vector_trading.services.paper import _iso, signal_bar
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import decide
+
+if TYPE_CHECKING:
+    from vector_trading.services.live_orders import OrderStyle
 
 __all__ = ["client_order_id", "run_live"]
 
@@ -233,12 +240,21 @@ async def run_live(
     dry_run: bool = True,
     clock: Callable[[], datetime] | None = None,
     strategy: str | None = None,
+    order_style: OrderStyle = "market",
 ) -> dict[str, Any]:
     """Decide one bar and send it through the connector service; return ``vt.live.run.v1``.
 
     An account with a strategy version decides with it (Spec 40 section 10.1): ``alpha`` is
     refused on it, and ``strategy`` names a version for a shadow run (``dry_run``) or the
-    account's own with ``--live``."""
+    account's own with ``--live``.
+
+    ``order_style`` is for the session runner only: ``limit_at_close`` sends LIMIT day orders at
+    the close of the bar, and only through a service in demo-only mode (LIV-R21, LIV-R23)."""
+    from vector_trading.services import live_orders  # it needs this module
+
+    at_close = order_style == "limit_at_close"
+    if at_close and not service.demo_only:
+        raise ConfigError("only a live session on a demo account sends LIMIT orders at the close.")
     if max_order_value is None or not math.isfinite(max_order_value) or max_order_value <= 0:
         raise ConfigError(
             "live run needs --max-order-value: a finite number greater than zero, the largest "
@@ -302,7 +318,12 @@ async def run_live(
             f"bar {_iso(signal.bar_end)} is older than now ({_iso(now)}) by {age}, more than "
             f"2 x {signal.interval}; a live run acts only on a current bar. Refresh the dataset."
         )
-    constraints = _constraints(await service.instruments(reference.key))
+    if at_close:
+        symbols = [str(intent["symbol"]) for intent in signal.intents]
+        listed = await live_orders.instruments_of(service, reference.key, symbols)
+    else:
+        listed = await service.instruments(reference.key)
+    constraints = _constraints(listed)
     intents: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     accepted: list[tuple[OrderRequest, Decimal]] = []
@@ -311,6 +332,8 @@ async def run_live(
         delta = float(intent["delta_qty"])
         close = signal.closes.get(symbol)
         price = None if close is None else Decimal(str(close))
+        if at_close and close is not None:
+            price = live_orders.close_price(close)
         order_id = client_order_id(reference, signal.bar_end, symbol, index)
         row = {
             "client_order_id": order_id,
@@ -359,11 +382,15 @@ async def run_live(
             qty=Decimal(str(abs(delta))),
             note=str(intent.get("reason", "")),
         )
-        problems = [
-            problem
-            for violation in constraints[symbol].ok(request, market_price=price)
-            for problem in violation.problems
-        ]
+        if at_close:
+            most = Decimal(str(max_order_value))
+            request, problems = live_orders.at_the_close(request, price, constraints[symbol], most)
+        else:
+            problems = [
+                problem
+                for violation in constraints[symbol].ok(request, market_price=price)
+                for problem in violation.problems
+            ]
         if problems:
             rejected.append({**row, "problems": problems})
             continue

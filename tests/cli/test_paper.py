@@ -179,6 +179,38 @@ def test_a_stopped_state_ends_the_session_and_stop_file_works(
     assert "running" in ready("paper", "status").stdout
 
 
+def test_a_stop_that_cannot_write_the_row_exits_0_and_says_so(
+    ready: Callable[..., Any], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert ready(*START, *LIMIT).code == 0
+    monkeypatch.setattr(paper, "STOP_SECONDS", 0.1)
+    shape = set(ready("paper", "stop", "--json").json()["data"])
+    db = home / "data" / "paper.sqlite3"
+    with sqlite3.connect(db, isolation_level=None) as other:
+        other.execute("BEGIN IMMEDIATE")
+        document = ready("paper", "stop", "--json")
+        text = ready("paper", "stop")
+        other.execute("ROLLBACK")
+    assert (document.code, text.code) == (0, 0)
+    (warning,) = document.json()["warnings"]
+    assert "The control row was not written" in warning and "STOP file" in warning
+    assert set(document.json()["data"]) == shape
+    assert "Stop requested." in text.stdout and "Warning: The control row" in text.stdout
+
+
+def test_a_new_session_after_a_stop_trades_and_archives_both_files(
+    ready: Callable[..., Any], home: Path
+) -> None:
+    first = ready(*START, *LIMIT, "--json").json()["data"]
+    assert ready("paper", "stop").code == 0
+    second = ready(*START, *LIMIT, "--new-session", "--json").json()["data"]
+    assert second["bars_processed"] == first["bars_processed"] > 0
+    assert second["stopped"] is False and second["session"] != first["session"]
+    kept = sorted(p.suffix for p in (home / "data").glob("paper.*") if p.suffix != ".sqlite3")
+    assert kept == [".STOP", ".old"]
+    assert "running" in ready("paper", "status").stdout
+
+
 def test_a_different_alpha_needs_a_new_session(ready: Callable[..., Any], home: Path) -> None:
     assert ready(*START, *LIMIT).code == 0
     other = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:sample_panel")

@@ -3,9 +3,9 @@ import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, Checkbox, CopyCode, Icon, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, KINDS, primaryOf, statusOf, versionChoices } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, primaryOf, statusOf, versionChoices } from "./model";
 import { addsText } from "./news";
-import { KindChip, KindFilter, OwnerBadge, PluginId } from "./parts/Badges";
+import { KindChip, KindFilter, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
 import { Strip } from "./PluginList";
 import type { PluginsContext } from "./Plugins";
@@ -164,9 +164,12 @@ export function CardStatus({ item, broken }: { item: CatalogItem; broken: boolea
   }
   if (status === "not_installed") {
     return (
-      <Text tone="muted" size="sm">
-        Not installed
-      </Text>
+      <Stack direction="row" gap={1} align="center" wrap>
+        <Text tone="muted" size="sm">
+          Not installed
+        </Text>
+        {isWithdrawn(item) ? <WithdrawnBadge /> : null}
+      </Stack>
     );
   }
   return (
@@ -176,7 +179,7 @@ export function CardStatus({ item, broken }: { item: CatalogItem; broken: boolea
       {broken ? <Badge label="Does not load" tone="danger" icon="alert" /> : null}
       {status === "update" ? <Badge label="Update available" tone="info" icon="arrowUp" /> : null}
       {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
-      {status === "yanked" ? <Badge label="Withdrawn" tone="warning" icon="alert" /> : null}
+      {status === "yanked" ? <WithdrawnBadge /> : null}
     </Stack>
   );
 }
@@ -220,7 +223,7 @@ export function CardActions({ item, address, context, navigate, onToggleYanked, 
     <>
       {primary ? (
         <Button
-          variant="primary"
+          variant={primary.tone}
           size="sm"
           label={primary.action === "update" ? "Update" : primary.label}
           context={name}

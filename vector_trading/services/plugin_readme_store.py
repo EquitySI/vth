@@ -2,11 +2,11 @@
 8.2.1).
 
 An install or an update of any kind keeps, from the release it installs, the ``README.md`` of the
-plugin and the pictures it names, in ``~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/
-<version>/`` with a ``kept.json``: the ``commit`` of the release, or for a local folder a ``token``
-made of the files. The files come from the clone the install reads anyway (``look``, called by
-``plugin_sources._clone``) or from the local folder; the limits are those of the reader
-(``plugin_sources/readme.py``).
+plugin, the pictures it names and the manifest (of a profile none: it needs nothing), in
+``~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/<version>/`` with a ``kept.json``: the
+``commit`` of the release, or for a local folder a ``token`` made of the files. The files come
+from the clone the install reads anyway (``look``, called by ``plugin_sources._clone``) or from the
+local folder; the limits are those of the reader (``plugin_sources/readme.py``).
 
 ``reading`` surrounds a change: only then does a clone also read the README, so a dry run and a
 review read none. ``keep`` writes the copy after the change; it never makes the change fail, and a
@@ -34,13 +34,13 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import names
 from vector_trading.extensions.catalog import version_key
 from vector_trading.extensions.release import SRC, VERSION
-from vector_trading.services.plugin_sources import readme
+from vector_trading.services.plugin_sources import entry_facts, readme
 from vector_trading.services.plugin_sources.base import FileMissing
 from vector_trading.services.plugin_sources.raw_http import IMAGE_BYTES, README_BYTES
 
 __all__ = [
-    "SOURCE", "Kept", "about", "find", "forget", "keep", "keep_change", "look", "picture",
-    "reading", "root", "title",
+    "SOURCE", "Kept", "about", "catalog_kind", "find", "forget", "keep", "keep_change", "look",
+    "needs_of_installed", "picture", "reading", "root", "title",
 ]  # fmt: skip
 
 #: What the asset route calls the copies: no source of a catalog has this id.
@@ -78,7 +78,7 @@ class _Reading:
 
     commit: str | None = None
     files: _Files = field(default_factory=_Files)
-    seen: dict[tuple[str, str, str], _Files] = field(default_factory=dict)
+    seen: dict[tuple[str, ...], _Files] = field(default_factory=dict)
 
 
 _READING: ContextVar[_Reading | None] = ContextVar("vth_plugin_readme", default=None)
@@ -98,8 +98,9 @@ def reading(change: bool = True) -> Iterator[None]:
         _READING.reset(token)
 
 
-def _collect(read: _Read) -> _Files:
-    """The README and the pictures its body names, each within the limits of the reader."""
+def _collect(read: _Read, manifests: Mapping[str, str]) -> _Files:
+    """The README, the pictures its body names and those of ``manifests`` (their paths, and the name
+    each is kept under) that are there, each within the limits of the reader."""
     try:
         raw = read(readme.README, README_BYTES)
         body = readme.split(raw).body
@@ -119,6 +120,13 @@ def _collect(read: _Read) -> _Files:
             left_out.append(str(exc))
         else:
             files[name] = data
+    for path, name in manifests.items():
+        try:
+            files[name] = read(path, entry_facts.MANIFEST_BYTES)
+        except FileMissing:
+            continue
+        except (ConfigError, DataError, OSError) as exc:
+            left_out.append(str(exc))
     return _Files(files, tuple(left_out))
 
 
@@ -133,15 +141,17 @@ def _entry_folder(folder: str | None) -> str:
 def look(clone: str, url: str, commit: str, folder: str | None, listing: str) -> None:
     """Called with every clone of a source: during a change (``reading``) read the README of the
     plugin in ``folder``. ``clone`` is the path of the clone and ``listing`` the ``ls-tree -r -z``
-    of the whole ``commit``. A file is asked for by the object the commit names, so no attribute and
-    no setting of git changes its bytes."""
+    of the whole ``commit``. The manifest beside it is read too. A file is asked for by the object
+    the commit names, so no attribute and no setting of git changes its bytes."""
     current = _READING.get()
     if current is None:
         return
     entry = _entry_folder(folder)
-    key = (url, commit, entry)
+    manifests = entry_facts.manifests(folder or "")
+    key = (url, commit, entry, *manifests)
     if key not in current.seen:
-        current.seen[key] = _collect(_from_clone(clone, f"{entry}/" if entry else "", listing))
+        read = _from_clone(clone, f"{entry}/" if entry else "", listing)
+        current.seen[key] = _collect(read, manifests)
     current.commit, current.files = commit, current.seen[key]
 
 
@@ -253,7 +263,8 @@ def keep(
     if commit is not None and current.commit == commit:
         found = current.files
     elif commit is None and source is not None and source.get("kind") == "folder":
-        found = _collect(_from_folder(Path(str(source.get("path", "")))))
+        read = _from_folder(Path(str(source.get("path", ""))))
+        found = _collect(read, entry_facts.manifests(""))
         record = {"token": _token(found.files)}
     try:
         for other in base.iterdir() if base.is_dir() else ():
@@ -401,6 +412,29 @@ def find(text: str, command: str | None = None) -> tuple[Kept, ...]:
     return tuple(found)
 
 
+def needs_of_installed(plugin_id: str, state: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What the installed package or dataset recipe ``plugin_id`` needs (``entry_facts.facts_of``),
+    from the manifest that was kept with it: nothing of it is imported or asked for. ``state`` is
+    its ``{version, commit}``. ``None`` when no manifest is kept, or it is that of another version
+    or commit, as after a change past vth."""
+    if not state or not state.get("version"):
+        return None
+    kept = next((one for one in find(plugin_id) if one.current), None)
+    if kept is None or (kept.version, kept.commit) != (state["version"], state.get("commit")):
+        return None
+    if kept.commit is None and (_source(kept.plugin) or {}).get("kind") != "folder":
+        return None
+    facts = entry_facts.kept_facts(catalog_kind(kept.plugin), _from_folder(kept.folder))
+    needs: dict[str, Any] | None = facts["needs"]
+    return needs
+
+
+def catalog_kind(plugin: names.Named) -> str:
+    """The kind of an installed plugin in the words of the catalog (``CatalogEntry.kind``)."""
+    kind = {"page": "js", "dataset": "source" if plugin.package else "dataset"}
+    return kind.get(plugin.kind, plugin.kind)
+
+
 def title(kept: Kept) -> str:
     """The title of an installed plugin: that of the manifest of a page, else its name."""
     if kept.plugin.kind == "page":
@@ -413,10 +447,12 @@ def title(kept: Kept) -> str:
 
 
 def about(kept: Kept) -> dict[str, Any] | None:
-    """``description``, ``changelog`` and ``readme`` of ``vt.plugins.entry.v1`` from a copy;
-    ``None`` when the copy cannot be read any more."""
+    """``description``, ``changelog``, ``changes``, ``readme``, ``needs`` and ``recipe`` of
+    ``vt.plugins.entry.v1`` from a copy; ``None`` when the copy cannot be read any more. A copy that
+    was kept without the manifest knows neither of the last two."""
+    read = _from_folder(kept.folder)
     try:
-        text = readme.split(_from_folder(kept.folder)(readme.README, README_BYTES))
+        text = readme.split(read(readme.README, README_BYTES))
     except (ConfigError, FileMissing, OSError):
         return None
     plugin = kept.plugin
@@ -424,6 +460,7 @@ def about(kept: Kept) -> dict[str, Any] | None:
     return {
         "description": text.body,
         "changelog": readme.changelog(text.front),
+        "changes": readme.changes(text.front),
         "readme": {
             "state": "ready", "from": SOURCE, "version": kept.version, "commit": kept.commit,
             "cut": text.cut,
@@ -433,6 +470,7 @@ def about(kept: Kept) -> dict[str, Any] | None:
                 if (kept.folder / file).is_file()
             ],
         },
+        **entry_facts.kept_facts(catalog_kind(plugin), read),
     }  # fmt: skip
 
 

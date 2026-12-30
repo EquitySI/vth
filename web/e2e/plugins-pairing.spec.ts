@@ -111,18 +111,18 @@ async function remove(page: Page, dialog: Locator, title: string, id: string, do
   await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
 }
 
-/** The codes the server wrote on its terminal, oldest first, as `7KQ2-M9XD`. */
-function codes(): string[] {
-  const screen = join(work, "terminal.txt");
+/** The codes the server of `folder` wrote on its terminal, oldest first, as `7KQ2-M9XD`. */
+function codes(folder = work): string[] {
+  const screen = join(folder, "terminal.txt");
   const text = existsSync(screen) ? readFileSync(screen, "utf8") : "";
   return [...text.matchAll(/type this code there: ([0-9A-Z]{4}-[0-9A-Z]{4})/g)].map((found) => found[1]!);
 }
 
 /** Read the new code off the terminal, as a person does, and type it into the box. */
-async function pair(dialog: Locator, before: number): Promise<string> {
+async function pair(dialog: Locator, before: number, folder = work): Promise<string> {
   await expect(dialog.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
-  await expect.poll(() => codes().length, { timeout: 10_000 }).toBeGreaterThan(before);
-  const code = codes().at(-1)!;
+  await expect.poll(() => codes(folder).length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const code = codes(folder).at(-1)!;
   const field = dialog.getByRole("textbox", { name: "Code from the terminal" });
   await field.fill(code.toLowerCase());
   await dialog.getByRole("button", { name: "Pair this page" }).click();
@@ -288,4 +288,114 @@ test("Cancel in the pairing box changes nothing, and the code it asked for is no
   await expect(row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" })).toBeVisible();
   expect(await kept(page)).not.toContain(codes().at(-1)!.slice(0, 4));
   await page.close();
+});
+
+// ---- FINAL-7402: the page of what is installed, an update, a way back and a withdrawn plugin, in both languages ----
+
+const SHOTS = "test-results/plugins-7402";
+
+/** The page as it stands in English, then read again in Vietnamese, where it stays. */
+async function shoot(page: Page, name: string, ready: { en: string; vi: string }) {
+  for (const locale of ["en", "vi"] as const) {
+    if (locale === "vi") await speak(page, locale);
+    await expect(page.getByText(ready[locale], { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await page.screenshot({ path: `${SHOTS}/${name}-${locale}.png` });
+  }
+}
+
+async function speak(page: Page, locale: "en" | "vi") {
+  await page.evaluate((value) => localStorage.setItem("vt-locale", value), locale);
+  await page.reload();
+}
+
+/** `vth plugins …` as typed on the terminal of the server of `folder`, in the Python environment it runs in. */
+function vth(folder: string, ...args: string[]): Record<string, unknown> {
+  const ran = spawnSync(join(folder, "venv", "bin", "python3"), [join(here, "plugin_catalog.py"), folder, "cli", "plugins", ...args, "--json"], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root, VTH_E2E_RELEASES: "1" },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  const line = ran.stdout.split("\n").find((text) => text.startsWith("{"));
+  const answer = JSON.parse(line ?? "{}") as { ok?: boolean; data?: Record<string, unknown> };
+  expect(answer.ok, ran.stderr).toBe(true);
+  return answer.data ?? {};
+}
+
+/** The review's one checkbox, its main button and the end of the job, in Vietnamese. */
+async function apply(dialog: Locator, main: RegExp, done: string) {
+  await dialog.getByRole("checkbox", { name: "Tôi hiểu gói này chạy mã trên máy tính này với quyền của tôi" }).check();
+  await dialog.getByRole("button", { name: main }).click();
+  await expect(dialog.getByText(done, { exact: true })).toBeVisible({ timeout: 90_000 });
+  await dialog.getByRole("button", { name: "Xong" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test("the page lists what is installed, and a package is updated and rolled back there with no box for what is not new", async ({ browser }) => {
+  test.setTimeout(480_000);
+  const folder = mkdtempSync(join(tmpdir(), "vth-plugins-releases-"));
+  const own = await start(folder, "serve-paired", { VTH_E2E_RELEASES: "1" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const dialog = page.getByRole("dialog");
+    const twap = page.getByRole("row").filter({ has: page.getByText("TWAP orders", { exact: true }) });
+    const needs = "It names no host. The list is the author's statement; vth does not enforce it.";
+    const warns = { en: "This runs code on this computer with your rights", vi: "Việc này chạy mã trên máy tính này với quyền của bạn" };
+
+    // A page and a profile come from the terminal, and an older version of a package from the Marketplace's menu.
+    for (const id of ["equitysi/yahoo-chart", "kimnt93/tight-spot"]) vth(folder, "install", id);
+    await page.goto(`${own.at}/plugins/marketplace?kind=execution`);
+    // A withdrawn plugin says so before a person presses Install.
+    await expect(row(page, "Old split orders").getByText("Withdrawn", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, "Old split orders").getByRole("button", { name: "Install a withdrawn version kimnt93/old-split" })).toBeVisible();
+    await shoot(page, "withdrawn-button", { en: "Withdrawn", vi: "Đã rút" });
+    await speak(page, "en");
+    await row(page, "TWAP orders").getByRole("button", { name: "Version of kimnt93/twap" }).click();
+    await page.getByRole("menuitem", { name: /^1\.0\.0/ }).click();
+    await pair(dialog, 0, folder);
+    await dialog.getByRole("checkbox", { name: "I understand this package runs code on this computer with my rights" }).check({ timeout: 60_000 });
+    await confirm(dialog, /^Install kimnt93\/twap 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/twap 1.0.0");
+
+    // The Plugins page: the three, each with its kind, and nothing that is not installed. The terminal counts the same.
+    await page.goto(`${own.at}/plugins`);
+    await expect(page.getByText("3 installed", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("row")).toHaveCount(4); // the header, then the plugins
+    for (const [title, kind] of [["Yahoo chart", "Page"], ["TWAP orders", "Execution"], ["Tight spot", "Profile"]] as const) {
+      await expect(page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) }).getByText(kind, { exact: true })).toBeVisible();
+    }
+    const items = vth(folder, "list")["items"] as { name: string; installed: boolean }[];
+    const pages = vth(folder, "js-list")["items"] as { id: string }[];
+    expect(items.filter((item) => item.installed)).toHaveLength(2);
+    expect(pages).toHaveLength(1);
+    await shoot(page, "installed", { en: "3 installed", vi: "3 đã cài" });
+    await speak(page, "en");
+
+    // The update asks for nothing new: no box says so, and the one tick is the one every package has.
+    await twap.getByRole("button", { name: "Update to 1.1.0 kimnt93/twap" }).click();
+    await expect(dialog.getByRole("heading", { name: "Update kimnt93/twap 1.0.0 to 1.1.0" })).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByText(needs)).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByText(/^Widened/)).toHaveCount(0);
+    await expect(dialog.getByText("vth cannot compare with the installed version")).toHaveCount(0);
+    await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+    await shoot(page, "update-review", warns);
+    await apply(dialog, /^Cập nhật kimnt93\/twap lên 1\.1\.0 \(/, "Đã cập nhật kimnt93/twap lên 1.1.0");
+    await speak(page, "en");
+    await expect(twap.getByText("Up to date")).toBeVisible({ timeout: 30_000 });
+
+    // The way back is called one.
+    await twap.getByRole("button", { name: "Version of kimnt93/twap" }).click();
+    await page.getByRole("menuitem", { name: /^1\.0\.0/ }).click();
+    await expect(dialog.getByRole("heading", { name: "Roll back kimnt93/twap 1.1.0 to 1.0.0" })).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByText(needs)).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+    await expect(dialog.getByRole("button", { name: /^Roll back kimnt93\/twap to 1\.0\.0 \([0-9a-f]{7}\)$/ })).toBeVisible();
+    await shoot(page, "roll-back-review", warns);
+    await apply(dialog, /^Quay kimnt93\/twap về 1\.0\.0 \(/, "Đã cài kimnt93/twap 1.0.0"); // pip installs the older package again
+    await speak(page, "en");
+    await expect(twap.getByRole("button", { name: "Update to 1.1.0 kimnt93/twap" })).toBeVisible({ timeout: 30_000 });
+    await page.close();
+  } finally {
+    await stop(own.child);
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

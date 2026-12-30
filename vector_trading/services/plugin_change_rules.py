@@ -301,16 +301,20 @@ class Window:
 
 
 def widened(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, list[str]]:
-    """What ``new`` adds over ``old``: permissions and ``connect`` origins (as hosts)."""
-    if new is None:
-        return {"permissions": [], "hosts": [], "credentials": []}
-    before = old or {}
+    """What the manifest ``new`` asks for that ``old`` does not: permissions, hosts (the ``connect``
+    origins of a page) and credentials. Without ``old`` that is all of it."""
+
+    def asked(manifest: dict[str, Any] | None, *keys: str) -> list[str]:
+        held = manifest or {}
+        return [str(name) for key in keys for name in held.get(key) or []]
+
     return {
-        "permissions": [
-            p for p in new.get("permissions", []) if p not in before.get("permissions", [])
-        ],
-        "hosts": [h for h in new.get("connect", []) if h not in before.get("connect", [])],
-        "credentials": [],
+        what: [name for name in asked(new, *keys) if name not in asked(old, *keys)]
+        for what, keys in (
+            ("permissions", ("permissions",)),
+            ("hosts", ("connect", "hosts")),
+            ("credentials", ("credentials",)),
+        )
     }
 
 

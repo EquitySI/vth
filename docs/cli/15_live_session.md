@@ -276,10 +276,27 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 
 ## 8. DNSE
 
-A session on `dnse-sandbox` starts, but it **ends at its first bar** with `LIVE_SESSION_ERROR` and cause
-`CONNECTOR_CONFIG`: the sandbox has no list of instruments, which every bar needs. It also takes no MARKET
-order, and a session sends only those. No order is sent, and the message says that the sandbox has no market
-data. Use `binance-demo` or `binance-sandbox` for a session that trades.
+DNSE's sandbox takes LIMIT day orders only and has no market data and no list of its instruments. A session on
+`dnse-sandbox` therefore sends **LIMIT orders at the close of the bar** it decided. You set nothing for this, and
+nothing turns it off or on: the connector says which orders the venue takes. `vth live run` does not do it.
+
+- **Price.** A BUY is rounded up to the tick and a SELL down. With a close of 25,040 and a tick of 100 a BUY goes out
+  at 25,100 and a SELL at 25,000.
+- **Limits.** The value at that price must be within `--max-order-value`, else nothing is sent for that order: 100
+  shares at 25,100 are worth 2,510,000. The caps of the account hold as for every order, and so does the lot of the
+  instrument.
+- **An order that is not filled** stays open at the venue. Before the next bar the session cancels it, once, reads the
+  orders and the account again, and decides from the position that you really have.
+- **When it is still open after that**, or the cancel got no clear answer, the bar is skipped and nothing is sent.
+  `live status` shows it in `bar.reason`: `an earlier order is still open`. The session does not cancel it a
+  second time. Look at the order, and cancel it yourself when you want the session to go on:
+
+```text
+vth connectors orders dnse-sandbox:main --open
+vth connectors cancel dnse-sandbox:main --client-order-id ID
+```
+
+A day order that nobody filled ends with the trading day, and the session goes on with the next bar after that.
 
 The sign-in of DNSE lasts 8 hours and needs a person. When it ends, the session waits for the next one: run `vth connectors auth dnse-sandbox:main` and
 type the code at the prompt. vth never stores a code and never fills one in.

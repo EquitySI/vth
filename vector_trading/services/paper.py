@@ -12,6 +12,10 @@ Restart works by replay: the file keeps every processed bar and every decision, 
 process steps a fresh simulator through them (no alpha calls) and arrives at the same account,
 risk state and order ids. A bar that was already processed is never decided twice.
 
+The loop holds the write lock of the file for one bar at a time, never while the alpha runs, and
+the file is in WAL mode while a session has it open, so a reader never waits for the loop. The
+``STOP`` file beside it ends a session also when the control row cannot be written.
+
 The one-shot signal path (:func:`signal_bar`) is the same alpha and ``Simulator.step`` call for a
 single bar; ``vth signal`` and ``vth live run`` both use it.
 """
@@ -19,12 +23,13 @@ single bar; ``vth signal`` and ``vth live run`` both use it.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time as _time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +47,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import paper_gate, paper_history
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
+from vector_trading.services.sqlite_wait import WAIT_SECONDS, once_free
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -88,6 +94,14 @@ SESSION_COLUMNS = frozenset(
 #: Alpha errors in a row that pause the session (Spec 15 section 6).
 MAX_ALPHA_ERRORS = 3
 
+#: How long a stop waits to write the control row, and a session that ends to write that it did:
+#: the STOP file ends the session without either.
+STOP_SECONDS = 5.0
+#: How long ``--new-session`` waits for a session that is ending to close the old state file.
+CLOSE_SECONDS = 10.0
+#: Bars of the history stored in one transaction.
+HISTORY_BARS = 200
+
 Emit = Callable[[str, dict[str, Any]], None]
 
 
@@ -110,9 +124,9 @@ def _not_state(path: Path, why: str) -> PaperError:
     )
 
 
-def _open(path: Path) -> sqlite3.Connection:
+def _open(path: Path, timeout: float = WAIT_SECONDS) -> sqlite3.Connection:
     try:
-        return sqlite3.connect(path, timeout=30)
+        return sqlite3.connect(path, timeout=timeout)
     except sqlite3.OperationalError as exc:  # a directory, or a path SQLite cannot open
         raise _not_state(path, str(exc)) from exc
 
@@ -138,37 +152,98 @@ def _require_state(conn: sqlite3.Connection, path: Path) -> None:
         raise _not_state(path, "its sessions table is not that of a paper session")
 
 
-def check_state(path: Path) -> None:
+def check_state(path: Path, timeout: float = WAIT_SECONDS) -> None:
     """Raise :class:`PaperError` unless ``path`` is a paper state file or has no tables."""
-    with closing(_open(path)) as conn:
+    with closing(_open(path, timeout)) as conn:
         _require_state(conn, path)
+
+
+def _complete(conn: sqlite3.Connection) -> bool:
+    """True when the file has every table and column and its control row."""
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+    if TABLES - tables or {name for name, _ in ADDED_COLUMNS} - columns:
+        return False
+    return conn.execute("SELECT 1 FROM control WHERE id = 1").fetchone() is not None
 
 
 @contextmanager
-def connect(path: Path) -> Iterator[sqlite3.Connection]:
+def connect(path: Path, timeout: float = WAIT_SECONDS) -> Iterator[sqlite3.Connection]:
     """A connection with the schema in place; it commits on success. A file that is not paper
-    state is refused before anything is written to it."""
+    state is refused before anything is written to it. A file that is complete is not written to,
+    so opening it does not wait for the writer."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(_open(path)) as conn:
+    with closing(_open(path, timeout)) as conn:
         _require_state(conn, path)
         conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA)
-        have = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
-        for name, kind in ADDED_COLUMNS:
-            if name not in have:
-                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
-        conn.execute(
-            "INSERT OR IGNORE INTO control (id, state, flatten_on_stop, clear_breaker, updated_at,"
-            " updated_by) VALUES (1, 'running', 0, 0, ?, 'init')",
-            (_iso(datetime.now(UTC)),),
-        )
-        conn.commit()
+        if not _complete(conn):
+            conn.executescript(SCHEMA)
+            have = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+            for name, kind in ADDED_COLUMNS:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
+            conn.execute(
+                "INSERT OR IGNORE INTO control (id, state, flatten_on_stop, clear_breaker,"
+                " updated_at, updated_by) VALUES (1, 'running', 0, 0, ?, 'init')",
+                (_iso(datetime.now(UTC)),),
+            )
+            conn.commit()
         try:
             yield conn
             conn.commit()
         except BaseException:
             conn.rollback()
             raise
+
+
+def _busy(exc: sqlite3.Error) -> bool:
+    # The low byte is the primary code of an extended one.
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
+
+
+def _within(conn: sqlite3.Connection, seconds: float, run: Callable[[], Any]) -> Any:
+    """What ``run()`` returns, called again while it finds the file busy, for up to ``seconds``
+    (at most the wait of :func:`once_free`)."""
+    deadline = _time.monotonic() + seconds
+
+    def look() -> Any:
+        try:
+            return run()
+        except sqlite3.OperationalError as exc:
+            if _busy(exc) and _time.monotonic() >= deadline:
+                raise PaperError(
+                    f"the state file is still locked by another program after {seconds:g} s"
+                ) from exc
+            raise
+
+    return once_free(conn, look)
+
+
+def _begin(conn: sqlite3.Connection, seconds: float = WAIT_SECONDS) -> None:
+    """Take the write lock."""
+    _within(conn, seconds, lambda: conn.execute("BEGIN IMMEDIATE"))
+
+
+def _single_file(conn: sqlite3.Connection, seconds: float) -> None:
+    """Take the file out of WAL mode, which SQLite does only once no other connection has it
+    open: then the state is that one file, without a ``-wal`` or ``-shm`` beside it."""
+    _within(conn, seconds, lambda: conn.execute("PRAGMA journal_mode=DELETE").fetchone())
+
+
+@contextmanager
+def _session_file(path: Path) -> Iterator[sqlite3.Connection]:
+    """The connection of a running session: in WAL mode a reader never waits for the session, nor
+    the session for a reader. At its end the state is a single file again; if a reader has it open
+    just then, the next session or ``--new-session`` does that."""
+    with connect(path) as conn:
+        _within(conn, WAIT_SECONDS, lambda: conn.execute("PRAGMA journal_mode=WAL").fetchone())
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.rollback()
+            with suppress(sqlite3.Error, PaperError):
+                _single_file(conn, 1.0)
 
 
 # -- feeds ----------------------------------------------------------------------------------------
@@ -602,6 +677,8 @@ def _run_session(
     alerts: alerts_service.AlertStore,
 ) -> dict[str, Any]:
     say: Emit = emit or (lambda kind, payload: None)
+    db_path = opts.db or default_db(settings)
+    old_stop = _stop_mark(db_path)  # before the checks below, which take seconds
     if opts.max_order_value is None:
         raise ConfigError(
             "paper trading needs --max-order-value: the largest value of one order. "
@@ -627,21 +704,16 @@ def _run_session(
             profile,
         )
     spec = version_run or backtest_service.resolve_alpha(settings, {"alpha": opts.alpha})
-    db_path = opts.db or default_db(settings)
     config = _core.BacktestConfig.from_dict(opts.config or {})
     risk = _core.RiskConfig.from_dict(opts.risk or {})
     info = data_service.dataset_info(settings, opts.dataset)
     interval = info.get("interval") or "1d"
     interval_s = int(_core.panel_seconds(interval)) if interval else 86_400
 
-    if opts.new_session and db_path.exists():
-        check_state(db_path)
-        archive = db_path.with_name(
-            f"{db_path.stem}.{_iso(datetime.now(UTC)).replace(':', '')}.old"
-        )
-        db_path.rename(archive)
+    if opts.new_session:
+        _set_aside(db_path, old_stop)
 
-    with connect(db_path) as conn:
+    with _session_file(db_path) as conn:
         sim = _core.Simulator(
             profile,
             config,
@@ -664,6 +736,7 @@ def _run_session(
             session_id = saved["id"]
             restarted = True
         else:
+            _begin(conn)
             conn.execute(
                 "INSERT INTO sessions (id, started_at, alpha, params, profile, feed, interval,"
                 " config, risk, max_order_value, max_orders_per_bar, strategy, version, members)"
@@ -693,6 +766,7 @@ def _run_session(
         session.id, session.sim, session.processed = session_id, sim, processed
         if restarted:
             last_seen, fills, equity = _replay(conn, sim, buffer, processed)
+            _begin(conn)
             changed = paper_history.reconcile(conn, fills, equity)
             if tally is not None:
                 _replay_tally(conn, tally)
@@ -712,9 +786,14 @@ def _run_session(
                 )
         conn.commit()
 
-        for old in feed.history():
-            _remember(conn, buffer, old, opts.buffer_bars, store=_iso(old.time) not in processed)
-        conn.commit()
+        past = feed.history()
+        for first in range(0, len(past), HISTORY_BARS):
+            _begin(conn)
+            for old in past[first : first + HISTORY_BARS]:
+                _remember(buffer, old, opts.buffer_bars)
+                if _iso(old.time) not in processed:
+                    _store_bar(conn, old)
+            conn.commit()
 
         min_bars = opts.min_bars or int(getattr(spec, "lookback", None) or 0) + 2
         errors_in_row = 0
@@ -726,39 +805,18 @@ def _run_session(
             if stamp in processed or stamp <= last_seen:
                 continue  # already traded, or not newer than a bar already taken
             last_seen = stamp
-            _remember(conn, buffer, batch, opts.buffer_bars)
+            _remember(buffer, batch, opts.buffer_bars)
             closes = {row[0]: row[4] for row in batch.rows}
             if tally is not None:
                 tally.settle(closes)
-            if check_stop_file(db_path):
-                conn.execute(
-                    "UPDATE control SET state='stopped', updated_by='STOP file', updated_at=? "
-                    "WHERE id = 1",
-                    (_iso(clock()),),
-                )
-            control = conn.execute("SELECT * FROM control WHERE id = 1").fetchone()
-            if control["clear_breaker"]:
-                sim.clear_halt()
-                conn.execute("UPDATE control SET clear_breaker = 0 WHERE id = 1")
-                _log_event(conn, "BREAKER_CLEARED", {})
-            if control["state"] == "stopped" and not control["flatten_on_stop"]:
-                _log_event(conn, "STOPPED", {"flatten": False})
-                break
-            if len(buffer) < min_bars:
-                conn.commit()
-                continue
-            if control["state"] == "paused":
-                conn.commit()
-                continue
-            flatten = control["state"] == "stopped" and bool(control["flatten_on_stop"])
+            # The alpha runs without the write lock: only a bar that may trade needs it.
             stale = opts.realtime and clock() - batch.time > timedelta(seconds=2 * interval_s)
+            ready = len(buffer) >= min_bars
+            decides = ready and not stale and _control(conn, db_path).state == "running"
             weights: dict[str, float] = {}
             targets: dict[str, dict[str, float]] = {}
-            if flatten or stale:
-                if stale:
-                    _log_event(conn, "STALE_BAR", {"datetime": stamp}, stamp)
-                    say("notice", {"message": f"stale bar {stamp}: no orders"})
-            else:
+            error: str | None = None
+            if decides:
                 try:
                     if version_run:
                         panel = data_service.to_panel(_buffer_frame(buffer), interval, profile)
@@ -768,30 +826,56 @@ def _run_session(
                         weights = _alpha_weights(
                             spec, buffer, batch.time, opts.params, interval, profile
                         )
-                    errors_in_row = 0
                 except Exception as exc:
-                    errors_in_row += 1
-                    _log_event(conn, "ALPHA_ERROR", {"error": str(exc), "datetime": stamp}, stamp)
-                    say("error", {"code": "ALPHA_ERROR", "message": str(exc), "datetime": stamp})
-                    if errors_in_row >= MAX_ALPHA_ERRORS:
-                        conn.execute(
-                            "UPDATE control SET state='paused', updated_by='engine', updated_at=? "
-                            "WHERE id = 1",
-                            (_iso(clock()),),
-                        )
-                        _log_event(
-                            conn, "PAUSED", {"reason": f"{MAX_ALPHA_ERRORS} alpha errors in a row"}
-                        )
-                    conn.commit()
-                    if errors_in_row >= MAX_ALPHA_ERRORS:
-                        alerts_service.paper_paused(
-                            alerts,
-                            session=session_id,
-                            alpha=opts.alpha,
-                            errors=MAX_ALPHA_ERRORS,
-                            last_error=str(exc),
-                        )
-                    continue
+                    error = str(exc)
+            # The rest of the bar is one transaction, so the file has all of it or nothing. The
+            # control that counts is the one read under the lock: a stop given while the alpha ran
+            # or while this waited for the lock trades nothing more.
+            control = _begin_bar(conn, db_path, cancel)
+            if control.ends:
+                _end_stopped(conn, db_path, clock, say)
+                stopping, session.stopped_by = True, control.by
+                break
+            _store_bar(conn, batch)
+            if control.clear_breaker:
+                sim.clear_halt()
+                conn.execute("UPDATE control SET clear_breaker = 0 WHERE id = 1")
+                _log_event(conn, "BREAKER_CLEARED", {})
+            if control.state == "stopped":
+                _write_stopped(conn, db_path, clock)
+            flatten = control.state == "stopped"
+            if not ready or control.state == "paused" or not (flatten or stale or decides):
+                conn.commit()  # `decides` is false here when a pause ended after this bar began
+                continue
+            if flatten:
+                weights, targets, error = {}, {}, None
+            if error is not None:
+                errors_in_row += 1
+                _log_event(conn, "ALPHA_ERROR", {"error": error, "datetime": stamp}, stamp)
+                if errors_in_row >= MAX_ALPHA_ERRORS:
+                    conn.execute(
+                        "UPDATE control SET state='paused', updated_by='engine', updated_at=? "
+                        "WHERE id = 1",
+                        (_iso(clock()),),
+                    )
+                    _log_event(
+                        conn, "PAUSED", {"reason": f"{MAX_ALPHA_ERRORS} alpha errors in a row"}
+                    )
+                conn.commit()
+                say("error", {"code": "ALPHA_ERROR", "message": error, "datetime": stamp})
+                if errors_in_row >= MAX_ALPHA_ERRORS:
+                    alerts_service.paper_paused(
+                        alerts,
+                        session=session_id,
+                        alpha=opts.alpha,
+                        errors=MAX_ALPHA_ERRORS,
+                        last_error=error,
+                    )
+                continue
+            if decides:
+                errors_in_row = 0
+            if stale:
+                _log_event(conn, "STALE_BAR", {"datetime": stamp}, stamp)
             # A stale bar is filled and marked but decides nothing (`last=True`).
             out = sim.step(batch.time, _bar_map(batch.rows), weights, last=stale)
             _persist(conn, stamp, out, weights, decided=not stale)
@@ -802,7 +886,12 @@ def _run_session(
                 _persist_targets(conn, stamp, targets)
             account = sim.account()
             _save_account(conn, sim, account, tally)
+            stopping = flatten and not account["positions"] and not sim.pending()
+            if stopping:
+                _log_event(conn, "STOPPED", {"flatten": True})
             conn.commit()
+            if stale:
+                say("notice", {"message": f"stale bar {stamp}: no orders"})
             say(
                 "bar",
                 {
@@ -812,19 +901,19 @@ def _run_session(
                     "events": out["events"],
                 },
             )
-            if flatten and not account["positions"] and not sim.pending():
-                _log_event(conn, "STOPPED", {"flatten": True})
-                stopping = True
+            if stopping:
+                session.stopped_by = control.by
                 break
         final = sim.account()
-        control = conn.execute("SELECT state, updated_by FROM control WHERE id = 1").fetchone()
-        state, session.stopped_by = control["state"], control["updated_by"]
+        if not stopping:  # the feed ended; a stop after its last bar still counts as one
+            last = _control(conn, db_path)
+            stopping, session.stopped_by = last.state == "stopped", last.by
         return {
             "session": session_id,
             "db": str(db_path),
             "bars_processed": bars_done,
             "restarted": restarted,
-            "stopped": stopping or state == "stopped",
+            "stopped": stopping,
             "equity": final["equity"],
             "cash": final["cash"],
             "positions": final["positions"],
@@ -873,20 +962,20 @@ def _replay_tally(conn: sqlite3.Connection, tally: Any) -> None:
 
 
 def _remember(
-    conn: sqlite3.Connection,
     buffer: dict[datetime, list[tuple[str, float, float, float, float, float]]],
     batch: Batch,
     cap: int,
-    store: bool = True,
 ) -> None:
     buffer[batch.time] = batch.rows
     while len(buffer) > cap:
         buffer.pop(min(buffer))
-    if store:
-        conn.executemany(
-            "INSERT OR IGNORE INTO bars VALUES (?,?,?,?,?,?,?)",
-            [(_iso(batch.time), *row) for row in batch.rows],
-        )
+
+
+def _store_bar(conn: sqlite3.Connection, batch: Batch) -> None:
+    conn.executemany(
+        "INSERT OR IGNORE INTO bars VALUES (?,?,?,?,?,?,?)",
+        [(_iso(batch.time), *row) for row in batch.rows],
+    )
 
 
 def _alpha_weights(
@@ -981,33 +1070,257 @@ def _replay(
 # -- control and status ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Control:
+    """What the session has to do now: the control row, and the STOP file above it."""
+
+    state: str
+    flatten: bool
+    clear_breaker: bool
+    by: str
+
+    @property
+    def ends(self) -> bool:
+        """The session ends before it trades another bar."""
+        return self.state == "stopped" and not self.flatten
+
+
+def _stop_file(db: Path) -> Path:
+    return db.with_name("STOP")
+
+
+def check_stop_file(db: Path) -> bool:
+    """True when the STOP file next to the state database exists."""
+    return _stop_file(db).exists()
+
+
+def _stop_mark(db: Path) -> tuple[int, int] | None:
+    """Which STOP file is there now; every ``paper stop`` makes another one."""
+    try:
+        found = _stop_file(db).stat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns
+
+
+def _stop_flattens(db: Path) -> bool | None:
+    """What the STOP file says about closing the positions first: ``paper stop`` writes it. None
+    for a file of another origin (``touch STOP``), where the control row says it."""
+    path = _stop_file(db)
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as file:
+            words = file.read(64).split()
+    except OSError:
+        return None
+    return {b"now": False, b"flatten": True}.get(words[1]) if len(words) == 2 else None
+
+
+def _write_stop_file(db: Path, flatten: bool) -> None:
+    """Make the STOP file in one step: a session never reads half of it."""
+    part = db.with_name(f".STOP-{uuid.uuid4().hex}")
+    try:
+        part.write_text("stop flatten\n" if flatten else "stop now\n")
+        os.replace(part, _stop_file(db))
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _control_now(conn: sqlite3.Connection, db: Path) -> _Control:
+    """The control at this moment. A STOP file stops the session also when the row cannot be
+    read; without one the row is needed."""
+    stopped = check_stop_file(db)
+    says = _stop_flattens(db) if stopped else None
+    try:
+        row = conn.execute("SELECT * FROM control WHERE id = 1").fetchone()
+    except sqlite3.Error:
+        if not stopped:
+            raise
+        return _Control("stopped", bool(says), False, "STOP file")
+    flatten, clear = bool(row["flatten_on_stop"]), bool(row["clear_breaker"])
+    if not stopped:
+        return _Control(row["state"], flatten, clear, row["updated_by"])
+    return _Control("stopped", flatten if says is None else says, clear, "STOP file")
+
+
+def _control(conn: sqlite3.Connection, db: Path) -> _Control:
+    """The control, without the write lock."""
+    found: _Control = _within(conn, WAIT_SECONDS, lambda: _control_now(conn, db))
+    return found
+
+
+def _begin_bar(conn: sqlite3.Connection, db: Path, cancel: Any) -> _Control:
+    """The control under the write lock, which the session then holds; without the lock when the
+    session has to end, so a stop does not wait for whoever has it."""
+
+    def look() -> _Control:
+        cancel.check()
+        now = _control_now(conn, db)
+        if now.ends:
+            return now
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        return _control_now(conn, db)
+
+    found: _Control = _within(conn, WAIT_SECONDS, look)
+    return found
+
+
+def _write_stopped(conn: sqlite3.Connection, db: Path, clock: Callable[[], datetime]) -> None:
+    """Copy the stop of the STOP file to the control row. Not after a resume took the file away:
+    that resume is for the next start."""
+    if check_stop_file(db):
+        conn.execute(
+            "UPDATE control SET state = 'stopped', updated_by = 'STOP file', updated_at = ?,"
+            " flatten_on_stop = ifnull(?, flatten_on_stop) WHERE id = 1",
+            (_iso(clock()), _stop_flattens(db)),
+        )
+
+
+def _end_stopped(
+    conn: sqlite3.Connection, db: Path, clock: Callable[[], datetime], say: Emit
+) -> None:
+    """Write that the session stopped. It has stopped also when that cannot be written."""
+    try:
+        if not conn.in_transaction:
+            _begin(conn, STOP_SECONDS)
+        _write_stopped(conn, db, clock)
+        _log_event(conn, "STOPPED", {"flatten": False})
+        conn.commit()
+    except (sqlite3.Error, PaperError) as exc:
+        conn.rollback()
+        say("notice", {"message": f"the session stopped; its state file does not say so: {exc}"})
+
+
+def _set_aside(db: Path, stop: tuple[int, int] | None) -> None:
+    """Move the state file of the last session and its STOP file away (``--new-session``).
+
+    ``stop`` marks the STOP file from before the start began. One that came later is meant for the
+    session that is starting: it stays, and ends that session before its first bar.
+
+    The STOP file goes last: if this ends in between, it still stops what starts next. A session
+    that has not ended keeps both, so its stop is not taken from it."""
+    stamp = _iso(datetime.now(UTC)).replace(":", "")
+    if db.exists():
+        check_state(db)
+        with closing(_open(db)) as conn:
+            try:
+                _single_file(conn, CLOSE_SECONDS)
+                _begin(conn, CLOSE_SECONDS)
+            except (sqlite3.OperationalError, PaperError) as exc:
+                raise PaperError(
+                    f"another program still has {db} open, for example a paper session that has "
+                    "not ended. Stop it with `vth paper stop`, wait until it has ended, then "
+                    "start again. Nothing was archived."
+                ) from exc
+            conn.rollback()
+        db.rename(db.with_name(f"{db.stem}.{stamp}.old"))
+    if stop is not None and _stop_mark(db) == stop:
+        # Not *.old: those are read as state files.
+        _stop_file(db).rename(db.with_name(f"{db.stem}.{stamp}.STOP"))
+
+
 def set_control(
     db: Path, state: str, flatten: bool = False, clear_breaker: bool = False, by: str = "cli"
 ) -> dict[str, Any]:
-    """Write the control row that the running loop reads."""
+    """Tell the running loop what to do: the answer is its status.
+
+    A stop writes the STOP file first, then the control row. If the row cannot be written the
+    answer has a ``warning`` that says so: the STOP file ends the session without it.
+    """
     if state not in ("running", "paused", "stopped"):
         raise ConfigError("state must be running, paused or stopped.")
     if not db.exists():
         raise PaperError(f"there is no paper state at {db}. Start a session first.")
-    with connect(db) as conn:
-        conn.execute(
-            "UPDATE control SET state = ?, flatten_on_stop = ?, clear_breaker = ?, updated_at = ?,"
-            " updated_by = ? WHERE id = 1",
-            (state, int(flatten), int(clear_breaker), _iso(datetime.now(UTC)), by),
-        )
-        _log_event(conn, f"CONTROL_{state.upper()}", {"flatten": flatten, "by": by})
-    stop_file = db.with_name("STOP")
     if state == "stopped":
-        stop_file.write_text("stop\n")
-    elif stop_file.exists():
-        stop_file.unlink()
-    answer = status(db)
-    for shown_by_status_only in ("metrics", "members", "residual"):
-        del answer[shown_by_status_only]
-    return answer
+        return _stop(db, flatten, by)
+    with connect(db) as conn:
+        _begin(conn)
+        _write_control(conn, state, flatten, clear_breaker, by)
+        # Under the lock, so that a session sees both changes or none; back if the row fails.
+        stop_file, kept = _stop_file(db), None
+        if stop_file.exists():
+            kept = stop_file.read_bytes()
+            stop_file.unlink()
+        try:
+            conn.commit()
+        except sqlite3.Error:
+            if kept is not None:
+                stop_file.write_bytes(kept)
+            raise
+    return _answer(status(db))
 
 
-def status(db: Path) -> dict[str, Any]:
+def _write_control(
+    conn: sqlite3.Connection, state: str, flatten: bool, clear_breaker: bool, by: str
+) -> None:
+    conn.execute(
+        "UPDATE control SET state = ?, flatten_on_stop = ?, clear_breaker = ?, updated_at = ?,"
+        " updated_by = ? WHERE id = 1",
+        (state, int(flatten), int(clear_breaker), _iso(datetime.now(UTC)), by),
+    )
+    _log_event(conn, f"CONTROL_{state.upper()}", {"flatten": flatten, "by": by})
+
+
+def _stop(db: Path, flatten: bool, by: str) -> dict[str, Any]:
+    with suppress(sqlite3.OperationalError):  # too busy to be asked what it is
+        check_state(db, timeout=0)
+    no_file: OSError | None = None
+    warning: str | None = None
+    try:
+        _write_stop_file(db, flatten)
+    except OSError as exc:
+        no_file = exc
+    try:
+        with connect(db, STOP_SECONDS) as conn:
+            _begin(conn, STOP_SECONDS)
+            _write_control(conn, "stopped", flatten, False, by)
+    except (sqlite3.Error, PaperError) as exc:
+        if no_file is not None:
+            raise PaperError(
+                f"the session was not told to stop: the STOP file cannot be written ({no_file}), "
+                f"nor the state file ({exc})."
+            ) from exc
+        warning = (
+            f"The control row was not written ({exc}). The STOP file beside the state file ends "
+            "the session without it."
+        )
+    else:
+        if no_file is not None:
+            warning = (
+                f"The STOP file was not written ({no_file}). The control row ends the session "
+                "without it."
+            )
+    try:
+        shown = status(db, STOP_SECONDS)
+    except (sqlite3.Error, PaperError):
+        shown = _no_status(check_stop_file(db))
+    answer = {**_answer(shown), "control_state": "stopped", "flatten_on_stop": flatten}
+    return answer if warning is None else {**answer, "warning": warning}
+
+
+def _answer(shown: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a control command: ``status`` without the figures only that command shows."""
+    return {k: v for k, v in shown.items() if k not in ("metrics", "members", "residual")}
+
+
+def _no_status(stop_file: bool) -> dict[str, Any]:
+    """The shape of :func:`status` when the state file cannot be read."""
+    unknown = ("last_bar", "equity", "cash", "drawdown")
+    return {
+        "session": None,
+        "control_state": None,
+        "flatten_on_stop": False,
+        "stop_file": stop_file,
+        **dict.fromkeys(unknown),
+        "positions": [],
+        "counts": {"bars": 0, "fills": 0, "decisions": 0},
+        "events": [],
+    }
+
+
+def status(db: Path, timeout: float = WAIT_SECONDS) -> dict[str, Any]:
     """The session, its control state, equity, metrics line, positions and latest events.
 
     ``metrics`` is None until the session has traded its first bar. A session of a strategy
@@ -1016,7 +1329,7 @@ def status(db: Path) -> dict[str, Any]:
     """
     if not db.exists():
         raise PaperError(f"there is no paper state at {db}. Start a session first.")
-    with connect(db) as conn:
+    with connect(db, timeout) as conn:
         session = conn.execute("SELECT * FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()
         control = conn.execute("SELECT * FROM control WHERE id = 1").fetchone()
         last = conn.execute("SELECT * FROM equity ORDER BY datetime DESC LIMIT 1").fetchone()
@@ -1115,8 +1428,3 @@ def read_table(db: Path, name: str, limit: int = 200) -> dict[str, list[Any]]:
     rows = rows[::-1]
     columns = rows[0].keys() if rows else []
     return {c: [r[c] for r in rows] for c in columns}
-
-
-def check_stop_file(db: Path) -> bool:
-    """True when the STOP file next to the state database exists."""
-    return db.with_name("STOP").exists()
