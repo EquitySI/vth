@@ -200,10 +200,14 @@ saved run, a strategy version and a report do not change.
 | `market_id` | Plugin | First 16 digits of the `profile_hash` |
 |---|---|---|
 | `binance_perp` | `equitysi/binance-perp` | `cd4266d0552ab0ed` |
-| `vn_futures_vn30` | `equitysi/vn-futures-vn30` | `a4455c67f4b5839f` |
+| `vn_futures_vn30` | `equitysi/vn-futures-vn30` | `4e6c73bfd9ba6e8c` |
 | `vn_stock_hose` | `equitysi/vn-stock-hose` | `b36cbcfa051f01df` |
 | `vn_stock_hnx` | `equitysi/vn-stock-hnx` | `f06ab408e29b2a73` |
 | `vn_stock_upcom` | `equitysi/vn-stock-upcom` | `123031a78c5ac7db` |
+
+`vn_futures_vn30` is the exception: its plugin 1.2.0 opens at 08:45, where the core and 1.1.0 (hash
+`a4455c67f4b5839f`) opened at 09:00. A saved run keeps its numbers; the same run started again is
+computed anew.
 
 - A command that needs a missing one stops with the sentence of
   [Spec 37](37_PLUGIN_PACKAGES.md) section 16: `The market profile 'vn_stock_hnx' is in the plugin
@@ -223,7 +227,7 @@ The values of all six, as the core and the plugins ship them:
 | `vn_stock_hose` | no | 1 | 100 | 0 | taker 15 bps, maker 15 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
 | `vn_stock_hnx` | no | 1 | 100 | 0 | taker 15 bps, maker 15 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
 | `vn_stock_upcom` | no | 1 | 100 | 0 | taker 20 bps, maker 20 bps | `09:00-11:30`, `13:00-15:00` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
-| `vn_futures_vn30` | yes | 5 | 1 | 0 | taker 0.5 bps, maker 0.5 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
+| `vn_futures_vn30` | yes | 5 | 1 | 0 | taker 0.5 bps, maker 0.5 bps | `08:45-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
 
 What each one does not model:
 
@@ -340,7 +344,7 @@ max_leverage: 2.0
 >   kind: future
 >   currency: VND
 >   timezone: Asia/Ho_Chi_Minh
->   trading_sessions: ["09:00-11:30", "13:00-14:45"]
+>   trading_sessions: ["08:45-11:30", "13:00-14:45"]
 >   tick_size: 0.1
 >   lot_size: 1
 >   contract_multiplier: 100000
