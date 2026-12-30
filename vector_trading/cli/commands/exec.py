@@ -248,6 +248,7 @@ async def _advance(
         _sleep_until,
         env.settings.home,
         max_quote_age_seconds=max_quote_age_seconds,
+        notify=env.notice,
     )
     data = await runtime.run(parent, dry_run=dry_run)
     return data, _touch_warning(service, parent)
@@ -358,7 +359,13 @@ def add(app: typer.Typer) -> None:
         ] = None,
         limit_price: Annotated[
             str | None,
-            typer.Option("--limit-price", help="The parent limit or limit cap, as a decimal."),
+            typer.Option(
+                "--limit-price",
+                help=(
+                    "The parent limit or limit cap, as a decimal. market takes one only on a venue "
+                    "without MARKET orders, and runs there as limit."
+                ),
+            ),
         ] = None,
         max_quote_age_seconds: Annotated[
             int,
@@ -383,8 +390,8 @@ def add(app: typer.Typer) -> None:
             typer.Option(
                 "--lookback-days",
                 help=(
-                    "Prior sessions (1 to 20, default 5), for vwap of the plugin equitysi/vwap; "
-                    "the same as --param lookback_days=."
+                    "Prior sessions: 3 to 20; 1 and 2 only with --fallback twap (default: 5). For "
+                    "vwap of the plugin equitysi/vwap; the same as --param lookback_days=."
                 ),
             ),
         ] = None,

@@ -36,11 +36,11 @@ the command.
 | `--algo` | required | `market` or `limit`, which are built in, or an algorithm an installed package adds (§11), such as `twap`, `vwap` and `best-bid-ask` (§1.2). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
 | `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
 | `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Ignored by `market` and `limit`; required by `twap`, `vwap` and `best-bid-ask`. |
-| `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` refuses it. |
+| `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` takes one only on a venue without MARKET orders, and runs there as `limit` (§1.3). |
 | `--parent-id` | derived | `[a-z0-9-]{1,32}`. Absent, it is `x-<sha256(canonical parent)[:12]>`, so the same command repeats the same id. |
 | `--max-quote-age-seconds` | `5` | A touch older than this many seconds is stale. `--max-quote-age` is an alias. |
 | `--touch` | `join` | For `best-bid-ask` of the plugin `equitysi/best-bid-ask`: `join` (passive side, GTC) or `take` (aggressive side, IOC). The same as `--param touch=`. |
-| `--lookback-days` | `5` | For `vwap` of the plugin `equitysi/vwap`: prior sessions in the volume profile, 1 to 20. The same as `--param lookback_days=`. |
+| `--lookback-days` | `5` | For `vwap` of the plugin `equitysi/vwap`: prior sessions in the volume profile, 3 to 20; 1 and 2 only with `--fallback twap`. The same as `--param lookback_days=`. |
 | `--fallback` | none | For `vwap` of the plugin `equitysi/vwap`: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. The same as `--param fallback=`. |
 | `--param` | none | `KEY=VALUE`, repeatable: an option the algorithm declares in its `options_schema` (§1.1), such as an installed algorithm's own. |
 | `--dry-run` / `--live` | dry run | The mode. A dry run never advances the clock, never sleeps and never writes a venue order. |
@@ -94,6 +94,35 @@ plugin: the same plan, and no child twice.
 
 The derived id uses the parent fields except the id itself, as JSON with sorted keys, money as decimal
 strings, datetimes ending in `Z` and no whitespace. `--parent-id` is used as given.
+
+### 1.3 A venue with LIMIT day orders only
+
+Some venues take LIMIT orders that are good for the day and nothing else, such as the DNSE sandbox
+(`dnse-sandbox`), which has no market data either. There every order needs a price from you:
+
+| `--algo` | With `--limit-price` | Without it |
+|---|---|---|
+| `limit` | one LIMIT day order, cancelled at the end of the window | refused: it needs a price |
+| `market` | runs as `limit`: one LIMIT day order at your price | refused before anything is planned |
+| `twap` | one LIMIT day order per slice; what is still open is cancelled before the next slice | refused before anything is planned |
+| `vwap` | as `twap`, sized by the volume of at least 3 earlier sessions in vth's own store, or evenly with `--fallback twap` | refused before anything is planned |
+| `best-bid-ask` | `EXEC_NO_QUOTE`: there is no bid and no ask to follow; nothing is sent | the same |
+
+- The refusal is `EXEC_PARAM`: `this venue takes LIMIT orders only: give --limit-price`. vth never makes up a
+  price.
+- vth says on stderr that it uses day orders, and that `market` runs as `limit`; the report then names `limit`.
+- What a slice did not fill is not sent again and is not added to the next one, so a run may end `EXPIRED`
+  with a part of the quantity.
+- When the venue does not confirm that an open order was cancelled, the next slice is not sent and the run is
+  `STOPPED`.
+
+```bash
+vth exec run --account dnse-sandbox:main --symbol HPG --side buy --qty 200 --algo twap --limit-price 25000 \
+             --window 2026-11-24T02:15:00Z/2026-11-24T02:25:00Z --interval 5m
+```
+
+What decides is what the connector declares, so any other venue with these limits behaves the same, and a venue
+that has the order types and times in force gets the orders it always got.
 
 ## 2. What one run does
 

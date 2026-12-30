@@ -696,7 +696,15 @@ account's environment, never a header or a setting. Then:
 - without a band, the order check lists `price_band` as passed with the detail
   `price band not checked: the sandbox has no market data`; the row is absent otherwise;
 - a LIMIT order is valued at its own price and the caps apply to that value; a MARKET order is refused
-  on `valuation` with `details.reason: "no_market_data"`.
+  on `valuation` with `details.reason: "no_market_data"`;
+- `ConnectorService.quote` returns `None` and does not read the touch, so `vth exec run` goes on without one
+  ([Spec 35](35_EXECUTION_MODEL.md) section 9). A gap that cannot be read keeps its error there too.
+
+Such a venue may also have no list of its instruments. `ConnectorService.instrument(target, symbol)` asks the
+connector for one instrument: as `instruments` it needs no sign-in and writes no audit row, an unknown symbol
+keeps the connector's error, and an answer that is not the `Instrument` of the symbol is `CONNECTOR_CONFIG`
+with `details.field: "instrument"`. `ConnectorService.order_forms(target)` returns the order types and the
+times in force that the connector declares, without a session and without a request.
 
 ## 6. Errors (`errors.py`)
 

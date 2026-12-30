@@ -85,6 +85,12 @@ from vector_trading.services.execution.source import (
     max_quote_age,
     quote_error_reason,
 )
+from vector_trading.services.execution.venue_forms import (
+    NoForm,
+    VenueForms,
+    day_orders_text,
+    runs_as_limit_text,
+)
 
 __all__ = ["ExecutionRuntime"]
 
@@ -120,6 +126,9 @@ class _Family:
     priced: Mapping[int, Child]
     #: The last known status of each child that is known to be sent, by id. A reconcile adds to it.
     sent: dict[str, OrderStatus]
+    forms: VenueForms  # what the venue takes
+    #: The children that go out as DAY in place of GTC or IOC, by id: none rests under a new slice.
+    day_orders: set[str] = field(default_factory=set)
     #: What this attempt handed over.
     children: list[ChildState] = field(default_factory=list)
 
@@ -136,6 +145,7 @@ class ExecutionRuntime:
         home: Path,
         *,
         max_quote_age_seconds: int | timedelta = 5,
+        notify: Callable[[str], None] = lambda text: None,
     ) -> None:
         self.service = service
         self.source = source
@@ -143,6 +153,7 @@ class ExecutionRuntime:
         self._sleep_until = sleep_until
         self.home = Path(home)
         self.max_quote_age = max_quote_age(max_quote_age_seconds)
+        self._notify = notify  # a line for the person, at the moment when it matters
 
     # ------------------------------------------------------------------ entry
 
@@ -155,6 +166,10 @@ class ExecutionRuntime:
         ref = AccountRef.parse(parent.account)
         algo = get_algo(parent.algo)
         constraints = await self.source.constraints(parent.account, parent.symbol)
+        forms = VenueForms(*self.service.order_forms(parent.account))
+        if (runs := forms.parent(parent)) is not parent:
+            self._notify(runs_as_limit_text(parent))
+            parent, algo = runs, get_algo(runs.algo)
         # A quantity off the step is refused here, whatever the algorithm's own ``validate`` does.
         # The limit price stays the algorithm's to check: a touch-priced child may never use it.
         check_parent(replace(parent, limit_price=None), constraints)
@@ -172,6 +187,7 @@ class ExecutionRuntime:
         else:
             slices = check_external_plan(package, parent, slices, validate_plan)
         touch = check_touch(package, algo, parent, slices)
+        forms.check_plan(slices)
         digest = content_hash(parent, slices)
         journal = ExecJournal(journal_path(self.home, ref.connector, ref.account))
         rows = journal.read(parent.parent_id)
@@ -186,6 +202,7 @@ class ExecutionRuntime:
                 client_order_id: _status(word)
                 for client_order_id, word in journal.sent(rows, parent.parent_id).items()
             },
+            forms=forms,
         )
         if persisted is None:
             journal.append(
@@ -199,7 +216,7 @@ class ExecutionRuntime:
             )
         if dry_run:
             return await self._dry_run(
-                parent, algo, slices, journal, attempt, digest, profile, history
+                parent, algo, family, journal, attempt, digest, profile, history
             )
         return await self._live(parent, algo, family, journal, attempt, digest, profile, history)
 
@@ -228,13 +245,14 @@ class ExecutionRuntime:
         self,
         parent: ParentOrder,
         algo: ExecutionAlgo,
-        slices: tuple[Slice, ...],
+        family: _Family,
         journal: ExecJournal,
         attempt: int,
         digest: str,
         profile: str,
         history: History,
     ) -> dict[str, Any]:
+        slices = family.slices
         read_at = self._clock()
         journal.append(
             self._row("run_started", parent, attempt, read_at, dry_run=True, profile=profile)
@@ -280,6 +298,8 @@ class ExecutionRuntime:
                 decision = self._decided(
                     parent, algo.decide(replace(snapshot, at=decision.until), state)
                 )
+            if isinstance(decision, Send):
+                decision = self._formed(parent, decision.child, family, index)
             if isinstance(decision, Refuse):
                 self._skip_remaining(
                     report,
@@ -287,7 +307,7 @@ class ExecutionRuntime:
                     index,
                     decision.code,
                     decision.message,
-                    self._refuse_details(decision.code, parent, algo, snapshot, slices, index),
+                    self._refuse_details(decision, parent, algo, snapshot, slices, index),
                 )
                 stopped = True
                 continue
@@ -297,7 +317,6 @@ class ExecutionRuntime:
                 continue
             if not isinstance(decision, Send):
                 continue  # pragma: no cover - the union is exhaustive
-            self._check_child(parent, decision.child, slices, index)
             request = self._request(parent, decision.child)
             try:
                 result = await self.service.submit(
@@ -456,6 +475,10 @@ class ExecutionRuntime:
                     )
                 await self._sleep_until(decision.until)
                 continue
+            if isinstance(decision, Send):
+                decision = self._formed(
+                    parent, decision.child, family, index, family.priced.get(index)
+                )
             if isinstance(decision, Finish):
                 break
             if isinstance(decision, Refuse):
@@ -481,7 +504,7 @@ class ExecutionRuntime:
                         "code": decision.code,
                         "message": decision.message,
                         "details": self._refuse_details(
-                            decision.code, parent, algo, snapshot, slices, index
+                            decision, parent, algo, snapshot, slices, index
                         ),
                         "exit_code": 1,
                     }
@@ -489,15 +512,18 @@ class ExecutionRuntime:
                 return self._finish_totals(report, statuses, filled)
             if not isinstance(decision, Send):
                 continue  # pragma: no cover - the union is exhaustive
-            self._check_child(parent, decision.child, slices, index)
             # An earlier attempt may have handed this child over: it is repeated as it was priced
             # then, or the service would see another order under the same id (EXE-R1).
             repeated = family.priced.get(index)
             child = decision.child if repeated is None else repeated
             self._check_child(parent, child, slices, index)
             client_order_id = _child_id(parent.parent_id, index)
+            own_ids |= self._earlier_day_orders(parent, family, client_order_id)
             try:
-                await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=True)
+                unknown = await self._cancel_own(
+                    parent, journal, attempt, at, own_ids, before_slice=True
+                )
+                await self._no_day_order_rests(parent, family, own_ids, unknown)
                 request = self._request(parent, child)
                 if repeated is None:
                     if self._clock() >= parent.window.end:
@@ -516,6 +542,8 @@ class ExecutionRuntime:
                             tif=child.tif.value,
                         )
                     )
+                elif client_order_id in family.day_orders:
+                    own_ids[client_order_id] = True  # it may be open, also when it is skipped now
                 # The market data, the algorithm, the cancels and the journal took their time since
                 # `at`. Nothing may wait between this reading and the submit (EXE-R10).
                 if self._clock() >= parent.window.end:
@@ -583,7 +611,9 @@ class ExecutionRuntime:
             status = _status(ack.get("status"))
             duplicate = bool(ack.get("duplicate"))
             children.append(ChildState(index, client_order_id, child.qty, child.price, status))
-            own_ids[client_order_id] = child.tif is TimeInForce.GTC
+            own_ids[client_order_id] = (
+                child.tif is TimeInForce.GTC or client_order_id in family.day_orders
+            )
             statuses[index] = "duplicate" if duplicate else "sent"
             slice_row = report["slices"][index]
             slice_row["client_order_id"] = client_order_id
@@ -736,6 +766,25 @@ class ExecutionRuntime:
             )
         return decision  # type: ignore[return-value]
 
+    def _formed(
+        self,
+        parent: ParentOrder,
+        child: Child,
+        family: _Family,
+        index: int,
+        repeated: Child | None = None,
+    ) -> Send | NoForm:
+        """The algorithm's child, checked against the plan, as the venue takes it (EXE-R23)."""
+        self._check_child(parent, child, family.slices, index)
+        formed = family.forms.send(child, repeated)
+        if isinstance(formed, NoForm):
+            return formed
+        if (repeated or formed.child).tif is not child.tif:
+            if not family.day_orders:
+                self._notify(day_orders_text(child.tif))
+            family.day_orders.add(_child_id(parent.parent_id, index))
+        return formed
+
     def _check_child(
         self, parent: ParentOrder, child: Child, slices: tuple[Slice, ...], index: int
     ) -> None:
@@ -808,9 +857,10 @@ class ExecutionRuntime:
         """Cancel the parent's own open children through the service; every cancel is audited.
 
         Before a slice only the prior GTC children are cancelled (``limit`` and the join side of
-        ``best-bid-ask``); at the window end every own open child is, whichever attempt sent it,
-        because a resting DAY order is also a write that must not outlive the parent. Returns the
-        ``ORDER_UNKNOWN`` answers by id: mostly the child was filled a moment before.
+        ``best-bid-ask``) and the DAY children that stand in for GTC or IOC; at the window end every
+        own open child is, whichever attempt sent it, because a resting DAY order is also a write
+        that must not outlive the parent. Returns the ``ORDER_UNKNOWN`` answers by id: mostly the
+        child was filled a moment before.
         """
         unknown: dict[str, UnknownOrderState] = {}
         if not own:
@@ -846,6 +896,45 @@ class ExecutionRuntime:
             )
             own.pop(client_order_id, None)
         return unknown
+
+    @staticmethod
+    def _earlier_day_orders(
+        parent: ParentOrder, family: _Family, client_order_id: str
+    ) -> dict[str, bool]:
+        """The day orders of earlier attempts, for a child that is not known to be sent: an earlier
+        attempt may have skipped it and sent a later slice, which can still be open."""
+        if client_order_id in family.sent:
+            return {}
+        priced = family.priced.items()
+        ids = {
+            _child_id(parent.parent_id, n) for n, child in priced if family.forms.stands_in(child)
+        }
+        ids.discard(client_order_id)
+        family.day_orders |= ids
+        return dict.fromkeys(ids, True)
+
+    async def _no_day_order_rests(
+        self,
+        parent: ParentOrder,
+        family: _Family,
+        own: Mapping[str, bool],
+        unknown: Mapping[str, UnknownOrderState],
+    ) -> None:
+        """Stop when the venue still lists a day order of an earlier slice, because the account was
+        halted or the venue did not confirm the cancel: the next slice never goes out over it
+        (EXE-R24). Mostly the order was filled a moment before."""
+        asked = family.day_orders & (own.keys() | unknown.keys())
+        if not asked:
+            return
+        open_rows = await self.service.open_orders(parent.account)
+        still_open = sorted(asked & {str(row.get("client_order_id")) for row in open_rows})
+        if not still_open:
+            return
+        first = still_open[0]
+        text = f"day order '{first}' is still open, so the next slice was not sent"
+        if self.service.halted(parent.account):
+            raise AccountHalted(f"account '{parent.account}' is halted: {text}.")
+        raise unknown.get(first) or UnknownOrderState(f"{text}.", client_order_id=first)
 
     async def _reconcile(
         self, parent: ParentOrder, family: _Family
@@ -1044,13 +1133,16 @@ class ExecutionRuntime:
 
     def _refuse_details(
         self,
-        code: str,
+        decision: Refuse,
         parent: ParentOrder,
         algo: ExecutionAlgo,
         snapshot: Snapshot,
         slices: tuple[Slice, ...],
         index: int,
     ) -> dict[str, Any]:
+        if isinstance(decision, NoForm):
+            return dict(decision.details)
+        code = decision.code
         if code == "EXEC_NO_PROFILE":
             provider = getattr(algo, "profile_error_details", None)
             if callable(provider):

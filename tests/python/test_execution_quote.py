@@ -11,9 +11,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
 
+import httpx
 import pytest
 from exec_algos import FollowTouch, in_core
-from venue_double import KeyedVenue
+from venue_double import ANSWER, CREDENTIALS, Exchange, KeyedVenue, on_mock
 
 from vector_trading.connectors.contract import ConnectorContract
 from vector_trading.connectors.credentials import MemoryStore
@@ -36,6 +37,7 @@ from vector_trading.services.execution import (
     ParentOrder,
     Window,
 )
+from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.execution.source import max_quote_age
 from vector_trading.services.settings import Settings
 
@@ -358,18 +360,16 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
     )
 
     class StubService:
-        async def instruments(self, target: str) -> list[dict[str, Any]]:
+        async def instrument(self, target: str, symbol: str) -> dict[str, Any]:
             del target
-            return [
-                {
-                    "symbol": "BTCUSDT",
-                    "tick_size": "0.01",
-                    "step_size": "0.001",
-                    "min_qty": "0.001",
-                    "max_qty": "1000",
-                    "min_notional": "10",
-                }
-            ]
+            return {
+                "symbol": symbol,
+                "tick_size": "0.01",
+                "step_size": "0.001",
+                "min_qty": "0.001",
+                "max_qty": "1000",
+                "min_notional": "10",
+            }
 
         async def quote(
             self, target: str, symbol: str, *, at: datetime | None = None
@@ -513,3 +513,74 @@ async def test_a_future_venue_quote_is_refused(tmp_path: Path) -> None:
     core = CoreSource(service, _settings(tmp_path))
     with pytest.raises(ValueError, match="is after the snapshot"):
         await core.snapshot(TARGET, "BTCUSDT", T0)
+
+
+BARE = "dnse-sandbox:main"
+
+
+async def bare_source(home: Path) -> tuple[CoreSource, Exchange, list[str]]:
+    """The market source over a venue without a list and without market data, and its requests."""
+    clock, paths = FakeClock(T0), []
+    exchange = Exchange(clock, bare=True)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return exchange.handler(request)
+
+    kind = on_mock("dnse-sandbox", answer, bare=True)
+    service = ConnectorService(
+        home,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"dnse-sandbox": kind},
+        order_proof=lambda connector_id, cls: None,
+    )
+    service.add_account(BARE, environment="sandbox", fields=CREDENTIALS)
+    await service.auth(BARE)
+    await service.auth(BARE, ANSWER)
+    paths.clear()
+    return CoreSource(service, _settings(home)), exchange, paths
+
+
+@sync
+async def test_a_venue_without_market_data_gives_a_snapshot_without_a_touch(tmp_path: Path) -> None:
+    source, _, paths = await bare_source(tmp_path)
+    snapshot = await source.snapshot(BARE, "HPG", T0)
+    assert (snapshot.quote, snapshot.reference_price) == (None, None)
+    assert snapshot.constraints.symbol == "HPG"
+    assert set(paths) == {"/instrument/HPG"}, "one instrument, and neither the list nor a touch"
+
+
+@sync
+async def test_an_unknown_symbol_is_exec_param(tmp_path: Path) -> None:
+    source, _, _ = await bare_source(tmp_path)
+    with pytest.raises(ExecutionParam) as caught:
+        await source.constraints(BARE, "NOPE")
+    assert (caught.value.code, caught.value.details) == (
+        "EXEC_PARAM",
+        {"field": "symbol", "value": "NOPE"},
+    )
+
+
+@sync
+async def test_a_venue_that_is_away_keeps_its_code(tmp_path: Path) -> None:
+    """A read that fails is neither an unknown symbol nor a missing touch."""
+
+    class Away(MemoryFake):
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+            raise VenueUnavailable("503")
+
+    clock = FakeClock(T0)
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"fake": Away},
+        order_proof=lambda connector_id, cls: None,
+    )
+    service.add_account(TARGET, environment="sandbox", fields=CREDS)
+    await service.auth(TARGET)
+    with pytest.raises(VenueUnavailable):
+        await CoreSource(service, _settings(tmp_path)).snapshot(TARGET, "BTCUSDT", T0)

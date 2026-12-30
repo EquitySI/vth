@@ -110,6 +110,9 @@ class Venue:
         self.submitted.append(request)
         return {"status": "FILLED", "would_submit": True, "duplicate": False}
 
+    def order_forms(self, target: str) -> tuple[Any, Any]:
+        return tuple(OrderType), tuple(TimeInForce)
+
     async def fills(self, *_: Any, **__: Any) -> dict[str, Any]:
         return {"fills": [], "next_cursor": None}
 

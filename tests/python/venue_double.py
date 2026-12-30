@@ -3,7 +3,8 @@
 The core ships no venue connector, so its tests bring their own. ``Exchange`` is the venue's side:
 one account, its orders, its fills and every request it got. ``KeyedVenue`` is a connector of a venue
 that keeps the client order id, in a shorter form when it is long; ``CodedVenue`` one of a venue that
-keeps none, and whose orders need a session from a one-time code. Their wire is made up for the
+keeps none, and whose orders need a session from a one-time code. ``BareVenue`` is a ``CodedVenue`` that
+takes LIMIT day orders and has no list of its instruments and no market data. Their wire is made up for the
 tests: no real venue answers it, and nothing opens a socket. ``venue_class`` gives a class under an id of
 the order table, ``serve`` installs it in the registry as the row's package would.
 """
@@ -136,16 +137,24 @@ FAULTS: dict[str, Answer] = {
 
 
 class Exchange:
-    """One account at the venue. ``coded``: it needs a session and keeps no client order id."""
+    """One account at the venue. ``coded``: it needs a session and keeps no client order id. ``bare``:
+    it also has no list of its instruments and no market data, and takes LIMIT day orders only."""
 
-    def __init__(self, clock: Callable[[], datetime] | None = None, *, coded: bool = False) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], datetime] | None = None,
+        *,
+        coded: bool = False,
+        bare: bool = False,
+    ) -> None:
         self.clock: Any = clock if clock is not None else Clock()
-        self.coded = coded
+        self.coded = coded or bare
+        self.bare = bare
         #: The one key this venue takes.
         self.key = API_KEY
-        names = ("ACB", "FPT", "HPG") if coded else ("BTCUSDT", "ETHUSDT")
-        self.listed = [share(name) if coded else coin(name) for name in names]
-        self.price = Decimal("25000") if coded else Decimal("60000")
+        names = ("ACB", "FPT", "HPG") if self.coded else ("BTCUSDT", "ETHUSDT")
+        self.listed = [share(name) if self.coded else coin(name) for name in names]
+        self.price = Decimal("25000") if self.coded else Decimal("60000")
         self.cash: Any = Decimal("100000")
         #: Whether a fill moves the cash and what the account holds.
         self.settles = False
@@ -290,6 +299,8 @@ class Exchange:
             known = bool(token) if self.any_session else until is not None
             if not known or (until is not None and self.clock() >= until):
                 return 403, {"code": "SESSION_OVER"}
+        if self.bare and kind in ("instruments", "quote"):
+            return 404, {"code": "NO_PAGE"}
         route = getattr(self, f"_{request.method.lower()}_{kind}", None)
         return (404, {"code": "NO_PAGE"}) if route is None else route(rest, body)
 
@@ -299,6 +310,10 @@ class Exchange:
 
     def _get_instruments(self, rest: str, body: dict[str, Any]) -> tuple[int, Any]:
         return 200, {"instruments": self.listed}
+
+    def _get_instrument(self, symbol: str, body: dict[str, Any]) -> tuple[int, Any]:
+        row = next((row for row in self.listed if row["symbol"] == symbol), None)
+        return 200, {"instrument": row}
 
     def _get_quote(self, symbol: str, body: dict[str, Any]) -> tuple[int, Any]:
         tick = next(Decimal(row["tick"]) for row in self.listed if row["symbol"] == symbol)
@@ -328,10 +343,14 @@ class Exchange:
             "created": self._now(),
             "updated": self._now(),
         }
+        if self.bare:
+            row["tif"] = body.get("tif")
         self.orders[number] = row
         return row
 
     def _post_order(self, rest: str, body: dict[str, Any]) -> tuple[int, Any]:
+        if self.bare and (body["type"], body.get("tif")) != ("LIMIT", "DAY"):
+            return 400, {"code": "NOT_TAKEN"}
         name = "" if self.coded else body["client_order_id"]
         if name and any(row["client_order_id"] == name for row in self.orders.values()):
             return 409, {"code": "USED_ID"}
@@ -494,22 +513,23 @@ class _Venue(Connector):
         if self._listed is not None:
             return self._listed
         rows = (await self._ask("GET", "/instruments"))["instruments"]
-        self._listed = [
-            Instrument(
-                symbol=row["symbol"],
-                base=row["symbol"].removesuffix(row["quote"]),
-                quote=row["quote"],
-                kind="spot",
-                market="spot",
-                tick_size=Decimal(row["tick"]),
-                step_size=Decimal(row["step"]),
-                min_qty=Decimal(row["step"]),
-                max_qty=Decimal(row["most"]),
-                min_notional=Decimal(0),
-            )
-            for row in rows
-        ]
+        self._listed = [self._instrument_of(row) for row in rows]
         return self._listed
+
+    @staticmethod
+    def _instrument_of(row: Mapping[str, str]) -> Instrument:
+        return Instrument(
+            symbol=row["symbol"],
+            base=row["symbol"].removesuffix(row["quote"]),
+            quote=row["quote"],
+            kind="spot",
+            market="spot",
+            tick_size=Decimal(row["tick"]),
+            step_size=Decimal(row["step"]),
+            min_qty=Decimal(row["step"]),
+            max_qty=Decimal(row["most"]),
+            min_notional=Decimal(0),
+        )
 
     async def constraints(self, symbol: str) -> Constraints:
         return Constraints.from_instrument(await self.instrument(symbol))
@@ -908,9 +928,13 @@ class CodedVenue(_Venue):
             return f"desk-{row['id']}"
         return order_id
 
+    def _more(self, order: OrderRequest) -> dict[str, str]:
+        """What the wire of an order has besides."""
+        return {}
+
     async def submit(self, order: OrderRequest) -> OrderAck:
         self.require_order_session()
-        ack = await self._send_order(order, {})
+        ack = await self._send_order(order, self._more(order))
         self._note(order.client_order_id, str(ack.venue_order_id), order)
         return ack
 
@@ -952,6 +976,34 @@ class CodedVenue(_Venue):
         return replace(found[0], client_order_id=order.client_order_id) if found else None
 
 
+@dataclass(frozen=True)
+class Gap:
+    """Why there is no market data for a symbol."""
+
+    reason: str = "the sandbox has no market data"
+    band_known: bool = False
+
+
+class BareVenue(CodedVenue):
+    """A venue that takes LIMIT day orders and says so. It has no list of its instruments and no market
+    data: it knows one instrument at a time and reports the gap."""
+
+    async def instruments(self) -> list[Instrument]:
+        raise ConnectorConfigError(f"{self.place} has no list of instruments.", field="instruments")
+
+    async def instrument(self, symbol: str) -> Instrument:
+        row = (await self._ask("GET", f"/instrument/{symbol}"))["instrument"]
+        if row is None:
+            raise ConnectorConfigError(f"{self.place} has no symbol '{symbol}'.", field="symbol")
+        return self._instrument_of(row)
+
+    async def market_gap(self, symbol: str) -> Gap | None:
+        return Gap() if self.environment is Environment.SANDBOX else None
+
+    def _more(self, order: OrderRequest) -> dict[str, str]:
+        return {"tif": order.tif.value}
+
+
 class ChecksFirst:
     """Before a venue: it takes no reduce-only order, and says so before the order counts as sent."""
 
@@ -984,14 +1036,17 @@ def is_coded(connector_id: str) -> bool:
     return connector_id.startswith("dnse")
 
 
-def venue_class(connector_id: str, *, checks: bool = False, **attributes: Any) -> Any:
+def venue_class(
+    connector_id: str, *, checks: bool = False, bare: bool = False, **attributes: Any
+) -> Any:
     """A new class for one id of the order table, with its one environment and its host.
 
-    ``checks``: with the two optional checks before a send (Spec 33 section 5.6).
+    ``checks``: with the two optional checks before a send (Spec 33 section 5.6). ``bare``: a
+    ``BareVenue``.
     """
     row = ORDER_ROWS.get(connector_id)
     environment = (row.environment if row is not None else None) or Environment.SANDBOX
-    base = CodedVenue if is_coded(connector_id) else KeyedVenue
+    base = BareVenue if bare else CodedVenue if is_coded(connector_id) else KeyedVenue
     host = DEMO_ENDPOINTS.get(connector_id, f"{connector_id}.example.com")
     values: dict[str, Any] = {
         "id": connector_id,
@@ -1044,11 +1099,14 @@ def serve(patch: Any, *classes: Any) -> None:
     patch.setattr(install_proof, "problem", proof)
 
 
-def serve_all(*connector_ids: str, checks: bool = False) -> None:
+def serve_all(*connector_ids: str, checks: bool = False, bare: bool = False) -> None:
     """Serve the classes of these ids, or of every sandbox id, to the end of this process: for the
-    program of a test, never for the test itself. ``checks`` as in ``venue_class``."""
+    program of a test, never for the test itself. ``checks`` and ``bare`` as in ``venue_class``."""
     names = connector_ids or tuple(CLASSES)
-    classes = (venue_class(name, checks=True) if checks else CLASSES[name] for name in names)
+    own = checks or bare
+    classes = (
+        venue_class(name, checks=checks, bare=bare) if own else CLASSES[name] for name in names
+    )
     serve(SimpleNamespace(setattr=setattr), *classes)
 
 
@@ -1093,13 +1151,14 @@ import httpx
 async def answer(self, request):
     import venue_double
 
-    return venue_double.answer_from(@BOOK@, @WIRE@, request, coded=@CODED@, fills=@FILLS@)
+    kind = {"coded": @CODED@, "fills": @FILLS@, "bare": @BARE@}
+    return venue_double.answer_from(@BOOK@, @WIRE@, request, **kind)
 
 
 def serve(module):
     import venue_double
 
-    venue_double.serve_all(*@IDS@, checks=@CHECKS@)
+    venue_double.serve_all(*@IDS@, checks=@CHECKS@, bare=@BARE@)
 
 
 def pass_on(module):
@@ -1140,12 +1199,13 @@ def write_site(
     *connector_ids: str,
     fills: bool = False,
     checks: bool = False,
+    bare: bool = False,
 ) -> str:
     """Make ``site`` the folder of a stand-in venue; the ``PYTHONPATH`` of a process that uses it.
 
     ``book`` holds the venue's orders between the processes and ``wire`` has one line for each
     request: its method, its host and its path. ``fills``: an open order whose price reaches the
-    venue's is filled when somebody next reads the account or its lists. ``checks`` as in
+    venue's is filled when somebody next reads the account or its lists. ``checks`` and ``bare`` as in
     ``venue_class``.
     """
     site.mkdir(parents=True, exist_ok=True)
@@ -1157,6 +1217,7 @@ def write_site(
         "IDS": connector_ids,
         "FILLS": fills,
         "CHECKS": checks,
+        "BARE": bare,
     }
     for name, value in given.items():
         text = text.replace(f"@{name}@", repr(value))
@@ -1166,12 +1227,13 @@ def write_site(
 
 
 def answer_from(
-    book: str, wire: str, request: httpx.Request, *, coded: bool, fills: bool
+    book: str, wire: str, request: httpx.Request, *, coded: bool, fills: bool, bare: bool = False
 ) -> httpx.Response:
     """The answer of the venue whose state is the file ``book``."""
     with open(wire, "a", encoding="utf-8") as lines:
         lines.write(f"{request.method} {request.url.host} {request.url.path}\n")
-    venue, kept = Exchange(lambda: datetime.now(UTC), coded=coded), Path(book)
+    venue = Exchange(lambda: datetime.now(UTC), coded=coded, bare=bare)
+    kept = Path(book)
     venue.settles = True
     if kept.exists():
         venue.load(kept)

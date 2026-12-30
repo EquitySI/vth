@@ -1,6 +1,6 @@
 """The execution market source (Spec 35 section 5): constraints, history and one snapshot.
 
-``CoreSource`` is the production source. It reads through ``ConnectorService`` only: instruments
+``CoreSource`` is the production source. It reads through ``ConnectorService`` only: one instrument
 for the constraints, ``service.quote`` for the touch (C21) and ``services.ohlcv`` for closed
 bars. Bars become ``Decimal(repr(x))`` exactly here; no float reaches a model.
 """
@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
+from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import Constraints, Quote
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import DataError
@@ -89,21 +90,22 @@ class CoreSource:
 
     async def constraints(self, target: str, symbol: str) -> Constraints:
         """The instrument's normalized constraints through the one derivation helper."""
-        listed = await self.service.instruments(target)
-        for item in listed:
-            if item.get("symbol") == symbol:
-                try:
-                    return Constraints.from_document(item)
-                except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
-                    raise ExecutionParam(
-                        f"connector returned invalid constraints for {symbol} ({exc}).",
-                        details={"field": "instrument", "value": symbol},
-                    ) from None
-        available = ", ".join(sorted(str(item.get("symbol")) for item in listed)) or "none"
-        raise ExecutionParam(
-            f"symbol '{symbol}' is not listed by '{target}'. Available: {available}.",
-            details={"field": "symbol", "value": symbol},
-        )
+        try:
+            item = await self.service.instrument(target, symbol)
+        except ConnectorConfigError as error:
+            if error.details.get("field") != "symbol":
+                raise
+            raise ExecutionParam(
+                f"symbol '{symbol}' is not an instrument of '{target}': {error}",
+                details={"field": "symbol", "value": symbol},
+            ) from None
+        try:
+            return Constraints.from_document(item)
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise ExecutionParam(
+                f"connector returned invalid constraints for {symbol} ({exc}).",
+                details={"field": "instrument", "value": symbol},
+            ) from None
 
     async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
         """Closed bars strictly before ``before``; an empty store is an empty profile."""

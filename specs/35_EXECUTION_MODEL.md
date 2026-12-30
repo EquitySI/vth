@@ -132,7 +132,7 @@ An algorithm needs nothing private of the core. `vector_trading.services.executi
 ## 5. Runtime
 
 ```python
-ExecutionRuntime(service, source, clock, sleep_until, home)
+ExecutionRuntime(service, source, clock, sleep_until, home, *, notify=...)
 async def run(parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]
 ```
 
@@ -144,13 +144,16 @@ async def run(parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]
 - `sleep_until` is `async (datetime) -> None`. Production uses `asyncio.sleep`; tests advance a
   `FakeClock` and never sleep.
 - `MarketSource.snapshot(target, symbol, at) -> Snapshot` is a protocol. The core source reads the
-  instrument constraints from `service.instruments(target)` through the one derivation helper that
-  `services/live.py` also uses, the touch through `service.quote(target, symbol, at=at)` (C21), and closed bars
+  constraints of the one instrument from `service.instrument(target, symbol)`, for every venue, through the
+  one derivation helper that `services/live.py` also uses, so a venue without a list of its instruments
+  works too. An unknown symbol is `EXEC_PARAM` naming `symbol`. It reads the touch through `service.quote(target, symbol, at=at)` (C21), and closed bars
   through `services/ohlcv.bars`. Bars become `Decimal(repr(x))` at that boundary and nowhere else; no
   float reaches a model.
 - A source that returns a future or out-of-order bar, a non-`Decimal` money field or a `Quote`
   after `at` is refused before the algorithm sees it (`EXEC_PARAM`, zero sends), never reordered
   silently.
+- `notify` is `(str) -> None` and gets a line for the person when something runs otherwise than asked
+  (section 8.1); the command writes it to stderr. By default nobody hears it.
 - `home` is the same `Settings.home` (`VT_HOME`) the service uses; the journal lives under it
   (section 11).
 - **Test with no venue:** `execution/testing.py` ships `ScriptedSource`, `FakeClock` and
@@ -290,6 +293,35 @@ plugins do with the helpers of `algos/common.py`, which stay in the core. Each a
 - Every plan is deterministic and complete before the first send; `decide` may only resolve a touch
   price or wait for the next due time.
 
+### 8.1 A venue without a time in force or without `MARKET` orders
+
+An algorithm asks for what it needs, and the connector declares what its venue takes
+(`Capabilities.order_types` and `tifs`, read with `service.order_forms(target)`). The runtime puts the two
+together in `venue_forms.py`. It knows no venue by name, and it is the same in a dry run and a live one.
+
+| The venue lacks | What happens |
+|---|---|
+| nothing that is asked for | the child goes out as the algorithm made it |
+| the `GTC` or `IOC` of a `LIMIT` child, and has `DAY` | the child goes out as `DAY` |
+| any other time in force of a `LIMIT` child | the run stops with `EXEC_PARAM`, `details.field: "tif"`; the child is not sent |
+| `MARKET`, and the plan has a `MARKET` slice | `EXEC_PARAM`, `details.field: "limit_price"`, before the plan row |
+| `MARKET`, and `market` has a limit price | the parent runs as `limit`: one `LIMIT` order at that price, and the report names `limit` |
+
+- **What rests is cancelled.** A `DAY` child in place of `GTC` or `IOC` is treated as a `GTC` child: the
+  runtime cancels it before the next slice and at window end. What it did not fill is not sent again and is
+  not added to a later slice.
+- **No slice goes out over an open one.** Before the next slice the runtime reads the open orders again. When
+  such a `DAY` child is still listed, because the venue did not confirm the cancel or the account was halted,
+  the run is `STOPPED` with `ORDER_UNKNOWN` or `CONNECTOR_HALTED`. A `GTC` child whose cancel was not
+  confirmed stops the run at the window end only (section 6), as before.
+- **A rerun** repeats a child as it was priced (section 6), its time in force included. Before it sends a
+  child that no earlier attempt is known to have sent, it cancels the `DAY` children of earlier attempts that
+  are still open, also those of a later slice. A priced child whose time in force the venue no longer has is
+  not sent: `EXEC_PARAM` naming `tif`, with the advice to use a new parent id.
+- No price is made here. `market` with a price on a venue that has `MARKET` orders stays `EXEC_PARAM`
+  (section 7).
+- The rules are `EXE-R23` to `EXE-R25` ([Spec 43](43_LOGIC_PROOF.md) section 3.2.3).
+
 ## 9. Touch source (C20, C21, C22)
 
 ```python
@@ -326,6 +358,11 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
   `details.field: "valuation"`. That refusal is not a cap refusal: the run stops (`STOPPED`, section
   10), it skips a slice only on `ORDER_CONSTRAINT`. A child that fell back to the last close is
   therefore refused when the venue has no usable touch.
+- **A sandbox without market data.** `ConnectorService.quote` returns `None` for a `SANDBOX` account whose
+  connector reports a gap for the symbol ([Spec 33](33_LIVE_CONNECTORS.md) section 5.8), and does not ask for
+  the touch. No `LIVE` account is asked for a gap. A read that fails, of the gap or of the touch, keeps its
+  code and stops the run: it is never taken for "no touch" (`EXE-R26`). An algorithm that needs no touch, such
+  as `twap` with a limit price, runs without one; `best-bid-ask` ends with `EXEC_NO_QUOTE`.
 - **No touch** means any of: `supports_quote` false, no quote (`None`), a quote older than
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
@@ -554,6 +591,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-3 | `vth exec run` takes `--param KEY=VALUE` for an option the algorithm declares, checked before the service is built; `ParentOrder.options`, `options_schema` and the algorithms are unchanged. | This section, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.1 |
 | CCR-35-4 | Sections 4, 9 and 12 (FINAL-5515). Each algorithm package is judged alone: a broken one blocks only the names it claims, and `algo_problems()` lists it. The official packages of `twap`, `vwap` and `best-bid-ask` may declare those names. `ExecutionAlgo` gains the optional `needs_touch`, and a touch price needs it. The helpers of the built-ins are public. `EXEC_CONTRACT_REVISION` stays 1. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 2.3, [Spec 43](43_LOGIC_PROOF.md) section 3.2.1 |
 | CCR-35-5 | Sections 3, 4, 7, 8, 12, 13 and 14 (FINAL-5517). `twap`, `vwap` and `best-bid-ask` leave the core for their official plugins; the core has `market` and `limit`. A moved name without its plugin is `EXEC_PARAM` with the command that installs it, also beside a broken package that has nothing to do with it, and sends nothing. The helpers, the plan hash and `EXEC_CONTRACT_REVISION` (1) are unchanged, so an open run goes on with the plugin. | This spec, [Spec 43](43_LOGIC_PROOF.md) section 3.2.2, [docs/cli/13_exec.md](../docs/cli/13_exec.md) |
+| CCR-35-6 | Sections 5, 8 and 9 (FINAL-7301). `vth exec run` works on a venue that takes `LIMIT` day orders only and has no list of its instruments and no market data: one instrument is read at a time, a reported gap of a sandbox is no touch, `DAY` stands in for a `GTC` or `IOC` that the venue lacks and is cancelled before the next slice, and a plan with a `MARKET` slice is refused before the plan row. `market` with a price runs as `limit` there. A venue with the time in force and `MARKET` gets what it got before. The plan row, the journal, the report and `EXEC_CONTRACT_REVISION` (1) are unchanged. | This spec, [Spec 33](33_LIVE_CONNECTORS.md) section 5.8, [Spec 43](43_LOGIC_PROOF.md) section 3.2.3, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.3 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
