@@ -360,6 +360,7 @@ Not covered: a real venue, and what a connector does with a time.
 | `REC-R1` | Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked |
 | `REC-R2` | An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0 |
 | `REC-R3` | A held symbol without a usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) gets exactly one `NO_PRICE` record, wanted −position and allowed 0, and no order. Without a position it gets neither, and a symbol with a usable price never gets `NO_PRICE` |
+| `REC-R4` | A decision with a price that is NaN, infinite, zero or negative gives the same orders as the decision without that price |
 | `ACC-R1` | equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p |
 | `ACC-R2` | After a buy, gross ≤ equity × L, with the fee counted at max(1, L) |
 | `WGT-R1` | After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0 |
@@ -392,9 +393,12 @@ What the rules mean here:
 
 - REC-R3 plays the same stories, but a decision may get no price of a symbol, or one that is NaN, infinite,
   zero or negative. It says what is recorded and that the symbol itself is not traded.
+- REC-R4 makes each decision of REC-R3's stories once more without its bad prices, and compares every order
+  and every record bit for bit. The stories run on `SimAccount`; a unit test of `sim_account.rs` shows that
+  the stock and the future account, long and short, answer a bad price as they answer none.
 
-Not covered: the orders of the other symbols in a decision where the price of a held one is missing or
-unusable; the pause after a daily loss, which also sets every weight to 0; fills at another price than that
+Not covered: how far the last good price of a held symbol, which values it meanwhile, is from its true one;
+the pause after a daily loss, which also sets every weight to 0; fills at another price than that
 of the decision; infinite weights and weights above a million.
 
 ### 3.11 A live session that waits

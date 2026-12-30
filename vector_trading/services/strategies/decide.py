@@ -19,7 +19,16 @@ from vector_trading.errors import ConfigError
 from vector_trading.host import evaluate, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import strategy_run
-from vector_trading.services.paper import SignalBar, _iso
+from vector_trading.services.paper import (
+    BadBar,
+    SignalBar,
+    _iso,
+    bad_until,
+    load_priced,
+    newest_bar,
+    only_bad,
+    undecided,
+)
 from vector_trading.services.settings import Settings
 
 
@@ -43,23 +52,34 @@ def signal_version(
     bar: datetime | None = None,
     max_order_value: float | None = None,
     max_orders_per_bar: int | None = None,
+    leave_out_bad: bool = False,
 ) -> VersionSignal:
     """The targets and order intents of ``run`` at the closed bar ``bar`` (the newest by
     default) of its own dataset, against an account that holds ``holdings`` and ``cash``.
 
     The profile, the backtest settings and the risk settings are the ones the version pins.
     ``holdings`` maps a symbol to ``(signed qty, average price or None)``; a missing price is
-    the bar's close."""
-    panel = data_service.load_panel(settings, run.dataset, profile=run.profile)
+    the bar's close. ``leave_out_bad`` is that of :func:`~vector_trading.services.paper.signal_bar`:
+    a bar with a bad price counts as missing, and without a good one nothing is decided."""
+    bad: dict[str, list[BadBar]] = {}
+    if leave_out_bad:
+        panel, bad = load_priced(settings, run.dataset, run.profile)
+    else:
+        panel = data_service.load_panel(settings, run.dataset, profile=run.profile)
     latest = panel.end
     if latest is None:
         raise ConfigError(f"dataset '{run.dataset}' has no bars.")
+    latest = newest_bar(panel, bad) or latest
     if bar is not None:
         bar = (bar.replace(tzinfo=UTC) if bar.tzinfo is None else bar).astimezone(UTC)
         if bar > latest:
             raise ConfigError(
                 f"bar {_iso(bar)} is after the newest bar {_iso(latest)} of '{run.dataset}'."
             )
+    decision = latest if bar is None else bar
+    if only_bad(panel, bad, decision):
+        return VersionSignal(undecided(run.name, run.profile_id, decision, panel, bad), {}, {})
+    if bar is not None:
         panel = panel.slice_time(None, bar)
         if panel.end != bar:
             raise ConfigError(
@@ -115,6 +135,7 @@ def signal_version(
         closes={symbol: row[3] for symbol, row in bars.items()},
         interval=panel.interval,
         latest=latest,
+        bad=bad_until(bad, last),
     )
     return VersionSignal(signal, members, net)
 

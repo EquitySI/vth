@@ -28,6 +28,10 @@ When the process of a session dies, or the PC restarts, the lock is free and the
 still says ``running``: ``live status`` reports ``waiting`` with the reason ``RESTART``, until
 ``services.live_supervisor`` starts the process again with ``start(..., comeback=True)``. That one
 goes on with the standing request.
+
+A bar of a symbol with a bad price (NaN, infinite, zero or negative) counts as missing: the other
+symbols are decided without it, and the ``reason`` of the bar names the price. When no symbol has a
+good price at a bar, the bar is skipped before its claim. An older bar never takes its place.
 """
 
 from __future__ import annotations
@@ -46,7 +50,6 @@ from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import data as data_service
 from vector_trading.services import live, live_orders
 from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
@@ -81,7 +84,14 @@ from vector_trading.services.live_wait import (
     take_lock,
 )
 from vector_trading.services.live_wait import Ended as _Ended
-from vector_trading.services.paper import DatasetFeed, _iso, _parse
+from vector_trading.services.paper import (
+    DatasetFeed,
+    _iso,
+    _parse,
+    load_priced,
+    newest_bar,
+    only_bad,
+)
 from vector_trading.services.settings import Settings
 
 __all__ = [
@@ -103,9 +113,16 @@ __all__ = [
 _ACKED: Final = frozenset({"PENDING", "NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED"})
 #: This many bars in a row whose orders were refused, or that took too long, end the session.
 MAX_FAILURES: Final = 3
+#: A bar names this many of its bad prices, and the number of the rest.
+_NAMED: Final = 3
 
 
 # -- the runner ------------------------------------------------------------------------------------
+
+
+def _some(what: str, named: list[str]) -> str:
+    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    return f"{what}: {'; '.join(named[:_NAMED])}{more}"
 
 
 def check_options(options: Options) -> None:
@@ -216,7 +233,7 @@ class _Runner(Waiting):
                 f"account '{self.ref.key}' does not run what its session was started with any "
                 "more. Start it again. Nothing was started."
             )
-        panel = data_service.load_panel(self.settings, plan.dataset)
+        panel, _ = load_priced(self.settings, plan.dataset)
         self.interval = timedelta(seconds=int(_core.panel_seconds(panel.interval)))
         feed = DatasetFeed(
             self.settings, plan.dataset, follow=True, poll=self.options.poll, sleep=self._pause
@@ -311,13 +328,16 @@ class _Runner(Waiting):
         """Why ``bar`` is not decided any more; ``None`` when it may be (LIV-R15)."""
         if self.missed is not None and bar <= self.missed:
             return "it closed without a sign-in"
-        newest = data_service.load_panel(self.settings, plan.dataset).end
+        panel, bad = load_priced(self.settings, plan.dataset)
+        newest = newest_bar(panel, bad)
         if newest is not None and newest > bar:
             return "a newer bar is there"
         if self.clock() - bar > 2 * self.interval:
             return "it is older than two bars"
         if self._handed_over(bar):
             return "an order of it was already sent"
+        if prices := only_bad(panel, bad, bar):
+            return _some("no symbol has a good price at it", prices)
         return None
 
     def _skip(self, bar: datetime, reason: str) -> None:
@@ -434,7 +454,13 @@ class _Runner(Waiting):
         if not errors:
             self.failures = 0
             counts["decided"] += 1
-            return self._note(bar, "done")
+            left_out = [
+                problem["message"]
+                for row in report.get("rejected", ())
+                if row.get("reason") == "BAD_PRICE"
+                for problem in row["problems"]
+            ]
+            return self._note(bar, "done", _some("bad price", left_out) if left_out else None)
         first = errors[0]
         code, said, details = codes[0], str(first.get("message", "")), first.get("details") or {}
         if not self._goes_on(bar, code, said, details):

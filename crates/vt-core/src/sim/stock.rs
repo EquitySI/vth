@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 
-use crate::account::{Account, Prices};
+use crate::account::{usable_price, Account, Prices};
 use crate::calendar::TradingCalendar;
 use crate::error::{VtError, VtResult};
 use crate::profile::{MarketProfile, ProfileKind};
@@ -195,7 +195,7 @@ impl StockAccount {
 
     /// Largest quantity a buy at `price` can add, from settled cash only.
     fn buy_room(&self, price: f64, prices: &Prices) -> f64 {
-        if !(price.is_finite() && price > 0.0) {
+        if !usable_price(price) {
             return 0.0;
         }
         let fee_rate = self.inner.profile().taker_fee_bps * BPS;
