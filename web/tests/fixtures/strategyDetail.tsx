@@ -155,6 +155,14 @@ export const TABLES: Record<string, Record<string, unknown[]>> = {
   contributions: { datetime: ["2021-10-04T00:00:00Z", "2022-01-04T00:00:00Z", "2022-06-04T00:00:00Z"], mom_demo: [0, 0.01, 0.02], rev_demo: [0, 0.02, 0.03], residual: [0, -0.001, -0.002] },
 };
 
+/** The tables a look at the holdout stores on its own run: its equity and the equal-weight one, day by day. */
+export const LOOK_TABLES: Record<string, Record<string, unknown[]>> = {
+  equity: { datetime: ["2026-06-01T00:00:00Z", "2026-08-31T00:00:00Z", "2026-11-30T00:00:00Z"], equity: [10000, 10250, 10640], drawdown: [0, -0.01, 0] },
+  equal_weight: { datetime: ["2026-06-01T00:00:00Z", "2026-08-31T00:00:00Z", "2026-11-30T00:00:00Z"], equity: [10000, 10120, 10310], drawdown: [0, -0.02, 0] },
+};
+/** What `runs series` says of a run that has no such table. */
+export const noTable = (what: string) => fail("ALPHA_NOT_FOUND", `run 'r_look0001' has no '${what}' table.`);
+
 
 export const NAMES = ["mom_demo", "rev_demo"];
 export const FIT = fit("r_fit00001", NAMES);
@@ -239,6 +247,8 @@ export interface Pc {
   reproduced: { ok: boolean; differences: string[] } | null;
   /** `paper start` ends with this before its evidence; null: the session starts and runs. */
   paperRefusal?: Envelope | null | undefined;
+  /** What `runs series` answers for the holdout look's run; `LOOK_TABLES` when left out. */
+  lookSeries?: ((what: string) => Envelope | Promise<Envelope>) | undefined;
 }
 
 export let pc: Pc;
@@ -265,6 +275,10 @@ export const transport: Transport = {
       return argv[2] === "r_fit00001" || argv[2] === "r_5b0e8d64" ? ok({ run: { id: argv[2], kind: "strategy_fit", state: "succeeded", metrics: { ...FIT, run: argv[2] } }, book: null }) : fail("STORE_ERROR", `run '${argv[2]}' was not found.`);
     }
     if (a === "runs" && b === "list") return ok({ total: 0, page: 1, page_size: 10, items: [] });
+    if (a === "runs" && b === "series" && argv[2] === "r_look0001") {
+      const what = flag(argv, "--what") ?? "equity";
+      return pc.lookSeries ? pc.lookSeries(what) : ok(LOOK_TABLES[what]);
+    }
     if (a === "runs" && b === "series") return ok(TABLES[flag(argv, "--what") ?? "equity"]);
     return fail("offline", "not served");
   },

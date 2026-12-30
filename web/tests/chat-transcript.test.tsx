@@ -8,6 +8,7 @@ import type { ChatSession } from "../src/design/contract/chat";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 import { DockView } from "../src/screens/dock/DockView";
 import type { DockData } from "../src/screens/dock/useDock";
+import { translate } from "../src/i18n/translate";
 import { STOPPED, itemOfEvent, replyLine, storedItems, toolKindOf, transcriptOf, withItem, type ChatItem, type ItemMessage, type StoredItem } from "../src/screens/chat/items";
 import { FOLD_FROM, announceOf, rowsOf } from "../src/screens/chat/rows";
 import { TAB_LIMIT, tabsOf } from "../src/screens/chat/tabs";
@@ -179,6 +180,8 @@ describe("events and stored rows", () => {
     expect(itemOfEvent({ event: "tool", item: { kind: "tool" } }, 1, AT)).toBeNull();
     expect(storedItems([{ id: "1", kind: "reasoning", at: AT, text: "t", message_id: "m1" }, { id: "2", kind: "image" }, "x"])).toHaveLength(1);
     expect(storedItems(undefined)).toEqual([]);
+    const times = storedItems([4200, null, undefined, "4", -1].map((ms, at) => ({ id: String(at), kind: "tool", at: AT, name: "Read", ms, message_id: "m1" })));
+    expect(times.map((entry) => entry.ms)).toEqual([4200, undefined, undefined, undefined, undefined]);
     const running = [item("1", "reasoning"), item("2", "tool", { state: "running" })];
     const done = withItem(running, item("2", "tool", { state: "done", output: "ok" }));
     expect(done.map((entry) => entry.state)).toEqual([undefined, "done"]);
@@ -249,6 +252,8 @@ const streams: Pending[] = [];
 let sessions: Record<string, unknown>[] = [];
 let shows: Record<string, { messages: unknown[]; items?: unknown[] }> = {};
 let renewAnswer: Envelope | null = null;
+/** `suggestions` of `chat sessions list`; undefined is an older server. */
+let suggested: { basis: string; items: string[] } | undefined;
 
 const HOME = { id: "s_home", harness: "claude", model: "sonnet", reasoning: null, conversation_id: null, title: "Home", created_at: AT, updated_at: AT, message_count: 2, bot_id: "analyst", schedule_id: null, home: true };
 const WORK = { ...HOME, id: "s_work", title: "Drawdown study", home: false, updated_at: "2026-12-20T06:00:00Z" };
@@ -263,7 +268,7 @@ function transport(harnesses: HarnessInfo[] = [harness("claude"), harness("codex
       }
       if (a === "chat" && b === "harnesses") return { ok: true, schema: "vt.chat.harnesses.v1", data: { items: harnesses } };
       if (a === "chat" && b === "models") return { ok: true, schema: "vt.chat.models.v1", data: { harness: argv[2], items: [], source: "static" } };
-      if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
+      if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions, ...(suggested ? { suggestions: suggested } : {}) } };
       if (a === "chat" && b === "sessions" && c === "show") {
         const found = sessions.find((one) => one.id === argv[3]);
         return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: found, ...(shows[argv[3] ?? ""] ?? { messages: [] }) } };
@@ -317,6 +322,7 @@ beforeEach(() => {
   sessions = [HOME, WORK];
   shows = {};
   renewAnswer = null;
+  suggested = undefined;
 });
 
 afterEach(() => {
@@ -326,6 +332,20 @@ afterEach(() => {
 });
 
 describe("the Chat page", () => {
+  it("draws the files of a question after a reload, as another window does", async () => {
+    shows.s_home = {
+      messages: [
+        { id: "m1", session_id: "s_home", role: "user", content: "Look at these", created_at: AT, attachments: [{ name: "chart.png", kind: "image", mime: "image/png", bytes: 2_048, sha256: "0".repeat(64), present: true }, { name: "notes.txt", kind: "text", mime: "text/plain", bytes: 10, sha256: "1".repeat(64), present: false }] },
+        { id: "m2", session_id: "s_home", role: "assistant", content: "Seen.", created_at: AT, attachments: null },
+      ],
+    };
+    setTransport(transport());
+    renderChat("/chat?session=s_home");
+    const files = await screen.findByRole("list", { name: "Files" });
+    expect(within(files).getAllByRole("listitem").map((entry) => entry.textContent)).toEqual(["chart.png2 KB", "notes.txtThe file is gone"]);
+    expect(translate("The file is gone", "vi")).toBe("Tệp không còn nữa");
+  });
+
   it("draws the stored rows of each turn between its question and its answer", async () => {
     shows.s_home = {
       messages: [
@@ -412,6 +432,31 @@ describe("the Chat page", () => {
     expect(await screen.findByText("Ask Analyst")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Explain the drawdown of my last run" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Explain the drawdown of my last run");
+  });
+
+  it("an empty chat offers what the PC suggests; each sentence has its Vietnamese", async () => {
+    const items = ["Help me get my first dataset", "What can you do for me here?", "What data do I need for a first test?"];
+    suggested = { basis: "no_data", items };
+    shows.s_work = { messages: [] };
+    setTransport(transport());
+    renderChat("/chat?session=s_work");
+    fireEvent.click(await screen.findByRole("button", { name: "Help me get my first dataset" }));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Help me get my first dataset");
+    expect(screen.queryByRole("button", { name: "Explain the drawdown of my last run" })).toBeNull();
+    // Every sentence the PC can suggest (vector_trading/services/chat/suggestions.py).
+    const every = [
+      ...items,
+      "Write a simple momentum alpha for my data",
+      "What is in my newest dataset?",
+      "What makes a good first alpha?",
+      "Run a backtest of my newest alpha",
+      "Explain what my newest alpha does",
+      "Check my newest alpha for look-ahead",
+      "How did paper do overnight?",
+      "Explain the drawdown of my last run",
+      "What should I look at first today?",
+    ];
+    expect(every.filter((text) => translate(text, "vi") === text)).toEqual([]);
   });
 
   it("draws the newest 60 rows of a long chat with Show 60 earlier", async () => {

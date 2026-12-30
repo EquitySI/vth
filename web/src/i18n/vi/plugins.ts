@@ -217,7 +217,7 @@ export const plugins: Readonly<Record<string, string>> = {
   "The updates of the followed dataset {}": "Việc cập nhật dataset đang theo dõi {}",
   "The alpha {}, which names it": "Alpha {}, có nêu tên nó",
   "The saved strategy {}, which names it": "Chiến lược đã lưu {}, có nêu tên nó",
-  "The bot command {}, which uses it": "Lệnh của bot {}, có dùng nó",
+  "The agent command {}, which uses it": "Lệnh của agent {}, có dùng nó",
   "The schedule {}, which uses it": "Lịch chạy {}, có dùng nó",
   "Could not be checked: {}": "Không kiểm tra được: {}",
   "in your profiles folder": "trong thư mục hồ sơ của bạn",

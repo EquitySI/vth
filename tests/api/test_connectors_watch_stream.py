@@ -154,6 +154,7 @@ def test_a_cancel_of_the_call_ends_it_as_cancelled(gateway: Gateway, venue: Stan
         cancelled, error = events
     assert cancelled["event"] == "cancelled"
     assert (error["event"], error["error"]["code"]) == ("error", "CANCELLED")
+    until(lambda: venue.closed)  # the venue notes the end in a thread of its own
     assert venue.closed and venue.closed[0] - begin < 5
 
 

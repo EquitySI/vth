@@ -1,3 +1,5 @@
+import type { ReturnsCombined } from "../../api/strategies";
+import { ApiError } from "../../design/contract/common";
 import type { ContributionPoint, EquityPoint, StrategyFit, StrategySeries } from "../../design/contract/strategies";
 import type { StrategiesClient } from "./client";
 import { LINE_DASHES, type ChartSeries, type SeriesColor } from "../../design/primitives";
@@ -16,6 +18,46 @@ export async function loadSeries(api: StrategiesClient, run: string, signal?: Ab
     api.series(run, "contributions", { maxPoints: 600 }, signal),
   ]);
   return { equity, equal_weight, weights, contributions };
+}
+
+/** The two series a look at the holdout stores on its own run; an empty one was not stored. */
+export type HoldoutSeries = Pick<StrategySeries, "equity" | "equal_weight">;
+
+/** `runs series` answers `ALPHA_NOT_FOUND` for a run without the table; any other failure is a failed read. */
+const orNone = (error: unknown): EquityPoint[] => {
+  if (error instanceof ApiError && error.view.code === "ALPHA_NOT_FOUND") {
+    return [];
+  }
+  throw error;
+};
+
+export async function loadHoldoutSeries(api: StrategiesClient, run: string, signal?: AbortSignal): Promise<HoldoutSeries> {
+  const [equity, equal_weight] = await Promise.all([
+    api.series(run, "equity", { maxPoints: 600 }, signal).catch(orNone),
+    api.series(run, "equal_weight", { maxPoints: 600 }, signal).catch(orNone),
+  ]);
+  return { equity, equal_weight };
+}
+
+/** The holdout's equity, with the equal-weight line when the look stored one. */
+export function holdoutLines({ equity, equal_weight }: HoldoutSeries): ChartSeries[] {
+  const points = (from: readonly EquityPoint[]) => from.map((point) => ({ t: time(point.t), v: point.equity }));
+  return [
+    { id: "holdout", label: "Holdout", color: "s1", points: points(equity) },
+    ...(equal_weight.length > 0 ? [{ id: "equal_weight", label: "Equal weight", color: "s2" as const, dash: "dash" as const, points: points(equal_weight) }] : []),
+  ];
+}
+
+/** The lines of a combined Returns view: its growth beside equal weight, and its drawdown. */
+export function combinedLines({ dates, equity, equal_weight, drawdown }: ReturnsCombined["series"]): { equity: ChartSeries[]; drawdown: ChartSeries[] } {
+  const points = (values: readonly number[]) => dates.map((day, at) => ({ t: time(day), v: values[at] ?? null }));
+  return {
+    equity: [
+      { id: "combined", label: "Combined", color: "s1", points: points(equity) },
+      { id: "equal_weight", label: "Equal weight", color: "s2", dash: "dash", points: points(equal_weight) },
+    ],
+    drawdown: [{ id: "combined", label: "Combined", color: "s1", points: points(drawdown) }],
+  };
 }
 
 const MEMBER_COLORS: readonly SeriesColor[] = ["s1", "s2", "s3", "s4", "s5"];
@@ -53,7 +95,7 @@ export function pointLabels(points: readonly EquityPoint[], folds: StrategyFit["
   };
 }
 
-export const foldStarts = (folds: StrategyFit["folds"]) => folds.map((fold) => time(fold.test.start));
+export const foldStarts = (folds: readonly { test: { start: string } }[]) => folds.map((fold) => time(fold.test.start));
 
 /** How each member is drawn, the same on both member charts: the same colour and pattern, and past
  * `NAMED_LINES` + 1 members, the five with the largest next weight by name and the others as one line. */

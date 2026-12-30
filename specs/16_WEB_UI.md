@@ -1433,6 +1433,17 @@ interface AlphaDetailView {
            "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
 ```
 
+The subtitle is the latest run, the file and the owner (`owner` of `alphas show`, [Spec 40](40_STRATEGIES.md)
+section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
+deleted, and nothing when the owner is not known.
+
+Setup tab: Run and Run grid ask `alphas setup NAME ... --lookahead` first ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2), as a streamed command that Stop cancels. The run bar says "Checking for look-ahead". `passed` and
+`skipped` start the run and Checks shows the text. `refused` adds a refused row to Checks, starts no run and keeps Run
+off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
+for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
+is said in the run bar and nothing starts.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 
@@ -1559,6 +1570,13 @@ interface RunsView {
  "filters": {"alpha": null, "dataset": null, "profile": null, "kind": null, "state": null},
  "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
 ```
+
+The headings Alpha, Dataset, Created, Return, Sharpe, MDD and Trades sort the table with `--sort` and
+`--asc`; the first press starts at the end a person looks for (A, the newest, the highest figure, the
+deepest drawdown) and the second turns it. The Sort menu and the app's sheet have "Newest first", "Oldest
+first", "Best total return", "Worst total return", "Best Sharpe", "Deepest drawdown", "Alpha A to Z" and
+"Alpha Z to A". The server sorts all the runs that match, not the page shown; a run without the figure
+shows "-" and is last in both directions. The address keeps the sort (13.2).
 
 Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
 A `running` row shows a progress bar and refreshes every 10 s.
@@ -2564,7 +2582,12 @@ interface BotView {
 Home (what needs the person, its automations, its latest sessions), Sessions (its chat), Schedules, Skills and
 Settings, each in the address (`?tab=`). Settings edits the name, what it does, the harness, the model and the
 reasoning level (`bots edit`), and opens **Advanced**: Overview, Profile (`AGENTS.md`, `SOUL.md`, `MEMORY.md`), Memory and
-Files, whose editors are those of Spec 39 section 8.
+Files, whose editors are those of Spec 39 section 8. What needs the person is `["bots", "needs", "--", ID]`: a failed run, a
+confirmation, a request to share a skill, and a question the agent asked in a chat, whose row has the badge "Question"
+and opens that chat. The picker of the picture has the eight marks, "Follow the name", the six tints, "Your own colour" and an
+upload: `["bots", "avatar", "--style", N, "--tint", T, "--", ID]`, or `"--custom", "#rrggbb"` in place of the tint. No option
+takes a tint or a colour away, so "Follow the name" over one of them writes the tint the name gives. The Agents page, this
+page, the chat and the left bar draw the colour; one that is not `#rrggbb` is not drawn.
 
 **Below 1024 px** the web's page of an agent has its picture, its harness and its state, New session (a session with a
 harness, or Renew Home, which asks), Turn on when it is off, and the tabs Home, Sessions and Skills. A session opens in
@@ -2762,6 +2785,25 @@ not see the earlier messages of this chat." when there are any, and offers "Use 
 (`["bots", "edit", "--harness", H, "--clear-model", "--clear-reasoning", "--", ID]`). These rows and the results of the
 `/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
+
+**A turn another window sent** (the web). The PC pushes no events. While `work.state` of the open chat is `working` and
+this window did not send the turn, the page reads `["chat", "sessions", "show", ID]` every 2 s and draws each new or changed row of
+its `items`, then the answer once it is stored: the words of an answer come when the turn ends. It learns that such a
+turn began at its read of the chats, every 15 s. A row is known by its `message_id` and its `id`, so it is there once,
+also after a lost connection, a reload or a double read. A read that fails keeps the rows and is done again after 2 s.
+A tool call shows its `ms`; one without it shows no time.
+
+**An empty chat** (the web) offers the three sentences of `suggestions` of `["chat", "sessions", "list"]` ([Spec 29](29_CHAT_HARNESSES.md)
+section 5.5), each in the language of the page; one that is pressed fills the composer and is not sent. An older server
+gives none, and then the three of a home that has everything are there.
+
+**The pictures of an answer** (the web's Chat page and the agent's page). An answer names one as `![words](img:<id>)`. The page
+lists the pictures of the session (`["chat", "pictures", "--", ID]`), then asks for the named ones with the state `ready`, at
+most 20 in a call and once for each id. While one is read its place says so; one that is missing, too large or no picture
+says "Image could not load". A press opens the picture in the viewer. A picture with a web address is never loaded.
+
+**The files of a question** (the web) are the `attachments` of its stored message, so they are there after a reload and in
+another window: the name and the size of each, or "The file is gone" for one with `present: false`.
 
 **A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
 started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being
@@ -3394,7 +3436,31 @@ What each step shows:
   member's weight over time; each member's cumulative contribution and the line "Netting, costs and
   limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
   contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
-  a note.
+  a note. After a look the card "Holdout result" draws the equity of the look above its table, 110 px
+  high, with the equal-weight line and the start value of the fit's backtest as its baseline. It reads
+  `["runs", "series", RUN, "--what", W]` of the look's own run (`W`: `equity`, `equal_weight`). A failed
+  read says so with **Try again**, and the table stays; a look without the series says "This look has no
+  equity series."; without equal weight the holdout line stands alone.
+
+**A Returns view** (`mode=returns` with `target` in the address) is the other product of the same steps,
+for research only (Spec 40 section 18). It starts no job, it is never saved, and it cannot run on an
+account. Source: `["strategies", "returns", "--target", SYMBOL, "--candidates", "a,b"]`, and the same
+with `"--method", M, "--cap", C, "--floor", F, "--max-change", X` to combine; one candidate holds weight 1
+and sends the method alone.
+- **Candidates**: the target instead of the dataset and the profile, then the returns with each
+  candidate's own figures and their correlation. The Correlation step says "Shown with the returns" and
+  cannot be opened.
+- **Combine**: the three built-in methods with cap, floor and change cap, and **Combine the returns**. A
+  method written as code stays check only. A refusal stands in this step with its message and what to do,
+  and the view of before stays.
+- **Results**: the figures in the three blocks (out of sample, in sample, equal weight), with "-" for a
+  figure a mix of returns does not have; the growth of 10,000 with equal weight; the drawdown; each fold
+  with its weights and what it dropped; the weights for the next days. It says "Net of the fees and
+  slippage of each candidate's own backtest." Below it: "A Returns view is not saved and cannot run on an
+  account. A strategy needs a profile for its fees, slippage and gates." with **Make a strategy from
+  this**, which opens Candidates of a strategy with the same candidates. Before there is a combination:
+  "Combine the returns first".
+- A change of the target, the candidates, the method or a limit takes the old result away.
 
 | State | Shows |
 |---|---|

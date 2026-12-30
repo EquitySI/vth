@@ -1,13 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MethodCheck, MethodProblem, ReturnsView } from "../src/api/strategies";
-import { type Envelope, type Transport, setTransport } from "../src/api/transport";
-import { I18nBridge } from "../src/i18n";
+import type { MethodCheck, ReturnsView } from "../src/api/strategies";
+import { setTransport } from "../src/api/transport";
 import { I18nProvider } from "../src/lib/i18n";
+import {
+  BLOCKED, COMBINE, COMBINED, MIXED, NOTES, PASSED, REFUSALS, RETURNS, TEMPLATE, TEMPLATES, VIEW, address, fail, ok, open, pc, press, problem, refuse, returnsCalls, type Pc,
+} from "./fixtures/strategyReturns";
 import { missing, textsOf } from "./i18n-words";
-import { strategiesRoutes } from "../src/routes/strategies";
 import { addressOf, placeOf } from "../src/screens/strategy-builder/address";
 import type { CodeMethodApi, CodeTemplate } from "../src/screens/strategy-builder/codemethod/client";
 import { CodeMethod } from "../src/screens/strategy-builder/codemethod/CodeMethod";
@@ -15,10 +14,10 @@ import { PROBLEM_PAGE } from "../src/screens/strategy-builder/codemethod/model";
 import { useReturnsView } from "../src/screens/strategy-builder/ReturnsPanel";
 import { RETURNS_LABEL } from "../src/screens/strategy-shared/words";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
-import { REFUSAL, RETURNS_REASONS, returnsBlocked, targetsOf, type ReturnsReason } from "../src/screens/strategy-builder/returns";
+import { REFUSAL, RETURNS_REASONS, returnsBlocked, targetsOf } from "../src/screens/strategy-builder/returns";
 
-// The research side of the builder on a fake PC: the Returns view (`strategies returns`) with its labels, its answer and
-// each refusal reason; the Method picker (three built-ins, a plugin that cannot be chosen, code that is check only); the
+// The research side of the builder on a fake PC: the Returns view (`strategies returns`) with its labels, its answer, each
+// refusal reason, and its Combine and Results steps (`--method`); the Method picker (three built-ins, a plugin that cannot be chosen, code that is check only); the
 // closed, read-only Advanced fold; and the code method inline in Combine: a template of `strategies method-templates`, the
 // Editor, Params and Sample check tabs, whose source goes to `strategies method-check -` only and is never run.
 
@@ -29,133 +28,6 @@ vi.mock("../src/api/desktop", () => ({
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
 }));
-
-const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
-const refuse = (reason: string, problems: { field: string; message: string }[]): Envelope => ({
-  ok: false,
-  schema: "vt.error.v1",
-  error: { code: "STRATEGY_INVALID", message: problems.map((problem) => `${problem.field}: ${problem.message}`).join(" "), details: { reason, problems: problems.map((problem) => ({ ...problem, code: reason })) as unknown as string[] } },
-});
-const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
-
-// ------------------------------------------------------------------------------------------------ the fixtures
-
-const library = (name: string) => ({
-  name, description: `${name} description`, file: `alphas/${name}.py`, source_hash: "96786eea6d99ed9c", modified: "2026-12-01T00:00:00Z", error: null, runs: 3, succeeded: 3, best_sharpe: 1.4,
-  metrics: { sharpe_ratio: 1.4, total_return: 0.18, max_drawdown: -0.09, win_rate: 0.54, turnover: 12.3 }, metrics_run: "r_67341871",
-  last_run: { id: "r_67341871", created: "2026-12-01T00:00:00Z", state: "succeeded", dataset: "majors_1d", profile: "binance_spot" },
-  datasets: ["majors_1d"], profiles: ["binance_spot"], params: [], data: null,
-});
-const LIBRARY = [library("mom_demo"), library("rev_demo")];
-const DATASETS = [{ id: "majors_1d", file: "majors_1d.parquet", interval: "1d", start: "2021-01-01", end: "2026-11-30", source: "binance", market: "spot-usdt", valid: true, symbols: ["BTCUSDT"], problems: [] }];
-const PROFILES = [{ id: "binance_spot", builtin: true, file: "", valid: true, problems: [], profile: { currency: "USDT" } }];
-
-const NOTES = [
-  "Research only: a Returns view has no profile, is not saved and cannot run on an account.",
-  "Each return is the candidate's own backtest equity, net of the fees and slippage of the profile that run used; nothing here nets positions between candidates.",
-];
-
-const VIEW: ReturnsView = {
-  id: "rv_0123456789abcdef", kind: "returns", research_only: true, assignable: false, profile: null, target: "BTCUSDT", dataset: "majors_1d", timezone: "UTC", min_days: 120,
-  period: { start: "2024-01-02", end: "2026-06-30", days: 812 },
-  candidates: [
-    { candidate: "mom_demo", alpha: "mom_demo", run: "r_11111111", days: 812, first_day: "2024-01-02", last_day: "2026-06-30", mean: 0.0007, vol: 0.021, total_return: 0.42 },
-    { candidate: "rev_demo", alpha: "rev_demo", run: "r_22222222", days: 812, first_day: "2024-01-02", last_day: "2026-06-30", mean: 0.0003, vol: 0.017, total_return: 0.11 },
-  ],
-  dates: ["2024-01-02"], returns: { mom_demo: [0.01], rev_demo: [-0.004] },
-  correlation: { names: ["mom_demo", "rev_demo"], matrix: [[1, 0.31], [0.31, 1]] },
-  notes: NOTES,
-};
-
-/** Each refusal reason as the command words it, on the second candidate where it names one. */
-const REFUSALS: Record<ReturnsReason, { field: string; message: string }[]> = {
-  candidates: [{ field: "candidates", message: "named more than once: mom_demo." }],
-  no_backtest: [{ field: "candidates[1]", message: "rev_demo is neither an alpha with a succeeded backtest nor such a run." }],
-  mixed_targets: [{ field: "candidates[1]", message: "rev_demo has no backtest of BTCUSDT alone: its newest (run r_22222222) trades BTCUSDT, ETHUSDT." }],
-  mixed_datasets: [{ field: "candidates[1]", message: "rev_demo reads dataset alts_1d and mom_demo reads majors_1d: a Returns view takes one dataset." }],
-  mixed_timezones: [{ field: "candidates[1]", message: "rev_demo reads timezone Asia/Ho_Chi_Minh and mom_demo reads UTC: a Returns view takes one timezone." }],
-  too_few_days: [{ field: "candidates", message: "the candidates share 40 days, fewer than 120." }],
-};
-
-const problem = (code: string, line: number, severity: MethodProblem["severity"] = "error"): MethodProblem => ({ severity, code, message: `The ${code} rule at line ${line}.`, line, column: 1, fix: `Fix ${code}.` });
-const TEMPLATE = `from __future__ import annotations
-
-from vector_trading import register_method
-
-
-@register_method(name="equal_floor", description="Equal weights with a floor.")
-def method(returns, previous, floor: float = 0.02):
-    members = list(returns)
-    return {member: 1.0 / len(members) for member in members}
-`;
-const TEMPLATES = [
-  { id: "blank", name: "Blank", group: "templates", summary: "The function and the decorator, equal weight until you change it.", source: "# blank\n" },
-  { id: "equal_floor", name: "Equal weight with floor", group: "templates", summary: "1 / n, no member below the floor or above the cap.", source: TEMPLATE },
-  { id: "equal", name: "Equal weight", group: "built-in", summary: "The built-in equal weight as code, before its cap, floor and change limit.", source: "# equal\n" },
-];
-const PASSED: MethodCheck = { ok: true, ran: false, problems: [], params: [{ name: "floor", type: "float", default: 0.02, choices: null }], members: [], sum: null, rerun: null, hash: "9f2c41aa0b7d3e55" };
-const BLOCKED: MethodCheck = { ok: false, ran: false, problems: [problem("banned-import", 1), problem("get_alpha", 6), problem("look_ahead", 7, "warning")], params: [], members: [], sum: null, rerun: null, hash: null };
-
-// ------------------------------------------------------------------------------------------------ the fake PC
-
-interface Pc {
-  calls: string[][];
-  stdin: (string | undefined)[];
-  returns: Envelope;
-  check: Envelope;
-}
-let pc: Pc;
-
-const transport: Transport = {
-  async run(argv, stdin) {
-    pc.calls.push(argv);
-    pc.stdin.push(stdin);
-    const [a, b] = argv;
-    if (a === "alphas" && b === "library") return ok({ items: LIBRARY });
-    if (a === "data" && b === "list") return ok({ items: DATASETS });
-    if (a === "profiles" && b === "list") return ok({ items: PROFILES });
-    if (a === "strategies" && b === "list") return ok({ items: [] });
-    if (a === "strategies" && b === "returns") return pc.returns;
-    if (a === "strategies" && b === "method-check") return pc.check;
-    if (a === "strategies" && b === "method-templates") return ok({ items: TEMPLATES });
-    return fail("UNEXPECTED", argv.join(" "));
-  },
-  stream(argv) {
-    pc.calls.push(argv);
-    return { cancel() {}, done: Promise.resolve(fail("UNEXPECTED", argv.join(" "))) };
-  },
-};
-
-function Probe() {
-  const here = useLocation();
-  return (
-    <>
-      <output data-testid="address">{here.pathname + here.search}</output>
-      <Outlet />
-    </>
-  );
-}
-
-function open(address: string, over: Partial<Pc> = {}) {
-  pc = { calls: [], stdin: [], returns: ok(VIEW), check: ok(PASSED), ...over };
-  setTransport(transport);
-  const router = createMemoryRouter([{ element: <Probe />, children: [...strategiesRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
-  return render(
-    <I18nProvider>
-      <I18nBridge>
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </I18nBridge>
-    </I18nProvider>,
-  );
-}
-
-const address = () => screen.getByTestId("address").textContent ?? "";
-const press = (name: string | RegExp, scope: HTMLElement = document.body) => fireEvent.click(within(scope).getByRole("button", { name }));
-const RETURNS = "/research/strategies/new?step=candidates&candidates=mom_demo,rev_demo&mode=returns&target=BTCUSDT";
-const COMBINE = "/research/strategies/new?step=combine&dataset=majors_1d&profile=binance_spot&candidates=mom_demo";
-const returnsCalls = () => pc.calls.filter((argv) => argv[0] === "strategies" && argv[1] === "returns");
 
 beforeEach(() => {
   localStorage.clear();
@@ -248,6 +120,199 @@ describe("the Returns view", () => {
     press("Try again");
     expect(await screen.findByRole("table", { name: "Candidates of the Returns view" })).toBeInTheDocument();
     expect(returnsCalls()).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------- Combine and Results of a Returns view
+
+const COMBINING = RETURNS.replace("step=candidates", "step=combine");
+const combinations = () => returnsCalls().filter((argv) => argv.includes("--method"));
+const asked = (method: string, limits: string[] = []) => ["strategies", "returns", "--target", "BTCUSDT", "--candidates", "mom_demo,rev_demo", "--method", method, ...limits];
+const LIMITS = ["--cap", "0.6", "--floor", "0.01", "--max-change", "0.1"];
+
+/** The Combine step of a Returns view of two candidates, with a cap the two can hold. */
+async function openCombine(over: Partial<Pc> = {}) {
+  open(COMBINING, over);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Cap per member" }), { target: { value: "0.6" } });
+}
+/** The Results step of the combination of `COMBINED`. */
+async function openResults(over: Partial<Pc> = {}) {
+  await openCombine(over);
+  press("Combine the returns");
+  await screen.findByRole("table", { name: "Figures of the combination" });
+}
+const step = (name: RegExp) => within(screen.getByRole("navigation", { name: "Steps of the builder" })).getByRole("button", { name });
+
+describe("Combine of a Returns view", () => {
+  it("opens Combine and Results beside a Correlation that is shown with the returns, and stays there after a reload", async () => {
+    open(RETURNS);
+    await screen.findByRole("button", { name: "Show returns" });
+    expect(step(/^Correlation/)).toHaveAccessibleName("Correlation Shown with the returns");
+    expect(step(/^Correlation/)).toBeDisabled();
+    expect(step(/^Results/)).toBeEnabled();
+    fireEvent.click(step(/^Combine/));
+    expect(await screen.findByRole("button", { name: "Combine the returns" })).toBeInTheDocument();
+    await waitFor(() => expect(address()).toContain("step=combine"));
+    expect(address()).toContain("mode=returns");
+    // No correlation check, no fit: a Returns view starts no job.
+    expect(pc.calls.filter((argv) => argv[1] === "fit")).toEqual([]);
+    cleanup();
+    open(RETURNS.replace("step=candidates", "step=correlation"));
+    expect(await screen.findByRole("button", { name: "Show returns" })).toBeInTheDocument();
+    cleanup();
+    forgetBuilderDraft();
+    open(RETURNS.replace("candidates=mom_demo,rev_demo&", ""));
+    await screen.findByRole("button", { name: "Show returns" });
+    for (const name of [/^Combine/, /^Results/]) expect(step(name)).toBeDisabled();
+  });
+
+  it("sends the method and its limits once for a double press, says that it works, and opens Results", async () => {
+    let free = () => undefined as void;
+    await openCombine({ gate: new Promise<void>((resolve) => (free = resolve)) });
+    press("Combine the returns");
+    expect(screen.getByRole("button", { name: "Combine the returns" })).toHaveAttribute("aria-busy", "true");
+    press("Combine the returns");
+    expect(screen.getByLabelText("Combining the returns")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Cap per member" })).toHaveAttribute("readonly");
+    await act(async () => free());
+    expect(await screen.findByRole("table", { name: "Figures of the combination" })).toBeInTheDocument();
+    await waitFor(() => expect(address()).toContain("step=results"));
+    expect(combinations()).toEqual([asked("equal", LIMITS)]);
+  });
+
+  for (const [id, label] of [["inverse_vol", "Inverse volatility"], ["risk_parity", "Risk parity"]] as const) {
+    it(`combines by ${label}`, async () => {
+      await openCombine();
+      fireEvent.click(screen.getByRole("combobox", { name: "Method" }));
+      fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^${label}`) }));
+      press("Combine the returns");
+      await screen.findByRole("table", { name: "Figures of the combination" });
+      expect(combinations()).toEqual([asked(id, LIMITS)]);
+    });
+  }
+
+  it("sends no limit for one candidate, which holds weight 1", async () => {
+    open(COMBINING.replace("mom_demo,rev_demo", "mom_demo"));
+    press("Combine the returns", await screen.findByRole("button", { name: "Combine the returns" }).then(() => document.body));
+    await screen.findByRole("table", { name: "Figures of the combination" });
+    expect(combinations()).toEqual([asked("equal").map((word) => (word === "mom_demo,rev_demo" ? "mom_demo" : word))]);
+  });
+
+  it("is off for a parameter out of its range and for a method written as code, which stays check only", async () => {
+    await openCombine();
+    fireEvent.change(screen.getByRole("textbox", { name: "Cap per member" }), { target: { value: "2" } });
+    expect(screen.getByRole("button", { name: "Combine the returns" })).toBeDisabled();
+    expect(screen.getByText("Fix the method's parameters first.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Code" }));
+    expect(screen.getByRole("button", { name: "Combine the returns" })).toBeDisabled();
+    expect(screen.getByText("A method written as code is checked, never run: a Returns view cannot use it. Choose Built-in to combine.")).toBeInTheDocument();
+    expect(combinations()).toEqual([]);
+  });
+
+  for (const reason of ["walk_forward", "weights"] as const) {
+    it(`keeps a refusal for ${reason} in this step with its message, and the view of before stays`, async () => {
+      open(RETURNS, { combined: refuse(reason, REFUSALS[reason]) });
+      press("Show returns", await screen.findByRole("button", { name: "Show returns" }).then(() => document.body));
+      await screen.findByRole("table", { name: "Candidates of the Returns view" });
+      press("Continue to Combine");
+      press("Combine the returns");
+      expect(await screen.findByText(REFUSAL[reason].title)).toBeInTheDocument();
+      expect(screen.getByText(REFUSAL[reason].todo)).toBeInTheDocument();
+      expect(screen.getByText(REFUSALS[reason][0]?.message ?? "")).toBeInTheDocument();
+      await waitFor(() => expect(address()).toContain("step=combine"));
+      fireEvent.click(step(/^Results/));
+      expect(screen.getByText("Combine the returns first")).toBeInTheDocument();
+      fireEvent.click(step(/^Candidates/));
+      expect(screen.getByRole("table", { name: "Candidates of the Returns view" })).toBeInTheDocument();
+      expect(screen.queryByText(REFUSAL[reason].title)).toBeNull();
+    });
+  }
+
+  it("says that the returns were not combined when the PC does not answer, and Try again asks once more", async () => {
+    await openCombine({ combined: fail("NETWORK", "Cannot reach the PC.") });
+    press("Combine the returns");
+    expect(await screen.findByText("The returns were not combined")).toBeInTheDocument();
+    pc.combined = ok(MIXED);
+    press("Try again");
+    expect(await screen.findByRole("table", { name: "Figures of the combination" })).toBeInTheDocument();
+    expect(combinations()).toHaveLength(2);
+  });
+});
+
+describe("Results of a Returns view", () => {
+  const figure = (name: string) => within(screen.getByRole("table", { name: "Figures of the combination" })).getByRole("row", { name: new RegExp(`^${name}`) });
+  const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent?.replace(/\s+/g, " "));
+
+  it("asks for a combination first, and leads to Combine", async () => {
+    open(RETURNS.replace("step=candidates", "step=results"));
+    expect(await screen.findByText("Combine the returns first")).toBeInTheDocument();
+    press("Go to Combine");
+    expect(await screen.findByRole("button", { name: "Combine the returns" })).toBeInTheDocument();
+    expect(returnsCalls()).toEqual([]);
+  });
+
+  it("shows the figures, the equity with equal weight, the drawdown, the folds with their weights and the next weights", async () => {
+    await openResults();
+    expect(cells(figure("Return"))).toEqual(["+8.1 %", "+12.0 %", "+6.4 %"]);
+    expect(cells(figure("Sharpe"))).toEqual(["1.31", "1.62", "1.05"]);
+    // A mix of returns has no fees, turnover or round trips of its own.
+    for (const name of ["Win rate", "Cost drag"]) expect(cells(figure(name))).toEqual(["-", "-", "-"]);
+    expect(cells(figure("Fee rate"))).toEqual(["-/ -", "-/ -", "-/ -"]);
+    expect(screen.getByRole("img", { name: /^Combined equity against equal weight: Combined ends at 10,812.*; Equal weight ends at 10,644/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Drawdown of the combination: / })).toBeInTheDocument();
+    const [first, second] = within(screen.getByRole("table", { name: "Folds of the combination" })).getAllByRole("row").slice(1);
+    expect(first).toHaveTextContent("rev_demo: duplicate of mom_demo");
+    expect(first).toHaveTextContent("mom_demo 100.0 %");
+    expect(second).toHaveTextContent("mom_demo 47.0 %");
+    expect(second).toHaveTextContent("rev_demo 53.0 %");
+    expect(cells(second as HTMLElement).at(-1)).toBe("-");
+    const next = screen.getByRole("table", { name: "Weights for the next days" });
+    expect(within(next).getByText("44.0 %")).toBeInTheDocument();
+    expect(within(next).getByText("56.0 %")).toBeInTheDocument();
+    expect(screen.getByText("Net of the fees and slippage of each candidate's own backtest.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/no costs|before fees/i);
+  });
+
+  it("writes a figure the days cannot give as a dash", async () => {
+    const none = { ...COMBINED.metrics.out_of_sample, sharpe_ratio: null, annual_volatility: null };
+    await openResults({ combined: ok({ ...VIEW, combined: { ...COMBINED, metrics: { out_of_sample: none, in_sample: none, equal_weight: none } } }) });
+    for (const name of ["Sharpe", "Volatility a year"]) expect(cells(figure(name))).toEqual(["-", "-", "-"]);
+  });
+
+  for (const [what, change] of [
+    ["the candidates", () => (fireEvent.click(step(/^Candidates/)), fireEvent.click(screen.getByRole("checkbox", { name: "Tick rev_demo" })))],
+    ["the target", () => {
+      fireEvent.click(step(/^Candidates/));
+      fireEvent.click(screen.getByRole("button", { name: /^Target symbol/ }));
+      fireEvent.click(screen.getByRole("option", { name: /^ETHUSDT/ }));
+    }],
+    ["the method", () => {
+      fireEvent.click(step(/^Combine/));
+      fireEvent.click(screen.getByRole("combobox", { name: "Method" }));
+      fireEvent.click(screen.getByRole("option", { name: /^Risk parity/ }));
+    }],
+    ["a limit", () => (fireEvent.click(step(/^Combine/)), fireEvent.change(screen.getByRole("textbox", { name: "Cap per member" }), { target: { value: "0.7" } }))],
+  ] as const) {
+    it(`takes the old result away after a change of ${what}`, async () => {
+      await openResults();
+      change();
+      expect(screen.queryByRole("table", { name: "Candidates of the Returns view" })).toBeNull();
+      fireEvent.click(step(/^Results/));
+      expect(screen.getByText("Combine the returns first")).toBeInTheDocument();
+      expect(screen.queryByRole("table", { name: "Figures of the combination" })).toBeNull();
+    });
+  }
+
+  it("is not saved: Make a strategy from this opens the Strategy side with the same candidates", async () => {
+    await openResults();
+    expect(screen.getByText("A Returns view is not saved and cannot run on an account. A strategy needs a profile for its fees, slippage and gates.")).toBeInTheDocument();
+    for (const name of ["Save", "Save as strategy", "Look at the holdout"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    press("Make a strategy from this");
+    await waitFor(() => expect(address()).not.toContain("mode=returns"));
+    expect(address()).toContain("candidates=mom_demo,rev_demo");
+    expect(screen.getByRole("radio", { name: "Strategy" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Check correlation" })).toBeEnabled();
+    expect(pc.calls.filter((argv) => argv[0] === "strategies" && !["returns", "list", "method-templates"].includes(argv[1] ?? ""))).toEqual([]);
   });
 });
 
@@ -466,7 +531,7 @@ describe("the code method in Combine", () => {
 const DATA = /^(- \/ [\d.]+x|mom_demo.*|rev_demo.*|r_\w+|BTCUSDT.*|majors_1d.*|binance_spot.*|alts_1d.*|\d+:\d+|banned-import|banned-call|get_alpha|look_ahead|The [\w-]+ rule at line \d+\.|Fix [\w-]+\.|named more than once: .*|the candidates share .*|floor|float, default .*|\/research\/.*|strategies fit .*|[\d.]+x|(Error|Warning) on line \d+: The [\w-]+ rule at line \d+\.\.|vector_trading|math|typing|__future__)$/;
 
 describe("the Vietnamese words", () => {
-  it("covers the Returns view, each refusal, the Advanced fold and the code method", async () => {
+  it("covers the Returns view, its Combine and Results, each refusal, the Advanced fold and the code method", async () => {
     const seen: string[] = [];
     open(RETURNS);
     press("Show returns", await screen.findByRole("button", { name: "Show returns" }).then(() => document.body));
@@ -480,6 +545,18 @@ describe("the Vietnamese words", () => {
       seen.push(...textsOf(document.body).filter((text) => !REFUSALS[reason].some((said) => said.message === text)));
       cleanup();
     }
+    await openCombine({ combined: fail("NETWORK", "Cannot reach the PC.") });
+    seen.push(...textsOf(document.body));
+    press("Combine the returns");
+    seen.push(...textsOf(document.body));
+    await screen.findByText("The returns were not combined");
+    seen.push(...textsOf(document.body));
+    fireEvent.click(step(/^Results/));
+    seen.push(...textsOf(document.body));
+    cleanup();
+    await openResults();
+    seen.push(...textsOf(document.body));
+    cleanup();
     await openCode({ check: ok(BLOCKED) });
     seen.push(...textsOf(document.body));
     fireEvent.click(screen.getByRole("button", { name: /^What this code may use/ }));

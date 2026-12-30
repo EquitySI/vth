@@ -9,7 +9,7 @@ export type RunsPlace = Pick<RunsQuery, "filters" | "sort" | "page"> & Partial<P
 const STATES: readonly string[] = ["running", "succeeded", "failed", "cancelled"] satisfies RunState[];
 const KINDS: readonly string[] = ["backtest", "optimization", "paper"] satisfies RunKind[];
 /** The columns `runs list --sort` takes (the others are the page's alone, and no sort of them is offered). */
-const SORTS: readonly string[] = ["created", "alpha", "dataset", "profile"];
+const SORTS: readonly string[] = ["created", "alpha", "dataset", "profile", "total_return", "sharpe_ratio", "max_drawdown", "trades"];
 
 export function runsPlaceOf(query: URLSearchParams): RunsPlace {
   const state = query.get("state");

@@ -552,7 +552,12 @@ def add(app: typer.Typer) -> None:
                 ("updated_at", "Updated (UTC)", "l"),
             ],
         )
-        return Result("vt.chat.sessions.list.v1", {"items": rows}, table)
+        data: dict[str, Any] = {"items": rows}
+        if not os.environ.get("VT_BOT_ID"):  # an agent needs no suggestion what to ask
+            from vector_trading.services.chat.suggestions import suggestions
+
+            data["suggestions"] = suggestions(env.settings)
+        return Result("vt.chat.sessions.list.v1", data, table)
 
     # -- sessions show -------------------------------------------------------------------------
 
@@ -587,10 +592,12 @@ def add(app: typer.Typer) -> None:
                     f"session '{session_id}' belongs to another bot",
                     reason="session",
                 )
+        from vector_trading.services.chat.attachments import session_attachments
         from vector_trading.services.chat.items import session_items
 
         messages = store.get_messages(session_id)
-        msg_rows = [m.to_dict() for m in messages]
+        files = session_attachments(env.settings.home, store.db_path, session_id)
+        msg_rows = [{**m.to_dict(), "attachments": files.get(m.id)} for m in messages]
 
         header = render.record(
             [
@@ -1009,7 +1016,9 @@ def add(app: typer.Typer) -> None:
             sent_prompt = f"{page_context.frame(page)}\n\n{prompt_text}"
         if attached:
             sent_prompt = f"{sent_prompt}\n\n{attachment_note(attached)}"
-        shown = {"attachments": [f.to_dict() for f in attached]} if attached else {}
+        sent_files = [f.to_dict() for f in attached]
+        shown = {"attachments": sent_files} if attached else {}
+        by_agent = bool(os.environ.get("VT_BOT_ID"))
 
         # Last, so a turn that ends before this leaves no empty session (Spec 32 section 8.7).
         opened = sess is None
@@ -1029,6 +1038,8 @@ def add(app: typer.Typer) -> None:
                 role="user",
                 content=prompt_text,
                 context=page.to_record() if page is not None else None,
+                files=sent_files,
+                by_agent=by_agent,
             )
         except BaseException:
             if opened:
@@ -1040,13 +1051,18 @@ def add(app: typer.Typer) -> None:
         if bot_obj is not None:
             req_env["VT_CHAT_SESSION"] = sess.id  # the guard stores a refused command's need there
 
-        # What a chat needs is cleared when the person writes in it, not when an agent does.
-        by_agent = bool(os.environ.get("VT_BOT_ID"))
         # The schedule runner tells a scheduled turn, and an agent's own turn tells what it asked.
         tells = schedule is None and not by_agent
         started = time.monotonic()
+        from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
+
+        transcript = Transcript(home, lambda: datetime.now(UTC))
+        # What a chat needs is cleared when the person writes in it, not when an agent does.
         with TurnWork(
-            functools.partial(store.change_work, sess.id), asked.id, keep_needs=by_agent
+            functools.partial(store.change_work, sess.id),
+            asked.id,
+            keep_needs=by_agent,
+            rows=functools.partial(transcript.save_changed, store.db_path, asked.id),
         ) as work:
             working = store.get_session(sess.id)
             sess = dataclasses.replace(sess, work=working.work if working is not None else None)
@@ -1081,9 +1097,7 @@ def add(app: typer.Typer) -> None:
                 schedule_id=schedule,
             )
             from vector_trading.services.chat.conversation import Conversation
-            from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
 
-            transcript = Transcript(home, lambda: datetime.now(UTC))
             full_reply = ""
             conversation_id: str | None = sess.conversation_id
             usage: dict[str, Any] | None = None

@@ -31,6 +31,7 @@ __all__ = [
     "activity_of",
     "need_confirm",
     "parse_stamp",
+    "running_turn",
     "shown_work",
     "stamp",
     "stored_work",
@@ -179,6 +180,14 @@ def shown_work(
     return {"state": state, "activity": activity, "since": since, "needs": needs}
 
 
+def running_turn(
+    raw: str | None, now: datetime, alive: Callable[[int], bool] = pid_alive
+) -> str | None:
+    """The turn (the id of its question) that runs in a chat now, by the rule of ``shown_work``."""
+    work, shown = stored_work(raw), shown_work(raw, now, alive)
+    return str(work.get("turn")) if work and shown and shown["state"] == "working" else None
+
+
 def activity_of(event: dict[str, Any]) -> str | None:
     """The activity a driver's event shows, from its kind and the tool's name only; ``None`` for an
     event that says nothing about it. After a call ended the harness thinks again."""
@@ -211,6 +220,8 @@ class TurnWork:
     activity at most once a second and a heartbeat every ``HEARTBEAT_SECONDS``, so the turn never
     waits for the file. Of two turns in one chat the later one is shown: the earlier writes nothing
     more. A write that fails changes nothing for the turn.
+
+    ``rows`` stores the items of the turn when they changed; the same thread calls it, as often.
     """
 
     def __init__(
@@ -220,8 +231,10 @@ class TurnWork:
         *,
         keep_needs: bool = False,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        rows: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
+        self._rows = rows
         self._turn = turn
         self._keep_needs = keep_needs
         self._clock = clock
@@ -265,7 +278,10 @@ class TurnWork:
         self._activity = activity_of(event) or self._activity
 
     def step(self) -> None:
-        """Write the activity if it changed, or the heartbeat if it is due."""
+        """Write the rows and the activity if they changed, or the heartbeat if it is due."""
+        if self._rows is not None:
+            with contextlib.suppress(sqlite3.Error, OSError):
+                self._rows()
         activity = self._activity
         due = time.monotonic() - self._beat_at >= HEARTBEAT_SECONDS
         if activity == self._written and not due:

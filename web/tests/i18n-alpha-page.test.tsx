@@ -1,5 +1,6 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SetupAnswer } from "../src/api/alphas";
 import { setTransport } from "../src/api/transport";
 import { TERMS } from "../src/i18n/terms";
 import { traceTranslations, translate } from "../src/i18n/translate";
@@ -62,6 +63,17 @@ const DATA = [
 const NAMES = new Set(["other", "gone", "v1", "v2"]);
 /** The kinds of a parameter are names in the code. */
 const KINDS = new Set(["int", "float", "str", "bool", "choice"]);
+
+/** The look-ahead check that comes before a run of the Setup tab passes, and the run is the next streamed command. */
+async function passLookahead(answer: SetupAnswer) {
+  await waitFor(() => expect(pc.streamed).toHaveLength(1));
+  expect(pc.streamed[0]).toContain("--lookahead");
+  await screen.findByText("Checking for look-ahead");
+  expect(missing()).toBe("");
+  const lookahead = { status: "passed", cells_checked: 1, bars_tested: 6, seconds: 0.4, text: "Look-ahead: passed. Cells checked: 1. Bars tested: 6." };
+  await act(async () => pc.finish?.(ok({ ...answer, lookahead })));
+  await waitFor(() => expect(pc.streamed).toHaveLength(2));
+}
 
 function inCatalog(text: string): boolean {
   const seen = new Set<string>();
@@ -167,7 +179,7 @@ describe("every text of the alpha page has a Vietnamese entry", () => {
     await screen.findByRole("dialog");
     expect(missing()).toBe("");
     fireEvent.click(screen.getByRole("button", { name: /^Run 400 trials$/ }));
-    await waitFor(() => expect(pc.emit).not.toBeNull());
+    await passLookahead({ ...answer, checks: [] });
     await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "running", done: 1, total: 200 } }));
     await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|bybit_spot", cell: { status: "refused", reason: "the store is locked" } }));
     await screen.findByText("1 of 200 trials");
@@ -181,13 +193,24 @@ describe("every text of the alpha page has a Vietnamese entry", () => {
     openPage("/research/alphas/setup_mom?tab=setup");
     await screen.findByRole("table", { name: "Params" });
     fireEvent.click(screen.getByRole("button", { name: "Run grid" }));
-    await waitFor(() => expect(pc.emit).not.toBeNull());
+    await passLookahead(setupAnswer());
     await act(async () => pc.emit?.({ event: "cell", key: "BTCUSDT|binance_spot", cell: { status: "done", sharpe: 1.2, trials: 3, best: "window=15", best_params: { window: 15 }, run_id: "r_cell0001" } }));
     await screen.findByText(/^Best of 3 trials: /);
     await settle();
     expect(missing()).toBe("");
     // The texts that hold a value of the fake PC are looked up by themselves.
-    for (const english of ["Best of 3 trials: Sharpe ratio 1.20 at fast", "The run did not start. Try later", "The run was refused: Try later"]) {
+    const weight = "Look-ahead: the weight of BTCUSDT at 2024-02-18T00:00:00Z is 119 with the later bars and 48 without them. The alpha uses future data.";
+    const lookahead = [
+      weight,
+      `The run did not start. ${weight}`,
+      "The run did not start. The look-ahead check was stopped.",
+      "The run did not start. The look-ahead check gave no answer.",
+      "Look-ahead: passed. Cells checked: 2. Bars tested: 6. Cells with fewer than two bars, not tested: 1.",
+      "Look-ahead: not tested, because the setup is refused.",
+      "Look-ahead: not tested, because the data has fewer than two bars.",
+      "Not tested",
+    ];
+    for (const english of ["Best of 3 trials: Sharpe ratio 1.20 at fast", "The run did not start. Try later", "The run was refused: Try later", ...lookahead]) {
       expect(inCatalog(english), english).toBe(true);
     }
   });

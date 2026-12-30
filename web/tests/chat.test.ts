@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chatHarnessSet,
   chatHarnessesList,
@@ -10,11 +10,12 @@ import {
   chatSessionNew,
   chatSessionRename,
   chatSessionShow,
-  chatSessionsList,
+  chatSessions,
   startChatSend,
 } from "../src/api/commands";
 import { dismissJob } from "../src/api/jobs";
-import { hitsOf, messageOf as chatMessageOf, sendMessage, sessionOf, usageOf } from "../src/screens/chat/client";
+import type { ChatEvent } from "../src/design/contract/chat";
+import { botChoices, createChatApi, hitsOf, messageOf as chatMessageOf, sendMessage, sessionOf, usageOf } from "../src/screens/chat/client";
 import { type DockLoad, HIDDEN, inPickerOrder } from "../src/screens/dock/client";
 import { composeDock } from "../src/screens/dock/useDock";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
@@ -235,12 +236,12 @@ describe("chat command wrappers", () => {
     ]);
 
     // List with bot
-    const listWithBot = await chatSessionsList(20, "analyst");
+    const listWithBot = (await chatSessions(20, "analyst")).items;
     expect(listWithBot).toHaveLength(1);
     expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20", "--bot", "analyst"]);
 
     // List without bot
-    const list = await chatSessionsList(20);
+    const list = (await chatSessions(20)).items;
     expect(list).toHaveLength(1);
     expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20"]);
 
@@ -381,6 +382,11 @@ describe("the Chat and Bot Dock clients", () => {
     expect(usageOf({ output_tokens: Number.NaN })).toBeNull();
   });
 
+  it("botChoices gives each agent its mark, with a colour of one's own", async () => {
+    setTransport(fake((argv) => ({ ok: true, schema: "vt.ok.v1", data: argv[1] === "list" ? { items: [{ id: "analyst", name: "Analyst", enabled: true }] } : { bot_id: "analyst", style: 3, tint: null, custom: "#2f6f9f", picture: null } })));
+    expect((await botChoices(new Map()))[0]?.avatar).toMatchObject({ style: 3, tint: null, custom: "#2f6f9f" });
+  });
+
   it("hitsOf lists a chat once, with its newest matching line and its bot", () => {
     const found = [
       { session_id: "s_1", session_title: "A", content: "old   line", created_at: "2026-11-01T00:00:00Z" },
@@ -421,6 +427,137 @@ describe("the Chat and Bot Dock clients", () => {
     const home = at("h", "2026-11-01T00:00:00Z");
     const order = inPickerOrder(home, [at("old", "2026-11-02T00:00:00Z"), home, at("hist", "2026-11-09T00:00:00Z", "2026-11-09T00:00:00Z"), at("new", "2026-11-05T00:00:00Z")]);
     expect(order.map((session) => session.id)).toEqual(["h", "new", "old", "hist"]);
+  });
+});
+
+describe("a turn another window runs", () => {
+  const at = "2026-11-30T09:00:00Z";
+  const session = { id: "s_1", harness: "claude", model: "m1", reasoning: null, conversation_id: null, title: "T", created_at: at, updated_at: at, message_count: 1, bot_id: null, schedule_id: null, home: false };
+  const question = { id: "m_1", session_id: "s_1", role: "user", content: "Rank the alphas", created_at: at };
+  const answer = { id: "m_2", session_id: "s_1", role: "assistant", content: "mom_demo is first.", created_at: at };
+  const call = (state: string, over: object = {}) => ({ id: "1", kind: "tool", at, name: "Bash", input: "vth runs list", state, message_id: "m_1", ...over });
+  const thought = { id: "2", kind: "reasoning", at, text: "Sharpe first", message_id: "m_1" };
+  /** What `chat sessions show` answers now; null is a PC that cannot be reached. */
+  let shown: { session: object; messages: object[]; items?: object[] } | null;
+  let events: ChatEvent[];
+  let leave: () => void;
+
+  const chat = (state: string | null, messages: object[], items: object[]) => ({
+    session: { ...session, message_count: messages.length, ...(state === null ? {} : { work: { state, activity: null, since: at, needs: null } }) },
+    messages,
+    items,
+  });
+  const reads = () => seen.filter((argv) => argv.join(" ") === "chat sessions show s_1").length;
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const rows = () => events.flatMap((event) => (event.type === "item" ? [`${event.item.message_id}:${event.item.id} ${event.item.state ?? event.item.kind}`] : []));
+
+  function open() {
+    setTransport({
+      // A turn of this window runs until the test is over.
+      stream: () => ({ done: new Promise(() => undefined), cancel: () => undefined }),
+      async run(argv) {
+        seen.push(argv);
+        if (argv.join(" ").startsWith("chat sessions list")) return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: [session] } };
+        if (argv.join(" ").startsWith("chat sessions show")) {
+          if (shown === null) throw new Error("connection lost");
+          return { ok: true, schema: "vt.chat.sessions.show.v1", data: structuredClone(shown) };
+        }
+        return { ok: true, schema: "vt.ok.v1", data: { items: [] } };
+      },
+    });
+    const api = createChatApi();
+    leave = api.subscribe((event) => events.push(event));
+    return api;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    events = [];
+    leave = () => undefined;
+  });
+
+  afterEach(() => {
+    leave();
+    vi.useRealTimers();
+  });
+
+  it("is read every 2 s: each new or changed row is one event, then the answer, then it is over", async () => {
+    shown = chat("working", [question], [call("running")]);
+    const view = await open().view("s_1");
+    expect(view.turn.state).toBe("streaming");
+    expect(reads()).toBe(1);
+    await pass(1_900);
+    expect(reads()).toBe(1);
+    await pass(100);
+    expect(reads()).toBe(2);
+    // The page has the call from its own read, so it is not sent again.
+    expect(events).toEqual([]);
+
+    shown = chat("working", [question], [call("done", { output: "3 runs", ms: 4200 }), thought]);
+    await pass(2_000);
+    expect(rows()).toEqual(["m_1:1 done", "m_1:2 reasoning"]);
+    expect(events[0]).toMatchObject({ type: "item", session_id: "s_1", item: { ms: 4200 } });
+    await pass(4_000);
+    expect(events).toHaveLength(2);
+
+    shown = chat("done", [question, answer], [call("done", { output: "3 runs", ms: 4200 }), thought]);
+    await pass(2_000);
+    expect(events.slice(2)).toEqual([
+      { type: "message", session_id: "s_1", message: expect.objectContaining({ id: "m_2", content: "mom_demo is first." }) },
+      { type: "turn", session_id: "s_1", turn: { state: "idle", text: "", error: null } },
+    ]);
+    const before = reads();
+    await pass(20_000);
+    expect(reads()).toBe(before);
+  });
+
+  it("a read that fails sends nothing and is done again after 2 s", async () => {
+    shown = chat("working", [question], [call("running")]);
+    await open().view("s_1");
+    shown = null;
+    await pass(4_000);
+    expect(reads()).toBe(3);
+    expect(events).toEqual([]);
+    shown = chat("working", [question], [call("done"), thought]);
+    await pass(2_000);
+    expect(rows()).toEqual(["m_1:1 done", "m_1:2 reasoning"]);
+  });
+
+  it("a row that a later read of the page did not have yet is sent again", async () => {
+    shown = chat("working", [question], [call("running")]);
+    const api = open();
+    await api.view("s_1");
+    shown = chat("working", [question], [call("running"), thought]);
+    await pass(2_000);
+    expect(rows()).toEqual(["m_1:2 reasoning"]);
+    shown = chat("working", [question], [call("running")]);
+    await api.view("s_1");
+    shown = chat("working", [question], [call("running"), thought]);
+    await pass(2_000);
+    expect(rows()).toEqual(["m_1:2 reasoning", "m_1:2 reasoning"]);
+  });
+
+  it("is not read for a turn this window sent, a chat that is not working, or an older server", async () => {
+    shown = chat("working", [question], []);
+    const api = open();
+    void api.send("s_1", "Rank the alphas", () => undefined, undefined).catch(() => undefined);
+    expect((await api.view("s_1")).turn.state).toBe("idle");
+    for (const state of ["done", "waiting", "failed", null]) {
+      shown = chat(state, [question], []);
+      expect((await api.view("s_1")).turn.state).toBe("idle");
+    }
+    const before = reads();
+    await pass(10_000);
+    expect(reads()).toBe(before);
+    expect(events).toEqual([]);
+  });
+
+  it("ends with the page that asked", async () => {
+    shown = chat("working", [question], []);
+    await open().view("s_1");
+    leave();
+    await pass(10_000);
+    expect(reads()).toBe(1);
   });
 });
 

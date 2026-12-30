@@ -83,6 +83,41 @@ test("Runs finds a run with the search, keeps it in the address, and a row menu 
   await expect(page).toHaveURL(/\/research\/alphas\/sample_momentum$/);
 });
 
+test("Runs sorts by a figure from its heading, over every run, with a run without the figure last", async ({ page, request }) => {
+  // The order is the server's: read it with the same command, then see the table in it. The run of an alpha that raises has no metrics.
+  const source = 'from vector_trading import register_alpha\n\n\n@register_alpha(name="e2e_no_figures")\ndef e2e_no_figures(df):\n    raise ValueError("no figures")\n';
+  await request.post("/api/v1/cli", { data: { argv: ["alphas", "save", "e2e_no_figures", "-"], stdin: source } });
+  await cli(request, ["backtest", "-a", "e2e_no_figures", "-d", "sample_panel"]);
+  // Trades is the first column to go when the window is narrow.
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const table = page.getByRole("table", { name: "Runs" });
+  const drawn = async () => (await table.getByRole("button", { name: /^Open run / }).allTextContents()).map((text) => text.trim());
+  for (const [heading, sort, first] of [
+    ["Return", "total_return", "desc"],
+    ["Sharpe", "sharpe_ratio", "desc"],
+    ["MDD", "max_drawdown", "asc"],
+    ["Trades", "trades", "desc"],
+  ] as const) {
+    await page.goto("/research/runs?size=100");
+    const cell = table.getByRole("columnheader", { name: new RegExp(`^${heading}`) });
+    await expect(cell).toBeVisible({ timeout: 30_000 });
+    for (const way of [first, first === "desc" ? "asc" : "desc"]) {
+      await cell.getByRole("button").click();
+      await expect.poll(() => [new URL(page.url()).searchParams.get("sort"), new URL(page.url()).searchParams.get("dir")]).toEqual([sort, way === "desc" ? "desc" : null]);
+      await expect(cell).toHaveAttribute("aria-sort", way === "desc" ? "descending" : "ascending");
+      const answer = await (await cli(request, ["runs", "list", "--sort", sort, ...(way === "asc" ? ["--asc"] : []), "--page-size", "100"])).json();
+      const rows = (answer.data as { items: { id: string; metrics: Record<string, number | null> | null }[] }).items;
+      const values = rows.map((row) => row.metrics?.[sort] ?? null);
+      const known = values.filter((value): value is number => value !== null);
+      expect(known.length).toBeGreaterThan(1);
+      expect(values).toEqual([...[...known].sort((a, b) => (way === "asc" ? a - b : b - a)), ...values.slice(known.length).map(() => null)]);
+      expect(values.at(-1)).toBeNull();
+      await expect.poll(drawn).toEqual(rows.map((row) => row.id));
+    }
+  }
+  await cli(request, ["alphas", "delete", "e2e_no_figures"]);
+});
+
 test("Compare says an optimization has no equity curve, leaves it out and compares the backtests (QA-04 BUG-14)", async ({ page, request }) => {
   const made = await (await cli(request, ["optimize", "-a", "sample_momentum", "-d", "sample_panel", "--grid", "lookback=[10,15]"])).json();
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
