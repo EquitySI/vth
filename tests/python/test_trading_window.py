@@ -4,10 +4,13 @@ sees every bar before ``range.from``, so indicators are warm when the account st
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
 pytest.importorskip(
@@ -108,6 +111,39 @@ def test_the_panel_keeps_every_bar_before_from_and_none_after_to(settings: Setti
     times = df["datetime"].to_list()
     assert min(times) == FIRST
     assert max(times) == to
+
+
+# ---- the end of the period and the time zone of the computer ----------------------------------
+
+ZONES = ("UTC", "Asia/Ho_Chi_Minh", "America/New_York")
+
+
+@pytest.fixture(params=ZONES)
+def zone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """This process on a computer in the zone: the test sets it, vth never does."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("this system has no time.tzset")
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
+
+
+def daily(settings: Settings) -> str:
+    """120 daily bars of one symbol, stamped 2024-01-02 to 2024-04-30, each at 00:00 UTC."""
+    times = [datetime(2024, 1, 2, tzinfo=UTC) + timedelta(days=i) for i in range(120)]
+    prices = [100.0 + i % 7 for i in range(120)]
+    pl.DataFrame(
+        {"datetime": times, "symbol": ["AAA"] * 120}
+        | {name: prices for name in ("open", "high", "low", "close", "volume")}
+    ).write_parquet(settings.data_dir / "daily.parquet")
+    return "daily"
+
+
+def test_an_end_date_reads_the_same_bars_in_every_zone(settings: Settings, zone: str) -> None:
+    df, _ = window_service.load_window(settings, daily(settings), {"range": {"to": "2024-04-30"}})
+    assert len(df) == 120
 
 
 # ---- the services ----------------------------------------------------------------------------
