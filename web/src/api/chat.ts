@@ -1,7 +1,7 @@
 /** The `vth` commands of the chat area: one function per command the UI uses. */
 import { flag, opt, run } from "./cli";
 import { type DoneHook, startJob } from "./jobs";
-import type { ChatMessage, ChatModelsResult, ChatReasoningResult, ChatSearchResult, ChatSendBody, ChatSession, HarnessInfo } from "./chat-types";
+import type { ChatMessage, ChatModelsResult, ChatSessionsResult, ChatReasoningResult, ChatSearchResult, ChatSendBody, ChatSession, HarnessInfo } from "./chat-types";
 
 export * from "./chat-types";
 
@@ -42,8 +42,11 @@ export const chatReasoning = (harness: string, model?: string, refresh = false) 
     ...flag("refresh", refresh),
   ]);
 
-export const chatSessionsList = async (limit = 100, bot?: string) =>
-  (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)])).items;
+/** The sessions with what the PC suggests for an empty chat. */
+export const chatSessions = (limit = 100, bot?: string) =>
+  run<ChatSessionsResult>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)]);
+
+export const chatSessionsList = async (limit = 100, bot?: string) => (await chatSessions(limit, bot)).items;
 
 export const chatSessionShow = (sessionId: string) =>
   run<{ session: ChatSession; messages: ChatMessage[]; items?: unknown }>(["chat", "sessions", "show", sessionId]);

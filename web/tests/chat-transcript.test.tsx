@@ -279,6 +279,8 @@ const streams: Pending[] = [];
 let sessions: Record<string, unknown>[] = [];
 let shows: Record<string, { messages: unknown[]; items?: unknown[] }> = {};
 let renewAnswer: Envelope | null = null;
+/** `suggestions` of `chat sessions list`; undefined is an older server. */
+let suggested: { basis: string; items: string[] } | undefined;
 
 const HOME = { id: "s_home", harness: "claude", model: "sonnet", reasoning: null, conversation_id: null, title: "Home", created_at: AT, updated_at: AT, message_count: 2, bot_id: "analyst", schedule_id: null, home: true };
 const WORK = { ...HOME, id: "s_work", title: "Drawdown study", home: false, updated_at: "2026-12-20T06:00:00Z" };
@@ -293,7 +295,7 @@ function transport(harnesses: HarnessInfo[] = [harness("claude"), harness("codex
       }
       if (a === "chat" && b === "harnesses") return { ok: true, schema: "vt.chat.harnesses.v1", data: { items: harnesses } };
       if (a === "chat" && b === "models") return { ok: true, schema: "vt.chat.models.v1", data: { harness: argv[2], items: [], source: "static" } };
-      if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
+      if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions, ...(suggested ? { suggestions: suggested } : {}) } };
       if (a === "chat" && b === "sessions" && c === "show") {
         const found = sessions.find((one) => one.id === argv[3]);
         return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: found, ...(shows[argv[3] ?? ""] ?? { messages: [] }) } };
@@ -347,6 +349,7 @@ beforeEach(() => {
   sessions = [HOME, WORK];
   shows = {};
   renewAnswer = null;
+  suggested = undefined;
 });
 
 afterEach(() => {
@@ -456,6 +459,31 @@ describe("the Chat page", () => {
     expect(await screen.findByText("Ask Analyst")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Explain the drawdown of my last run" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Explain the drawdown of my last run");
+  });
+
+  it("an empty chat offers what the PC suggests; each sentence has its Vietnamese", async () => {
+    const items = ["Help me get my first dataset", "What can you do for me here?", "What data do I need for a first test?"];
+    suggested = { basis: "no_data", items };
+    shows.s_work = { messages: [] };
+    setTransport(transport());
+    renderChat("/chat?session=s_work");
+    fireEvent.click(await screen.findByRole("button", { name: "Help me get my first dataset" }));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Help me get my first dataset");
+    expect(screen.queryByRole("button", { name: "Explain the drawdown of my last run" })).toBeNull();
+    // Every sentence the PC can suggest (vector_trading/services/chat/suggestions.py).
+    const every = [
+      ...items,
+      "Write a simple momentum alpha for my data",
+      "What is in my newest dataset?",
+      "What makes a good first alpha?",
+      "Run a backtest of my newest alpha",
+      "Explain what my newest alpha does",
+      "Check my newest alpha for look-ahead",
+      "How did paper do overnight?",
+      "Explain the drawdown of my last run",
+      "What should I look at first today?",
+    ];
+    expect(every.filter((text) => translate(text, "vi") === text)).toEqual([]);
   });
 
   it("draws the newest 60 rows of a long chat with Show 60 earlier", async () => {

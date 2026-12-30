@@ -2772,6 +2772,10 @@ turn began at its read of the chats, every 15 s. A row is known by its `message_
 also after a lost connection, a reload or a double read. A read that fails keeps the rows and is done again after 2 s.
 A tool call shows its `ms`; one without it shows no time.
 
+**An empty chat** (the web) offers the three sentences of `suggestions` of `["chat", "sessions", "list"]` ([Spec 29](29_CHAT_HARNESSES.md)
+section 5.5), each in the language of the page; one that is pressed fills the composer and is not sent. An older server
+gives none, and then the three of a home that has everything are there.
+
 **The files of a question** (the web) are the `attachments` of its stored message, so they are there after a reload and in
 another window: the name and the size of each, or "The file is gone" for one with `present: false`.
 

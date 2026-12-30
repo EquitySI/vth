@@ -53,6 +53,12 @@ export interface ChatSession {
   work?: { state: "working" | "waiting" | "done" | "failed"; activity: string | null; since: string; needs: unknown } | null;
 }
 
+export interface ChatSessionsResult {
+  items: ChatSession[];
+  /** Three sentences by what the home has; absent from an older server. */
+  suggestions?: { basis: string; items: string[] } | null;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;

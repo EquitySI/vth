@@ -8,7 +8,7 @@ import {
   chatSessionNew,
   chatSessionRename,
   chatSessionShow,
-  chatSessionsList,
+  chatSessions,
   type ChatMessage,
   type ChatSession as CliSession,
   type HarnessInfo,
@@ -57,7 +57,7 @@ export const SESSION_LIMIT = 100;
 /** How often a chat is read while a turn another window sent runs in it. */
 export const LIVE_READ_MS = 2_000;
 
-/** Three questions an empty chat offers; one fills the composer. No command lists any. */
+/** What an empty chat offers when the PC (an older one) suggests nothing; one fills the composer. */
 export const SUGGESTIONS: readonly string[] = ["How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?"];
 
 /** The error of a call as the screens show it: the CLI's code and message stay. */
@@ -276,8 +276,8 @@ export type ScopedView = ChatView & { instead_of?: string | null | undefined };
 /** The chats and the open one. `asked` null opens the newest; an id past the newest 100 is read on its own. `only` narrows
  * it to the chats of one agent. */
 async function view(asked: string | null, known: Known, only?: string): Promise<ScopedView> {
-  const [listed, harnesses, bots, remote, contexts] = await Promise.all([
-    chatSessionsList(SESSION_LIMIT, only),
+  const [{ items: listed, suggestions }, harnesses, bots, remote, contexts] = await Promise.all([
+    chatSessions(SESSION_LIMIT, only),
     harnessChoices().catch(() => [] as HarnessChoice[]),
     botChoices(known.faces, only).catch(() => [] as ChatBotChoice[]),
     readRemote().then((found) => found.server?.name ?? null, () => null),
@@ -310,7 +310,7 @@ async function view(asked: string | null, known: Known, only?: string): Promise<
     harnesses,
     page_contexts: contexts,
     server_name: remote,
-    suggestions: [...SUGGESTIONS],
+    suggestions: [...(suggestions?.items ?? SUGGESTIONS)],
   };
 }
 

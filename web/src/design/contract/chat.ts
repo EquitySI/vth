@@ -127,7 +127,7 @@ export interface ChatView {
   page_contexts: PageContextChoice[];
   /** `server.name` of `remote status`, for the line under the composer; null while the remote server is off. */
   server_name: string | null;
-  /** Questions an empty chat offers. GAP: no command lists them, so the client names three. */
+  /** What an empty chat offers: the three sentences of `suggestions` of `chat sessions list` (Spec 29 section 5.5). */
   suggestions: string[];
 }
 
