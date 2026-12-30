@@ -331,6 +331,8 @@ export interface SidebarAgentProps extends NavTarget {
   current: boolean;
   /** The mark the owner chose. */
   art?: AvatarArt | undefined;
+  /** Its own picture, drawn in place of the mark. */
+  src?: string | undefined;
 }
 
 /** One agent of the list: its avatar, its name (bold while it is the open one) over a muted line, and at the end
@@ -339,7 +341,7 @@ export function SidebarAgent(props: SidebarAgentProps) {
   return (
     <li>
       <NavLink className={css.agent} href={props.href} onPress={props.onPress} current={props.current} title={`${props.name}. ${props.line}`} data-agent="" entry>
-        <Avatar name={props.name} size={28} art={props.art} status={props.status ?? undefined} />
+        <Avatar name={props.name} size={28} art={props.art} src={props.src} status={props.status ?? undefined} />
         <span className={css.agentText}>
           <span className={css.agentName} dir="auto">
             {props.name}

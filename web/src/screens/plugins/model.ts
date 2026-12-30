@@ -40,6 +40,27 @@ export const KIND_LABEL: Record<PluginKind, string> = {
   page: "Page",
 };
 
+/** The name of a list that holds one kind. */
+export const KIND_HEADING: Record<PluginKind, string> = {
+  profile: "Profiles",
+  connector: "Connectors",
+  dataset: "Datasets",
+  execution: "Execution algorithms",
+  page: "Pages",
+};
+
+/** The key of the translation of `KIND_HEADING.page`: "Pages" is the key of the pages of a long list. */
+export const PAGES_HEADING_KEY = "Pages (a kind of plugin)";
+
+/** What the list says when nothing of its one kind is installed. */
+export const NONE_INSTALLED: Record<PluginKind, string> = {
+  profile: "No profile is installed",
+  connector: "No connector is installed",
+  dataset: "No dataset is installed",
+  execution: "No execution algorithm is installed",
+  page: "No page is installed",
+};
+
 /** The icon beside it: a shape as well as the word, never colour alone. */
 export const KIND_ICON = {
   profile: "sliders",
@@ -73,6 +94,9 @@ export interface InstalledRow {
   error?: string | null | undefined;
   pinned?: boolean | undefined;
   included?: boolean | undefined;
+  /** What it adds: the venues of a connector (`venue:environment`), the algorithms of an execution package, the source ids of
+   * a dataset package, the market id of a profile. */
+  provides?: string[] | undefined;
 }
 
 // ---- what this machine offers ----

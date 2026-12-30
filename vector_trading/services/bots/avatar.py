@@ -1,8 +1,9 @@
 """The picture of an agent: a generated mark or a picture the person gave (UX11-13).
 
 The avatar lives in the platform part of the bot folder: ``<bot>/.vt/avatar.json`` holds the mark
-(``style`` 0 to 7 and ``tint`` 0 to 5 or null) and the kind of the picture, and the picture itself
-is ``<bot>/.vt/avatar.png``, ``avatar.jpg`` or ``avatar.webp``. The file name comes from the
+(``style`` 0 to 7, ``tint`` 0 to 5 or null, and ``custom``, a colour of the person's own as
+``#rrggbb`` or null, which stands in the tint's place) and the kind of the picture, and the picture
+itself is ``<bot>/.vt/avatar.png``, ``avatar.jpg`` or ``avatar.webp``. The file name comes from the
 picture's own bytes, never from the caller, so a write cannot reach a path outside the folder. A
 picture is PNG, JPEG or WebP by its first bytes and at most 256 KiB. A link at ``.vt`` or at one
 of the files is never followed: it reads as no avatar and refuses a write.
@@ -16,6 +17,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any, Final
@@ -33,6 +35,8 @@ MAX_PICTURE_BYTES: Final = 256 * 1024
 #: The kinds a picture may be: MIME type and the file suffix it is stored under.
 KINDS: Final = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 _MAX_JSON_BYTES: Final = 4096
+#: The one form of a colour, so no other CSS value (an address, say) gets into a page.
+_COLOUR: Final = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
 def sniff(raw: bytes) -> str | None:
@@ -87,6 +91,22 @@ def check_tint(value: object) -> int | None:
     return value
 
 
+def check_custom(value: object) -> str | None:
+    """A colour of one's own in lower case, ``None`` for none."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _COLOUR.fullmatch(value):
+        raise BotInvalid("the colour must be '#' and six hex digits", reason="custom")
+    return value.lower()
+
+
+def _custom_or_none(value: object) -> str | None:
+    try:
+        return check_custom(value)
+    except BotInvalid:
+        return None
+
+
 def _base(root: Path, bot_id: str) -> Path:
     return bot_dir(root, bot_id) / ".vt"
 
@@ -112,6 +132,7 @@ def _record(root: Path, bot_id: str) -> dict[str, Any] | None:
         return {
             "style": check_style(data.get("style")),
             "tint": check_tint(data.get("tint")),
+            "custom": _custom_or_none(data.get("custom")),
             "picture": picture if picture in KINDS else None,
         }
     except (OSError, UnicodeDecodeError, ValueError, BotInvalid):
@@ -135,6 +156,7 @@ def read_avatar(root: Path, bot_id: str, *, data: bool = False) -> dict[str, Any
     record = _record(root, bot_id) or {
         "style": default_style(bot_id),
         "tint": None,
+        "custom": None,
         "picture": None,
     }
     picture: dict[str, Any] | None = None
@@ -149,7 +171,8 @@ def read_avatar(root: Path, bot_id: str, *, data: bool = False) -> dict[str, Any
         }
         if data:
             picture["base64"] = base64.b64encode(raw).decode("ascii")
-    return {"bot_id": bot_id, "style": record["style"], "tint": record["tint"], "picture": picture}
+    mark = {key: record[key] for key in ("style", "tint", "custom")}
+    return {"bot_id": bot_id, **mark, "picture": picture}
 
 
 def _writable_base(root: Path, bot_id: str) -> Path:
@@ -164,24 +187,39 @@ def _writable_base(root: Path, bot_id: str) -> Path:
     return base
 
 
-def _save(base: Path, style: int, tint: int | None, picture: str | None) -> None:
+def _save(base: Path, mark: dict[str, Any], picture: str | None) -> None:
     for mime, suffix in KINDS.items():
         if mime != picture:
             with contextlib.suppress(FileNotFoundError):
                 (base / f"avatar.{suffix}").unlink()
-    payload = {"schema": AVATAR_SCHEMA, "style": style, "tint": tint, "picture": picture}
+    payload = {"schema": AVATAR_SCHEMA, **mark, "picture": picture}
     atomic_write(base / AVATAR_FILE, (json.dumps(payload) + "\n").encode("utf-8"))
 
 
 def set_mark(
-    root: Path, bot_id: str, *, style: int | None = None, tint: int | None = None
+    root: Path,
+    bot_id: str,
+    *,
+    style: int | None = None,
+    tint: int | None = None,
+    custom: str | None = None,
 ) -> dict[str, Any]:
-    """Use a generated mark; a style or tint left out keeps its value. The picture is removed."""
+    """Use a generated mark; a style or colour left out keeps its value. The picture is removed.
+
+    A tint and a colour of one's own (``custom``) take each other's place.
+    """
+    if tint is not None and custom is not None:
+        raise BotInvalid("use either a tint or a colour of your own", reason="options")
     with bots_lock(root):
         current = read_avatar(root, bot_id)
-        chosen = check_style(current["style"] if style is None else style)
-        shade = check_tint(current["tint"] if tint is None else tint)
-        _save(_writable_base(root, bot_id), chosen, shade, None)
+        mark = {key: current[key] for key in ("style", "tint", "custom")}
+        if style is not None:
+            mark["style"] = check_style(style)
+        if tint is not None:
+            mark.update(tint=check_tint(tint), custom=None)
+        if custom is not None:
+            mark.update(tint=None, custom=check_custom(custom))
+        _save(_writable_base(root, bot_id), mark, None)
     return read_avatar(root, bot_id)
 
 
@@ -195,7 +233,7 @@ def set_picture(root: Path, bot_id: str, data: bytes) -> dict[str, Any]:
         current = read_avatar(root, bot_id)
         base = _writable_base(root, bot_id)
         atomic_write(base / f"avatar.{KINDS[mime]}", raw)
-        _save(base, current["style"], current["tint"], mime)
+        _save(base, {key: current[key] for key in ("style", "tint", "custom")}, mime)
     return read_avatar(root, bot_id)
 
 
@@ -205,6 +243,7 @@ __all__ = [
     "MAX_PICTURE_BYTES",
     "STYLES",
     "TINTS",
+    "check_custom",
     "check_style",
     "check_tint",
     "default_style",

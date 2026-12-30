@@ -1,5 +1,6 @@
 """``alphas setup NAME`` (Spec 28 section 4.2): the run setup of an alpha, read from its source
 without running it, and, with ``--run``, the run of its matrix (``services/alpha_setup*.py``).
+``--lookahead`` checks the setup for look-ahead and runs nothing (``alpha_setup_lookahead``).
 ``--run --on NAME|auto|main`` sends the whole matrix as one job (``dispatch_on``, UX11-27) once
 the setup passes its checks here.
 
@@ -98,7 +99,7 @@ def _bounds(param: dict[str, Any]) -> str:
 
 
 def _spec_text(data: dict[str, Any]) -> str:
-    spec, plan = data["spec"], data["plan"]
+    spec, plan, look = data["spec"], data["plan"], data["lookahead"]
     time = spec["time"]
     head = render.record(
         [
@@ -131,6 +132,8 @@ def _spec_text(data: dict[str, Any]) -> str:
         ],
     )
     lines = [f"{chk['severity']}: {chk['text']}" for chk in data["checks"]]
+    if look is not None and look["status"] != "refused":  # a refused one is a check
+        lines.append(look["text"])
     return render.join(head, params, "\n".join(["Checks", *lines]) if lines else "")
 
 
@@ -196,13 +199,20 @@ def add(alphas_app: typer.Typer) -> None:
         confirm: Annotated[
             bool, typer.Option("--confirm", help="Start a run above 200 trials.")
         ] = False,
+        lookahead: Annotated[
+            bool,
+            typer.Option("--lookahead", help="Check the setup for look-ahead; not with --run."),
+        ] = False,
         on: On = None,
     ) -> Result:
         """The run setup the alpha declares (read without running it); --run runs its matrix."""
         from vector_trading.services import alpha_setup, alpha_setup_checks, alpha_setup_run
+        from vector_trading.services import alpha_setup_lookahead as setup_lookahead
 
         if mode not in MODES:
             raise ConfigError("--mode must be one or grid.")
+        if lookahead and run:
+            raise ConfigError("--lookahead only checks the setup: leave out --run.")
         if on is not None and not run:
             raise ConfigError("--on places the run of the matrix: give --run too.")
         given = dict(locals())
@@ -229,7 +239,13 @@ def add(alphas_app: typer.Typer) -> None:
             "plan": plan,
             "plans": {m: alpha_setup.plan(spec, setup, m) for m in MODES},
             "checks": checks,
+            "lookahead": None,
         }
+        if lookahead:
+            data["lookahead"], row = setup_lookahead.run(
+                env.settings, spec, setup, checks, cancel=env.cancel, progress=env.progress
+            )
+            data["checks"] = checks + ([row] if row else [])
         if not run:
             return Result(SCHEMA, data, lambda: _spec_text(data))
         if on is not None:

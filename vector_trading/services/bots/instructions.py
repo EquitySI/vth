@@ -127,6 +127,14 @@ PLATFORM_BOT: Final = (
     '- Save a note with: vth bots memory append {id} -- "<note>"\n'
 )
 
+#: Added to the platform text of every role (Spec 29 section 6.4): how an answer shows a picture.
+PLATFORM_PICTURES: Final = (
+    "- To show a picture in an answer, save a PNG, JPEG, GIF or WebP of at most 2 MiB as"
+    " `<id>.png` in the folder that `VT_CHAT_PICTURES_DIR` names, the one place outside this"
+    " directory for you to write to, and write `![what it shows](img:<id>)`. An `<id>` is lowercase"
+    " letters, digits, `-` and `_`.\n"
+)
+
 #: Added to the platform text of every role while a demo account is stored that can send (Spec 33
 #: section 14.10). It names no account: the user or the task does.
 PLATFORM_DEMO: Final = (
@@ -267,10 +275,11 @@ def render_tail(
     """Render the generated tail of ``AGENTS.md``, the text after :data:`TAIL_MARKER`.
 
     Sections, in this order and one blank line apart: Platform, Soul, Department (heads only),
-    Skills, Memory. The text of the files is read as text, so a NUL byte is replaced. With
-    ``demo_account`` the Platform section ends with :data:`PLATFORM_DEMO`.
+    Skills, Memory. The text of the files is read as text, so a NUL byte is replaced. The Platform
+    section has :data:`PLATFORM_PICTURES`, and with ``demo_account`` ends with
+    :data:`PLATFORM_DEMO`.
     """
-    platform = _platform_text(bot, role, department)
+    platform = f"{_platform_text(bot, role, department)}\n{PLATFORM_PICTURES}".rstrip("\n")
     if demo_account:
         platform = f"{platform}\n{PLATFORM_DEMO}".rstrip("\n")
     blocks = [
@@ -433,6 +442,7 @@ __all__ = [
     "PLATFORM_CHIEF",
     "PLATFORM_DEMO",
     "PLATFORM_HEAD",
+    "PLATFORM_PICTURES",
     "SOUL_TRUNCATED_NOTICE",
     "TAIL_MARKER",
     "DepartmentView",

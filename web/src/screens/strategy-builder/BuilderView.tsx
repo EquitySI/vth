@@ -4,10 +4,11 @@ import type { BuilderOptions, BuilderStep } from "../../design/contract/strategi
 import { EmptyState, Notice, Screen, Skeleton, Spinner, Stack, StepLine, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { CandidatesStep } from "./CandidatesStep";
-import { CombineStep } from "./CombineStep";
+import { CombineStep, ReturnsCombineStep } from "./CombineStep";
 import { CorrelationStep } from "./CorrelationStep";
 import { Running } from "./parts";
-import { ResultsStep } from "./ResultsStep";
+import { ResultsStep, ReturnsResultsStep } from "./ResultsStep";
+import type { ReturnsState } from "./ReturnsPanel";
 import { SaveDialog } from "./SaveDialog";
 import { stepItems, type BuilderAction, type BuilderModel } from "./model";
 import type { SaveAction, SaveModel } from "./save";
@@ -22,6 +23,8 @@ export interface BuilderViewProps {
   save: SaveModel;
   /** The results of `model.fit`, at the results step. */
   results?: ReactNode | undefined;
+  /** A Returns view of what is chosen now: its returns and their combination. */
+  returns: { view: ReturnsState; combination: ReturnsState; onShow: () => unknown; onCombine: () => unknown };
   dispatch: (action: BuilderAction) => void;
   onSaveAction: (action: SaveAction) => void;
   onSaveConfirm: () => unknown;
@@ -92,17 +95,28 @@ function Body(props: BuilderViewProps) {
     );
   }
   const toCandidates = () => props.onStep("candidates");
+  const { returns } = props;
+  const making = model.product === "returns";
+  const combined = returns.combination.status === "ready";
+  const makeStrategy = () => dispatch({ type: "product", product: "strategy" });
   return (
     <Stack gap={3}>
-      <StepLine label="Steps of the builder" steps={stepItems(model)} current={model.step} onPick={(id) => props.onStep(id as BuilderStep)} />
+      <StepLine label="Steps of the builder" steps={stepItems(model, combined)} current={model.step} onPick={(id) => props.onStep(id as BuilderStep)} />
       <Running model={model} onCancel={props.onCancel} />
       {model.step === "candidates" ? (
         <CandidatesStep
           choices={data.choices}
           model={model}
           dispatch={dispatch}
-          onNext={() => props.onStep(model.candidates.length === 1 ? "combine" : "correlation")}
+          onNext={() => props.onStep(making || model.candidates.length === 1 ? "combine" : "correlation")}
+          returns={returns.view}
+          combined={combined}
+          onShowReturns={returns.onShow}
         />
+      ) : making && model.step === "combine" ? (
+        <ReturnsCombineStep model={model} dispatch={dispatch} state={returns.combination} onCombine={returns.onCombine} onCandidates={toCandidates} />
+      ) : making ? (
+        <ReturnsResultsStep state={returns.combination} onCombine={() => props.onStep("combine")} onMakeStrategy={makeStrategy} />
       ) : model.step === "correlation" ? (
         <CorrelationStep
           choices={data.choices}

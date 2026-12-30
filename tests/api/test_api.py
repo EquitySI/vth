@@ -115,6 +115,22 @@ def test_a_failing_alpha_marks_the_job_and_the_run_failed(client: TestClient, sa
     assert client.get(f"/api/v1/runs/{started['run_id']}").json()["state"] == "failed"
 
 
+def test_an_alpha_made_or_saved_through_the_routes_belongs_to_the_person(
+    client: TestClient,
+) -> None:
+    def owner(name: str) -> object:
+        shown = client.post("/api/v1/cli", json={"argv": ["alphas", "show", name]}).json()
+        return shown["data"]["owner"]
+
+    you = {"kind": "person", "id": "user", "name": None}
+    source = client.post("/api/v1/alphas", json={"name": "made", "template": "blank"}).json()
+    assert owner("made") == you
+    text = source["source"].replace("made", "typed")
+    assert client.put("/api/v1/alphas/typed/source", json={"source": text}).status_code == 200
+    assert owner("typed") == you
+    assert owner("mom") is None  # a file written by hand
+
+
 def test_alpha_file_lifecycle_with_etag_and_diagnostics(client: TestClient) -> None:
     created = client.post("/api/v1/alphas", json={"name": "fresh", "template": "momentum"})
     assert created.status_code == 201
@@ -292,6 +308,32 @@ def test_a_run_prefix_that_names_two_runs_is_a_request_error(client: TestClient,
     assert client.get("/api/v1/runs/abcd0000000000011").status_code == 404
     assert client.get("/api/v1/runs/abcd000000000001").json()["state"] == "succeeded"
     assert client.get("/api/v1/runs", params={"page_size": 10}).json()["total"] == 2
+
+
+def test_runs_sort_by_a_figure_with_a_run_without_it_last(client: TestClient, home: Any) -> None:
+    from vector_trading.services.settings import load_settings
+    from vector_trading.services.store import Store
+
+    store = Store(load_settings({"VT_HOME": str(home)}).db_path)
+    figures: dict[str, dict[str, Any] | None] = {
+        "aaaa000000000001": {"total_return": 0.1, "max_drawdown": -0.1},
+        "aaaa000000000002": None,
+        "aaaa000000000003": {"total_return": 0.3, "max_drawdown": -0.3},
+    }
+    for run_id, metrics in figures.items():
+        store.create_run(run_id, "backtest", {})
+        store.finish_run(run_id, "succeeded" if metrics else "failed", 1, metrics=metrics)
+    store.close()
+
+    def ids(**query: Any) -> list[str]:
+        body = client.get("/api/v1/runs", params=query).json()
+        assert body["total"] == 3
+        return [run["id"][-1] for run in body["runs"]]
+
+    assert ids(sort="total_return") == ["3", "1", "2"]
+    assert ids(sort="total_return", desc=False) == ["1", "3", "2"]
+    assert ids(sort="max_drawdown", desc=False) == ["3", "1", "2"]
+    assert sorted(ids(sort="total_return; DROP TABLE runs")) == ["1", "2", "3"]
 
 
 def test_any_other_store_error_stays_an_internal_error(

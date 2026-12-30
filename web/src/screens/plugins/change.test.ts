@@ -89,7 +89,7 @@ describe("the review", () => {
     ).toEqual([
       "The account okx:desk: it becomes unavailable",
       "The alpha pair, which names it",
-      "The bot command ana/pos, which uses it",
+      "The agent command ana/pos, which uses it",
       "New bars of the dataset bars, which was downloaded from it",
       "The updates of the followed dataset bars",
       "The market profile tight, which extends it",

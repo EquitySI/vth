@@ -89,7 +89,7 @@ export function hasFilters(filters: RunsFilters): boolean {
 }
 
 /** The columns whose first sort runs upward: a name starts at A, a drawdown at the deepest. */
-const ASCENDING_FIRST = new Set(["alpha", "dataset", "profile"]);
+const ASCENDING_FIRST = new Set(["alpha", "dataset", "profile", "max_drawdown"]);
 
 export function runsReducer(local: RunsLocal, action: RunsAction): RunsLocal {
   switch (action.type) {
@@ -272,10 +272,15 @@ export function withoutRuns(model: RunsModel, ids: readonly string[]): RunsModel
   };
 }
 
-/** The sort choices of the app's list, which has no column headers to press. */
+/** The sort choices of the app's list, which has no column headers to press, and of the PC's Sort menu. A run without the
+ * figure is last in every one of them (`runs list --sort`). */
 export const SORT_CHOICES: { value: string; label: string; sort: RunsSort }[] = [
   { value: "created:desc", label: "Newest first", sort: { key: "created", asc: false } },
   { value: "created:asc", label: "Oldest first", sort: { key: "created", asc: true } },
+  { value: "total_return:desc", label: "Best total return", sort: { key: "total_return", asc: false } },
+  { value: "total_return:asc", label: "Worst total return", sort: { key: "total_return", asc: true } },
+  { value: "sharpe_ratio:desc", label: "Best Sharpe", sort: { key: "sharpe_ratio", asc: false } },
+  { value: "max_drawdown:asc", label: "Deepest drawdown", sort: { key: "max_drawdown", asc: true } },
   { value: "alpha:asc", label: "Alpha A to Z", sort: { key: "alpha", asc: true } },
   { value: "alpha:desc", label: "Alpha Z to A", sort: { key: "alpha", asc: false } },
 ];

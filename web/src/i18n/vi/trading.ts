@@ -41,7 +41,7 @@ export const trading: Readonly<Record<string, string>> = {
   // Logs (the trail of every account)
   "You": "Bạn",
   "Live session": "Phiên live",
-  "Unknown bot": "Bot không rõ",
+  "Unknown agent": "Agent không rõ",
   "Unknown device": "Thiết bị không rõ",
   "Order refused": "Lệnh bị từ chối",
   "Buy {}": "Mua {}",

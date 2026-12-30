@@ -19,6 +19,15 @@ export interface BotStats {
   over_limit: boolean;
 }
 
+/** The mark of an agent (`avatar` of `bots list` and `bots show`): the picture without its content, or null for a drawn mark. */
+export interface BotAvatar {
+  style: number;
+  tint: number | null;
+  /** A colour of one's own, `#rrggbb`; an older PC does not send it. */
+  custom?: string | null;
+  picture: { mime: string; bytes: number; sha256: string; path: string } | null;
+}
+
 export interface BotInfo {
   id: string;
   name: string;
@@ -35,6 +44,8 @@ export interface BotInfo {
   created_at: string;
   updated_at: string;
   stats: BotStats;
+  /** Its mark; an older PC does not send it. */
+  avatar?: BotAvatar | null;
   /** `bots list` only: a turn of the agent runs on the PC. */
   replying?: boolean;
   /** `bots list` only: the agent has schedules and every one of them is paused. */

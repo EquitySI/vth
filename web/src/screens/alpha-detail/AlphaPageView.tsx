@@ -86,6 +86,10 @@ type Opened =
   | { kind: "version"; version: PageVersion; source: string | null; error: string | null }
   | null;
 
+/** What the subtitle says of who made the alpha: nothing when it is not known. */
+const ownerText = (owner: AlphaPageData["alpha"]["owner"]): string[] =>
+  owner ? [owner.kind === "agent" ? `owner agent ${owner.name ?? owner.id}` : "owner you"] : [];
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Cannot reach the PC.");
 
 export function AlphaPageView(props: AlphaPageViewProps) {
@@ -148,7 +152,7 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
   const now = useNow();
   const chip = stateChip(data, running !== null);
   const last = data.runs[0];
-  const subtitle = [last ? `Last run ${last.id}, ${formatAgo(last.created, now)}` : "Never run", alpha.file ?? `alphas/${alpha.name}.py`].join(", ");
+  const subtitle = [last ? `Last run ${last.id}, ${formatAgo(last.created, now)}` : "Never run", alpha.file ?? `alphas/${alpha.name}.py`, ...ownerText(alpha.owner)].join(", ");
   const [opened, setOpened] = useState<Opened>(null);
   const version = versionLabel(data.versions);
 

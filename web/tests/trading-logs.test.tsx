@@ -214,7 +214,7 @@ describe("the reads of the trail", () => {
   it("says who in words", () => {
     const names = { bots: { analyst: "Analyst" }, devices: { d1: "Kim's phone" } };
     expect(["user", "bot:analyst", "device:d1", "live", "export", null, "bot:gone", "bot:unknown", "device:lost"].map((actor) => whoOf(actor, names))).toEqual([
-      "You", "Analyst", "Kim's phone", "Live session", "Export", "-", "gone", "Unknown bot", "Unknown device",
+      "You", "Analyst", "Kim's phone", "Live session", "Export", "-", "gone", "Unknown agent", "Unknown device",
     ]);
   });
 });

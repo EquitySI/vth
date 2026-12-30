@@ -75,6 +75,8 @@ _COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("context_json", "TEXT"),
         ("items_json", "TEXT"),
         ("thread_usage", "TEXT"),
+        ("files_json", "TEXT"),
+        ("by_agent", "INTEGER"),
     ),
 }
 

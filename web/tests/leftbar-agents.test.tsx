@@ -5,8 +5,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
 import { SIDEBAR_KEY } from "../src/components/workspace/useSidebar";
+import { Avatar } from "../src/design/primitives";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
+import { pictureOf } from "../src/screens/bots/agentsClient";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
 // The left bar of UX11-17: Home, Research, Live and Schedules, then Agents with its Search, Filter (Sort, Hide off
@@ -50,11 +52,19 @@ const PLUGINS = {
   ],
 };
 
+/** What the PC answers to `bots avatar --read` for one agent, by its id; a test sets it. */
+let pictures: Record<string, () => Promise<Envelope>> = {};
+/** What `bots list` answers; a test may give the agents their marks. */
+let listed: { items: unknown[]; total: number } = BOTS;
+const sent: string[][] = [];
+
 const transport: Transport = {
   async run(argv) {
+    sent.push(argv);
     const [a, b, c] = argv;
     if (a === "version") return ok({ version: "0.3.0", engine: "x", python: "3" });
-    if (a === "bots" && b === "list") return ok(BOTS);
+    if (a === "bots" && b === "list") return ok(listed);
+    if (a === "bots" && b === "avatar" && c === "--read") return pictures[argv.at(-1) ?? ""]?.() ?? { ok: false, schema: "vt.error.v1", error: { code: "NOT_FOUND", message: "no picture" } };
     if (a === "chat" && b === "sessions" && c === "list") return ok({ items: [] });
     if (a === "bots" && b === "schedules" && c === "list") return ok({ items: [] });
     return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
@@ -69,11 +79,11 @@ const pages: RouteObject[] = [
   ...["/settings", "/devices", "/plugins", "/plugins/:owner/:name", "/tutorial"].map((path) => ({ path, element: <p>page {path}</p> })),
 ];
 
-function renderShell(initial = "/") {
+function renderShell(initial = "/", client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter([{ element: <Layout />, children: pages }], { initialEntries: [initial] });
   const view = render(
     <I18nProvider>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <RouterProvider router={router} />
       </QueryClientProvider>
     </I18nProvider>,
@@ -89,6 +99,9 @@ beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
 
 beforeEach(() => {
   localStorage.clear();
+  sent.length = 0;
+  pictures = {};
+  listed = BOTS;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   vi.stubGlobal("innerWidth", 1280);
@@ -179,6 +192,103 @@ describe("the Agents group of the left bar", () => {
     expect(router.state.location.pathname).toBe("/");
     await act(async () => router.navigate("/agents/scout"));
     await waitFor(() => expect(agents().getByRole("button", { name: "Collapse Agents" })).toBeInTheDocument());
+  });
+});
+
+describe("the mark of an agent in the left bar", () => {
+  const PNG = "iVBORw0KGgo=";
+  /** `bots list` where one agent has this `avatar`. */
+  const withAvatar = (id: string, avatar: unknown) => ({ ...BOTS, items: BOTS.items.map((bot) => (bot.id === id ? { ...bot, avatar } : bot)) });
+  const picture = (sha256: string) => ({ style: 5, tint: 4, picture: { mime: "image/png", bytes: 8, sha256, path: ".vt/avatar.png" } });
+  const answer = (id: string, sha256: string, base64 = PNG) => ok({ bot_id: id, style: 5, tint: 4, picture: { ...picture(sha256).picture, base64 } });
+  const mark = (name: RegExp) => agents().getByRole("link", { name }).querySelector("[data-size]") as HTMLElement;
+  const reads = () => sent.filter((argv) => argv[1] === "avatar");
+  const refresh = (client: QueryClient) => act(async () => void (await client.invalidateQueries({ queryKey: ["bots", "sidebar"] })));
+  const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  it("is the style and the tint that `bots list` gives, and reads nothing for them", async () => {
+    listed = withAvatar("analyst", { style: 3, tint: 2, picture: null });
+    renderShell();
+    await agents().findByRole("link", { name: /Analyst/ });
+    const { container } = render(<Avatar name="Analyst" size={28} art={{ style: 3, seed: "Analyst", tint: 2, custom: null, picture: null }} />);
+    expect(mark(/Analyst/)).toHaveAttribute("data-tint", "2");
+    expect(mark(/Analyst/).innerHTML).toBe((container.firstElementChild as HTMLElement).innerHTML);
+    // Another style is another drawing.
+    expect(mark(/Analyst/).innerHTML).not.toBe(mark(/Father/).innerHTML);
+    expect(reads()).toEqual([]);
+  });
+
+  it("is the colour of one's own that `bots list` gives", async () => {
+    listed = withAvatar("analyst", { style: 3, tint: null, custom: "#2f6f9f", picture: null });
+    renderShell();
+    await agents().findByRole("link", { name: /Analyst/ });
+    expect(mark(/Analyst/)).toHaveStyle({ background: "#2f6f9f" });
+    expect(mark(/Analyst/)).not.toHaveAttribute("data-tint");
+    expect(reads()).toEqual([]);
+  });
+
+  it("is the agent's own picture, with the mark in its place while the picture is on its way", async () => {
+    let send: (envelope: Envelope) => void = () => undefined;
+    pictures = { analyst: () => new Promise((resolve) => (send = resolve)) };
+    listed = withAvatar("analyst", picture("sha-on-its-way"));
+    renderShell();
+    await agents().findByRole("link", { name: /Analyst/ });
+    await waitFor(() => expect(reads()).toEqual([["bots", "avatar", "--read", "--", "analyst"]]));
+    expect(mark(/Analyst/)).toHaveAttribute("data-tint", "4");
+    expect(mark(/Analyst/).querySelector("img")).toBeNull();
+    await act(async () => send(answer("analyst", "sha-on-its-way")));
+    await waitFor(() => expect(mark(/Analyst/).querySelector("img")).toHaveAttribute("src", `data:image/png;base64,${PNG}`));
+  });
+
+  it("reads a picture once for two refreshes of the bar, and again when it is another one", async () => {
+    const client = newClient();
+    pictures = { analyst: async () => answer("analyst", "sha-first") };
+    listed = withAvatar("analyst", picture("sha-first"));
+    renderShell("/", client);
+    await waitFor(() => expect(mark(/Analyst/).querySelector("img")).not.toBeNull());
+    await refresh(client);
+    await refresh(client);
+    expect(sent.filter((argv) => argv[0] === "bots" && argv[1] === "list").length).toBeGreaterThanOrEqual(3);
+    expect(reads()).toHaveLength(1);
+
+    pictures = { analyst: async () => answer("analyst", "sha-second", "c2Vjb25k") };
+    listed = withAvatar("analyst", picture("sha-second"));
+    await refresh(client);
+    await waitFor(() => expect(mark(/Analyst/).querySelector("img")).toHaveAttribute("src", "data:image/png;base64,c2Vjb25k"));
+    expect(reads()).toHaveLength(2);
+
+    // A mark chosen in place of the picture.
+    listed = withAvatar("analyst", { style: 1, tint: 0, picture: null });
+    await refresh(client);
+    await waitFor(() => expect(mark(/Analyst/).querySelector("img")).toBeNull());
+    expect(mark(/Analyst/)).toHaveAttribute("data-tint", "0");
+  });
+
+  it("shares the read with the Agents page", async () => {
+    pictures = { analyst: async () => answer("analyst", "sha-shared") };
+    await pictureOf("analyst", "sha-shared");
+    listed = withAvatar("analyst", picture("sha-shared"));
+    renderShell();
+    await waitFor(() => expect(mark(/Analyst/).querySelector("img")).not.toBeNull());
+    expect(reads()).toHaveLength(1);
+  });
+
+  it("stays the mark when the picture cannot be read, and the rest of the bar stands", async () => {
+    listed = withAvatar("analyst", picture("sha-refused"));
+    renderShell();
+    await agents().findByRole("link", { name: /Analyst/ });
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    expect(mark(/Analyst/)).toHaveAttribute("data-tint", "4");
+    expect(mark(/Analyst/).querySelector("img")).toBeNull();
+    expect(rowNames()).toEqual(["Father", "Analyst", "Scout", "Helper"]);
+    // Not kept: the next one who asks reads it.
+    pictures = { analyst: async () => answer("analyst", "sha-refused") };
+    await expect(pictureOf("analyst", "sha-refused")).resolves.toBe(`data:image/png;base64,${PNG}`);
+  });
+
+  it("never draws another picture than the one the list names", async () => {
+    pictures = { analyst: async () => answer("analyst", "sha-newer") };
+    await expect(pictureOf("analyst", "sha-older")).rejects.toThrow();
   });
 });
 

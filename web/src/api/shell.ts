@@ -93,5 +93,6 @@ export async function readSidebarBots(): Promise<SidebarBot[]> {
     replying: bot.replying,
     paused: bot.paused,
     last_spoke_at: bot.last_spoke_at,
+    avatar: bot.avatar,
   }));
 }

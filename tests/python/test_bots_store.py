@@ -1129,11 +1129,11 @@ def test_the_avatar_of_the_list_says_what_the_picture_is_and_never_holds_it(tmp_
 
     store = BotStore(tmp_path, lambda: datetime(2026, 12, 26, tzinfo=UTC))
     store.create("scout", name="Scout")
-    plain = {"style": default_style("scout"), "tint": None, "picture": None}
+    plain = {"style": default_style("scout"), "tint": None, "custom": None, "picture": None}
     assert store.avatar("scout") == plain
 
     set_mark(store.root, "scout", style=3, tint=2)
-    assert store.avatar("scout") == {"style": 3, "tint": 2, "picture": None}
+    assert store.avatar("scout") == {"style": 3, "tint": 2, "custom": None, "picture": None}
 
     raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
     set_picture(store.root, "scout", raw)
@@ -1141,5 +1141,6 @@ def test_the_avatar_of_the_list_says_what_the_picture_is_and_never_holds_it(tmp_
     assert store.avatar("scout") == {
         "style": 3,
         "tint": 2,
+        "custom": None,
         "picture": {"mime": "image/png", "bytes": len(raw), "sha256": digest},
     }

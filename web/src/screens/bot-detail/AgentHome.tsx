@@ -5,8 +5,8 @@ import { useNow } from "../shared/clock";
 import { formatAgo, plural } from "../shared/format";
 import { NEED_WORD, formatUntil, type Automation, type NeedRow, type NeedsView } from "./agentPage";
 
-// The Home tab of an agent (UX11-35, design agent-page): what needs the person (`bots needs`: failed runs, confirmations
-// and share requests) with how many are closed, its Automations (its schedules, each with Run now), and its latest
+// The Home tab of an agent (UX11-35, design agent-page): what needs the person (`bots needs`: failed runs, confirmations,
+// share requests and questions) with how many are closed, its Automations (its schedules, each with Run now), and its latest
 // sessions.
 
 export interface AgentHomeProps {
@@ -29,7 +29,7 @@ export interface AgentHomeProps {
   onAllSessions: () => void;
 }
 
-const NEED_ICON: Record<NeedRow["kind"], IconName> = { failed: "alert", confirmation: "shield", share: "layers" };
+const NEED_ICON: Record<NeedRow["kind"], IconName> = { failed: "alert", confirmation: "shield", share: "layers", question: "message" };
 const LATEST = 5;
 
 function Needs(props: AgentHomeProps) {

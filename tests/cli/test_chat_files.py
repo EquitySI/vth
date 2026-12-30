@@ -10,14 +10,17 @@ to 2 MiB each. No file's content reaches a log, an error, the stored message or 
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import os
+import sqlite3
 import stat
 import struct
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -484,6 +487,109 @@ def test_send_gives_codex_the_pictures_as_images(home: Path) -> None:
     assert f"--image={folder / 'chart.png'}" in argv
     assert not any(word.startswith("--image") and "report.pdf" in word for word in argv)
     assert str(folder / "report.pdf") in argv[-1]
+
+
+def _shown(home: Path, session: str) -> list[Any]:
+    """The ``attachments`` of each message of the session, as ``chat sessions show`` gives them."""
+    out = _run(home, "chat", "sessions", "show", session)
+    assert out.code == 0, out.stdout
+    assert str(home) not in out.stdout
+    return [message["attachments"] for message in out.json()["data"]["messages"]]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
+def test_a_stored_question_keeps_its_files_without_content_or_path(
+    home: Path, session: str
+) -> None:
+    _fake_harness(home, "claude")
+    added = _add(home, session, "notes.txt", f"{MARKER}\n").json()["data"]["file"]
+    sent = _run(home, "chat", "send", session, "look", "--file", "notes.txt").json()["data"]
+    assert _run(home, "chat", "send", session, "and now without").code == 0
+
+    asked, answered, plain, _answer = _shown(home, session)
+
+    assert asked == [{**added, "present": True}]
+    assert set(asked[0]) == {"name", "kind", "mime", "bytes", "sha256", "present"}
+    assert sent["attachments"] == [added]  # as in the `start` event: `present` is of a read only
+    assert answered is None  # an answer has no files of the person
+    assert plain == []
+    database = b"".join(p.read_bytes() for p in (home / "chat").glob("chat.sqlite3*"))
+    assert MARKER.encode() not in database
+    assert str(home).encode() not in database
+
+
+@pytest.mark.parametrize("change", ["deleted", "other size", "symlink", "folder", "linked folder"])
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
+def test_a_file_that_is_gone_is_not_present(home: Path, session: str, change: str) -> None:
+    _fake_harness(home, "claude")
+    assert _add(home, session, "notes.txt", "1234").code == 0
+    assert _add(home, session, "kept.txt", "kept").code == 0
+    argv = ["chat", "send", session, "look", "--file", "notes.txt", "--file", "kept.txt"]
+    assert _run(home, *argv).code == 0
+    folder = _attached(home, session)
+    path = folder / "notes.txt"
+
+    if change == "linked folder":
+        folder.rename(home / "elsewhere")
+        folder.symlink_to(home / "elsewhere")
+    else:
+        path.unlink()
+    if change == "other size":
+        path.write_text("12345")
+    elif change == "symlink":
+        (home / "other.txt").write_text("1234")
+        path.symlink_to(home / "other.txt")
+    elif change == "folder":
+        path.mkdir()
+
+    [asked, _answer] = _shown(home, session)
+    kept = change != "linked folder"
+    assert [(f["name"], f["present"]) for f in asked] == [("notes.txt", False), ("kept.txt", kept)]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        '[{"name": "../../secret.txt", "bytes": 4}]',
+        '[{"name": "notes.txt"}]',
+        "[1]",
+        "{",
+        '{"a": 1}',
+    ],
+)
+def test_a_changed_record_never_leaves_the_folder_or_fails(
+    home: Path, session: str, stored: str
+) -> None:
+    (home / "chat" / "files" / "secret.txt").parent.mkdir(parents=True, exist_ok=True)
+    (home / "chat" / "files" / "secret.txt").write_text("1234")
+    assert _add(home, session, "notes.txt", "1234").code == 0
+    store = ChatStore(get_db_path(home))
+    asked = store.add_message(session, "user", "look")
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn, conn:
+        conn.execute("UPDATE messages SET files_json = ? WHERE id = ?;", (stored, asked.id))
+
+    [attachments] = _shown(home, session)
+
+    assert not [f for f in attachments or [] if f["present"]]
+
+
+def test_a_message_from_before_has_no_attachments(home: Path, session: str) -> None:
+    ChatStore(get_db_path(home)).add_message(session, "user", "hello")
+    assert _shown(home, session) == [None]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
+@pytest.mark.parametrize(("bot", "stored"), [(None, 0), ("scout", 1)])
+def test_a_question_says_whether_an_agent_sent_it(
+    home: Path, session: str, monkeypatch: pytest.MonkeyPatch, bot: str | None, stored: int
+) -> None:
+    _fake_harness(home, "claude")
+    if bot is not None:
+        monkeypatch.setenv("VT_BOT_ID", bot)
+    assert _run(home, "chat", "send", session, "hello").code == 0
+    with contextlib.closing(sqlite3.connect(get_db_path(home))) as conn:
+        rows = conn.execute("SELECT role, by_agent FROM messages ORDER BY rowid;").fetchall()
+    assert rows == [("user", stored), ("assistant", None)]
 
 
 def test_send_refuses_files_before_anything_is_stored(home: Path, session: str) -> None:
