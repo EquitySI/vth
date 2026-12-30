@@ -134,15 +134,15 @@ def resting(
     listed: Iterable[Mapping[str, Any]],
     sent: Mapping[str, datetime],
     numbers: Mapping[str, Iterable[str]],
-    bare: Iterable[str],
+    extra: Iterable[str],
     now: datetime,
 ) -> Resting:
-    """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` and ``bare``
+    """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` and ``extra``
     are what :func:`_numbers` knows of the orders. In doubt it says so."""
     ours: list[str] = []
     doubt = False
     recent = {order_id for order_id, at in sent.items() if now - at <= _DAY}
-    unsure = not recent.isdisjoint(bare)
+    unclear = not recent.isdisjoint(extra)
     for state in listed:
         if state["status"] in _FINAL:
             continue
@@ -150,7 +150,7 @@ def resting(
         if order_id in sent:
             ours.append(order_id)
         elif number := state["venue_order_id"]:
-            doubt = doubt or unsure or not recent.isdisjoint(numbers.get(str(number), ()))
+            doubt = doubt or unclear or not recent.isdisjoint(numbers.get(str(number), ()))
         else:
             doubt = doubt or bool(recent)
     return Resting(ours, doubt)
