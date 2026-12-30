@@ -648,9 +648,9 @@ caps of the account are those of section 3.12, checked by the service for every 
 **The open orders.** `tests/logic/resting_world.py` is the world of section 3.11 with a venue where an order rests
 until it is filled or cancelled. A cancel can be refused, get no answer or change nothing, an order can fill between
 two reads, and the process can die at every step. LIV-R22 is judged by what the venue saw: when a bar is decided no
-order of the session is open there, and no order got two cancels of the session. One story in four is in doubt: no
-cancel is sent then and the bar is skipped. The log of the gate shows how many cases of each kind the tests of
-LIV-R21 and LIV-R22 ran, in the lines that begin with `DRAWN`.
+order of the session is open there, and no order got two cancels of the session. One story in four plans a doubt, and
+about 12 of 100 meet one: no cancel is sent then and the bar is skipped. The log of the gate shows how many cases of
+each kind the tests of LIV-R21 and LIV-R22 ran, in the lines that begin with `DRAWN`.
 
 **The model.** `proofs/tla/LiveLimit.tla` adds the open orders to `LiveSession.tla`: 2 bars of 1 order and 3 bad
 things, then 2 orders. The gate turns off the look before a claim and the mark before a cancel, one at a time, and
@@ -710,6 +710,11 @@ reference, which needs Java.
    the disk at every commit, and on a shared computer the disk is busy. A suite whose tests ask only for a
    temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
    Where there is no `/dev/shm`, Python takes its usual temporary folder.
+   Each file of `tests/logic` runs in exactly one suite of `logic.json`: `tests/test_logic_changed.py` checks it. The
+   first suite names the folder and leaves out every file that another suite names, so a new file runs there until it
+   gets a place. The first three suites have `--maxschedchunk=1`, too. None of them takes more than half of its time
+   limit alone on the build computer, so that a busy one still ends with a result. One that grows beyond that is split
+   again, and its limit stays.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
    LIV-R14, LIV-R15, LIV-R17 to LIV-R19 and LIV-R22 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that

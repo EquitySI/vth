@@ -327,3 +327,28 @@ def test_no_pytest_suite_of_the_gate_prints_stacks() -> None:
         assert ("-o", "faulthandler_timeout=0") in pairwise(command), command
     options = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert options["tool"]["pytest"]["ini_options"]["faulthandler_timeout"] == 120
+
+
+LOGIC_TESTS = "tests/logic"
+
+
+def test_each_logic_test_file_runs_in_exactly_one_group() -> None:
+    """So the groups together run each test of `tests/logic` once: no group leaves out some tests of a
+    file, and one takes every file that no group names, also a new one."""
+    groups = [
+        suite
+        for suite in manifests()["logic.json"]["tests"]
+        if any(word.startswith(LOGIC_TESTS) for word in suite["command"])
+    ]
+    assert not [
+        suite["command"] for suite in groups if {"-k", "--deselect"} & set(suite["command"])
+    ]
+
+    def runs(command: list[str], file: str) -> bool:
+        return bool({LOGIC_TESTS, file} & set(command)) and f"--ignore={file}" not in command
+
+    files = {f"{LOGIC_TESTS}/{path.name}" for path in (ROOT / LOGIC_TESTS).glob("test_*.py")}
+    for file in sorted(files | {f"{LOGIC_TESTS}/test_a_new_file.py"}):
+        assert sum(runs(suite["command"], file) for suite in groups) == 1, file
+    for suite in groups:
+        assert set(suite["files"]) == {file for file in files if runs(suite["command"], file)}
