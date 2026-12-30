@@ -705,6 +705,11 @@ reference, which needs Java.
    the disk at every commit, and on a shared computer the disk is busy. A suite whose tests ask only for a
    temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
    Where there is no `/dev/shm`, Python takes its usual temporary folder.
+   Each file of `tests/logic` runs in exactly one suite of `logic.json`: `tests/test_logic_changed.py` checks it. The
+   first suite names the folder and leaves out every file that another suite names, so a new file runs there until it
+   gets a place. The first three suites have `--maxschedchunk=1`, too. None of them takes more than half of its time
+   limit alone on the build computer, so that a busy one still ends with a result. One that grows beyond that is split
+   again, and its limit stays.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
    LIV-R14, LIV-R15, LIV-R17 to LIV-R19 and LIV-R22 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that
