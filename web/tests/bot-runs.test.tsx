@@ -86,7 +86,8 @@ describe("the runs on the bot's page", () => {
     fireEvent.click(row("Daily login").getByRole("button", { name: /^Log of Daily login/ }));
     const viewer = await screen.findByRole("dialog", { name: "Log of Daily login" });
     expect(await within(viewer).findByText("refused")).toBeInTheDocument();
-    expect(seen.at(-1)).toEqual(["bots", "schedules", "log", "--tail", "200", "--", "scout", "login.1"]);
+    expect(seen).toContainEqual(["bots", "schedules", "log", "--tail", "200", "--", "scout", "login.1"]);
+    expect(seen.filter((argv) => argv[2] === "log")).toHaveLength(1);
   });
 
   it("says when no run opened a chat in 7 days", async () => {

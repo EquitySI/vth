@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { cli } from "./cli";
 
 /**
  * The workspace shell against a real server (Spec 16 sections 13.1, 18.1 and 20, as UX11-17 changed it): a left bar of Home, Research,
@@ -170,4 +172,26 @@ test("the bots of the PC are rows of the sidebar and a press on one opens its pa
   await expect(row).toBeVisible();
   await row.click();
   await expect(page).toHaveURL(/\/agents\/analyst-e2e$/);
+});
+
+test("a row of an agent has the mark of the agent's page, and a new one at the bar's next refresh", async ({ page, request }) => {
+  /** The colour and the drawing of the mark in `place`, whatever its size. */
+  const mark = (place: Locator) => place.locator("span[data-tint]").first().evaluate((one) => `${one.getAttribute("data-tint")} ${one.querySelector("svg")?.innerHTML ?? "no drawing"}`);
+  const set = async (style: string, tint: string) => expect((await cli(request, ["bots", "avatar", "--style", style, "--tint", tint, "--", "analyst-e2e"])).ok()).toBe(true);
+  await set("5", "2");
+  await page.goto("/agents/analyst-e2e");
+  const row = sidebar(page).locator("a[data-agent]").filter({ hasText: /analyst/i }).first();
+  const button = page.getByRole("button", { name: /^Change the avatar of / }).first();
+  await expect(button).toBeVisible();
+  await expect.poll(() => mark(row)).toMatch(/^2 /);
+  const first = await mark(row);
+  expect(first).not.toContain("no drawing");
+  expect(await mark(button)).toBe(first);
+  await page.screenshot({ path: `${SHOTS}/left-bar-marks.png` });
+
+  await set("3", "4");
+  await page.reload();
+  await expect.poll(() => mark(row)).toMatch(/^4 /);
+  await expect.poll(() => mark(button)).toBe(await mark(row));
+  expect(await mark(row)).not.toBe(first);
 });

@@ -247,7 +247,7 @@ export function readyOf(workerId: string, worker: ReadyReport | null, main: Read
     const match: PluginMatch = !found ? "missing" : order === 0 ? "matches" : order < 0 ? "older" : "newer";
     return { id: one.name, display: one.display, tier: tierOfRow(one.tier), version: found?.version ?? null, main_version: one.version, match, install: match === "matches" ? null : installCommand(one.name) };
   });
-  return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins, spool: spoolOf(worker) };
+  return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins, spool: spoolOf(worker), accepts_commands: worker?.accepts ? worker.accepts.includes(COMMAND_JOB) : null };
 }
 
 const isJobState = (value: string): value is JobState => (JOB_STATES as readonly string[]).includes(value);
