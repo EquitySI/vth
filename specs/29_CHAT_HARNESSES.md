@@ -585,6 +585,19 @@ field exists, and an older vth sends none: a client then shows no state.
    that started it to the one that ended it, by a clock that never goes back. A call that still runs, one whose start
    was not seen and one stored by an older vth have no `ms`.
 
+### 5.5 What an empty chat suggests (`suggestions`)
+
+`chat sessions list` has `suggestions: {basis, items}`: three sentences by the first thing the home lacks. The PC counts
+the names of files and looks for one row; it opens no dataset, runs no alpha and asks no model. The field is left out
+for an agent (`VT_BOT_ID` is set). A client without the field shows the three of `ready`.
+
+| `basis` | When | `items` |
+|---|---|---|
+| `no_data` | no dataset | "Help me get my first dataset", "What can you do for me here?", "What data do I need for a first test?" |
+| `no_alpha` | data, no file in the folder of the alphas (a name that starts with `_` is no alpha) | "Write a simple momentum alpha for my data", "What is in my newest dataset?", "What makes a good first alpha?" |
+| `no_run` | an alpha, no backtest that ended well | "Run a backtest of my newest alpha", "Explain what my newest alpha does", "Check my newest alpha for look-ahead" |
+| `ready` | else | "How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?" |
+
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
 If `FTS5` is unavailable in the Python SQLite build, search gracefully falls back to `LIKE %query%`.
@@ -810,7 +823,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args and the custom provider (`--provider-name`, `--provider-url`, `--provider-key-secret`, section 2.4); path, extra args and the provider only on a person's own terminal, section 3 rule 5 |
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
-| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4) |
+| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4); `suggestions`: what an empty chat suggests (section 5.5) |
 | `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history, and in `items` the rows of every turn, the running one too (section 5.4) |
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |

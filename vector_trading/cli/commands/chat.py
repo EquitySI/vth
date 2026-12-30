@@ -552,7 +552,12 @@ def add(app: typer.Typer) -> None:
                 ("updated_at", "Updated (UTC)", "l"),
             ],
         )
-        return Result("vt.chat.sessions.list.v1", {"items": rows}, table)
+        data: dict[str, Any] = {"items": rows}
+        if not os.environ.get("VT_BOT_ID"):  # an agent needs no suggestion what to ask
+            from vector_trading.services.chat.suggestions import suggestions
+
+            data["suggestions"] = suggestions(env.settings)
+        return Result("vt.chat.sessions.list.v1", data, table)
 
     # -- sessions show -------------------------------------------------------------------------
 
