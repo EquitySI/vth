@@ -362,6 +362,7 @@
     {"id": "LIV-F22", "file": "vector_trading/services/live_orders.py", "find": "    return _look(runner, sent) == Resting([], False)\n", "replace": "    return True\n", "noticed_by": ["LIV-R22", "runs:live_limit"]},
     {"id": "LIV-F23", "file": "vector_trading/services/live_orders.py", "find": "    runner.files.write(runner.state)\n    kind, value = ", "replace": "    kind, value = ", "noticed_by": ["LIV-R22", "runs:live_limit"]},
     {"id": "LIV-F24", "file": "vector_trading/services/live_orders.py", "find": "    if found.doubt:\n        return False\n", "replace": "", "noticed_by": ["LIV-R22", "runs:live_limit"]},
+    {"id": "LIV-F26", "file": "vector_trading/services/live_orders.py", "find": "    unsure = not recent.isdisjoint(bare)\n", "replace": "    unsure = False\n", "noticed_by": ["LIV-R22"]},
     {"id": "LIV-F25", "file": "vector_trading/services/live.py", "find": "order_style: OrderStyle = \"market\",", "replace": "order_style: OrderStyle = \"limit_at_close\",", "noticed_by": ["LIV-R23"]},
     {"id": "SRC-F1", "file": "vector_trading/services/sources/__init__.py", "find": "    why = install_proof.problem(cls, owner)\n    if why is None:\n        return None\n", "replace": "    why = install_proof.problem(cls, owner)\n    if why is None or cls.id == \"yahoo\":\n        return None\n", "noticed_by": ["SRC-R1"]},
     {"id": "SRC-F2", "file": "vector_trading/services/sources/ws.py", "find": "    if host not in named:\n", "replace": "    if not any(host.startswith(name) for name in named):\n", "noticed_by": ["SRC-R2"]},

@@ -27,7 +27,7 @@ from vector_trading.connectors.models import (
     Side,
     TimeInForce,
 )
-from vector_trading.connectors.send_journal import NOT_PLACED, acknowledged
+from vector_trading.connectors.send_journal import NOT_PLACED, acknowledged, stored_ack
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.valuation import exactly, order_value
 from vector_trading.services.live_journal import of_a_session
@@ -134,21 +134,25 @@ def resting(
     listed: Iterable[Mapping[str, Any]],
     sent: Mapping[str, datetime],
     numbers: Mapping[str, Iterable[str]],
+    bare: Iterable[str],
     now: datetime,
 ) -> Resting:
-    """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` holds the ids
-    that have each number of the venue."""
+    """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` and ``bare``
+    are what :func:`_numbers` knows of the orders. In doubt it says so."""
     ours: list[str] = []
     doubt = False
+    recent = {order_id for order_id, at in sent.items() if now - at <= _DAY}
+    unsure = not recent.isdisjoint(bare)
     for state in listed:
         if state["status"] in _FINAL:
             continue
         order_id = state["client_order_id"]
         if order_id in sent:
             ours.append(order_id)
+        elif number := state["venue_order_id"]:
+            doubt = doubt or unsure or not recent.isdisjoint(numbers.get(str(number), ()))
         else:
-            named = numbers.get(str(state["venue_order_id"]), ())
-            doubt = doubt or any(name in sent and now - sent[name] <= _DAY for name in named)
+            doubt = doubt or bool(recent)
     return Resting(ours, doubt)
 
 
@@ -179,6 +183,21 @@ def _sent(runner: _Runner) -> dict[str, datetime]:
     }
 
 
+def _numbers(runner: _Runner) -> tuple[dict[str, set[str]], set[str]]:
+    """What is known of the orders beside their names, for :func:`resting`."""
+    rows = runner.desk.audit(runner.ref.key).read()
+    numbers = {name: set(ids) for name, ids in acknowledged(rows).items()}
+    for order_id, line in runner.journal.settled().items():
+        if line["venue_order_id"]:
+            numbers.setdefault(line["venue_order_id"], set()).add(order_id)
+    ids = {
+        str(row.get("client_order_id"))
+        for row in rows
+        if stored_ack((row,), str(row.get("client_order_id")))
+    }
+    return numbers, ids.difference(*numbers.values())
+
+
 def _look(runner: _Runner, sent: Mapping[str, datetime]) -> Resting:
     """What rests at the venue now. Only this read is repeated, as every other one (LIV-R15)."""
     key = runner.ref.key
@@ -194,12 +213,8 @@ def _look(runner: _Runner, sent: Mapping[str, datetime]) -> Resting:
             break
         runner._failed_read([value], document, [])
     runner.pauses.good()
-    numbers = {name: set(ids) for name, ids in acknowledged(runner.desk.audit(key).read()).items()}
-    for order_id, line in runner.journal.settled().items():
-        if line["venue_order_id"]:
-            numbers.setdefault(line["venue_order_id"], set()).add(order_id)
     now = runner.clock()
-    found = resting(value, sent, numbers, now)
+    found = resting(value, sent, *_numbers(runner), now)
     # A mark is of use while its order can still be shown as open.
     marks = runner.state["cancels"]
     kept = [i for i in marks if i in found.ours or (i in sent and now - sent[i] <= _DAY)]
