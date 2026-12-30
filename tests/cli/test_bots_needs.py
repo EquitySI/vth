@@ -3,7 +3,10 @@ status fields (UX11-12)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +21,7 @@ from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.schedule_store import ScheduleStore
+from vector_trading.services.chat import ChatStore, get_db_path
 from vector_trading.services.settings import load_settings
 
 NEW_COMMANDS = (
@@ -104,6 +108,117 @@ def test_needs_lists_closes_and_counts(pbt: Callable[..., Out], home: Path) -> N
     after = _ok(pbt("bots", "needs", "analyst", "--json"))
     assert (after["total"], after["closed"]) == (0, 3)
     assert _err(pbt("bots", "needs", "nobody", "--json"))["code"] == "BOT_NOT_FOUND"
+
+
+def _asked(home: Path, answer: str, *, bot: str = "analyst", by_agent: bool = False) -> str:
+    """A chat of the agent whose newest message is ``answer``; its session id."""
+    store = ChatStore(get_db_path(home))
+    session = store.create_session("claude", "haiku", title="Private title", bot_id=bot).id
+    store.add_message(session, "user", "Look at VN30", files=[], by_agent=by_agent)
+    store.add_message(session, "assistant", answer)
+    return session
+
+
+def _questions(pbt: Callable[..., Out], *options: str) -> list[dict[str, Any]]:
+    items = _ok(pbt("bots", "needs", "analyst", *options, "--json"))["items"]
+    return [item for item in items if item["kind"] == "question"]
+
+
+def test_an_answer_that_ends_with_a_question_is_a_need_until_someone_writes(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _ok(pbt("bots", "create", "analyst", "--json"))
+    assert _questions(pbt) == []  # no chat database yet, and none is made
+    assert not get_db_path(home).exists()
+    session = _asked(home, "VN30 has gaps.\n\nShall I fill them?  \n\n")
+    _asked(home, "Whose chat?", bot="scout")
+    store = ChatStore(get_db_path(home))
+    answer = store.get_messages(session)[-1]
+
+    [row] = _questions(pbt)
+    text = pbt("bots", "needs", "analyst")
+
+    assert row == {
+        "id": f"question:{answer.id}",
+        "kind": "question",
+        "title": "Asks you something",
+        "detail": "Shall I fill them?",
+        "at": f"{answer.created_at[:19]}Z",
+        "session": session,
+        "command": None,
+    }
+    assert "Asks you something" in text.stdout
+    store.add_message(session, "user", "Yes", files=[], by_agent=False)
+    assert _questions(pbt) == []
+
+
+def test_a_question_goes_when_it_is_seen_and_a_new_one_comes(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _ok(pbt("bots", "create", "analyst", "--json"))
+    session = _asked(home, "Shall I start?")
+
+    seen = _ok(pbt("bots", "needs", "analyst", "--seen", "--json"))
+    assert (seen["items"], seen["marked"], seen["closed"]) == ([], 1, 1)
+    assert _questions(pbt) == []
+
+    store = ChatStore(get_db_path(home))
+    store.add_message(session, "user", "Yes", files=[], by_agent=False)
+    store.add_message(session, "assistant", "Started. Shall I stop at noon?")
+    assert [row["detail"] for row in _questions(pbt)] == ["Started. Shall I stop at noon?"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "detail"),
+    [
+        ("Go on\uff1f", "Go on\uff1f"),  # the full-width question mark
+        ("Done.\nIs it right?\n```\nx = 1\n```\n", "Is it right?"),
+        (f"{'a' * 300}?", "a" * 200),
+        ("Is it right?\nI think so.", None),
+        ("Look:\n```sql\nSELECT 1\n-- right?\n```", None),
+        ("Look:\n~~~\n```\nright?\n~~~", None),
+        ("Look:\n```\nnever closed?", None),
+        ("Look:\n````\n```\nstill code?\n````\nDone.", None),
+        ("", None),
+    ],
+)
+def test_the_last_line_outside_a_code_block_decides(
+    pbt: Callable[..., Out], home: Path, answer: str, detail: str | None
+) -> None:
+    _ok(pbt("bots", "create", "analyst", "--json"))
+    _asked(home, answer)
+    assert [row["detail"] for row in _questions(pbt)] == ([] if detail is None else [detail])
+
+
+def test_a_question_to_another_agent_or_of_a_running_turn_is_no_need(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _ok(pbt("bots", "create", "analyst", "--json"))
+    _asked(home, "Shall I tell you more?", by_agent=True)
+    session = _asked(home, "Shall I go on?")
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    work = {"state": "working", "since": at, "beat": at, "pid": os.getpid(), "turn": "m_1"}
+    store = ChatStore(get_db_path(home))
+    store.change_work(session, lambda _work: work)
+    assert _questions(pbt) == []
+
+    store.change_work(session, lambda _work: {**work, "state": "done"})
+    assert [row["session"] for row in _questions(pbt)] == [session]
+
+
+def test_a_chat_database_from_before_gives_its_questions_and_is_not_changed(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _ok(pbt("bots", "create", "analyst", "--json"))
+    _asked(home, "Shall I go on?")
+    path = get_db_path(home)
+    with contextlib.closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("ALTER TABLE messages DROP COLUMN by_agent;")
+        conn.execute("ALTER TABLE sessions DROP COLUMN work_json;")
+    before = path.read_bytes()
+
+    assert [row["detail"] for row in _questions(pbt)] == ["Shall I go on?"]
+    assert path.read_bytes() == before
 
 
 def test_request_pending_approve_and_deny(pbt: Callable[..., Out], home: Path) -> None:

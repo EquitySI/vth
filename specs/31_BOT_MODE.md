@@ -888,6 +888,24 @@ regular files below `files/` (no links), recursively.
 without a call for each agent. `tint` and `picture` may be null; a picture is `{"mime", "bytes", "sha256"}`, never its
 content, which `bots avatar --read` gives. A client that does not know the field ignores it.
 
+`bots needs <bot_id>` (`vt.bots.needs.v1`) lists what the bot needs from the person, newest first: rows of the kinds
+`failed`, `confirmation`, `share` and `question`, each `{id, kind, title, detail, at, session, command}`. A question is
+
+```json
+{"id": "question:m_0123456789ab", "kind": "question", "title": "Asks you something",
+ "detail": "Shall I fill the gaps?", "at": "2026-12-31T05:00:00Z", "session": "s_0123456789ab", "command": null}
+```
+
+A chat of the bot gives one when all of this holds; no model is asked:
+
+- its newest message is an answer of the bot, and no turn of the chat runs ([Spec 29](29_CHAT_HARNESSES.md) section 5.4);
+- the last line of that answer that is not empty and is in no fenced code block ends with `?` or the full-width `？`;
+  `detail` is that line, cut at 200 characters;
+- the message before it did not come from another agent (`by_agent`, Spec 29 section 5.1).
+
+The row goes when a message is written in that chat, and with `--seen`. The chat database is only read; one that lacks
+a column of a later version counts as one where no turn runs and no agent wrote.
+
 `Department` (the `data` of `vt.departments.show.v1`, `create`, `edit`; items of `list`):
 
 ```json

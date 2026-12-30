@@ -472,13 +472,16 @@ def add(app: typer.Typer) -> None:
         bot_id: Annotated[str, typer.Argument(help="Bot id.")],
         seen: Annotated[
             bool,
-            typer.Option("--seen", help="Close the failed runs and confirmations listed now."),
+            typer.Option(
+                "--seen", help="Close the failed runs, confirmations and questions listed now."
+            ),
         ] = False,
     ) -> Result:
-        """What a bot needs from you: failed runs, confirmations and share requests."""
+        """What a bot needs from you: failed runs, confirmations, questions and share requests."""
         from vector_trading.services.bots.needs import needs
+        from vector_trading.services.chat.harnesses import get_db_path
 
-        data = needs(_schedules(env), bot_id, seen=seen)
+        data = needs(_schedules(env), bot_id, chat_db=get_db_path(env.settings.home), seen=seen)
         table = render.table(
             data["items"],
             [
