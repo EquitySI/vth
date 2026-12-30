@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AvatarPicker, type AvatarSize, type AvatarValue } from "../../design/primitives";
+import { writtenTint } from "../../screens/bots/agentsData";
 
 // The picture of an agent that is kept on the PC (design agent-avatar): the picker, whose every choice is written at once
 // with `bots avatar`. One command runs at a time: while it does, only the last choice made after it waits, so stepping
@@ -27,7 +28,7 @@ export function AvatarField({ name, value, size, caption, disabled, onSave }: Av
     if (!busy.current) {
       setPicked(null);
     }
-  }, [value.art.style, value.art.tint, value.picture]);
+  }, [value.art.style, value.art.tint, value.art.custom, value.picture]);
 
   const save = async (first: AvatarValue) => {
     busy.current = true;
@@ -45,7 +46,8 @@ export function AvatarField({ name, value, size, caption, disabled, onSave }: Av
       setPicked(null);
     }
   };
-  const choose = (next: AvatarValue) => {
+  const choose = (choice: AvatarValue) => {
+    const next = { ...choice, art: { ...choice.art, tint: writtenTint(choice.art, (picked ?? value).art) } };
     setPicked(next);
     setProblem(null);
     if (busy.current) {

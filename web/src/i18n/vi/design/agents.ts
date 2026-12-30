@@ -57,6 +57,7 @@ export const agents: Readonly<Record<string, string>> = {
   "Tint {n}": "Sắc {}",
   "Follow the name": "Theo tên",
   "Custom colour": "Màu tùy chọn",
+  "Your own colour": "Màu của bạn",
   "Upload or paste": "Tải lên hoặc dán",
   "Upload a picture": "Tải ảnh lên",
   "or paste an image": "hoặc dán một ảnh",

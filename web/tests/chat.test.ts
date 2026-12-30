@@ -15,7 +15,7 @@ import {
 } from "../src/api/commands";
 import { dismissJob } from "../src/api/jobs";
 import type { ChatEvent } from "../src/design/contract/chat";
-import { createChatApi, hitsOf, messageOf as chatMessageOf, sendMessage, sessionOf, usageOf } from "../src/screens/chat/client";
+import { botChoices, createChatApi, hitsOf, messageOf as chatMessageOf, sendMessage, sessionOf, usageOf } from "../src/screens/chat/client";
 import { type DockLoad, HIDDEN, inPickerOrder } from "../src/screens/dock/client";
 import { composeDock } from "../src/screens/dock/useDock";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
@@ -380,6 +380,11 @@ describe("the Chat and Bot Dock clients", () => {
     expect(usageOf({ input_tokens: "10" })).toBeNull();
     expect(usageOf(null)).toBeNull();
     expect(usageOf({ output_tokens: Number.NaN })).toBeNull();
+  });
+
+  it("botChoices gives each agent its mark, with a colour of one's own", async () => {
+    setTransport(fake((argv) => ({ ok: true, schema: "vt.ok.v1", data: argv[1] === "list" ? { items: [{ id: "analyst", name: "Analyst", enabled: true }] } : { bot_id: "analyst", style: 3, tint: null, custom: "#2f6f9f", picture: null } })));
+    expect((await botChoices(new Map()))[0]?.avatar).toMatchObject({ style: 3, tint: null, custom: "#2f6f9f" });
   });
 
   it("hitsOf lists a chat once, with its newest matching line and its bot", () => {

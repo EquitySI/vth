@@ -13,7 +13,7 @@ import { toErrorView, useResource } from "../shared/resource";
 import { AgentsView } from "./AgentsView";
 import { AppAgentsView, type AppAgentsViewProps } from "./AppAgentsView";
 import { agentsClient, modelIdOf, type AgentsClient } from "./agentsClient";
-import { harnessIdOf, hiredTemplates, templateOf, type AgentsData } from "./agentsData";
+import { harnessIdOf, hiredTemplates, templateOf, writtenTint, type AgentsData } from "./agentsData";
 import { agentsReducer, createReducer, emptyCreate, initialAgentsUi, nameProblem, teamSize, type CreateForm } from "./agents";
 import { botsChanged } from "./changed";
 import type { BotsManage } from "./manage";
@@ -125,7 +125,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
       .create({ name: form.name.trim(), description: form.description, harness: form.harness, model, template: form.template })
       .then(async (bot) => {
         // The agent is made: a refused picture is said on its page, and the agent stays.
-        const mark = picture ? { png: base64Of(picture) } : { style: art.style, tint: art.tint };
+        const mark = picture ? { png: base64Of(picture) } : { style: art.style, tint: writtenTint({ ...art, seed: bot.name }, made?.avatar ?? null), custom: art.custom };
         const avatar = await client.setAvatar(bot.id, mark).then(
           () => "",
           () => "&avatar=refused",
