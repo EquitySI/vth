@@ -1070,3 +1070,43 @@ versions), NEXT-17 (a version in `backtest` and `paper`), NEXT-28 (assign a vers
 NEXT-42 (the strategy screens on the PC), NEXT-50 (switch a version through its gates), UX-08k and
 UX-08l (member returns, methods, the method check and the Run slot) and BACK-B8 (the strategy leg
 of a book).
+
+## 18. The Returns view, and its combination
+
+`strategies returns` sets the daily returns of a few alphas that trade one symbol side by side, on
+the days they share ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2). It is
+research: it has no profile, nothing of it is stored, it has no version, and no account can run it.
+
+With `--method` the candidates are also **combined** (`combined` of `vt.strategies.returns.v1`, null
+without a method; `services/strategies/returns_combine.py`):
+
+- **The weights are fitted as a fit does it**: the walk-forward of 5.1, the selection of 3.3, the
+  methods of 4.1 and the limits of 4.2, over the shared days, with the `correlation` and
+  `walk_forward` defaults of section 12 (252 days fitted, 63 tested, no embargo). There is no
+  holdout, so the last fold ends on the last shared day. A weight never uses a day of its own test
+  window. `--cap`, `--floor` and `--max-change` replace the defaults of `weights`. One candidate has
+  the weight 1 and no cap.
+- **The result is a mix of daily returns, not a backtest**: on each test day, the sum of each
+  member's weight times its return. The weights hold for every day of a fold. Positions are not
+  netted, and a change of the weights trades nothing. It is net of the fees and slippage of each
+  candidate's own backtest, and of no others.
+- **`metrics`** has the three blocks of a fit with the same keys: out of sample (the test days),
+  equal weight (the same members at `1 / n`, with no change cap) and in sample (the mean over the
+  folds of each fold's mix on its own training window, its total return too). `fee_rate`,
+  `turnover`, `cost_drag`, `win_rate` and `round_trips` are null: a mix has no orders of its own.
+  The risk-free rate is 0. The days per year are those of the profile stored with each run; when one
+  is unknown or two differ, `sharpe_ratio` and `annual_volatility` are null and the rest stays.
+- **`series`** is the test days in order: the growth of 10,000, the same at equal weight, and the
+  drawdown from the running peak. **`next`** has the weights fitted on the last 252 days, for the
+  days after the view.
+- **A refusal** is `STRATEGY_INVALID` with a `reason`: `walk_forward` for fewer than 315 shared days
+  (252 + 63), `weights` for limits out of range or that a window cannot hold.
+
+| Field of `combined` | What |
+|---|---|
+| `method`, `weights` | the method asked for; `{cap, floor, max_change}` |
+| `walk_forward` | `{mode, window_days, step_days, embargo_days}` |
+| `folds[]` | `{fold, train, test, method_used, members, dropped}`: `train` and `test` are `{start, end, days}`, a member is `{candidate, target, weight}`, a dropped one `{candidate, reason, of}` |
+| `next` | `{method_used, members}`, a member is `{candidate, weight}` |
+| `metrics` | `{out_of_sample, in_sample, equal_weight}` |
+| `series` | `{dates, equity, equal_weight, drawdown}` |

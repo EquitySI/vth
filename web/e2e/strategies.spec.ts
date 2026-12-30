@@ -1,17 +1,29 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // Strategies (S-39 to S-41) on a real server with a temporary home: the examples are generated through the `cli` helper, a
 // strategy of two example alphas is built in /strategies/new (Correlation, Combine, the holdout, Save), and the list and the
 // detail show it: the list as a dense table with Filter, Columns, a row menu, a footer and its period, and the detail with
 // Start paper (simulated). The Returns view reads two backtests of one symbol, the code method of the Combine step checks a
-// method without running it, and the Run section of a sandbox account of the bundled `fake` connector shows what runs and the five-step change with
-// each gate as numbers. The screens call only the server they came from; no venue is reached.
+// method without running it, the Returns view of two alphas of one symbol is combined walk-forward and read in Results, and the
+// Run section of a sandbox account of the bundled `fake` connector shows what runs and the five-step change with each gate as
+// numbers. The screens call only the server they came from; no venue is reached.
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
 };
+
+/** The page beside the menu, or one part of it, whole, at a desktop width and at 1024 px. */
+async function shotPage(page: Page, name: string, part: Locator = page.getByRole("main").last()) {
+  if (!shots) return;
+  const size = page.viewportSize();
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 2000 });
+    await part.screenshot({ path: `${shots}/${name}-${width}.png` });
+  }
+  if (size) await page.setViewportSize(size);
+}
 
 const DATASET = "example_sim";
 const PROFILE = "sim_perp_example";
@@ -19,6 +31,16 @@ const ALPHAS = ["demo_momentum", "demo_reversion"];
 const NAME = "e2e_blend";
 /** The one symbol both alphas are backtested on for the Returns view. */
 const TARGET = "ALPHA";
+/** Two alphas that trade a symbol on its own; the example ones rank the symbols, so they hold nothing of one alone. */
+const SINGLES = ["e2e_follow", "e2e_revert"];
+const singleSource = (name: string) => `from vector_trading import DataFrame, Series, register_alpha, ta
+
+
+@register_alpha(name="${name}", description="One symbol against its mean")
+def ${name}(df: DataFrame, window: int = ${name === "e2e_follow" ? 40 : 5}) -> Series:
+    close, mean = df["close"], ta.ts_ema(df["close"], span=window)
+    return ${name === "e2e_follow" ? "(close > mean) * 1.0 - (close < mean) * 1.0" : "(close < mean) * 1.0 - (close > mean) * 1.0"}
+`;
 const RUN_ACCOUNT = "fake:e2e-run";
 const CREDENTIALS = JSON.stringify({ api_key: "fake-value", api_secret: "fake-value" });
 
@@ -134,6 +156,11 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await shot(page, "strategy-builder-holdout-confirm");
   await confirm.getByRole("button", { name: "Look once" }).click();
   await expect(page.getByRole("table", { name: "Metrics of the holdout beside the design period" })).toBeVisible({ timeout: 300_000 });
+  // Its equity beside equal weight stands above the table.
+  await expect(page.getByRole("img", { name: /^Holdout equity against equal weight: Holdout ends at / })).toBeVisible({ timeout: 60_000 });
+  // The card alone: the one above it names who looked.
+  const card = page.locator("div").filter({ has: page.getByRole("heading", { name: "Holdout result" }) }).filter({ has: page.getByRole("img", { name: /^Holdout equity/ }) });
+  await shotPage(page, "holdout-equity", card.last());
   await expect(page.getByRole("button", { name: "Looked at" })).toBeDisabled();
   const looks = await cli(request, ["runs", "list", "--kind", "strategy_holdout", "--page-size", "50"]);
   expect(((await looks.json()).data.items as unknown[]).length).toBe(1);
@@ -289,6 +316,64 @@ test("the Returns view reads one backtest of the target per alpha, says it is re
   await expect(page.getByText("Backtest each candidate on the target alone: a Returns view takes one symbol.")).toBeVisible();
   await shot(page, "strategy-builder-returns-refused");
   // Nothing was saved, fitted or assigned by the view.
+  expect(sent.map((call) => call.argv).filter((argv) => argv[0] === "strategies" && ["save", "fit", "assign"].includes(argv[1] ?? ""))).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test("a Returns view is combined and read in Results, a refusal stays in Combine, and a strategy is made from it", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const outside = watchOutside(page);
+  const sent = watchCommands(page);
+  for (const alpha of SINGLES) {
+    await ok(request, ["alphas", "save", alpha, "-"], singleSource(alpha));
+    await ok(request, ["backtest", "--alpha", alpha, "--dataset", DATASET, "--symbols", TARGET]);
+  }
+  const steps = page.getByRole("navigation", { name: "Steps of the builder" });
+
+  await page.goto(`/research/strategies/new?step=results&candidates=${SINGLES.join(",")}&mode=returns&target=${TARGET}`);
+  await expect(page.getByText("Combine the returns first")).toBeVisible({ timeout: 60_000 });
+  await expect(steps.getByRole("button", { name: "Correlation Shown with the returns" })).toBeDisabled();
+  await page.getByRole("button", { name: "Go to Combine" }).click();
+
+  // Two candidates cannot hold the default cap of 0.20: the refusal and what to do stand in this step.
+  await page.getByRole("button", { name: "Combine the returns" }).click();
+  await expect(page.getByText("The weights were refused")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/a cap of 0\.2 needs at least 5/)).toBeVisible();
+  await expect(page).toHaveURL(/step=combine/);
+  await shotPage(page, "returns-combine-refused");
+
+  await page.getByRole("textbox", { name: "Cap per member" }).fill("0.6");
+  for (const [method, label] of [["equal", "Equal weight"], ["inverse_vol", "Inverse volatility"], ["risk_parity", "Risk parity"]] as const) {
+    if (method !== "equal") {
+      await steps.getByRole("button", { name: /^Combine/ }).click();
+      await page.getByRole("combobox", { name: "Method" }).click();
+      await page.getByRole("option", { name: new RegExp(`^${label}`) }).click();
+      // Another method: the result of the one before is gone.
+      await steps.getByRole("button", { name: /^Results/ }).click();
+      await expect(page.getByText("Combine the returns first")).toBeVisible();
+      await page.getByRole("button", { name: "Go to Combine" }).click();
+    }
+    await shotPage(page, `returns-combine-${method}`);
+    await page.getByRole("button", { name: "Combine the returns" }).click();
+    await expect(page.getByRole("table", { name: "Figures of the combination" })).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByRole("img", { name: /^Combined equity against equal weight: / })).toBeVisible();
+    await expect(page.getByRole("img", { name: /^Drawdown of the combination: / })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Folds of the combination" }).getByRole("row").nth(1)).toContainText(label);
+    await expect(page.getByRole("table", { name: "Weights for the next days" })).toContainText("%");
+    await expect(page.getByText("Net of the fees and slippage of each candidate's own backtest.")).toBeVisible();
+    await shotPage(page, `returns-results-${method}`);
+  }
+  const limits = ["--cap", "0.6", "--floor", "0.01", "--max-change", "0.1"];
+  expect(sent.map((call) => call.argv).filter((argv) => argv[1] === "returns" && argv.includes("0.6"))).toEqual(
+    ["equal", "inverse_vol", "risk_parity"].map((method) => ["strategies", "returns", "--target", TARGET, "--candidates", SINGLES.join(","), "--method", method, ...limits]),
+  );
+
+  await expect(page.getByText("A Returns view is not saved and cannot run on an account. A strategy needs a profile for its fees, slippage and gates.")).toBeVisible();
+  await page.getByRole("button", { name: "Make a strategy from this" }).click();
+  await expect(page.getByRole("radio", { name: "Strategy" })).toBeChecked();
+  await expect(page).toHaveURL(new RegExp(`candidates=${SINGLES.join(",")}`));
+  await expect(page).not.toHaveURL(/mode=returns/);
+  await expect(page.getByRole("button", { name: "Check correlation" })).toBeEnabled();
   expect(sent.map((call) => call.argv).filter((argv) => argv[0] === "strategies" && ["save", "fit", "assign"].includes(argv[1] ?? ""))).toEqual([]);
   expect(outside).toEqual([]);
 });

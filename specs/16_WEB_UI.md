@@ -3394,7 +3394,31 @@ What each step shows:
   member's weight over time; each member's cumulative contribution and the line "Netting, costs and
   limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
   contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
-  a note.
+  a note. After a look the card "Holdout result" draws the equity of the look above its table, 110 px
+  high, with the equal-weight line and the start value of the fit's backtest as its baseline. It reads
+  `["runs", "series", RUN, "--what", W]` of the look's own run (`W`: `equity`, `equal_weight`). A failed
+  read says so with **Try again**, and the table stays; a look without the series says "This look has no
+  equity series."; without equal weight the holdout line stands alone.
+
+**A Returns view** (`mode=returns` with `target` in the address) is the other product of the same steps,
+for research only (Spec 40 section 18). It starts no job, it is never saved, and it cannot run on an
+account. Source: `["strategies", "returns", "--target", SYMBOL, "--candidates", "a,b"]`, and the same
+with `"--method", M, "--cap", C, "--floor", F, "--max-change", X` to combine; one candidate holds weight 1
+and sends the method alone.
+- **Candidates**: the target instead of the dataset and the profile, then the returns with each
+  candidate's own figures and their correlation. The Correlation step says "Shown with the returns" and
+  cannot be opened.
+- **Combine**: the three built-in methods with cap, floor and change cap, and **Combine the returns**. A
+  method written as code stays check only. A refusal stands in this step with its message and what to do,
+  and the view of before stays.
+- **Results**: the figures in the three blocks (out of sample, in sample, equal weight), with "-" for a
+  figure a mix of returns does not have; the growth of 10,000 with equal weight; the drawdown; each fold
+  with its weights and what it dropped; the weights for the next days. It says "Net of the fees and
+  slippage of each candidate's own backtest." Below it: "A Returns view is not saved and cannot run on an
+  account. A strategy needs a profile for its fees, slippage and gates." with **Make a strategy from
+  this**, which opens Candidates of a strategy with the same candidates. Before there is a combination:
+  "Combine the returns first".
+- A change of the target, the candidates, the method or a limit takes the old result away.
 
 | State | Shows |
 |---|---|
