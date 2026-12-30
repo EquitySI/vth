@@ -479,12 +479,16 @@ order without a `limit_price` has no trusted price either, but `constraints` ref
 reports as open (`PENDING`, `NEW`, `PARTIALLY_FILLED`, `UNKNOWN`); `history` is the account's order
 audit, oldest first, and is empty with `--open`.
 
-`unknown` holds the orders that vth handed to the venue without writing an answer, oldest first, and is
-empty with `--open`. `UnknownOrder` is `{at: dt, client_order_id: str, state: str, symbol: str?, side: str?, type: str?, qty: str?, limit_price: str?, order_value: str?, venue_order_id: str?, settled_at: dt?}`.
-`state` is `result unknown`, or what a live session settled later: `at_venue`, `not_at_venue`,
-`day_over` or `by_person`; `settled_at` and `venue_order_id` come from there and are null before.
+`unknown` holds the orders that vth handed to the venue and whose result it never learned, oldest first, and is
+empty with `--open`. An order is there when the audit has neither the venue's acknowledgement nor a definite
+refusal (`ORDER_CONSTRAINT`, `ORDER_REJECTED`) of every send of it.
+`UnknownOrder` is `{at: dt, client_order_id: str, state: str, symbol: str?, side: str?, type: str?, qty: str?, limit_price: str?, order_value: str?, venue_order_id: str?, settled_at: dt?}`.
+`state` is `result unknown`, or what was settled later: `at_venue` or `day_over` by this command, which looks
+up the orders of a demo account at the venue, or `at_venue`, `not_at_venue`, `day_over` or `by_person` by a live
+session. `settled_at` and `venue_order_id` come from there and are null before. While a live session runs, an
+answer of this command is not stored, and its `settled_at` is null.
 `notes` are plain sentences: how to find out the result, and that the send journal could not be read when
-it is missing or damaged.
+it is damaged, or missing although the audit has sent orders.
 
 ### 4.43 `vt.connectors.fills.v1`
 
