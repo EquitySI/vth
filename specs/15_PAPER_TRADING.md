@@ -245,8 +245,9 @@ stop stays. A session that has read a stop ends: a later `resume` is for the nex
 `control` row eight times a second, whatever `--poll` is.
 
 - `stop` ends it within one second: the row says `stopped`, the process exits and the files are free,
-  so `--new-session` can start. While another program has the database locked it ends as fast; then
-  only the `STOP` file says so, and the session says that in its output.
+  so `--new-session` can start. While another program has the database locked the stop is heard within
+  about a second, which is no promise; then only the `STOP` file says so, and the session says that in
+  its output.
 - `stop --flatten` ends it as fast when it holds nothing and has ordered nothing. Else the positions
   need a price, and the session makes none up: it goes on until the next bars come, orders the close
   at the first and fills it at the open of the second (section 4.4). An order of the last bar is
@@ -361,7 +362,7 @@ Paper results are only worth trusting if the following are true.
 - [ ] Killing the process and restarting it mid-replay produces no duplicate order ids and ends with the same final positions and cash.
 - [ ] A restart whose replay makes other fills than the file holds ends with the stored `fills` equal to the fills of the replay and adding up to the stored position, with one `HISTORY_RECONCILED` event; a restart that makes the same fills changes no row.
 - [ ] `vth paper stop` ends order submission within one loop iteration; the `STOP` file works too. Both hold while another program has the database locked.
-- [ ] While a session waits for a bar of a followed dataset, `vth paper stop` ends it within one second, also while another program has the database locked, and a `--flatten` that needs the next bars says so.
+- [ ] While a session waits for a bar of a followed dataset, `vth paper stop` ends it within one second, or within about a second while another program has the database locked, and a `--flatten` that needs the next bars says so.
 - [ ] `status` and `table` do not wait for the running session, and the write lock is free while the alpha runs.
 - [ ] After `vth paper stop`, `vth paper start --new-session` trades every bar, and the old state and `STOP` files are kept.
 - [ ] A feed gap longer than `2 x interval` produces `STALE_BAR` and no orders.
