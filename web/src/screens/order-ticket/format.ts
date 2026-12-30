@@ -34,14 +34,26 @@ export const SOURCE_WORDS: Record<PriceSource, string> = {
   reference_price: "the reference price",
 };
 
+/** Every check the service names (Spec 33 D8). One it adds later shows under its own name. */
 const CHECK_LABEL: Record<string, string> = {
+  order_right: "Right to order",
+  agent_demo_account: "Demo account for an agent",
+  demo_endpoint: "Demo address of the venue",
+  halt: "Halt file",
   live_enabled: "Trading enabled",
   caps_currency: "Caps currency",
+  authenticated: "Sign-in session",
+  price_band: "Price band",
   valuation: "Valuation",
+  constraints: "Limits of the instrument",
+  order_value: "Order value",
   min_notional: "Smallest value",
   max_order_value: "Largest order",
   max_orders_per_day: "Orders today",
   max_notional_per_day: "Value today",
+  venue_rules: "Rules of the venue",
+  order_id: "Order id",
+  order_audit: "Order audit",
   send_journal: "Send journal",
 };
 

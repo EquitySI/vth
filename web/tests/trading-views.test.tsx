@@ -485,6 +485,42 @@ describe("Orders", () => {
     await waitFor(() => expect(screen.queryByText("fake:b could not be read")).toBeNull());
   });
 
+  const STUCK = { at: "2026-12-10T08:40:00Z", client_order_id: "stuck-1", state: "result unknown", symbol: "BTCUSDT", side: "BUY", type: "LIMIT", qty: "0.7", limit_price: "90000" };
+  const withUnknown = (...unknown: unknown[]) => ({ orders: { ...freshPc().orders, "fake:a": () => ok({ key: "fake:a", open_orders: [OPEN], history: HISTORY, unknown, notes: [] }) } });
+
+  it("an order whose result is unknown says so and not to send it again, also when the audit has no row for it", async () => {
+    open("/trading/orders", withUnknown(STUCK));
+    await screen.findByText("open-1");
+    const row = rowOfId("stuck-1");
+    expect(row.getByText("Result unknown")).toBeInTheDocument();
+    expect(row.queryByText("0")).toBeNull();
+    const notice = screen.getByText("vth asks the venue. Do not send it again.").closest("[role=status]") as HTMLElement;
+    expect(within(notice).getByText("Result unknown")).toBeInTheDocument();
+    expect(within(notice).getByText("fake:a stuck-1")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["at_venue", "At the venue"],
+    ["not_at_venue", "Not at the venue"],
+    ["day_over", "Its day is over"],
+    ["by_person", "Settled by a person"],
+  ])("an order that is %s says %s, in one row and with no warning", async (state, words) => {
+    open("/trading/orders", withUnknown({ ...STUCK, state }));
+    await screen.findByText("open-1");
+    expect(rowOfId("stuck-1").getByText(words)).toBeInTheDocument();
+    expect(screen.getAllByText("stuck-1")).toHaveLength(1);
+    expect(screen.queryByText("vth asks the venue. Do not send it again.")).toBeNull();
+    expect(translate(words, "vi")).not.toBe(words);
+  });
+
+  it("a line that holds only the id is a row without a side, a symbol or a figure", async () => {
+    open("/trading/orders", withUnknown({ at: STUCK.at, client_order_id: "stuck-1", state: "result unknown" }));
+    await screen.findByText("open-1");
+    const row = rowOfId("stuck-1");
+    expect(row.getByText("Result unknown")).toBeInTheDocument();
+    expect(row.queryByText(/^(Buy|Sell|Market|Limit|0)$/)).toBeNull();
+  });
+
   const askCancel = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Actions of fake:a/open-1" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Cancel order/ }));
@@ -952,6 +988,13 @@ describe("every text of Live, Orders and Positions has a Vietnamese entry", () =
     await screen.findByText("the venue did not answer");
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     expect(own(missing(textsOf(document.body))).filter((text) => text !== "the venue did not answer")).toEqual([]);
+  });
+
+  it("Orders with an order whose result is unknown", async () => {
+    const stuck = { at: "2026-12-10T08:40:00Z", client_order_id: "past-stuck", state: "result unknown", symbol: "BTCUSDT", side: "BUY", type: "LIMIT", qty: "0.7", limit_price: "90000" };
+    open("/trading/orders", { orders: { ...freshPc().orders, "fake:a": () => ok({ key: "fake:a", open_orders: [OPEN], history: HISTORY, unknown: [stuck], notes: [] }) } });
+    await screen.findByText("vth asks the venue. Do not send it again.");
+    expect(own(missing(textsOf(document.body)))).toEqual([]);
   });
 
   it("Orders and the cancel question", async () => {

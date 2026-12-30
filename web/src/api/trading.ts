@@ -29,6 +29,7 @@ import {
   type Fill,
   type OrderState,
   type Snapshot,
+  type UnknownOrder,
   accountFills,
   accountOrders,
   accountSnapshot,
@@ -186,16 +187,57 @@ function pastRow(account: string, rows: readonly AuditRow[], fills: readonly Fil
   };
 }
 
-/** Every order of an account: the open ones first (as the venue gives them), then each order the audit sent that is
- * not open, newest first. */
-export function ordersOf(account: string, open: readonly OrderState[], history: readonly unknown[], fills: readonly Fill[]): TradingOrder[] {
+/** What the service says of an order that has no result (Spec 33 section 5.7). */
+const UNKNOWN_STATUS: Readonly<Record<string, string>> = {
+  "result unknown": "RESULT_UNKNOWN",
+  at_venue: "AT_VENUE",
+  not_at_venue: "NOT_AT_VENUE",
+  day_over: "DAY_OVER",
+  by_person: "BY_PERSON",
+};
+
+/** An order of `unknown` that is not open. Its fills and a sent cancel say more than the list; a part of the fills says so
+ * only for an order that is known to be at the venue. */
+function unknownRow(account: string, entry: UnknownOrder, rows: readonly AuditRow[], fills: readonly Fill[]): TradingOrder {
+  const [fill] = fills;
+  const symbol = entry.symbol ?? fill?.symbol;
+  const side = entry.side ?? fill?.side;
+  const known = pastRow(account, rows, fills);
+  const filled = sumDecimals(fills.map((item) => item.qty));
+  const limit = entry.limit_price ?? null;
+  const all = entry.qty != null && fills.length > 0 && atLeast(filled, entry.qty);
+  const settled = all ? "FILLED" : known?.status === "FILLED" || known?.status === "CANCELED" ? known.status : null;
+  const part = entry.state === "at_venue" && fills.length > 0 ? "PARTIALLY_FILLED" : null;
+  return {
+    account,
+    open: false,
+    client_order_id: entry.client_order_id,
+    symbol: symbol ?? "",
+    side: side ?? "BUY",
+    type: entry.type ?? (limit === null ? "MARKET" : "LIMIT"),
+    qty: entry.qty ?? filled,
+    filled_qty: filled,
+    limit_price: limit,
+    status: settled ?? part ?? UNKNOWN_STATUS[entry.state] ?? "UNKNOWN",
+    updated_at: newest([entry.at, ...(entry.settled_at ? [entry.settled_at] : []), ...rows.map((row) => row.at), ...fills.map((item) => item.at)]),
+    price: limit ?? onlyPrice(fills),
+    ...(symbol && side && entry.qty ? {} : { bare: true }),
+  };
+}
+
+/** Every order of an account, each id once: the open ones first (as the venue gives them), then each order the audit sent
+ * or the service has no result for (`unknown`) that is not open, newest first. */
+export function ordersOf(account: string, open: readonly OrderState[], history: readonly unknown[], fills: readonly Fill[], unknown: readonly UnknownOrder[] = []): TradingOrder[] {
   const audit = history as readonly AuditRow[];
   const fillsOf = (id: string) => fills.filter((fill) => fill.client_order_id === id);
   const openIds = new Set(open.map((order) => order.client_order_id));
-  const past = [...new Set(audit.filter(isSentSubmit).map((row) => row.client_order_id))]
+  const without = new Map(unknown.map((entry) => [entry.client_order_id, entry]));
+  const past = [...new Set([...audit.filter(isSentSubmit).map((row) => row.client_order_id), ...without.keys()])]
     .filter((id) => !openIds.has(id))
     .flatMap((id) => {
-      const row = pastRow(account, audit.filter((entry) => entry.client_order_id === id), fillsOf(id));
+      const rows = audit.filter((entry) => entry.client_order_id === id);
+      const entry = without.get(id);
+      const row = entry ? unknownRow(account, entry, rows, fillsOf(id)) : pastRow(account, rows, fillsOf(id));
       return row ? [row] : [];
     })
     .sort((a, b) => time(b.updated_at) - time(a.updated_at));
@@ -213,10 +255,12 @@ export interface AccountReads {
   snapshot: Snapshot | null;
   open_orders: OrderState[] | null;
   history: unknown[] | null;
+  /** The orders without a result; an older vth lists none. */
+  unknown: UnknownOrder[];
   fills: Fill[] | null;
 }
 
-const NOT_READ = (key: string, status: AccountStatus): AccountReads => ({ key, status, snapshot: null, open_orders: null, history: null, fills: null });
+const NOT_READ = (key: string, status: AccountStatus): AccountReads => ({ key, status, snapshot: null, open_orders: null, history: null, unknown: [], fills: null });
 
 async function statusOf(key: string): Promise<AccountStatus> {
   const account = (await viewed(listAccounts, "connectors accounts")).find((row) => row.key === key);
@@ -244,6 +288,7 @@ export async function accountReads(key: string, parts: ReadParts = ALL_PARTS, st
     snapshot,
     open_orders: orders?.open_orders ?? null,
     history: orders?.history ?? null,
+    unknown: orders?.unknown ?? [],
     fills: fills?.fills ?? null,
   };
 }
@@ -259,7 +304,7 @@ const positionOf = (account: string, position: Snapshot["positions"][number]): T
 
 /** What one account's reads mean for the three views. A part that was not read leaves its figures null. */
 export function answerOf(key: string, reads: AccountReads): AccountAnswer {
-  const orders = reads.open_orders && reads.history ? ordersOf(key, reads.open_orders, reads.history, reads.fills ?? []) : null;
+  const orders = reads.open_orders && reads.history ? ordersOf(key, reads.open_orders, reads.history, reads.fills ?? [], reads.unknown) : null;
   return {
     currency: reads.snapshot?.currency ?? null,
     equity: reads.snapshot?.equity ?? null,

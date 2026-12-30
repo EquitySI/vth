@@ -32,7 +32,8 @@ export interface AccountBlocks {
   orders: ScreenState<OpenOrder[]>;
   fills: ScreenState<AccountFill[]>;
   doctor: ScreenState<DoctorCheck[]>;
-  drift: ScreenState<DriftReport | null>;
+  /** `report` is null for an account that has none yet: that is an answer, not a block still loading. */
+  drift: ScreenState<{ report: DriftReport | null }>;
 }
 
 /** What the PC reads about the account's version; each loads and fails on its own. */
