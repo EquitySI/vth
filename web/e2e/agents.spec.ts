@@ -94,6 +94,39 @@ test.describe("the agent's page", () => {
     expect(after.session.id).not.toBe(before.session.id);
   });
 
+  test("agents: a colour of one's own is drawn on the page, in the list and in the left bar, and stays after a reload", async ({ page, request }) => {
+    await page.goto(`/agents/${AGENT}`);
+    const trigger = page.getByRole("button", { name: `Change the avatar of ${AGENT_NAME}` }).first();
+    await trigger.click();
+    const picker = page.getByRole("dialog", { name: "Avatar" });
+    await expect(picker.getByRole("radio", { name: "Your own colour" })).toBeVisible();
+    // The browser's own colour field, which the swatch opens, has no size on the page.
+    await picker.locator("input[type=color]").fill("#2f6f9f", { force: true });
+    await expect(picker.getByRole("radio", { name: "Your own colour" })).toBeChecked();
+    await expect.poll(async () => (await data<{ custom: string | null }>(request, ["bots", "avatar", "--", AGENT])).custom).toBe("#2f6f9f");
+    await page.reload();
+    const own = "rgb(47, 111, 159)";
+    await expect(trigger.locator("[data-custom]")).toHaveCSS("background-color", own);
+    await expect(page.getByRole("link", { name: new RegExp(AGENT_NAME) }).locator("[data-custom]").first()).toHaveCSS("background-color", own);
+    await page.goto("/agents");
+    await expect(page.getByRole("table", { name: "Agents" }).locator("[data-custom]")).toHaveCSS("background-color", own);
+  });
+
+  test("agents: a question the agent asked needs you, and opens its chat", async ({ page, request }) => {
+    const id = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT])).session.id;
+    await page.goto(`/chat?session=${id}`);
+    // The fake harness answers with the prompt, so its answer ends with this question.
+    await chat(page).getByLabel("Message", { exact: true }).fill("Shall I hedge the book?");
+    await chat(page).getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByText("echo: Shall I hedge the book?")).toBeVisible({ timeout: 30_000 });
+    await page.goto(`/agents/${AGENT}`);
+    const row = page.getByRole("list", { name: "What needs you" }).getByRole("listitem");
+    await expect(row).toContainText("Question");
+    await expect(row).toContainText("echo: Shall I hedge the book?");
+    await row.getByRole("button", { name: "Open Asks you something" }).click();
+    await expect(page).toHaveURL(new RegExp(`session=${id}`));
+  });
+
   test("agents: the Skills tab writes the install prompt, shares a skill after its card, and deletes the shared one after asking", async ({ page, request }) => {
     await data(request, ["bots", "skills", "set", AGENT, SKILL, "-"], SKILL_MD);
     await page.goto(`/agents/${AGENT}?tab=skills`);
