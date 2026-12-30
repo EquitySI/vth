@@ -21,6 +21,10 @@ On a venue without MARKET orders a live session passes ``order_style="limit_at_c
 intent is then a LIMIT day order at the close of the decision bar (``services.live_orders``,
 LIV-R21). Nothing else passes it, and ``live run`` keeps its MARKET orders (LIV-R23).
 
+A bar of a symbol with a bad price (NaN, infinite, zero or negative) is no decision price: the
+symbol counts as without a bar, the others are decided as on a bar without it, and a row of
+``rejected`` with the reason ``BAD_PRICE`` names the price.
+
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
 ids and the venue (or the persistent fake) answers ``duplicate: true``. A real run stops sending
@@ -41,9 +45,8 @@ from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import data as data_service
 from vector_trading.services import strategy_run
-from vector_trading.services.paper import _iso, signal_bar
+from vector_trading.services.paper import SignalBar, _iso, load_priced, newest_bar, signal_bar
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import decide
@@ -123,8 +126,7 @@ def _reference_bar(settings: Settings, rows: list[dict[str, Any]]) -> datetime |
             if row["strategy"] is None:
                 continue
             pins = strategy_db.version(conn, row["strategy"], row["version"])["pins"]
-            newest: datetime | None = data_service.load_panel(settings, pins["data"]["dataset"]).end
-            return newest
+            return newest_bar(*load_priced(settings, pins["data"]["dataset"]))
     return None
 
 
@@ -299,6 +301,7 @@ async def run_live(
             bar=bar,
             max_order_value=max_order_value,
             max_orders_per_bar=max_orders_per_bar,
+            leave_out_bad=True,
         )
     else:
         decided = decide.signal_version(
@@ -309,6 +312,7 @@ async def run_live(
             bar=bar,
             max_order_value=max_order_value,
             max_orders_per_bar=max_orders_per_bar,
+            leave_out_bad=True,
         )
         signal, members, net = decided.signal, decided.members, decided.net
     interval = int(_core.panel_seconds(signal.interval))
@@ -325,7 +329,7 @@ async def run_live(
         listed = await service.instruments(reference.key)
     constraints = _constraints(listed)
     intents: list[dict[str, Any]] = []
-    rejected: list[dict[str, Any]] = []
+    rejected = _bad_rows(signal)
     accepted: list[tuple[OrderRequest, Decimal]] = []
     for index, intent in enumerate(signal.intents, start=1):
         symbol = str(intent["symbol"])
@@ -467,6 +471,43 @@ async def run_live(
         "at": _iso(now),
         **_version_fields(plan, members),
     }
+
+
+def _bad_rows(signal: SignalBar) -> list[dict[str, Any]]:
+    """A row of ``rejected`` for each symbol that has bars with a bad price: a person sees which
+    bars the decision left out. It is no order, so it has no id and no quantity."""
+    rows: list[dict[str, Any]] = []
+    for symbol, bars in sorted(signal.bad.items()):
+        problems = [
+            {
+                "field": name,
+                "message": (
+                    f"'{symbol}' has the {name} {price} at the decision bar: the symbol counts as "
+                    "without a bar and is not traded."
+                ),
+            }
+            for when, prices in bars
+            if when == signal.bar_end
+            for name, price in prices.items()
+        ]
+        earlier = [when for when, _ in bars if when < signal.bar_end]
+        if earlier:
+            text = (
+                f"{len(earlier)} earlier bar(s) of '{symbol}' have a bad price, the newest at "
+                f"{_iso(earlier[-1])}: the alpha did not see them."
+            )
+            problems.append({"field": "bars", "message": text})
+        rows.append(
+            {
+                "client_order_id": "",
+                "symbol": symbol,
+                "delta_qty": 0.0,
+                "reason": "BAD_PRICE",
+                "reference_price": None,
+                "problems": problems,
+            }
+        )
+    return rows
 
 
 def _limits(
