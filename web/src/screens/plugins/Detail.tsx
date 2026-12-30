@@ -7,32 +7,31 @@ import { shownName } from "../../design/contract/pluginIds";
 import { Badge, Button, Card, Columns, EmptyState, Heading, Icon, KeyValue, Notice, ProgressBar, Screen, Select, Skeleton, Stack, Table, Text, type Column, type IconName } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
-import { permissionText, stripText, type Job } from "./change";
+import { ChangeLog } from "./ChangeLog";
+import { stripText, type Job } from "./change";
 import { entryLines, InstallMethod, type InstallLines } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
-import { actionFor, compareVersions, familyOf, hasYanked, isClickable, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { actionFor, compareVersions, hasYanked, isClickable, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { Needs } from "./Needs";
 import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge } from "./parts/Badges";
-import { HostChips, IconLine } from "./parts/Hosts";
 import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
 import { parseReadme } from "./parts/readme";
 import { placedPictures, Readme } from "./parts/Readme";
-import { ExtLink, PlainText } from "./parts/Words";
+import { ExtLink } from "./parts/Words";
 import { Strip } from "./PluginList";
 
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
 // shown name with the author's title under it. The left column says what it is: the owner's badge, the kind, how it stands
 // and the summary; the README of the version shown, with its pictures in place (FINAL-5112); the cover and the screenshots
 // the README does not place itself; a profile's fields; how it is installed, as the command the click runs and the same
-// thing by hand; the changelog as plain text, and what it needs. The right column is the install card (one primary action
+// thing by hand; the changelog by version, and what the version shown needs. The right column is the install card (one primary action
 // by state and the version) and the facts. A kind that does not change by click here says why and keeps its command;
 // nothing is a dead button. Opened from the marketplace the same page is one level (the UX-06 design): the button split
 // from its version menu in the header, the versions in a short table, and beside them what it adds to the app.
-
-export const CHANGELOG_LIMIT = 20_000;
 
 const BACK = "Back to the list";
 
@@ -155,7 +154,6 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
 function About({ item, context, api, now, name, version, lines, clickable, why, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean; why: string | null }) {
   const entry = useResource((signal) => api.entry(item.id, { version, signal }), { now });
   const [shot, setShot] = useState(0);
-  const [open, setOpen] = useState(false);
   const { data } = entry.state;
   const written = data?.description ?? null;
   const tree = useMemo(
@@ -172,7 +170,6 @@ function About({ item, context, api, now, name, version, lines, clickable, why, 
   const at = Math.min(shot, Math.max(0, pictures.length - 1));
   // Without a README nobody knows what the change log says, so the page does not say there is none.
   const logged = data !== null && (data.readme?.state ?? "ready") === "ready";
-  const changelog = data?.changelog ?? null;
   return (
     <Stack gap={5}>
       <Stack gap={3}>
@@ -199,19 +196,9 @@ function About({ item, context, api, now, name, version, lines, clickable, why, 
         <Heading level={2}>How to install</Heading>
         <InstallMethod lines={lines} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
       </Stack>
-      {logged ? (
-        <Stack gap={2}>
-          <Heading level={2}>Changelog</Heading>
-          <Text size="sm" tone="muted">{`Plain text, up to ${CHANGELOG_LIMIT.toLocaleString("en-US")} characters in all.`}</Text>
-          {changelog === null ? (
-            <Text tone="muted">The author wrote no changelog.</Text>
-          ) : (
-            <PlainText label="Changelog" text={changelog} limit={CHANGELOG_LIMIT} expanded={open} onToggle={() => setOpen(!open)} />
-          )}
-        </Stack>
-      ) : null}
+      {logged ? <ChangeLog item={item} entry={data} version={version} /> : null}
       {market ? <Versions item={item} context={context} market={market} clickable={clickable} /> : null}
-      <Needs item={item} />
+      <Needs item={item} needs={data?.needs ?? null} />
     </Stack>
   );
 }
@@ -229,39 +216,6 @@ const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; t
 function Standing({ item, broken }: { item: CatalogItem; broken: boolean }) {
   const { label, tone, icon, dot } = STANDING_TEXT(item)[statusOf(item, broken)];
   return <Badge label={label} tone={tone} icon={icon} dot={dot} />;
-}
-
-/** What it needs, as the catalog line copies it from the latest manifest. The copy is optional, so an empty list is
- * not a promise of "nothing": the review before a change reads the version's own manifest and shows what it asks. */
-function Needs({ item }: { item: CatalogItem }) {
-  return (
-    <Stack gap={3}>
-      <Heading level={2}>What it needs</Heading>
-      <Text size="sm" tone="muted">
-        As the catalog lists it for the latest version. The review before a change shows what the chosen version asks for.
-      </Text>
-      <Stack gap={2}>
-        <Heading level={3}>Connects to</Heading>
-        {item.hosts.length === 0 ? <Text>The catalog lists no host.</Text> : <HostChips label={`${shownName(item.id, item.tier)} connects to`} origins={item.hosts} stacked />}
-      </Stack>
-      {familyOf(item.kind) === "js" ? (
-        <Stack gap={2}>
-          <Heading level={3}>Permissions</Heading>
-          {item.permissions.length === 0 ? <Text>The catalog lists no permission.</Text> : null}
-          {item.permissions.map((permission) => (
-            <Stack key={permission} gap={0}>
-              <IconLine icon="check" tone="success">
-                {permissionText(permission)}
-              </IconLine>
-              <Text variant="mono" tone="muted">
-                {permission}
-              </Text>
-            </Stack>
-          ))}
-        </Stack>
-      ) : null}
-    </Stack>
-  );
 }
 
 function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; clickable: boolean; pair: boolean; pin: boolean; reason: string | null }) {

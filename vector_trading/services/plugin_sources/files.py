@@ -12,8 +12,9 @@ A picture of an installed plugin comes from the README that was kept with it (so
 
 ``read_entry`` gives the description and the change log as text with their length caps: of a
 ``README.md`` (``readme.py``) at the commit of the version, or of the two text files of a version 1
-entry; of an installed version it answers from the kept copy and asks no host. Nothing here reads a
-file that neither the catalog nor that README names, or a path outside the item's folder.
+entry; and what the version needs, from its manifest (``entry_facts.py``). Of an installed version
+it answers from the kept copy and asks no host. Nothing here reads another file than those and what
+the catalog or that README names, or a path outside the item's folder.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import names
 from vector_trading.services import plugin_readme_store as store
-from vector_trading.services.plugin_sources import readme, registry
+from vector_trading.services.plugin_sources import entry_facts, readme, registry
 from vector_trading.services.plugin_sources.base import (
     Asset,
     CatalogUnavailable,
@@ -190,8 +191,9 @@ def _find(
 def _about(
     source: PluginSource, catalog: SourceCatalog, listing: Listing, release: readme.Release
 ) -> dict[str, Any]:
-    """``description``, ``changelog`` and ``readme`` of an entry with a ``README.md``. A release
-    without one is ``missing``, and one that cannot be read now, with no copy here, ``offline``."""
+    """``description``, ``changelog``, ``changes``, ``readme`` and ``needs`` of an entry with a
+    ``README.md``. A release without one is ``missing``, and one that cannot be read now, with no
+    copy here, ``offline``: then its manifest is not asked for either."""
     path = f"{release.folder}/{readme.README}"
     nothing: dict[str, Any] = {
         "state": "missing", "from": None, "version": None, "commit": None, "cut": False,
@@ -200,9 +202,12 @@ def _about(
     try:
         text = readme.split(source.read_file(path, limit=README_BYTES, **release.at))
     except FileMissing:
-        return {"description": None, "changelog": None, "readme": nothing}
+        facts = entry_facts.read_facts(source, listing, release.version)
+        return {"description": None, "changelog": None, "changes": [], "readme": nothing, **facts}
     except DataError:
-        return {"description": None, "changelog": None, "readme": {**nothing, "state": "offline"}}
+        away = {**nothing, "state": "offline"}
+        facts = entry_facts.offline_facts(listing.entry.kind)
+        return {"description": None, "changelog": None, "changes": [], "readme": away, **facts}
     shown = {file: f"{release.folder}/{file}" for file in readme.pictures(text.body)}
     if release.commit is None:  # the head may change: only what the catalog has a SHA-256 of
         listed = {asset.path for asset in listing.assets}
@@ -211,6 +216,7 @@ def _about(
     return {
         "description": text.body,
         "changelog": readme.changelog(text.front),
+        "changes": readme.changes(text.front),
         "readme": {
             "state": "ready",
             "from": "branch" if release.commit is None else "release",
@@ -222,16 +228,20 @@ def _about(
                 for file, where in shown.items()
             ],
         },
+        **entry_facts.read_facts(source, listing, release.version),
     }
 
 
-def _texts(source: PluginSource, listing: Listing) -> dict[str, Any]:
-    """The same of a version 1 entry, which has a text file for each and no README."""
+def _texts(source: PluginSource, listing: Listing, version: str) -> dict[str, Any]:
+    """The same of a version 1 entry, which has a text file for each and no README. Its change log
+    is one text that names no version by a rule, so it gives no ``changes``."""
     base = listing.entry_dir
     return {
         "description": _text(source, f"{base}/DESCRIPTION.txt", DESCRIPTION_CHARS),
         "changelog": _text(source, f"{base}/CHANGELOG.md", CHANGELOG_CHARS),
+        "changes": [],
         "readme": None,
+        **entry_facts.read_facts(source, listing, version),
     }
 
 
@@ -280,10 +290,9 @@ def _document(
 def _installed_document(kept: store.Kept, about: dict[str, Any]) -> dict[str, Any]:
     """The answer for an installed plugin that no catalog on this machine lists."""
     plugin = kept.plugin
-    kind = {"page": "js", "dataset": "source" if plugin.package else "dataset"}
     return {
         "schema": "vt.plugins.entry.v1", "id": plugin.id, "source": store.SOURCE,
-        "revision": kept.revision, "kind": kind.get(plugin.kind, plugin.kind),
+        "revision": kept.revision, "kind": store.catalog_kind(plugin),
         "title": store.title(kept), "display_name": plugin.display_name, "offline": False,
         "as_of": "as installed", "version": kept.version, "commit": kept.commit, **about,
         "cover": None, "screenshots": [],
@@ -323,8 +332,9 @@ def read_entry(
     notice: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """``vt.plugins.entry.v1``: the description and the changelog (``null`` when the item has none),
-    the images of an item with the URL of each, and of ``version`` (the latest without one) its
-    ``commit`` and what is known of its ``readme``. An installed version answers from the copy that
+    its notes by version (``changes``), the images of an item with the URL of each, and of
+    ``version`` (the latest without one) its ``commit``, what is known of its ``readme`` and what
+    its manifest ``needs``. An installed version answers from the copy that
     was kept with it, without a request; when another version cannot be read, the copy of an
     installed one is given with its own ``readme.version``. ``NotListed`` when the catalog holds no
     such item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id or
@@ -340,7 +350,8 @@ def read_entry(
             raise
         return _installed_document(*other)
     if (document["readme"] or {}).get("state") == "offline" and (other := _any_copy(copies)):
-        return {**document, **other[1]}
+        # the copy is of another version: what the asked one needs is not known from it
+        return {**document, **other[1], "needs": document["needs"]}
     return document
 
 
@@ -358,5 +369,8 @@ def _read_release(
         release = readme.release_of(listing, version)
     except ConfigError:
         raise NotListed(f"{listing.id} {version}"[:80]) from None
-    about = _about(source, catalog, listing, release) if listing.readme else _texts(source, listing)
+    if listing.readme:
+        about = _about(source, catalog, listing, release)
+    else:
+        about = _texts(source, listing, release.version)
     return _document(found, release.version, release.commit, about)

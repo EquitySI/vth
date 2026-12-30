@@ -599,12 +599,13 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 #### 8.2.1 The README that is kept with a plugin (CCR-41-27)
 
 An install or an update of a plugin of any of the five kinds, from the catalog, an address or a
-local folder, keeps the `README.md` of that release and the pictures it names, so its page needs no
-network. The code is `services/plugin_readme_store.py`.
+local folder, keeps the `README.md` of that release, the pictures it names and its manifest, so its
+page needs no network. The code is `services/plugin_readme_store.py`.
 
 ```text
 ~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/<version>/README.md
                                                                  assets/<file>     the pictures of section 15.6
+                                                                 src/vth-plugin.json, src/dataset.json or pyproject.toml     the manifest
                                                                  kept.json         {"commit": "<40 hex>"} or {"token": "<40 hex>"}
 ```
 
@@ -614,6 +615,10 @@ network. The code is `services/plugin_readme_store.py`.
   of a picture of a README (section 17.2). A dry run and a review read and keep nothing.
 * **`token`** stands in place of a commit for a local folder: the first 40 hex digits of the SHA-256
   over the names and the SHA-256 of the kept files, so other files have another address.
+* **The manifest** (CCR-41-29) is what `needs` of section 15.6 is read from: `src/vth-plugin.json` of
+  a page, `src/dataset.json` of a recipe, `pyproject.toml` of a package. Of a release with a version
+  folder it is kept without `src/`. A profile has none: it is a file of settings. A copy without its
+  manifest, as one kept before this rule, gives `needs` null and still asks no host.
 * **It never makes a change fail.** The copy is written to a temporary folder and moved into place
   after the change. A README or a picture that breaks a rule is left out, with one notice.
 * **It is no part of the plugin.** It is outside the version folder of a page, whose content id
@@ -1350,6 +1355,8 @@ pointer when its owner next edits it.
 | CCR-41-26 | Sections 4, 5, 5.1, 17.3 and 17.5 (FINAL-5511): **the official plugins of what core still ships.** `origins` in `[tool.vth]` of a `dataset`; a recipe names any installed source, with the hosts `Source.download_hosts` gives; `HC-NET` counts a direct WebSocket import; an official profile entry with its own file is no built-in entry; a note for a package without a login that does not ship its manifest. Additive: a package without the new fields installs and runs as before, and revision 1 stays | 2026-12-27 |
 | CCR-41-27 | Section 17.2 and the new 8.2.1 (FINAL-5115): **the README of an installed plugin is kept with it and shown offline.** `readme.from` of `vt.plugins.entry.v1` gains `installed`; the asset route gains the source `installed`. The git session of an install also reads the `README.md` and at most 12 pictures of the same commit; no new host. Additive: a plugin installed before has no copy and reads its release as before | 2026-12-28 |
 | CCR-41-28 | Section 16.1 (FINAL-23): **the review of a removal names the accounts it makes unavailable**, as `vth plugins remove` does. `changeReview` of the remove of a package gains `accounts` and `accounts_error`. Additive: no field changes and nothing is sent for any other change | 2026-12-28 |
+| CCR-41-29 | Sections 8.2.1, 15.5 and 15.6 (FINAL-6703): **the page of a plugin says what changed by version and what the version needs.** `vt.plugins.entry.v1` gains `changes` (the notes of the change log, each with its version) and `needs` (the hosts, permissions, credentials and the sentence of the manifest of that version, or null). An install keeps that manifest beside the README. One more read of the raw host: the manifest of a version that this machine has no copy of. Additive: `changelog` stays one text, and a copy that was kept before has no manifest and gives `needs` null | 2026-12-30 |
+| CCR-37-25 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6703): the read of the manifest of a version this machine has no copy of, one more GET of the raw host, named by issue #1314 | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
@@ -1712,15 +1719,19 @@ repository**.
 A catalog read sends one HTTPS `GET` to `raw.githubusercontent.com` for the path of the default
 repository's `index.json` (the path, the ETag of the copy, vth's fixed User-Agent and the machine's
 IP address). When a person opens a plugin's detail page or runs `vth plugins entry`, the same `GET`
-to the same host reads that plugin's `README.md` and the pictures it names, at the release commit
-or on `main` ([Spec 37](37_PLUGIN_PACKAGES.md) section 12, CCR-37-21); at a commit it carries no
-ETag. An install adds anonymous git smart-HTTP requests to `github.com` for the same
-repository to stage its files; for a Python package it adds what
-[Spec 37](37_PLUGIN_PACKAGES.md) section 12 already allows for a build, and for a dataset the
-download job to the hosts of section 17.3. No wheel is read (CCR-41-16). It sends nothing about the machine, the installed
-plugins, the usage or the datasets. It runs only on a command, on the Plugins page's own request
-or on a click; the catalog is never polled in the background and nothing of this section runs at
-start-up. Spec 37 section 12 holds the same rule.
+to the same host reads that plugin's `README.md` and the pictures it names, at the release commit or
+on `main` ([Spec 37](37_PLUGIN_PACKAGES.md) section 12, CCR-37-21); at a commit it carries no ETag.
+One `GET` more reads the manifest of that version (section 15.6, CCR-41-29, CCR-37-25):
+`vth-plugin.json`, `dataset.json` or `pyproject.toml`, and nothing for a profile. It is sent only
+when this machine has no copy of that version, so not for an installed one that was kept (section
+8.2.1), and carries the path and the standard headers: nothing about the machine, the person or the
+installed plugins. An install adds anonymous git smart-HTTP requests to `github.com` for the same
+repository to stage its files; for a Python package it adds what [Spec 37](37_PLUGIN_PACKAGES.md)
+section 12 already allows for a build, and for a dataset the download job to the hosts of section
+17.3. No wheel is read (CCR-41-16). It sends nothing about the machine, the installed plugins, the
+usage or the datasets. It runs only on a command, on the Plugins page's own request or on a click;
+the catalog is never polled in the background and nothing of this section runs at start-up. Spec 37
+section 12 holds the same rule.
 
 The one background polling is of **followed datasets**, and it is off by default: `vth serve` polls,
 or holds the push connection of, only the datasets a person followed, at the hosts of each one's own
@@ -1790,7 +1801,8 @@ shown, or refused, whatever it holds.
   characters is cut there, and `cut` says so. The answer is this text, never HTML.
 * **Change log.** `## <version>`, the note and an empty line for each entry of `changelog`, newest
   first; a key that is no version and a note that is not plain text are left out; at most 200
-  versions, cut at 20 000 characters. Front matter that YAML cannot read, or that is outside the
+  versions, cut at 20 000 characters. `changes` has the same notes as a list, `{version, text}`,
+  under the same limits, for a reader that draws one block for each version. Front matter that YAML cannot read, or that is outside the
   limits above, gives no change log, and the README is still shown. The YAML is read as nodes only:
   no value is made from it, so an alias, a merge key or a long number costs nothing.
 * **Pictures.** The first 12 different files that the body names as `assets/<file>` or
@@ -1808,6 +1820,31 @@ shown, or refused, whatever it holds.
  "readme": {"state": "ready", "from": "release", "version": "1.0.1", "commit": "<40 hex>",
             "cut": false, "pictures": [{"file": "assets/shot.png", "url": "/api/v1/plugins/assets/<source>/<40 hex>/<kind>/<owner>/<name>/assets/shot.png"}]}}
 ```
+
+`changes` and `needs` (CCR-41-29) stand beside them:
+
+```json
+{"changes": [{"version": "1.0.1", "text": "Faster."}],
+ "needs": {"hosts": ["wss://stream.example"], "permissions": ["market.read"], "credentials": [], "sends": "The symbols you chart."}}
+```
+
+`changes` is empty without a change log, and for an entry of a version 1 catalog, whose change log is
+one text. `needs` is what the manifest of **that version** says, at the commit of its release and in
+the folder an install reads (section 15.7); the hosts and permissions of the catalog line are those of
+the latest version.
+
+| Kind | File | From it |
+|---|---|---|
+| `page` | `src/vth-plugin.json` | `connect` as `hosts`, `permissions`, `sends` |
+| `connector`, `execution`, package of a `dataset` | `pyproject.toml` | `hosts`, `credentials`, `sends` |
+| recipe of a `dataset` | `src/dataset.json` | `hosts`, `sends` |
+| `profile` | none | nothing: every field is empty |
+
+A field that the manifest of the kind does not have is empty. `needs` is null when the manifest is
+missing, is larger than 128 000 bytes, does not parse (a recipe whose data source is not installed
+here does not) or cannot be read now; the rest of the document answers. When the copy of another
+installed version is shown (section 8.2.1), `needs` stays that of the version asked for. The lists of a
+Python package are its author's statement (section 5.2).
 
 `state` is `ready`; `missing` when the release has no README; or `offline` when the host cannot be
 read and this machine has no copy. The last two are normal answers (200, exit code 0) with

@@ -115,6 +115,12 @@ export const plugins: Readonly<Record<string, string>> = {
   "This PC has no copy of this README and cannot read it now.": "PC này chưa có bản README này và hiện không đọc được.",
   "This is the README of version {}, which this PC has.": "Đây là README của phiên bản {}, bản mà PC này có.",
   "Picture not shown": "Ảnh không được hiển thị",
+  // What the version on the page needs, from its own manifest (FINAL-6703).
+  "It names no host. The list is the author's statement; vth does not enforce it.":
+    "Không nêu máy chủ nào. Danh sách này là lời khai của tác giả; vth không bắt buộc gói tuân theo.",
+  "It names no host.": "Không nêu máy chủ nào.",
+  "Nothing: it is a file of settings.": "Không có: đây là một tệp cài đặt.",
+  "The author names nothing.": "Tác giả không nêu gì.",
   // the detail of the marketplace, and what an install adds (FINAL-25)
   "{} has its own tab in the left bar.": "{} có tab riêng trong thanh bên trái.",
   "Adds its own tab to the left bar: {}.": "Thêm một tab riêng vào thanh bên trái: {}.",
