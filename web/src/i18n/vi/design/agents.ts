@@ -100,6 +100,7 @@ export const agents: Readonly<Record<string, string>> = {
   "Nothing needs you.": "Không có gì cần bạn.",
   "Closed {n}": "Đã đóng {}",
   "Question": "Câu hỏi",
+  "Asks you something": "Hỏi bạn một điều",
   "Approval": "Chờ duyệt",
   "{} · Paused": "{} · Tạm dừng",
   "Compliance agents": "Agent phòng Tuân thủ",

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
+import { translate } from "../src/i18n/translate";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
 import { FIXTURE_BOT_ANALYST, FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST, FIXTURE_FILES_LIST, FIXTURE_MEMORY_LIST } from "./fixtures/bots";
@@ -223,6 +224,18 @@ describe("the agent's page", () => {
     const needs = await screen.findByRole("list", { name: "What needs you" });
     fireEvent.click(within(needs).getByRole("button", { name: /Morning report failed/ }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
+  });
+
+  it("Home: a question the agent asked says Question and opens its chat", async () => {
+    const asked = { id: "question:m_9", kind: "question", title: "Asks you something", detail: "Shall I hedge the book?", at: "2026-11-23T01:00:00Z", session: "s_fees", command: null };
+    show("/agents/analyst", (argv) => (starts(argv, "bots", "needs") ? ok({ ...NEEDS, items: [asked], total: 1 }) : undefined));
+    const needs = await screen.findByRole("list", { name: "What needs you" });
+    const row = within(needs).getByRole("listitem");
+    expect(within(row).getByText("Question")).toBeInTheDocument();
+    expect(within(row).getByText("Shall I hedge the book?")).toBeInTheDocument();
+    fireEvent.click(within(needs).getByRole("button", { name: /Asks you something/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
+    expect(["Question", "Asks you something"].map((text) => translate(text, "vi"))).toEqual(["Câu hỏi", "Hỏi bạn một điều"]);
   });
 
   it("Home: Automations lists its schedules; Run now runs one and says it is running until it ends", async () => {

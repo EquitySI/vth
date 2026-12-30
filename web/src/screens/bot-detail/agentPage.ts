@@ -5,11 +5,12 @@ import type { ScheduleItem } from "../../design/contract/schedules";
 // schedules as the Home tab and the Schedules tab list them, and the draft of the Settings tab with what Save sends
 // (`bots edit`, only what changed). Pure: a test checks it.
 
-/** One row of `bots needs`: a failed run, a confirmation the agent waits for, or a request to share a skill. */
+/** One row of `bots needs`: a failed run, a confirmation the agent waits for, a request to share a skill, or a question
+ * the agent asked in a chat. */
 export interface NeedRow {
-  /** `run:<id>`, `confirm:<id>` or `share:<id>`. */
+  /** `run:<id>`, `confirm:<id>`, `share:<id>` or `question:<message id>`. */
   id: string;
-  kind: "failed" | "confirmation" | "share";
+  kind: "failed" | "confirmation" | "share" | "question";
   title: string;
   detail: string;
   at: string;
@@ -24,7 +25,7 @@ export interface NeedsView {
   closed: number;
 }
 
-export const NEED_WORD: Record<NeedRow["kind"], string> = { failed: "Failed", confirmation: "Confirm", share: "Share" };
+export const NEED_WORD: Record<NeedRow["kind"], string> = { failed: "Failed", confirmation: "Confirm", share: "Share", question: "Question" };
 
 /** A schedule of this agent as the Home tab and the Schedules tab list it. */
 export interface Automation {

@@ -2564,7 +2564,9 @@ interface BotView {
 Home (what needs the person, its automations, its latest sessions), Sessions (its chat), Schedules, Skills and
 Settings, each in the address (`?tab=`). Settings edits the name, what it does, the harness, the model and the
 reasoning level (`bots edit`), and opens **Advanced**: Overview, Profile (`AGENTS.md`, `SOUL.md`, `MEMORY.md`), Memory and
-Files, whose editors are those of Spec 39 section 8.
+Files, whose editors are those of Spec 39 section 8. What needs the person is `["bots", "needs", "--", ID]`: a failed run, a
+confirmation, a request to share a skill, and a question the agent asked in a chat, whose row has the badge "Question"
+and opens that chat.
 
 **Below 1024 px** the web's page of an agent has its picture, its harness and its state, New session (a session with a
 harness, or Renew Home, which asks), Turn on when it is off, and the tabs Home, Sessions and Skills. A session opens in
