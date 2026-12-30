@@ -228,6 +228,9 @@ export function versionChoices(item: CatalogItem, showYanked: boolean): VersionC
     });
 }
 
+/** When a version came out (the latest one, unless `version` names another), or null when the repository does not say. */
+export const releasedAt = (item: CatalogItem, version: string = item.latest): string | null => item.versions.find((row) => row.version === version)?.released_at ?? null;
+
 export const hasYanked = (item: CatalogItem): boolean => item.versions.some((row) => row.yanked);
 
 export interface RowPrimary {

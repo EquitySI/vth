@@ -1,4 +1,4 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type JobDownload, type StoppedItem } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
@@ -75,9 +75,22 @@ export function workerLabelOf(review: Review): string | null {
 
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 
-/** What a remove takes away, per kind. */
-export function stopsOf(kind: string): readonly string[] {
-  switch (kind) {
+const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
+  tab: (name) => `Its tab ${name} in the left bar`,
+  connector: (name) => `The connector ${name}`,
+  source: (name) => `The data source ${name}`,
+  execution: (name) => `The execution algorithm ${name}`,
+  market: (name) => `The market profile ${name}: a backtest that names it no longer runs`,
+  dataset: (name) => `The dataset ${name} and its bars: a backtest that reads it no longer runs`,
+};
+
+/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. */
+export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "stops">>): readonly string[] {
+  const named = (review.stops ?? []).flatMap(({ kind, name }) => (Object.hasOwn(STOPS, kind) ? [STOPS[kind](name)] : []));
+  if (named.length > 0) {
+    return named;
+  }
+  switch (review.kind) {
     case "js":
       return ["Its own tab, and every place that opens it", "Its files in the plugin folder of this PC, every version"];
     case "profile":
@@ -137,6 +150,12 @@ export interface Review {
   /** A profile: the market it holds the rules of, and the file it is in the profiles folder. */
   market: string | null;
   file: string | null;
+  /** A profile: the whole path of that file, and the text that is written. Null from a server that does not say. */
+  path: string | null;
+  text: string | null;
+  /** A dataset: what it downloads, and how many symbols it lists; null when a request names a group. */
+  recipe: EntryRecipe | null;
+  symbols: number | null;
   /** A package: the name pip knows it by, the module it imports as, and the contract revision it was built for. */
   distribution: string | null;
   imports_as: string | null;
@@ -144,11 +163,13 @@ export interface Review {
   /** A removal: the accounts it makes unavailable, or why the server cannot name them. */
   accounts: string[];
   accounts_error: string | null;
+  /** A removal: what stops working, by name; empty when the server names nothing. */
+  stops: StoppedItem[];
 }
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
-  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; file?: unknown; runtime?: unknown } = review.manifest ?? {};
+  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { runtime?: unknown } = review.manifest ?? {};
   const widened = review.widened;
   const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts], credentials: [...(widened.credentials ?? [])], compared: review.compared !== false } : null;
   const asks = added !== null && added.permissions.length + added.hosts.length + added.credentials.length > 0;
@@ -176,11 +197,16 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     widened: review.from_version !== null && asks ? added : null,
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
     file: typeof manifest.file === "string" ? manifest.file : null,
+    path: manifest.path ?? null,
+    text: manifest.text ?? null,
+    recipe: manifest.recipe ?? null,
+    symbols: manifest.symbols ?? null,
     distribution: review.distribution ?? null,
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,
     accounts: review.accounts ?? [],
     accounts_error: review.accounts_error ?? null,
+    stops: review.stops ?? [],
   };
 }
 
@@ -372,6 +398,8 @@ export interface Job {
   percent?: number | null | undefined;
   log?: readonly string[] | undefined;
   cancel?: JobCancel | undefined;
+  /** How far the download of a dataset is, and what it made. */
+  download?: JobDownload | null | undefined;
   /** A package that changed: it loads after a restart. */
   restart?: boolean | undefined;
 }

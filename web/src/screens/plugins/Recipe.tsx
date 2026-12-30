@@ -37,6 +37,11 @@ function Symbols({ row }: { row: Row }) {
   );
 }
 
+/** The table alone: the review of a dataset shows it too. */
+export function RecipeTable({ label, recipe }: { label: string; recipe: EntryRecipe }) {
+  return <Table label={label} columns={COLUMNS} rows={recipe.requests.map((request, at) => ({ ...request, at }))} rowKey={(row) => String(row.at)} dense />;
+}
+
 export function Recipe({ item, recipe }: { item: CatalogItem; recipe: EntryRecipe }) {
   const downloads = recipe.requests.length;
   const hosts = recipe.hosts.length;
@@ -44,7 +49,7 @@ export function Recipe({ item, recipe }: { item: CatalogItem; recipe: EntryRecip
     <Stack gap={2}>
       <Heading level={2}>Recipe</Heading>
       <Text size="sm" tone="muted">{`${downloads} ${downloads === 1 ? "download" : "downloads"} from ${hosts} ${hosts === 1 ? "host" : "hosts"}. Live feeds are never started.`}</Text>
-      <Table label={`Recipe of ${shownName(item.id, item.tier)}`} columns={COLUMNS} rows={recipe.requests.map((request, at) => ({ ...request, at }))} rowKey={(row) => String(row.at)} dense />
+      <RecipeTable label={`Recipe of ${shownName(item.id, item.tier)}`} recipe={recipe} />
     </Stack>
   );
 }

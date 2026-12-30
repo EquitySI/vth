@@ -9,7 +9,8 @@ import { BROKER_NOTE, REMOVES_NOTE, WRITES_NOTE } from "../src/screens/plugins/c
 import { Detail } from "../src/screens/plugins/Detail";
 import { NEWS_POLL_MS, RESTART_TEXT } from "../src/screens/plugins/news";
 import { Plugins } from "../src/screens/plugins/Plugins";
-import { DNSE, EXEC, fakeApi, item, listing, offers, prepared, refused, TIGHT, VN30, YAHOO } from "../src/screens/plugins/testing";
+import { BUILT_IN, DNSE, EXEC, fakeApi, item, listing, offers, prepared, refused, SHA, TIGHT, VN30, YAHOO } from "../src/screens/plugins/testing";
+import { missing, textsOf } from "./i18n-words";
 
 // What the accepted design of the plugin pages shows and the web did not (FINAL-25): the list's row, the card, the review
 // of each kind, and the detail as the marketplace opens it. Each case fails when its element is taken away.
@@ -239,6 +240,100 @@ describe("the review of a change", () => {
     expect(within(remove).getByText(REMOVES_NOTE)).toBeInTheDocument();
   });
 
+  const FILE = ["# installed from kimnt93/vn-tight 1.0.0 folder", "market_id: vn_tight", "kind: spot", ...Array.from({ length: 11 }, (_, at) => `field_${at + 1}: ${at + 1}`), "# <script>alert(1)</script>"];
+  const profile = (text: string) =>
+    fakeApi({ offers: PAIRED, review: (request) => prepared(request, { kind: "profile", manifest: { market_id: "vn_tight", file: "vn_tight.yaml", path: "/srv/vth/profiles/vn_tight.yaml", text } }) });
+
+  it("shows where a profile is written and the text of its file, all of it when asked, as characters", async () => {
+    const text = `${FILE.join("\n")}\n`;
+    const dialog = await review(profile(text), "install:kimnt93/vn-tight@1.0.0");
+    expect(await within(dialog).findByText("No code runs")).toBeInTheDocument();
+    expect(within(dialog).getByText("/srv/vth/profiles/vn_tight.yaml")).toBeInTheDocument();
+    expect(within(dialog).queryByText("in your profiles folder")).toBeNull();
+    expect(within(dialog).getByText("Market").parentElement).toHaveTextContent("vn_tight");
+    const box = within(dialog).getByLabelText("vn_tight.yaml");
+    expect(box.textContent).toBe(FILE.slice(0, 12).join("\n"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show all vn_tight.yaml" }));
+    expect(box.textContent).toBe(FILE.join("\n"));
+    expect(dialog.querySelector("script")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show less vn_tight.yaml" }));
+    expect(box.textContent).toBe(FILE.slice(0, 12).join("\n"));
+    cleanup();
+    const short = await review(profile("# a\nmarket_id: vn_tight\n"), "install:kimnt93/vn-tight@1.0.0");
+    expect((await within(short).findByLabelText("vn_tight.yaml")).textContent).toBe("# a\nmarket_id: vn_tight");
+    expect(within(short).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  const request = (over: object) => ({ source: "dnse", market: "hose", interval: "1d", symbols: [] as string[], group: null as string | null, start: "2016-01-01", ...over });
+  const dataset = (requests: ReturnType<typeof request>[], symbols: number | null) =>
+    fakeApi({
+      offers: PAIRED,
+      review: (asked) => prepared(asked, { kind: "dataset", manifest: { hosts: ["https://vendor.example"], sends: "The symbols.", recipe: { requests, hosts: ["https://vendor.example"], limits: { requests: 4, symbols: 200 } }, symbols } }),
+    });
+
+  it("shows each download of a dataset and how much of the limits it uses", async () => {
+    const dialog = await review(dataset([request({ symbols: ["AAA", "BBB"] }), request({ symbols: ["CCC"], start: "2018-01-01" })], 3), "install:equitysi/vn30-1d@1.0.0");
+    const table = await within(dialog).findByRole("table", { name: /^Recipe of / });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(table).toHaveTextContent("AAA, BBB");
+    expect(within(dialog).getByText("2 of 4 requests")).toBeInTheDocument();
+    expect(within(dialog).getByText("3 of 200 symbols")).toBeInTheDocument();
+    expect(within(dialog).getByText("Past bars, once: a recipe never starts a live feed.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("No code runs")).toBeNull();
+    cleanup();
+    const group = await review(dataset([request({ group: "VN30" }), request({ symbols: ["AAA"] })], null), "install:equitysi/vn30-1d@1.0.0");
+    expect(await within(group).findByText("The group VN30 is counted when it runs, 200 symbols at most")).toBeInTheDocument();
+    expect(within(group).queryByText(/of 200 symbols$/)).toBeNull();
+  });
+
+  it("shows what it shows today for an answer without the file or the recipe", async () => {
+    const older = (kind: string, manifest: object) => fakeApi({ offers: PAIRED, review: (asked) => prepared(asked, { kind, manifest: manifest as never }) });
+    const file = await review(older("profile", { market_id: "vn_tight", file: "vn_tight.yaml" }), "install:kimnt93/vn-tight@1.0.0");
+    expect(await within(file).findByText("in your profiles folder")).toBeInTheDocument();
+    expect(within(file).queryByText("No code runs")).toBeNull();
+    expect(within(file).queryByText("The file")).toBeNull();
+    cleanup();
+    const bars = await review(older("dataset", { hosts: ["https://vendor.example"], sends: "The symbols.", requests: 2 }), "install:equitysi/vn30-1d@1.0.0");
+    expect(await within(bars).findByText("The symbols.")).toBeInTheDocument();
+    expect(within(bars).queryByRole("table")).toBeNull();
+    expect(within(bars).queryByText(/^Past bars, once/)).toBeNull();
+  });
+
+  it("says both reviews in Vietnamese", async () => {
+    const found = [];
+    for (const [api, id, seen] of [
+      [profile(`${FILE.join("\n")}\n`), "kimnt93/vn-tight", "No code runs"],
+      [dataset([request({ group: "VN30" }), request({ symbols: ["AAA"] })], null), "equitysi/vn30-1d", "The recipe"],
+      [dataset([request({ symbols: ["AAA"] })], 1), "equitysi/vn30-1d", "1 of 200 symbols"],
+    ] as const) {
+      const dialog = await review(api, `install:${id}@1.0.0`);
+      await within(dialog).findByText(seen);
+      found.push(...missing(textsOf(dialog)));
+      cleanup();
+    }
+    // Names, the commit, the repository and what the author wrote are data.
+    const data = ["The symbols.", SHA, "https://github.com/EquitySI/vth-community", "kimnt93", "vn-tight", "vn_tight", "vn30-1d"];
+    expect([...new Set(found)].filter((text) => !data.includes(text))).toEqual([]);
+  });
+
+  it("names what a removal stops, and still the accounts, in both languages", async () => {
+    const pack = { ...EXEC, installed: true, current: "0.1.0" };
+    const stops = [{ kind: "connector" as const, name: "okx" }, { kind: "source" as const, name: "okx" }];
+    const api = fakeApi({ offers: PAIRED, catalog: listing([pack]), review: (request) => prepared(request, { kind: "connector", stops, accounts: ["okx:main"], accounts_error: null }) });
+    const dialog = await review(api, "remove:equitysi.exec");
+    expect(await within(dialog).findByText("The data source okx")).toBeInTheDocument();
+    expect(within(dialog).getByText("The connector okx")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^What it adds to vth/)).toBeNull();
+    expect(within(dialog).getByText("This makes 1 account unavailable")).toBeInTheDocument();
+    expect(within(dialog).getByText("okx:main")).toBeInTheDocument();
+    const sentences = [
+      "Its tab Yahoo chart in the left bar", "The connector okx", "The data source okx", "The execution algorithm twap",
+      "The market profile tight_spot: a backtest that names it no longer runs", "The dataset vn30 and its bars: a backtest that reads it no longer runs",
+    ];
+    expect(missing(sentences)).toEqual([]);
+    expect(missing(textsOf(dialog)).filter((text) => !["okx:main", "https://github.com/EquitySI/vth-community"].includes(text))).toEqual([]);
+  });
+
   it("says a package needs a restart after its removal, and a page does not", async () => {
     const pack = { ...EXEC, installed: true, current: "0.1.0" };
     const api = () => fakeApi({ offers: PAIRED, catalog: listing([pack, HELD]), review: (request) => prepared(request, { kind: request.kind === "js" ? "js" : "execution" }) });
@@ -324,6 +419,29 @@ describe("the detail, opened from the marketplace", () => {
     cleanup();
     view(fakeApi(), at(YAHOO.id));
     expect(await screen.findByRole("button", { name: "Install yahoo-chart 1.0.0" })).toBeInTheDocument();
+  });
+
+  it("says when each version came out, and nothing where the repository does not say", async () => {
+    const dated = { ...HELD, versions: [version("0.9.0"), version("1.0.0", { released_at: "2026-11-02T08:00:00Z" }), version("1.1.0", { installed: true, released_at: "2026-12-10T08:00:00Z" })] };
+    view(fakeApi({ catalog: listing([dated]) }), at(YAHOO.id));
+    const table = await screen.findByRole("table", { name: "Versions of yahoo-chart" });
+    expect(within(table).getAllByRole("columnheader").map((one) => one.textContent)).toEqual(["Version", "State", "Released", "Action"]);
+    const cells = () => within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").at(-2)!.textContent);
+    expect(cells()).toEqual(["2026-12-10", "2026-11-02", ""]);
+    expect(screen.getByText("Released 2026-12-10")).toBeInTheDocument();
+    cleanup();
+    // The list's detail says it of the version its menu shows.
+    view(fakeApi({ catalog: listing([dated]) }), `/plugins?item=${YAHOO.id}&version=1.0.0`);
+    expect(await screen.findByText("Released 2026-11-02")).toBeInTheDocument();
+    cleanup();
+    view(fakeApi({ catalog: listing([dated]) }), `/plugins?item=${YAHOO.id}&version=0.9.0`);
+    await screen.findByText("Install this entry");
+    expect(screen.queryByText(/^Released/)).toBeNull();
+    cleanup();
+    // An older server sends no field, and a built-in profile stays part of vth.
+    view(fakeApi(), at(BUILT_IN.id));
+    expect(await screen.findByText("Part of vth")).toBeInTheDocument();
+    expect(screen.queryByText(/^Released \d/)).toBeNull();
   });
 
   it("says what it adds and who stands behind it", async () => {

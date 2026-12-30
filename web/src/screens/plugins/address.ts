@@ -10,7 +10,7 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 //   /plugins?change=remove:kimnt93/demo         a remove has no version
 //   /plugins?item=equitysi/yahoo-chart&version=1.0.0     the detail of one plugin
 //   /plugins/marketplace                        every entry of the catalog, as cards (UX-06)
-//   /plugins/marketplace?q=dnse&kind=page,dataset&source=community&installed=1&sort=installed&page=2
+//   /plugins/marketplace?q=dnse&kind=page,dataset&source=community&installed=1&sort=newest&page=2
 //   /plugins/marketplace?item=kimnt93/dnse-data  the detail of one entry; the change modal opens over either
 //
 // `kind=` takes the five kinds (profile, connector, dataset, execution, page); a link of before them that names a
@@ -39,10 +39,11 @@ export const NO_FILTERS: ListFilters = { kinds: [], tier: "all", installed: fals
 
 export const isFiltered = (filters: ListFilters): boolean => filters.kinds.length > 0 || filters.tier !== "all" || filters.installed || filters.q.trim() !== "";
 
-/** The orders of the marketplace: the catalog has no install counts and no dates, so there is no Popular or Newest. */
-export type MarketSort = "name" | "installed";
+/** The orders of the marketplace. The catalog has no install counts, so there is no Popular: an address that names it
+ * reads as the order by name. */
+export type MarketSort = "newest" | "name" | "installed";
 
-export const MARKET_SORTS: readonly MarketSort[] = ["name", "installed"];
+export const MARKET_SORTS: readonly MarketSort[] = ["newest", "name", "installed"];
 
 export interface PluginsAddress {
   page: PluginsPage;

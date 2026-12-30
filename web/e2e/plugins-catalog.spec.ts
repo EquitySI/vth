@@ -153,6 +153,46 @@ test("the filters are the address, and a title opens the detail with them kept",
   await page.close();
 });
 
+const DATES = "test-results/plugins-6702";
+
+test("the newest release comes first when asked, and the detail says when each version came out", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins/marketplace");
+  await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
+  const titles = () => page.getByRole("article").getByRole("heading").allInnerTexts();
+  expect(await titles()).toEqual(["Binance spot", "DNSE data", "Tight spot", "TWAP orders", "VN30 daily", "Yahoo chart"]);
+  await page.getByRole("button", { name: /^Sort/ }).click();
+  await expect(page.getByRole("menuitemcheckbox")).toHaveText(["Newest", "Name", "Installed first"]);
+  await page.getByRole("menuitemcheckbox", { name: "Newest" }).click();
+  await expect(page).toHaveURL(`${base}/plugins/marketplace?sort=newest`);
+  // Three have a date; the others follow by title.
+  await expect.poll(titles).toEqual(["DNSE data", "Tight spot", "Yahoo chart", "Binance spot", "TWAP orders", "VN30 daily"]);
+  for (const [locale, table, released, column] of [
+    ["en", "Versions of yahoo-chart", "Released 2026-12-10", "Released"],
+    ["vi", "Các phiên bản của yahoo-chart", "Phát hành 2026-12-10", "Phát hành"],
+  ] as const) {
+    await page.goto(`${base}/plugins/marketplace?sort=newest`);
+    await page.evaluate((value) => localStorage.setItem("vt-locale", value), locale);
+    await page.reload();
+    await expect(row(page, "DNSE data")).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(5);
+    await page.screenshot({ path: `${DATES}/newest-${locale}.png` });
+    await page.goto(`${base}/plugins/marketplace?item=equitysi/yahoo-chart`);
+    await expect(page.getByText(released, { exact: true })).toBeVisible({ timeout: 30_000 });
+    const versions = page.getByRole("table", { name: table });
+    await expect(versions.getByRole("columnheader", { name: column })).toBeVisible();
+    await expect(versions.getByRole("row").filter({ hasText: "1.0.0" })).toContainText("2026-11-02");
+    await versions.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${DATES}/released-${locale}.png` });
+  }
+  await page.evaluate(() => localStorage.setItem("vt-locale", "en"));
+  // An entry the repository gives no time for: no line and an empty cell.
+  await page.goto(`${base}/plugins/marketplace?item=kimnt93/vn30`);
+  await expect(page.getByRole("table", { name: "Versions of kimnt93/vn30" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Released \d/)).toHaveCount(0);
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
 test("the description draws no HTML: a <script> in it is gone, never run, and a note says so", async ({ browser }) => {
   const { page, seen } = await open(browser, "/plugins?item=equitysi/yahoo-chart");
   const description = page.getByRole("region", { name: "Description", exact: true });

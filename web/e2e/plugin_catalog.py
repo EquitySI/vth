@@ -18,8 +18,8 @@ is the one thing that does not run: it would reach the vendor.
 
 The repository holds an official and a community page plugin of several versions (one withdrawn,
 one that asks for more), a Python package (its source, which pip builds), a built-in and a community
-profile and a dataset. The description of the official plugin holds ``<script>``: the page must
-show it as text.
+profile and a dataset, and ``releases.json`` with the time of some of the versions. The description
+of the official plugin holds ``<script>``: the page must show it as text.
 
 With ``VTH_E2E_CATALOG=v2`` the same entries are written as catalog index version 2
 (``vth.plugin.catalog.v2``): every entry under ``<kind>/<owner>/<name>/``, every version in its own
@@ -43,6 +43,7 @@ import struct
 import subprocess
 import sys
 import sysconfig
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,18 @@ BASE = {
 }
 TWAP_DIR = "execution/kimnt93/twap/1.0.0" if V2 else "execution/kimnt93.twap"
 STAMP = "2026-12-14T09:30:00Z"
+#: ``releases.json``: when each version came out. The package and the dataset have no time.
+RELEASED = {
+    "schema": "vth.plugin.releases.v1",
+    "released": {
+        "equitysi/yahoo-chart": {
+            "1.0.0": "2026-11-02T08:00:00Z",
+            "1.1.0": "2026-12-10T08:00:00Z",
+        },
+        "kimnt93/dnse-data": {"1.0.0": "2026-10-05T08:00:00Z", "1.2.0": "2026-12-28T08:00:00Z"},
+        "kimnt93/tight-spot": {"1.0.0": "2026-12-20T08:00:00Z"},
+    },
+}
 DESCRIPTION = (
     "Candles of any Yahoo symbol, read through the host.\n"
     '<script>alert("not run")</script> <b>not bold</b>\n'
@@ -416,7 +429,8 @@ def build(work: Path) -> Path:
             "schema": "vth.plugin.catalog.v1", "revision": 1, "generated_at": STAMP,
             "plugins": lines,
         }  # fmt: skip
-    _write(repo, {**files, "index.json": json.dumps(index, indent=1)})
+    texts = {"index.json": json.dumps(index, indent=1), "releases.json": json.dumps(RELEASED)}
+    _write(repo, {**files, **texts})
     _commit(repo, "the catalog")
     _git(repo, "config", "uploadpack.allowFilter", "true")
     _git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
@@ -566,11 +580,19 @@ def _pairable(work: Path) -> None:
     plugin_changes.UiSessions = partial(UiSessions, present=lambda: True, tell=tell)  # type: ignore[misc]
 
     class Offline:
-        """The download job of a dataset, which would reach the vendor: it fetches no bar."""
+        """The download job of a dataset, which would reach the vendor: it fetches no bar. It says
+        what the real one says, a request a symbol, each long enough for the page to read it; the
+        last symbol has no data."""
 
         @staticmethod
-        def run_download(_settings: Any, _body: Any, **_kw: Any) -> dict[str, Any]:
-            return {"rows": 0}
+        def run_download(_settings: Any, body: Any, *, progress: Any, **_kw: Any) -> dict[str, Any]:
+            names = [name for leg in body["legs"] for name in leg["symbols"]]
+            for done, name in enumerate(names):
+                said = {"chunks_done": done, "chunks_total": len(names), "rows": 12_050 * done}
+                progress(95.0 * done / len(names), name, {**said, "symbol": name})
+                time.sleep(1.5)
+            *kept, last = names
+            return {"rows": 12_050 * len(kept), "symbols": kept, "skipped": [last]}
 
     plugin_datasets.downloads = Offline  # type: ignore[assignment]
     plugin_datasets._symbols = lambda request, _http: list(request.symbols) or [request.group]

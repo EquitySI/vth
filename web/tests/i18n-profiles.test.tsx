@@ -272,6 +272,26 @@ describe("the list", () => {
     expect(screen.queryByText(/^Community profile from the plugin/)).toBeNull();
   });
 
+  it("calls the profile of an official plugin official, and that of any other community, in both languages", async () => {
+    const official = { ...COMMUNITY, id: "binance_perp", tier: "official", owner: "equitysi", plugin: "equitysi/binance-perp" };
+    const words = {
+      en: ["Official profile from the plugin binance-perp", "Community profile from the plugin acme/acme-profiles"],
+      vi: ["Profile chính thức từ plugin binance-perp", "Profile cộng đồng từ plugin acme/acme-profiles"],
+    } as const;
+    for (const locale of ["en", "vi"] as const) {
+      for (const [at, id] of [official.id, COMMUNITY.id].entries()) {
+        await open(pc({ items: [official, COMMUNITY] }), `/research/profiles?profile=${id}`, locale);
+        expect(screen.getByText(words[locale][at]!)).toBeInTheDocument();
+        expect(screen.queryByText(words[locale][1 - at]!)).toBeNull();
+        cleanup();
+      }
+    }
+    for (const text of ["An official profile", "A community profile"]) {
+      const body = `${text} is a YAML file of rules: fees, lot size, leverage and sessions, with no code.`;
+      expect(translate(body, "vi")).not.toBe(body);
+    }
+  });
+
   it("says that nothing matches and clears the filters", async () => {
     await open(pc(), "/research/profiles?q=zzzz");
     expect(screen.getByText("No profile matches")).toBeInTheDocument();

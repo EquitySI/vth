@@ -11,7 +11,6 @@ import {
   REMOVES_NOTE,
   RUNS_CODE_BANNER,
   WAITING_NOTE,
-  WRITES_NOTE,
   addedText,
   canApply,
   cannotDoOf,
@@ -46,6 +45,7 @@ import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
 import { HostChips, HostList, IconLine, Quote } from "./parts/Hosts";
+import { ProfileBody, ProfileFile, RecipeBody } from "./ReviewBodies";
 
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
@@ -140,7 +140,7 @@ function Step(props: ChangeDialogProps) {
     case "job":
       return <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} tier={tier} onGo={props.onGo ?? (() => undefined)} />;
     default:
-      return <ReviewBody review={phase.review} ticks={phase.ticks} tier={tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} />;
+      return <ReviewBody review={phase.review} ticks={phase.ticks} tier={tier} item={props.item ?? null} busy={phase.step === "applying"} onTick={props.onTick} copied={props.copied} onCopy={props.onCopy} />;
   }
 }
 
@@ -247,7 +247,9 @@ function ReviewNote({ review, ticks, expired, pairedUntil }: { review: Review; t
   );
 }
 
-function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Review; ticks: Ticks; tier: CatalogTier | null; item: ChangeDialogProps["item"]; busy: boolean; onTick: (need: Need, on: boolean) => void }) {
+type Copying = Pick<ChangeDialogProps, "copied" | "onCopy">;
+
+function ReviewBody({ review, ticks, tier, item, busy, onTick, copied, onCopy }: { review: Review; ticks: Ticks; tier: CatalogTier | null; item: ChangeDialogProps["item"]; busy: boolean; onTick: (need: Need, on: boolean) => void } & Copying) {
   const needs = needsOf(review);
   const tick = (need: Need) => <Checkbox label={needText(need, review)} checked={ticks[need]} disabled={busy} onChange={(on) => onTick(need, on)} />;
   return (
@@ -278,7 +280,7 @@ function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Revie
           {OWNER_NOTE}
         </Text>
       </Stack>
-      {review.action === "remove" ? <Stops review={review} item={item} /> : <Access review={review} tier={tier} />}
+      {review.action === "remove" ? <Stops review={review} item={item} /> : <Access review={review} tier={tier} copied={copied} onCopy={onCopy} />}
     </Stack>
   );
 }
@@ -315,24 +317,13 @@ function Facts({ review, tier, item }: { review: Review; tier: CatalogTier | nul
   );
 }
 
-/** What it can do, what it cannot, where it connects, what it says it sends. */
-function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) {
+/** What it can do or writes, where it connects, what it says it sends. */
+function Access({ review, tier, copied, onCopy }: { review: Review; tier: CatalogTier | null } & Copying) {
   const worker = workerLabelOf(review);
   return (
     <Stack gap={4}>
-      {review.kind === "profile" ? (
-        <Stack gap={2}>
-          <Heading level={3}>What it changes</Heading>
-          <Text>{`The market rules your backtests read for ${review.market ?? "its market"}: sessions, lot size, fees and shorting.`}</Text>
-          {review.file === null ? null : (
-            <>
-              <Heading level={3}>It writes</Heading>
-              <ProfileFile file={review.file} />
-              <Text tone="muted">{WRITES_NOTE}</Text>
-            </>
-          )}
-        </Stack>
-      ) : null}
+      {review.kind === "profile" ? <ProfileBody review={review} copied={copied} onCopy={onCopy} /> : null}
+      {review.recipe === null ? null : <RecipeBody review={review} recipe={review.recipe} tier={tier} />}
       {review.kind === "js" ? (
       <Stack gap={2}>
         {worker === null ? null : <Notice tone="info" icon="shield" title={worker} />}
@@ -430,24 +421,12 @@ function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | n
   );
 }
 
-/** A file of the profiles folder. */
-function ProfileFile({ file }: { file: string }) {
-  return (
-    <Stack direction="row" gap={2} align="baseline" wrap>
-      <Text variant="mono" verbatim>
-        {file}
-      </Text>
-      <Text tone="muted">in your profiles folder</Text>
-    </Stack>
-  );
-}
-
 function Stops({ review, item }: { review: Review; item: ChangeDialogProps["item"] }) {
   const file = review.kind === "profile" && item?.adds ? `${item.adds}.yaml` : null;
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      {stopsOf(review.kind).map((line) => (
+      {stopsOf(review).map((line) => (
         <IconLine key={line} icon="close" tone="danger">
           {line}
         </IconLine>

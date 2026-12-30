@@ -13,6 +13,7 @@ import {
   reviewTitle,
   secondsLeft,
   stagesOf,
+  stopsOf,
   stripText,
   titleOf,
   versionText,
@@ -41,6 +42,35 @@ describe("the review", () => {
     expect(versionText(review({ from_version: "1.0.0" }, "update"))).toBe("1.0.0 to 1.1.0");
     expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"), "official")).toBe("Roll back yahoo-chart to 1.0.0 (3f9a7c1)");
     expect(mainLabel(review({}, "remove"), "official")).toBe("Remove yahoo-chart");
+  });
+  it("reads the file of a profile and the recipe of a dataset, and null from a server that sends neither", () => {
+    const profile = review({ kind: "profile", manifest: { market_id: "tight", file: "tight.yaml", path: "/srv/vth/profiles/tight.yaml", text: "# from\nmarket_id: tight\n" } });
+    expect([profile.file, profile.path, profile.text, profile.recipe]).toEqual(["tight.yaml", "/srv/vth/profiles/tight.yaml", "# from\nmarket_id: tight\n", null]);
+    const recipe = { requests: [], hosts: [], limits: { requests: 4, symbols: 200 } };
+    expect(review({ kind: "dataset", manifest: { recipe, symbols: 35 } })).toMatchObject({ recipe, symbols: 35, path: null, text: null });
+    // A group is not counted yet: null, never 0.
+    expect(review({ kind: "dataset", manifest: { recipe, symbols: null } }).symbols).toBeNull();
+    const older = review({ kind: "profile", manifest: { market_id: "tight", file: "tight.yaml" } });
+    expect([older.file, older.path, older.text, older.recipe, older.symbols]).toEqual(["tight.yaml", null, null, null, null]);
+  });
+  it("names each thing that a removal stops, and says it in general when the server names none", () => {
+    const stops = (kind: string, named?: unknown) => stopsOf(review({ kind, stops: named as never }, "remove"));
+    expect(stops("connector", [{ kind: "connector", name: "okx" }, { kind: "execution", name: "twap" }, { kind: "source", name: "okx" }])).toEqual([
+      "The connector okx",
+      "The execution algorithm twap",
+      "The data source okx",
+    ]);
+    expect(stops("js", [{ kind: "tab", name: "Yahoo chart" }])).toEqual(["Its tab Yahoo chart in the left bar"]);
+    expect(stops("profile", [{ kind: "market", name: "tight_spot" }])).toEqual(["The market profile tight_spot: a backtest that names it no longer runs"]);
+    expect(stops("dataset", [{ kind: "dataset", name: "vn30" }])).toEqual(["The dataset vn30 and its bars: a backtest that reads it no longer runs"]);
+    for (const kind of ["js", "profile", "dataset", "connector"]) {
+      const general = stops(kind);
+      expect(general.length).toBeGreaterThan(0);
+      expect(stops(kind, [])).toEqual(general);
+      // A kind that this page does not know is of a newer server.
+      expect(stops(kind, [{ kind: "toString", name: "x" }])).toEqual(general);
+    }
+    expect(stops("connector")).toEqual(["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"]);
   });
   it("names the plugin by its tier in the title, the main button and the result", () => {
     const { name: id, version } = INSTALL;

@@ -253,13 +253,35 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("Profile", { exact: true })).toBeVisible();
   await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
+  // Where the file goes and what it holds, before anything is written: the install writes those bytes.
+  const file = join(work, "home", "profiles", "tight_spot.yaml");
+  await expect(dialog.getByText("No code runs", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(file, { exact: true })).toBeVisible();
+  const reviewed = `${await dialog.getByLabel("tight_spot.yaml", { exact: true }).innerText()}\n`;
+  expect(reviewed).toMatch(/^# installed from kimnt93\/tight-spot 1\.0\.0 [0-9a-f]{40}\nmarket_id: tight_spot\n/);
+  expect(existsSync(file)).toBe(false);
   await confirm(dialog, /^Install kimnt93\/tight-spot 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/tight-spot 1.0.0");
   await expect(row(page, "Tight spot").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
+  expect(readFileSync(file, "utf8")).toBe(reviewed);
 
   await row(page, "VN30 daily").getByRole("button", { name: "Install kimnt93/vn30" }).click();
   await expect(dialog.getByText("vendor.example").first()).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("The symbols, the interval and the date range.")).toBeVisible();
-  await confirm(dialog, /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Downloaded kimnt93/vn30 1.0.0");
+  const recipe = dialog.getByRole("table", { name: "Recipe of kimnt93/vn30" });
+  await expect(recipe.getByRole("row")).toHaveCount(4);
+  await expect(recipe.getByText("AAA, BBB")).toBeVisible();
+  await expect(dialog.getByText("3 of 4 requests", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("The group VN30 is counted when it runs, 200 symbols at most")).toBeVisible();
+  await expect(dialog.getByText("Past bars, once: a recipe never starts a live feed.")).toBeVisible();
+  // While it downloads: which request runs, its symbol, and the rows so far; then what the dataset holds (FINAL-6706).
+  await dialog.getByRole("button", { name: /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/ }).click();
+  await expect(dialog.getByText(/^Request [2-4] of 4$/)).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText(/^\d\d,\d{3} rows so far$/)).toBeVisible();
+  await expect(dialog.getByText("Downloaded kimnt93/vn30 1.0.0", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("36,150 rows for 3 symbols. They are in your datasets.")).toBeVisible();
+  await expect(dialog.getByText("1 symbol had no data for this period.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(row(page, "VN30 daily").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
   await remove(page, dialog, "VN30 daily", "kimnt93/vn30", "Removed kimnt93/vn30");
@@ -329,6 +351,72 @@ async function apply(dialog: Locator, main: RegExp, done: string) {
   await expect(dialog.getByText(done, { exact: true })).toBeVisible({ timeout: 90_000 });
   await dialog.getByRole("button", { name: "Xong" }).click();
   await expect(dialog).toHaveCount(0);
+}
+
+test("the review of a profile and of a dataset, in both languages", async ({ browser }) => {
+  test.setTimeout(180_000);
+  // A server of its own: one pairing and one review a language, under the limits of a minute.
+  const folder = mkdtempSync(join(tmpdir(), "vth-plugins-reviews-"));
+  const own = await start(folder, "serve-paired");
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const dialog = page.getByRole("dialog");
+    const open = (id: string) => page.goto(`${own.at}/plugins/marketplace?change=install:${id}@1.0.0`);
+    const shot = async (name: string, locale: string, words: string) => {
+      const heading = dialog.getByRole("heading", { name: words, exact: true });
+      await expect(heading).toBeVisible({ timeout: 60_000 });
+      await heading.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/plugins-6705/review-${name}-${locale}.png` });
+    };
+    await open("kimnt93/tight-spot");
+    await pair(dialog, 0, folder);
+    await shot("profile", "en", "The file");
+    // The file is read as lines, as wide as the dialog.
+    expect((await dialog.getByLabel("tight_spot.yaml", { exact: true }).boundingBox())!.width).toBeGreaterThan(400);
+    await speak(page, "vi");
+    await shot("profile", "vi", "Tệp");
+    await open("kimnt93/vn30");
+    await shot("dataset", "vi", "Công thức");
+    await speak(page, "en");
+    await shot("dataset", "en", "The recipe");
+    await page.close();
+  } finally {
+    await stop(own.child);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+for (const words of [
+  { locale: "en", box: "Code from the terminal", pair: "Pair this page", main: /^Download kimnt93/, running: /^Request [2-4] of 4$/, ended: "36,150 rows for 3 symbols. They are in your datasets.", stops: "The dataset vn30 and its bars: a backtest that reads it no longer runs" },
+  { locale: "vi", box: "Mã từ terminal", pair: "Ghép nối trang này", main: /^Tải (xuống )?kimnt93/, running: /^Yêu cầu [2-4]\/4$/, ended: "36,150 dòng cho 3 mã. Chúng có trong Dataset của bạn.", stops: "Dataset vn30 và các bar của nó: backtest đọc nó sẽ không chạy được nữa" },
+] as const) {
+  test(`a dataset downloads, as the dialog shows it (${words.locale})`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const folder = mkdtempSync(join(tmpdir(), "vth-plugins-download-"));
+    const own = await start(folder, "serve-paired");
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.addInitScript((value) => localStorage.setItem("vt-locale", value), words.locale);
+      const dialog = page.getByRole("dialog");
+      await page.goto(`${own.at}/plugins/marketplace?change=install:kimnt93/vn30@1.0.0`);
+      await expect.poll(() => codes(folder).length, { timeout: 30_000 }).toBe(1);
+      await dialog.getByRole("textbox", { name: words.box }).fill(codes(folder)[0]!);
+      await dialog.getByRole("button", { name: words.pair }).click();
+      await dialog.getByRole("button", { name: words.main }).click({ timeout: 60_000 });
+      await expect(dialog.getByText(words.running)).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6706/download-running-${words.locale}.png` });
+      await expect(dialog.getByText(words.ended, { exact: true })).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6706/download-ended-${words.locale}.png` });
+      // Its removal names the dataset (FINAL-6707).
+      await page.goto(`${own.at}/plugins?change=remove:kimnt93/vn30`);
+      await expect(dialog.getByText(words.stops, { exact: true })).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6707/stops-dataset-${words.locale}.png` });
+      await page.close();
+    } finally {
+      await stop(own.child);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
 }
 
 test("the page lists what is installed, and a package is updated and rolled back there with no box for what is not new", async ({ browser }) => {
