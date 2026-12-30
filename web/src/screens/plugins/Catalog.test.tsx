@@ -44,12 +44,12 @@ describe("the filters", () => {
     expect(without(on, "q").q).toBe("");
   });
 
-  it("travel in the marketplace's address, with the item and its version; the list has none", () => {
+  it("travel in the marketplace's address, with the item and its version; the list has its kinds alone", () => {
     const view = { ...NO_ADDRESS, page: "market" as const, filters: { kinds: ["dataset" as const, "page" as const], tier: "community" as const, installed: true, q: "dnse" }, item: DNSE.id, version: "1.0.0" };
     const text = pluginsAddress(view);
     expect(text).toBe("/plugins/marketplace?item=kimnt93/dnse-data&version=1.0.0&q=dnse&kind=dataset,page&source=community&installed=1");
     expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]), "/plugins/marketplace")).toEqual(view);
-    expect(pluginsAddress({ page: "list", filters: view.filters })).toBe("/plugins");
+    expect(pluginsAddress({ page: "list", filters: view.filters })).toBe("/plugins?kind=dataset,page");
   });
 
   it("read a link of before the five kinds as the kinds it names", () => {

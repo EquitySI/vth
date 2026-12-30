@@ -241,7 +241,7 @@ export function EditDepartmentDialog({ group, onClose, onDone }: DialogProps & {
               onChange={setHead}
               disabled={loaded === null}
               options={[{ value: "", label: "No head" }, ...group.items.map((bot) => ({ value: bot.id, label: bot.name }))]}
-              hint={group.items.length === 0 ? "A department with no bots has no head to pick." : undefined}
+              hint={group.items.length === 0 ? "A department with no agents has no head to pick." : undefined}
             />
           </>
         )}
@@ -305,20 +305,20 @@ export function DeleteDepartmentDialog({ group, onClose, onDone }: DialogProps &
           </Notice>
         ) : null}
         {members === 0 ? (
-          <Text>The department has no bots. Deleting it removes the department only.</Text>
+          <Text>The department has no agents. Deleting it removes the department only.</Text>
         ) : others === null ? (
           <Skeleton label="Loading the departments" rows={2} />
         ) : (
           <>
-            <Text>{`${group.title} has ${members === 1 ? "1 bot" : `${members} bots`}. The bots are not deleted.`}</Text>
+            <Text>{`${group.title} has ${members === 1 ? "1 agent" : `${members} agents`}. The agents are not deleted.`}</Text>
             <Select
-              label="What happens to its bots"
+              label="What happens to its agents"
               value={target}
               onChange={setTarget}
               disabled={sending}
               options={[
                 { value: LEAVE, label: "Leave them without a department" },
-                ...others.map((department) => ({ value: department.id, label: `Move the bots to ${department.name}` })),
+                ...others.map((department) => ({ value: department.id, label: `Move the agents to ${department.name}` })),
               ]}
             />
           </>

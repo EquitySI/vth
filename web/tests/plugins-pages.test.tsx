@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogItem, JsPluginItem, PluginsApi } from "../src/api/plugins";
-import { movedPluginsAddress, readPluginsAddress } from "../src/screens/plugins/address";
-import { PLUGIN_COMMANDS, PLUGIN_RULES } from "../src/screens/plugins/createPlugin";
+import { movedPluginsAddress, NO_FILTERS, pluginsAddress, readPluginsAddress } from "../src/screens/plugins/address";
+import { PLUGIN_COMMANDS, PLUGIN_RULES, TEMPLATE_HOLDS } from "../src/screens/plugins/createPlugin";
 import { installedCount } from "../src/screens/plugins/installed";
 import type { InstalledRow } from "../src/screens/plugins/model";
 import { checkedOf } from "../src/screens/plugins/news";
@@ -257,7 +257,7 @@ describe("the create-plugin panel", () => {
     for (const file of ["index.html", "main.js", "style.css", "vth-plugin.json"]) expect(panel.textContent).toContain(`    ${file}`);
     expect(panel.textContent).not.toContain("inlined");
     expect(within(panel as HTMLElement).getByText("Works today")).toBeInTheDocument();
-    expect(within(panel as HTMLElement).getAllByText("Not available yet").length).toBe(4);
+    expect(within(panel as HTMLElement).getAllByText("Not available yet").length).toBe(5);
     for (const command of PLUGIN_COMMANDS) {
       expect(within(panel as HTMLElement).getByText(command.command)).toBeInTheDocument();
     }
@@ -274,9 +274,57 @@ describe("the create-plugin panel", () => {
     await screen.findByText("No plugin is installed");
     fireEvent.click(screen.getByRole("button", { name: /^Copy Install the build on this PC/ }));
     // By its id <owner>/<name>: a bare name would install as equitysi/<name>.
-    expect(copy).toHaveBeenCalledWith("vth plugins js-install your-name/my-plugin --path dist");
+    expect(copy).toHaveBeenCalledWith("vth plugins js-install your-login/my-page --path dist");
     expect(await screen.findByRole("button", { name: /^Copied/ })).toBeInTheDocument();
     expect(api.prepare).not.toHaveBeenCalled();
+  });
+
+  it("asks which of the five kinds to create, in two groups, and says what the template of each holds", () => {
+    const api = fakeApi();
+    api.catalog.mockImplementation(never);
+    view(api, "/plugins?create=1");
+    const choice = screen.getByRole("group", { name: "What will you create?" });
+    const words = (label: string) => within(within(choice).getByRole("group", { name: label })).getAllByRole("radio").map((one) => (one as HTMLInputElement).value);
+    expect(words("No Python code")).toEqual(["profile", "page"]);
+    expect(words("Python code")).toEqual(["connector", "dataset", "execution"]);
+    for (const line of Object.values(TEMPLATE_HOLDS)) expect(within(choice).getByText(line)).toBeInTheDocument();
+    expect(within(choice).getByRole("radio", { name: /^Page/ })).toBeChecked();
+  });
+
+  it.each([
+    ["profile", "Profile"],
+    ["connector", "Connector"],
+    ["dataset", "Dataset"],
+    ["execution", "Execution"],
+    ["page", "Page"],
+  ])("gives the two commands of the template of %s, and the Vite part for a page only", async (kind, word) => {
+    const api = fakeApi();
+    const { copy } = view(api, "/plugins?create=1");
+    await screen.findByText("No plugin is installed");
+    if (kind !== "page") {
+      fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${word}`) }));
+      expect(where()).toBe(`/plugins?create=1&kind=${kind}`);
+    }
+    const lines = [`make new TYPE=${kind} OWNER=your-login SLUG=my-${kind}`, `make check TYPE=${kind} ENTRY=${kind}/your-login/my-${kind}`];
+    for (const line of lines) expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.getAllByText(/^make /)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /^Copy Copy the template to your own folder/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Copy Check it before you share it/ }));
+    expect(copy.mock.calls.map(([text]) => text)).toEqual(lines);
+    expect(screen.queryAllByText("npm run build")).toHaveLength(kind === "page" ? 1 : 0);
+    expect(screen.queryAllByRole("heading", { name: "The project layout" })).toHaveLength(kind === "page" ? 1 : 0);
+  });
+
+  it("opens at the kind of the address, and at a page when it names none or several", async () => {
+    for (const [at, kind] of [["/plugins?create=1&kind=connector", "connector"], ["/plugins?create=1", "page"], ["/plugins?create=1&kind=profile,dataset", "page"]] as const) {
+      view(fakeApi(), at);
+      expect(screen.getByText(`make new TYPE=${kind} OWNER=your-login SLUG=my-${kind}`)).toBeInTheDocument();
+      expect(where()).toBe(at);
+      cleanup();
+    }
+    view(fakeApi(), "/plugins?create=1&kind=connector");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(where()).toBe("/plugins?kind=connector");
   });
 });
 
@@ -433,6 +481,36 @@ describe("the old addresses", () => {
     expect(movedPluginsAddress("/plugins", "?tab=dataset")).toBe("/plugins/marketplace?kind=dataset");
     expect(movedPluginsAddress("/plugins", "?tab=all&tier=community&q=dnse")).toBe("/plugins/marketplace?q=dnse&source=community");
   });
+
+  it.each([
+    // Only the five names: the list, filtered.
+    ["?kind=dataset", null],
+    ["?kind=dataset,page", null],
+    ["?kind=profile,connector,dataset,execution,page", null],
+    ["?create=1&kind=connector", null],
+    ["?item=equitysi/yahoo-chart&kind=page", null],
+    // A filter of the marketplace, a tab or a kind of before.
+    ["?kind=js", "/plugins/marketplace?kind=page"],
+    ["?kind=source", "/plugins/marketplace?kind=dataset"],
+    ["?kind=dataset,js", "/plugins/marketplace?kind=dataset,page"],
+    ["?kind=dataset&tier=official", "/plugins/marketplace?kind=dataset&source=official"],
+    ["?source=community", "/plugins/marketplace?source=community"],
+    ["?kind=profile&source=community", "/plugins/marketplace?kind=profile&source=community"],
+    ["?kind=page&installed=1", "/plugins/marketplace?kind=page&installed=1"],
+    ["?q=vn30", "/plugins/marketplace?q=vn30"],
+    ["?tab=js&kind=page", "/plugins/marketplace?kind=page"],
+    // A word that is no kind, or none.
+    ["?kind=nonsense", "/plugins/marketplace"],
+    ["?kind=", "/plugins/marketplace"],
+  ])("keep /plugins%s on the list or send it to the marketplace", (search, to) => {
+    expect(movedPluginsAddress("/plugins", search)).toBe(to);
+  });
+
+  it("write the kinds of the list, and read them back in the order of the chips", () => {
+    const at = pluginsAddress({ filters: { ...NO_FILTERS, kinds: ["page", "dataset"], q: "x", installed: true } });
+    expect(at).toBe("/plugins?kind=dataset,page");
+    expect(readPluginsAddress(new URLSearchParams("kind=page,dataset&q=x")).filters).toEqual({ ...NO_FILTERS, kinds: ["dataset", "page"] });
+  });
 });
 
 describe("words", () => {
@@ -445,6 +523,8 @@ describe("words", () => {
     const cases: [PluginsApi, string, string?][] = [
       [fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE]) }), "/plugins?create=1"],
       [fakeApi({ catalog: listing([]) }), "/plugins"],
+      ...(["profile", "connector", "dataset", "execution", "page", "profile,page"].map((kinds) => [fakeApi({ catalog: listing([]) }), `/plugins?create=1&kind=${kinds}`]) as [PluginsApi, string][]),
+      ...(["dataset", "execution", "page"].map((kind) => [fakeApi({ catalog: listing([INSTALLED_YAHOO, { ...EXEC, installed: true, current: "0.1.0" }]) }), `/plugins?kind=${kind}`]) as [PluginsApi, string][]),
       [failing, "/plugins"],
       [failing, "/plugins/marketplace"],
       [refreshed, "/plugins", "Check for updates"],

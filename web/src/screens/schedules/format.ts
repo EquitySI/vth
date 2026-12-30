@@ -8,7 +8,7 @@ export const STATUS_LABEL: Record<ScheduleStatus, string> = {
   active: "Active",
   paused: "Paused",
   done: "Done",
-  "bot-disabled": "Bot disabled",
+  "bot-disabled": "Agent disabled",
   "scheduler-paused": "All paused",
 };
 
@@ -90,6 +90,17 @@ export function exitOf(run: Pick<RunInfo, "kind" | "status" | "exit_code">): { l
   return run.exit_code === null ? null : { label: String(run.exit_code), tone: run.exit_code === 0 ? "success" : "danger" };
 }
 
+/** What the log of a run says when its time limit stopped it, by how long it ran: whole minutes, or seconds when it ran for
+ * less than one. */
+export function limitReached(ms: number): string {
+  return ms < 60_000 ? `Timed out after ${Math.max(1, Math.floor(ms / 1000))} s.` : `Timed out after ${Math.round(ms / 60_000)} min.`;
+}
+
+/** When a run was due; a person started it when it had no due time. */
+export function dueText(run: Pick<RunInfo, "trigger" | "due_at">): string {
+  return run.trigger === "manual" ? "By hand" : utcText(run.due_at);
+}
+
 /** A command's own time limit: 90 s, 5 min, 2 h. */
 export function limitText(seconds: number): string {
   if (seconds % 3600 === 0) {
@@ -142,7 +153,7 @@ export function misfireText(item: Pick<ScheduleItem, "misfire" | "catchup_minute
 
 export function harnessText(item: Pick<ScheduleItem, "harness" | "model">): string {
   if (!item.harness) {
-    return "The bot's own";
+    return "The agent's own";
   }
   return item.model ? `${item.harness} · ${item.model}` : item.harness;
 }
