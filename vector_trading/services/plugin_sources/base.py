@@ -9,7 +9,7 @@ later service is another entry of the shipped list and needs no change of the in
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -84,7 +84,9 @@ class SourceCatalog:
     changes its content. ``index_revision`` and ``generated_at`` are the fields of the document;
     ``checked_at`` is when the source last asked its host. ``offline`` is true when the last read
     failed and this is the last good copy; ``error`` then says why. ``schema`` is the version of the
-    document."""
+    document. ``released`` is when each version came out, ``{id: {version: time}}`` in UTC, of what
+    the source says it of (``release_times.py``): beside the lines, because a reviewed change is
+    recognised by its line."""
 
     source_id: str
     revision: str
@@ -95,6 +97,7 @@ class SourceCatalog:
     error: str | None
     entries: tuple[Listing, ...]
     schema: str = CATALOG_SCHEMA
+    released: Mapping[str, Mapping[str, str]] = field(default_factory=dict, hash=False)
 
     @property
     def as_of(self) -> str:

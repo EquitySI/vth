@@ -68,8 +68,9 @@ vth plugins list [--json]
 It runs everywhere: a terminal, the gateway, the desktop app and the web page. For each package it
 shows whether it is installed, its version and source, whether it loads into this core (`ok`,
 `broken` with the error, or `not_installed`) and what it provides: the `<id>:<ENVIRONMENT>` keys of
-its connectors, the names of its algorithms, or the ids of its data sources. The two catalog
-packages come first, then every other installed distribution that registers an entry point in
+its connectors, the names of its algorithms, or the ids of its data sources. The two packages of the
+table above come first, each only while it is installed or a source holds it, so that every row that
+says `not_installed` can be installed. Then comes every other installed distribution that registers an entry point in
 `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`, sorted by name
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
 package was built from the repository root. A package installed from a prebuilt wheel by an
@@ -184,7 +185,7 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 
 ```text
 vth plugins update <name> [--version <version> [--allow-yanked] | --commit <40-hex commit>]
-vth plugins remove <name>
+vth plugins remove <name> [--yes]
 ```
 
 * `update` reads the source again that the plugin was installed from. From an address it takes the
@@ -199,22 +200,50 @@ vth plugins remove <name>
 * An editable install, an install by hand or from a package index, and a package that is not installed are
   refused.
 * `remove` runs `pip uninstall` for a package and checks that a new Python process no longer finds it.
-  Before a connector package goes it names the accounts it makes unavailable and asks; the Plugins page
-  names the same accounts in its question.
-  Removing what is not installed is `unchanged`.
+* Before anything is removed, `remove` names what uses the plugin and asks once: the accounts of a
+  connector, the market profiles that extend a profile, the datasets that came from a data source, the
+  followed datasets, and the alphas, saved strategies, bot commands and schedules that name it.
+
+  ```text
+  These use equitysi/simple-spot and stop working without it:
+    market profiles that extend it: tight
+    schedules: analyst/daily
+  Remove equitysi/simple-spot? [y/N]:
+  ```
+
+  A file or a store that vth cannot read is listed under `could not be checked`. A plugin that nothing
+  uses is removed without a question. `--yes` shows the list and goes on. Without a terminal and without
+  `--yes` nothing is changed (exit code 1). The Plugins page shows the same list in its review. The
+  package is not imported for it, so one that no longer loads can be removed too.
+* Removing a plugin that is not installed is `status: unchanged`, exit code 0, when the name is a full id.
+  Any other text that nothing installed has is an error.
+* After a no or a Ctrl-C the command says `Cancelled. Nothing was changed.`, exit code 4. When the Ctrl-C
+  came while pip was already changing the environment, it says so instead: run `vth plugins list`.
 
 ## 4. Who may change plugins, and restart
 
 `install`, `update`, `remove`, `js-install` and `js-remove` run only when a person types them on
-their own terminal (Linux or macOS). The gateway, the desktop app, the web page, bots, the phone and programs that start vth are
-refused. The web and desktop Plugins page builds the command for you to copy into a terminal.
+their own terminal (Linux or macOS). The gateway, the desktop app, bots, the phone and programs that
+start vth are refused.
 
-The one exception is the change API of `vth serve` in local mode
-([Plugin changes by click](../api/plugins-changes.md)): the page on the server's own machine may
-change a JS plugin, and a page paired by a code that `vth serve` writes to its own terminal may
-change a package, a market profile or a dataset for 15 minutes. It runs the same commands under
-the same lock. Bots, scheduler workers, harness turns and other machines are refused there too.
-The Plugins page's buttons for it are not built yet.
+The one exception is the Plugins page of `vth serve` in local mode, opened on the server's own machine
+([Plugin changes by click](../api/plugins-changes.md)). It has buttons for the same changes:
+
+* **Install** (**Download** in the review of a dataset), **Update to**, **Roll back**, **Install again**,
+  **Remove**, and **Pin** or **Unpin**. **Starter plugins** opens the plugins of a group one after the
+  other (section 12).
+* Each button but Pin and Unpin first opens a review: the version, the commit, where the files come
+  from, the hosts, what the plugin sends, and for a removal what stops working. Only the button in the
+  review changes something; **Cancel** and closing it change nothing.
+* A page (a JS plugin) changes at once. For a package, a market profile or a dataset the page asks you to
+  pair it first: `vth serve` writes a code to its own terminal, you type it into the page and press
+  **Pair this page**. The page stays paired for 15 minutes.
+* While a change runs, **Cancel the change** stops it, until the install itself has begun.
+* When the server cannot show a code (it runs in the background, in the desktop app or on Windows), and
+  on a page opened from another machine, the page shows the command to copy into a terminal instead.
+
+The page runs the same commands under the same lock. Bots, scheduler workers, harness turns and other
+machines are refused there too.
 
 One change runs at a time per Python environment; a second one is refused until the first ends.
 
@@ -238,6 +267,9 @@ commit, not from the default branch pip checks out first. vth's own git calls re
 attributes. git variables that point at another repository (`GIT_DIR`, `GIT_WORK_TREE`,
 `GIT_OBJECT_DIRECTORY` and the rest of `git rev-parse --local-env-vars`, and `GIT_NAMESPACE`) are
 not passed on, and git does not download bundles a server offers (`transfer.bundleURI=false`).
+
+When a host cannot be reached, vth says `no network connection to <host>`; only when the host answers
+and git still cannot read the repository does the message point at the address and your sign-in.
 
 vth refuses, and says why:
 
@@ -367,7 +399,8 @@ gives the ids, how a version is released or yanked, and the commands below.
 ## 10. Versions from the catalog
 
 vth reads the catalog, the root `index.json` of the community repository it ships with, and
-installs an entry by its id at its latest version or at `--version`:
+installs an entry by its id at its latest version or at `--version`. With the catalog it reads
+`releases.json` of the same repository, which says when each version was released:
 
 ```text
 vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
@@ -384,6 +417,8 @@ vth plugins js-prune <owner>/<name>
 
 * `<id>` is `<owner>.<slug>` for a package and `<owner>/<name>` for a JS plugin, a profile or a
   dataset; the other names of [the names of plugins](#the-names-of-plugins) work too.
+* `vth plugins catalog --json` gives `released_at` for every version: when it was released (UTC), or
+  `null` when the repository does not say.
 * A package: `update` moves to the latest version, `pin` holds it there until `update --version`
   names another, and `install --version` with an older version rolls back. `list` shows `latest`,
   `update_available`, `pinned` and `yanked`.
@@ -489,10 +524,11 @@ vth plugins install --starter [crypto|vietnam|global|execution] [--dry-run] [--y
   algorithms and profiles your schedules name. It installs the plugins of these and no others. An id that
   no plugin of the list serves is printed with the place that uses it.
 * Both show every plugin with its version, the hosts it reaches, what it sends and the credentials it asks
-  for, then ask once. `--dry-run` only shows the list. `--yes` skips the question. After a no, nothing is
-  installed.
+  for, then ask once. `--dry-run` only shows the list. `--yes` skips the question. After a no or a Ctrl-C
+  at the question, nothing is installed. Up to six plugins are read at the same time.
 * The plugins install one after the other. When one fails the others still install, and the command ends
-  with exit code 1. The end says whether a restart is needed.
+  with exit code 1. A Ctrl-C between them ends the command and names the ones that were installed. The end
+  says whether a restart is needed.
 * A plugin that is not in the catalog yet is shown as such and skipped.
 * They run where `install` runs: on your own terminal (section 4).
 

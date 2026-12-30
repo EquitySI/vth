@@ -6,13 +6,14 @@ import type { ProfileRow } from "../../design/contract/profiles";
 import { shownName } from "../../design/contract/pluginIds";
 import { Badge, Button, Card, Columns, EmptyState, Heading, Icon, KeyValue, Notice, ProgressBar, Screen, Select, Skeleton, Stack, Table, Text, type Column, type IconName } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
+import { formatDate } from "../shared/format";
 import { useResource } from "../shared/resource";
 import { ChangeLog } from "./ChangeLog";
 import { stripText, type Job } from "./change";
 import { entryLines, InstallMethod } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
-import { actionFor, compareVersions, hasYanked, INSTALL_WITHDRAWN, isClickable, isWithdrawn, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { actionFor, compareVersions, hasYanked, INSTALL_WITHDRAWN, isClickable, isWithdrawn, newestFirst, NO_TERMINAL, ownerOf, releasedAt, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
 import { Needs } from "./Needs";
 import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
@@ -121,7 +122,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   const clickable = isClickable(offer);
   const { market } = props;
   return (
-    <Screen title={name} subtitle={item.title} back={back} aside={market ? <MarketAside context={context} item={item} offer={offer} market={market} /> : undefined}>
+    <Screen title={name} subtitle={item.title} back={back} aside={market ? <MarketAside context={context} item={item} version={row.version} offer={offer} market={market} /> : undefined}>
       <Stack gap={4}>
         {missing ? (
           <Notice tone="warning" title={`Version ${missing} is not in the catalog`}>
@@ -245,6 +246,7 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
           ) : (
             <>
               <Select label="Version" value={row.version} options={versionOptions(item, row.version)} onChange={props.onVersion} />
+              <Released item={item} version={row.version} />
               {row.yanked ? (
                 <Notice tone="warning" title="Withdrawn version">
                   The author withdrew this version. Install it only if you know why.
@@ -315,8 +317,15 @@ function JobStrip({ item, job, context }: { item: CatalogItem; job: Job; context
   );
 }
 
-/** The one button split from the version menu, and Pin and Remove once it is installed. */
-function MarketAside({ context, item, offer, market }: { context: PluginsContext; item: CatalogItem; offer: Offer; market: MarketPlace }) {
+/** The day the version shown came out, beside the version menu; nothing when the repository does not say. */
+function Released({ item, version }: { item: CatalogItem; version: string }) {
+  const at = releasedAt(item, version);
+  return at === null ? null : <Text size="sm" tone="muted">{`Released ${formatDate(at)}`}</Text>;
+}
+
+/** The one button split from the version menu and the day the version shown came out, and Pin and Remove once it is
+ * installed. */
+function MarketAside({ context, item, version, offer, market }: { context: PluginsContext; item: CatalogItem; version: string; offer: Offer; market: MarketPlace }) {
   const name = shownName(item.id, item.tier);
   if (context.jobs[item.id]?.state === "running") {
     return null;
@@ -324,6 +333,7 @@ function MarketAside({ context, item, offer, market }: { context: PluginsContext
   return (
     <Stack direction="row" gap={2} align="center">
       <CardActions item={item} address={market.address} context={context} navigate={market.navigate} onToggleYanked={market.onToggleYanked} onOpen={market.onOpen} />
+      <Released item={item} version={version} />
       {item.installed && offer.state === "click" ? (
         <Button variant="ghost" size="sm" label={item.pinned ? "Unpin" : "Pin"} context={name} busy={context.pinning === item.id} onPress={() => context.onPin(item, !item.pinned)} />
       ) : null}
@@ -396,6 +406,14 @@ function Versions({ item, context, market, clickable }: { item: CatalogItem; con
       key: "state",
       header: "State",
       cell: (row) => (row.hint === null ? null : <Badge label={row.hint} tone={row.yanked ? "warning" : row.version === item.current ? "success" : "default"} dot={row.version === item.current} />),
+    },
+    {
+      key: "released",
+      header: "Released",
+      cell: (row) => {
+        const at = releasedAt(item, row.version);
+        return at === null ? null : <Text variant="number" tone="muted">{formatDate(at)}</Text>;
+      },
     },
     {
       key: "action",

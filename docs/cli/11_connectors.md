@@ -451,13 +451,19 @@ sent it, and the executor refuses it rather than repairing it.
 `vth connectors watch <id>:<account>` holds the venue's event stream open and says when something changed. It runs
 until you press Ctrl-C. It only reads: it works on a halted account, sends no order and never asks for a code.
 
+A connector needs an event stream for it. `vth connectors show <id> --json` says whether one has it:
+`capabilities.supports_stream` is `true`. Many connectors have none, such as `dnse-sandbox` of the plugin
+`equitysi/dnse-sandbox`.
+
 ```bash
-vth connectors watch dnse-sandbox:demo
+vth connectors show fake --json | jq .data.capabilities.supports_stream   # true
+vth connectors watch fake:main
 # state    connecting
-# state    live
-# changed  orders
-# changed  account
+# state    waiting  again in 1 s
 ```
+
+The bundled `fake` has a stream, but nothing answers at its test host, so its watch waits and tries again. At a venue
+that answers, `state    live` follows, then `changed  orders` and `changed  account`.
 
 | Event | Meaning |
 |---|---|
@@ -475,8 +481,9 @@ An event holds no amount, symbol, order id or account number. Read the part with
 - **The end.** Ctrl-C, a cancel of the call or a client that leaves closes the connection to the venue within 5
   seconds; the command ends as `CANCELLED` (exit 4). When the account is removed the command ends within 30
   seconds with `CONNECTOR_CONFIG`, field `account`.
-- **No stream.** A connector without one answers `CONNECTOR_CONFIG`, field `supports_stream`. Read the orders and the
-  account from time to time instead.
+- **No stream.** With a connector that has none the command ends at once with exit 1 and `Error [CONNECTOR_CONFIG]:
+  connector '<id>' has no event stream. Read its orders and fills instead.` (field `supports_stream`). Read the orders
+  and the account from time to time instead.
 - **One watch.** An account has one watch in a process; a second one answers `CONNECTOR_CONFIG`, field `account`.
 - **A quiet account.** After 300 seconds without a message vth sends an empty WebSocket ping. With a pong within 20
   seconds the connection stays; without one a new connection opens.

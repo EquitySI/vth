@@ -198,13 +198,17 @@ def _market_source(service: Any, settings: Any, max_quote_age_seconds: int) -> A
     return CoreSource(service, settings, max_quote_age_seconds=max_quote_age_seconds)
 
 
-def _touch_warning(service: Any, parent: Any) -> str | None:
+def _touch_warning(
+    service: Any, parent: Any, report: Mapping[str, Any] | None = None
+) -> str | None:
     """The support sentence of an algorithm that needs the touch, for the environment the service
     resolved (Spec 35 §9).
 
     The flag is per half, not per venue: a LIVE account whose half does not set
     ``supports_quote`` is refused with ``EXEC_NO_QUOTE`` even when the venue's core SANDBOX half
     serves a touch. The warning names that environment so the refusal is not blamed on the venue.
+    A run whose ``report`` ends with ``EXEC_NO_QUOTE`` on a half that sets the flag gets none:
+    the reason says what was missing, and "reads that half's published touch" would deny it.
     It never raises: the report of the run is worth more than this sentence.
     """
     from vector_trading.services.execution import ExecutionError, get_algo
@@ -218,6 +222,9 @@ def _touch_warning(service: Any, parent: Any) -> str | None:
     document = service.get_account(parent.account)
     environment = str(document.get("environment") or "?")
     if service.supports_quote(parent.account):
+        errors = (report or {}).get("errors") or ()
+        if any(error.get("code") == "EXEC_NO_QUOTE" for error in errors):
+            return None
         return (
             f"The {environment} half serving '{parent.account}' declares supports_quote; "
             f"{parent.algo} reads that half's published touch."
@@ -251,7 +258,7 @@ async def _advance(
         notify=env.notice,
     )
     data = await runtime.run(parent, dry_run=dry_run)
-    return data, _touch_warning(service, parent)
+    return data, _touch_warning(service, parent, data)
 
 
 def _exit_code(data: dict[str, Any]) -> int:

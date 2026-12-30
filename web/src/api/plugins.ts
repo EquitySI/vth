@@ -50,6 +50,9 @@ export interface CatalogVersion {
   built_in: string | null;
   /** A JS plugin: this version is in the plugin folder (a roll back to it downloads nothing). */
   installed: boolean;
+  /** When the repository's `releases.json` says this version came out (UTC), or null (CCR-41-32). A server before it
+   * leaves it out. */
+  released_at?: string | null | undefined;
 }
 
 /** One item of `vt.plugins.catalog.v1`: the catalog line, its entry fields and what this machine has of it. */
@@ -218,6 +221,16 @@ export interface ChangeRequest {
   allow_yanked?: boolean;
 }
 
+export type StoppedKind = "account" | "alpha" | "bot" | "connector" | "dataset" | "download" | "execution" | "follow" | "market" | "profile" | "schedule" | "source" | "strategy" | "tab" | "unread";
+
+/** One thing that a removal stops, by name: `market` is a market profile, `tab` a page's tab in the left bar. What this
+ *  home uses of the plugin is named too (CCR-41-36): `download` is a dataset that came from it, `profile` a market
+ *  profile that extends it, and `unread` a store that could not be checked. */
+export interface StoppedItem {
+  kind: StoppedKind;
+  name: string;
+}
+
 /** `changeReview`: everything the person reads before the one button that applies it. */
 export interface ChangeReview {
   kind: string;
@@ -226,7 +239,22 @@ export interface ChangeReview {
   to_version: string | null;
   commit: string | null;
   source_url: string | null;
-  manifest: { permissions?: string[]; connect?: string[]; hosts?: string[]; sends?: string; host_api?: number; credentials?: string[] } | null;
+  /** A profile also has its `market_id`, `file`, the full `path` it is written to and the `text` that is written; a dataset
+   *  its `recipe` and how many `symbols` it lists, null when a request names a group (CCR-41-33). */
+  manifest: {
+    permissions?: string[];
+    connect?: string[];
+    hosts?: string[];
+    sends?: string;
+    host_api?: number;
+    credentials?: string[];
+    market_id?: string;
+    file?: string;
+    path?: string;
+    text?: string;
+    recipe?: EntryRecipe;
+    symbols?: number | null;
+  } | null;
   widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
   /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
   compared?: boolean | undefined;
@@ -241,6 +269,8 @@ export interface ChangeReview {
   /** The removal of a package: the accounts (`<connector>:<account>`) it makes unavailable, and why they are not known. */
   accounts?: string[] | undefined;
   accounts_error?: string | null | undefined;
+  /** A removal: what stops working, by name (CCR-41-35). Empty when the server found nothing; an older one has no such field. */
+  stops?: StoppedItem[] | undefined;
 }
 
 export interface ChangePrepared {
@@ -251,6 +281,17 @@ export interface ChangePrepared {
 
 export type ChangeStage = "resolve" | "inspect" | "stage" | "check" | "install" | "verify";
 
+/** `download` of `changeJob` (CCR-41-34): the counts of the download of a dataset. `symbol` is the one asked for now;
+ *  `symbols` and `skipped` (those without data) are null until it ended, and `rows` is then that of the dataset. */
+export interface JobDownload {
+  requests_done: number | null;
+  requests_total: number | null;
+  rows: number;
+  symbol: string | null;
+  symbols: number | null;
+  skipped: number | null;
+}
+
 /** `changeJob` (CCR-41-13): `percent` 0 to 100, the last lines of its log, and whether a cancel can still stop it:
  *  `open`, `requested` (it ends `cancelled` at its next stage) or `closed` (it ended, or it is installing). */
 export interface ChangeJobState {
@@ -259,6 +300,8 @@ export interface ChangeJobState {
   percent?: number | null | undefined;
   log?: string[] | undefined;
   cancel?: "open" | "requested" | "closed" | undefined;
+  /** Null for every change but the install or update of a dataset; an older server has no such field. */
+  download?: JobDownload | null | undefined;
   result: unknown;
   error: string | null;
 }

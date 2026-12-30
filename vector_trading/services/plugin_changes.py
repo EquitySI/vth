@@ -34,6 +34,7 @@ from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.extensions.catalog import CatalogVersion
 from vector_trading.services import plugin_change_items as items
 from vector_trading.services import plugin_install, plugin_lines
+from vector_trading.services import plugin_review_facts as facts
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_change_rules import (
     APPLY_LIMIT,
@@ -60,8 +61,7 @@ from vector_trading.services.plugin_change_rules import (
     stamp,
     widened,
 )
-from vector_trading.services.plugin_review_facts import accounts_of_removal, review_facts
-from vector_trading.services.plugin_sources import lookup, registry
+from vector_trading.services.plugin_sources import lookup, registry, removal
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
     Listing,
@@ -199,8 +199,8 @@ class ChangeService:
             fields = items.prepare(request, settings, list(self._sources()))
             plan = self._plan(session, fields.pop("plugin_id"), request, **fields)
             if action == "remove" and plan.kind in PYTHON_KINDS:
-                plan.review.update(accounts_of_removal(Path(settings.home), plan.plugin_id))
-            return self._keep(plan)
+                plan.review.update(facts.accounts_of_removal(Path(settings.home), plan.plugin_id))
+            return self._keep(plan, settings)
         have = git_version()
         if action in ("install", "update") and (have is None or have < rules.MIN_GIT):
             raise Refused("UNAVAILABLE", "no_git", "JS plugins need git 2.43 or newer")
@@ -212,9 +212,11 @@ class ChangeService:
             plan = self._prepare_install(session, plugin_id, request, settings)
         else:
             plan = self._prepare_local(session, plugin_id, request)
-        return self._keep(plan)
+        return self._keep(plan, settings)
 
-    def _keep(self, plan: Plan) -> dict[str, Any]:
+    def _keep(self, plan: Plan, settings: Settings) -> dict[str, Any]:
+        if plan.action == "remove":
+            plan.review["stops"] = removal.stops_of_removal(settings, plan.kind, plan.plugin_id)
         with self._lock:
             self._purge()
             self._plans[plan.confirm_id] = plan
@@ -244,7 +246,7 @@ class ChangeService:
             "runs_code": kind in PYTHON_KINDS,
             "files": kw.get("files", 0),
             "size_bytes": kw.get("size", 0),
-            **review_facts(kind, plugin_id, kw["manifest"]),
+            **facts.review_facts(kind, plugin_id, kw["manifest"]),
         }
         return Plan(
             confirm_id=secrets.token_urlsafe(24),

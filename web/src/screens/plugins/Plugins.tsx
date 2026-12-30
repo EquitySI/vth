@@ -289,7 +289,7 @@ export function Plugins(props: PluginsProps) {
         const next = await api.job(job.id);
         dispatch({
           type: "job",
-          job: { ...job, state: next.state, stage: next.stage, error: next.error, percent: next.percent ?? job.percent, log: next.log ?? job.log, restart: needsRestart(next) },
+          job: { ...job, state: next.state, stage: next.stage, error: next.error, percent: next.percent ?? job.percent, log: next.log ?? job.log, download: next.download ?? job.download, restart: needsRestart(next) },
         });
         if (next.state !== "running") {
           catalog.refresh();

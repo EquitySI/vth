@@ -16,7 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_plugin_datasets import DATASET, HOST, Vendor, _recipe, vendor  # noqa: F401
 from test_plugin_manager import git_home  # noqa: F401
-from test_plugin_profiles import Shelf, shelf  # noqa: F401
+from test_plugin_profiles import ITEM as PROFILE
+from test_plugin_profiles import SPOT, Shelf, shelf  # noqa: F401
 from test_plugin_sources import Clock
 from test_plugin_ui_session import (
     APPLY,
@@ -33,6 +34,7 @@ from test_plugin_versions_python import EXEC, World, _exec_line, world  # noqa: 
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services import plugin_review_facts
+from vector_trading.services.plugin_change_rules import audit_path
 from vector_trading.services.settings import load_settings
 
 PIN = "/api/v1/plugins/pin"
@@ -180,6 +182,31 @@ def dataset_page(shelf: Shelf, vendor: Vendor) -> Iterator[Page]:  # noqa: F811
         yield made
 
 
+def test_the_review_of_a_profile_shows_the_file_that_apply_writes(
+    shelf: Shelf,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    shelf.release("profile", "simple-spot", "1.0.0", {"profile.yaml": SPOT})
+    made = make_page(shelf.settings, shelf, Clock())
+    request = {"kind": "profile", "action": "install", "name": PROFILE}
+    with TestClient(made.app, base_url=BASE, client=("127.0.0.1", 50000)), made.client() as ui:
+        pair(ui, made.terminal)
+        answer = post(ui, PREPARE, request)
+        assert answer.status_code == 200, answer.text
+        manifest = answer.json()["review"]["manifest"]
+        assert manifest["path"] == str(shelf.settings.profiles_dir / "my_spot.yaml")
+        assert not Path(manifest["path"]).exists()
+        job = _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
+    assert job["state"] == "succeeded", job
+    assert Path(manifest["path"]).read_bytes() == manifest["text"].encode()
+    lines = audit_path().read_text(encoding="utf-8")
+    assert '"step":"apply"' in lines.replace(" ", "")
+    for secret in (manifest["path"], "my_spot", "taker_fee_bps"):
+        assert secret not in lines, "the audit names the plugin, not its file"
+        assert secret not in caplog.text
+    assert "taker_fee_bps" not in str(job), "the file text is in the review only"
+
+
 def test_the_paired_page_installs_a_dataset(dataset_page: Page, vendor: Vendor) -> None:  # noqa: F811
     item = f"equitysi/{DATASET}"
     parquet = dataset_page.shelf.settings.data_dir / f"{DATASET}.parquet"
@@ -192,6 +219,9 @@ def test_the_paired_page_installs_a_dataset(dataset_page: Page, vendor: Vendor) 
         review = answer.json()["review"]
         assert (review["kind"], review["runs_code"]) == ("dataset", False)
         assert review["widened"]["hosts"] == [HOST]
+        assert (review["manifest"]["requests"], review["manifest"]["symbols"]) == (1, 2)
+        [asked] = review["manifest"]["recipe"]["requests"]
+        assert (asked["symbols"], asked["group"]) == (["AAAUSDT", "BBBUSDT"], None)
         assert vendor.requests == [] and not parquet.exists(), "prepare sends nothing"
         job = _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
     assert (job["state"], job["error"]) == ("succeeded", None), job

@@ -226,15 +226,19 @@ def _install(
 
 # ------------------------------------------------------------------------ reading the catalog
 
+INDEX, RELEASES = "/test/community/main/index.json", "/test/community/main/releases.json"
+#: What one read of the catalog asks for, in this order. The repository here has no releases.json.
+READ = [INDEX, RELEASES]
 
-def test_the_catalog_is_one_https_get_and_no_git_process(
+
+def test_the_catalog_is_two_https_gets_and_no_git_process(
     source: RawSource, raw: FakeRaw, seen: list[list[str]]
 ) -> None:
     catalog = source.catalog()
     assert [item.id for item in catalog.entries] == [f"{OWNER}/demo"]
     assert (catalog.index_revision, catalog.generated_at, catalog.offline) == (1, STAMP, False)
     assert catalog.entries[0].entry.latest == "1.1.0"
-    assert raw.requests == [("/test/community/main/index.json", None)]
+    assert raw.requests == [(INDEX, None), (RELEASES, None)]
     assert seen == []  # no ls-remote, no fetch: git is for staging only
 
 
@@ -244,7 +248,7 @@ def test_a_copy_younger_than_ten_minutes_is_not_checked(
     first = source.catalog()
     clock.after(FRESH_SECONDS - 1)
     assert source.catalog() == first
-    assert len(raw.requests) == 1
+    assert [path for path, _etag in raw.requests] == READ
 
 
 def test_a_304_reuses_the_cache(source: RawSource, clock: Clock, raw: FakeRaw) -> None:
@@ -253,11 +257,12 @@ def test_a_304_reuses_the_cache(source: RawSource, clock: Clock, raw: FakeRaw) -
     again = source.catalog()
     assert again.revision == first.revision and again.entries == first.entries
     assert again.offline is False
-    assert [etag is not None for _path, etag in raw.requests] == [False, True]
-    assert raw.requests[1][1] is not None and raw.requests[1][1].startswith('"')
+    asked = [etag for path, etag in raw.requests if path == INDEX]
+    assert [etag is not None for etag in asked] == [False, True]
+    assert asked[1] is not None and asked[1].startswith('"')
     clock.after(30)
     source.catalog()  # fresh again: the ten minutes count from the last check
-    assert len(raw.requests) == 2
+    assert [path for path, _etag in raw.requests] == READ * 2
 
 
 def test_a_new_body_is_read_once(
@@ -274,7 +279,7 @@ def test_a_new_body_is_read_once(
     assert catalog.index_revision == 2
     assert catalog.revision != first.revision
     assert catalog.entries[0].entry.latest == "1.2.0"
-    assert len(raw.requests) == 2
+    assert [path for path, _etag in raw.requests] == READ * 2
 
 
 def test_a_source_is_asked_at_most_once_per_minute(
@@ -284,10 +289,10 @@ def test_a_source_is_asked_at_most_once_per_minute(
     clock.after(RETRY_SECONDS - 1)
     source.catalog(refresh=True)
     source.catalog(refresh=True)
-    assert len(raw.requests) == 1
+    assert [path for path, _etag in raw.requests] == READ
     clock.after(2)
     source.catalog(refresh=True)
-    assert len(raw.requests) == 2
+    assert [path for path, _etag in raw.requests] == READ * 2
 
 
 def test_the_cache_is_read_by_another_object_of_the_same_source(
@@ -296,7 +301,7 @@ def test_the_cache_is_read_by_another_object_of_the_same_source(
     source.catalog()
     other = RawSource("github", REPO, cache=tmp_path / "cache", clock=clock, http=raw)
     assert other.catalog().entries[0].id == f"{OWNER}/demo"
-    assert len(raw.requests) == 1
+    assert [path for path, _etag in raw.requests] == READ
 
 
 # ------------------------------------------------------------- stale, offline and refused
@@ -535,7 +540,7 @@ def test_a_body_over_the_cap_is_refused_with_or_without_a_length(server: _Server
 
 def test_a_host_that_cannot_be_reached_is_a_data_error() -> None:
     gone = RawHttp(host="127.0.0.1", port=1, secure=False)
-    with pytest.raises(DataError, match="cannot read"):
+    with pytest.raises(DataError, match=r"^no network connection to raw\.githubusercontent\.com"):
         gone.get("/a/b/main/index.json", etag=None, limit=100, timeout=2.0)
 
 

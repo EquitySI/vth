@@ -3,7 +3,7 @@ import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, Checkbox, CopyCode, Icon, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, primaryOf, statusOf, versionChoices } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, primaryOf, releasedAt, statusOf, versionChoices } from "./model";
 import { addsText } from "./news";
 import { KindChip, KindFilter, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
@@ -19,13 +19,22 @@ import type { PluginsContext } from "./Plugins";
 export const PAGE_SIZE = 24;
 
 const SOURCE_LABEL: Record<TierFilter, string> = { all: "All", official: "Official", community: "Community" };
-const SORT_LABEL: Record<MarketSort, string> = { name: "Name", installed: "Installed first" };
+const SORT_LABEL: Record<MarketSort, string> = { newest: "Newest", name: "Name", installed: "Installed first" };
 
-/** The entries in the order asked for: by title, or what is installed first and then by title. */
+/** When the latest version came out, as a number to sort by: an entry without a date is before all time. */
+const releaseOf = (item: CatalogItem): number => Date.parse(releasedAt(item) ?? "") || Number.NEGATIVE_INFINITY;
+
+/** The entries in the order asked for: by title, what is installed first, or the newest `latest` version first and then
+ * the entries without a date. Entries that stand equal are by title. */
 export function sortItems(items: readonly CatalogItem[], sort: MarketSort): CatalogItem[] {
   const byTitle = (a: CatalogItem, b: CatalogItem) => a.title.localeCompare(b.title, "en") || a.id.localeCompare(b.id, "en");
-  return [...items].sort((a, b) => (sort === "installed" ? Number(b.installed) - Number(a.installed) : 0) || byTitle(a, b));
+  const newer = (a: CatalogItem, b: CatalogItem) => (releaseOf(a) === releaseOf(b) ? 0 : releaseOf(b) - releaseOf(a));
+  const first = { newest: newer, installed: (a: CatalogItem, b: CatalogItem) => Number(b.installed) - Number(a.installed), name: () => 0 }[sort];
+  return [...items].sort((a, b) => first(a, b) || byTitle(a, b));
 }
+
+/** The orders the menu offers: Newest only when an entry has a date to sort by. */
+export const sortsFor = (items: readonly CatalogItem[]): MarketSort[] => MARKET_SORTS.filter((sort) => sort !== "newest" || items.some((item) => releasedAt(item) !== null));
 
 /** One page of `items` (from 1), and where it is: "Showing 25 to 48 of 300". A page past the end is the last one. */
 export function pageOf<T>(items: readonly T[], page: number): { rows: T[]; page: number; pages: number; from: number; to: number; total: number } {
@@ -47,7 +56,10 @@ export interface MarketBodyProps {
 }
 
 export function MarketBody({ items, address, context, fresh, navigate, onToggleYanked, onOpen }: MarketBodyProps) {
-  const { filters, sort } = address;
+  const { filters } = address;
+  const sorts = sortsFor(items);
+  // An address that asks for an order the catalog cannot give shows the order by name.
+  const sort = sorts.includes(address.sort) ? address.sort : "name";
   const kept = sortItems(filterCatalog(items, filters), sort);
   const page = pageOf(kept, address.pageNo);
   const go = (next: Partial<PluginsAddress>) => navigate(marketAddress({ ...address, change: null, ...next }), { replace: true });
@@ -70,7 +82,7 @@ export function MarketBody({ items, address, context, fresh, navigate, onToggleY
           label="Sort"
           text={`Sort: ${SORT_LABEL[sort]}`}
           icon="arrowDown"
-          groups={[{ id: "sort", items: MARKET_SORTS.map((value) => ({ id: value, label: SORT_LABEL[value], checked: value === sort })) }]}
+          groups={[{ id: "sort", items: sorts.map((value) => ({ id: value, label: SORT_LABEL[value], checked: value === sort })) }]}
           onPick={(id) => go({ sort: MARKET_SORTS.find((value) => value === id) ?? "name", pageNo: 1 })}
         />
         <Text tone="muted" size="sm" announce>

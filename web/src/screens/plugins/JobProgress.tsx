@@ -1,12 +1,13 @@
-import type { CatalogItem, CatalogTier } from "../../api/plugins";
+import type { CatalogItem, CatalogTier, JobDownload } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { Badge, InstallProgress, Notice, Stack, Text } from "../../design/primitives";
+import { formatCount } from "../shared/format";
 import { progressView } from "../shared/PluginInstalls";
 import { doneTitle, STAGE_TEXT, type Job, type Review } from "./change";
 import { addedTo, RESTART_TEXT } from "./news";
 
 // The job of the change modal on the install machine (UX11-20): the bar with its percent and stage, the six stages and
-// the log, as every install in place shows them. A cancel stops the job until it installs; from there it is too late.
+// the log, as every install in place shows them; over them, for a dataset, the request that runs and the rows that came. A cancel stops the job until it installs; from there it is too late.
 // Then the result: what it put in the app ("Yahoo chart has its own tab in the left bar.", "Added to Datasets: ...")
 // with the button that goes there, the restart a package needs, the failure with the last five lines, or the cancel that changed nothing.
 
@@ -27,6 +28,41 @@ function viewOf(job: Job) {
   return job.state === "failed" ? { ...view, log: view.log.slice(-5) } : view;
 }
 
+const counted = (count: number, word: string): string => `${formatCount(count)} ${word}${count === 1 ? "" : "s"}`;
+
+/** The request that runs, its symbol and the rows that came; nothing before the first request (FINAL-6706). */
+function Downloading({ download }: { download: JobDownload }) {
+  const { requests_done: done, requests_total: total, symbol, rows } = download;
+  if (done === null || total === null) {
+    return null;
+  }
+  return (
+    <Stack direction="row" gap={4} align="baseline" wrap>
+      <Text weight="medium">{`Request ${formatCount(Math.min(done + 1, total))} of ${formatCount(total)}`}</Text>
+      {symbol === null ? null : (
+        <Text variant="mono" verbatim>
+          {symbol}
+        </Text>
+      )}
+      <Text tone="muted">{`${counted(rows, "row")} so far`}</Text>
+    </Stack>
+  );
+}
+
+/** What the download made: the rows and symbols of the dataset, and the symbols without data. */
+function Downloaded({ download }: { download: JobDownload }) {
+  const { rows, symbols, skipped } = download;
+  if (symbols === null) {
+    return null;
+  }
+  return (
+    <>
+      <Text>{`${counted(rows, "row")} for ${counted(symbols, "symbol")}. ${rows === 1 ? "It is" : "They are"} in your datasets.`}</Text>
+      {skipped ? <Text>{`${counted(skipped, "symbol")} had no data for this period.`}</Text> : null}
+    </>
+  );
+}
+
 export function JobProgress({ review, job, item, tier, onGo }: JobProgressProps) {
   const { request } = job;
   const name = shownName(request.id, tier);
@@ -41,7 +77,14 @@ export function JobProgress({ review, job, item, tier, onGo }: JobProgressProps)
           title={doneTitle({ action: request.action, id: request.id, kind: job.kind, tier, version: review.to })}
           action={added ? { label: added.open, onPress: () => onGo(added.address), variant: "secondary" } : undefined}
         >
-          {added?.text}
+          {job.download ? (
+            <Stack gap={1}>
+              <Downloaded download={job.download} />
+              {added ? <Text>{added.text}</Text> : null}
+            </Stack>
+          ) : (
+            added?.text
+          )}
         </Notice>
       ) : null}
       {job.state === "succeeded" && job.restart ? (
@@ -62,6 +105,7 @@ export function JobProgress({ review, job, item, tier, onGo }: JobProgressProps)
           Nothing was changed: the change stopped before it installed.
         </Notice>
       ) : null}
+      {job.state === "running" && job.download ? <Downloading download={job.download} /> : null}
       <InstallProgress title={name} progress={viewOf(job)} tone={tone} />
       {job.state === "running" ? (
         <Stack gap={1} align="start">

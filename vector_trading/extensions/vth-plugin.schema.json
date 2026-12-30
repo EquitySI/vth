@@ -2085,6 +2085,45 @@
           ],
           "maxLength": 300
         },
+        "stops": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "name"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "account",
+                  "alpha",
+                  "bot",
+                  "connector",
+                  "dataset",
+                  "download",
+                  "execution",
+                  "follow",
+                  "market",
+                  "profile",
+                  "schedule",
+                  "source",
+                  "strategy",
+                  "tab",
+                  "unread"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          },
+          "description": "CCR-41-35: only of a remove: what stops working, by name, sorted by kind, then name; empty when nothing is found. CCR-41-36: also what this home uses of it; unread names what could not be checked."
+        },
         "compared": {
           "type": "boolean"
         }
@@ -2221,6 +2260,63 @@
             "requested",
             "closed"
           ]
+        },
+        "download": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "requests_done",
+            "requests_total",
+            "rows",
+            "symbol",
+            "symbols",
+            "skipped"
+          ],
+          "properties": {
+            "requests_done": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "requests_total": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "symbol": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            },
+            "symbols": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "skipped": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "description": "CCR-41-34: the counts of the download of a dataset's install or update, null for every other change. requests_done and requests_total are null until it starts; symbol is the one asked for now; symbols and skipped (those the vendor had no bars of) are null until it ended, and rows is then that of the dataset."
         },
         "result": {
           "type": [
@@ -2646,6 +2742,14 @@
                     },
                     "installed": {
                       "type": "boolean"
+                    },
+                    "released_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+                      "description": "CCR-41-32: when this version was released (UTC), or null when the repository does not say."
                     }
                   }
                 }

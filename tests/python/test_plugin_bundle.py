@@ -419,7 +419,7 @@ def test_the_desktop_app_lists_its_plugins_as_included_and_installs_no_other(
     rows = [line for line in text.splitlines() if "equitysi.exec" in line or PROFILE in line]
     assert len(rows) == 2 and all("  included" in line for line in rows), text
     others = [i for i in listed["items"] if i["name"] not in (EXEC, PROFILE)]
-    assert others and not any(item["included"] or item["installed"] for item in others)
+    assert others == [], "a package that no source holds and that is not installed has no row"
     code, _doc, said = _vth("install", "equitysi/exec", "--version", "1.0.0")
     assert code != 0
     assert "the desktop app's bundled build, which cannot install plugin packages" in " ".join(
