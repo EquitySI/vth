@@ -1,6 +1,6 @@
 """``vth plugins remove``: name what uses the plugin, ask once, then remove it (Spec 37 section 6).
 
-What uses it comes from ``plugin_review_facts.uses_of_removal``, which the review of the Plugins
+What uses it comes from ``plugin_sources.removal.uses_of_removal``, which the review of the Plugins
 page shows too. The package that is removed is not imported for it, and nothing is deleted before
 the answer.
 """
@@ -84,7 +84,7 @@ def _not_installed(text: str) -> dict[str, Any] | None:
 def _confirm(env: Env, kind: str, key: str, yes: bool) -> None:
     """Name what uses the plugin, then ask. A plugin that nothing uses is not asked about."""
     from vector_trading.cli.commands import connectors
-    from vector_trading.services.plugin_review_facts import uses_of_removal
+    from vector_trading.services.plugin_sources.removal import uses_of_removal
 
     found = uses_of_removal(env.settings, kind, key)
     if not found:

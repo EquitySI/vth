@@ -237,7 +237,7 @@ The one exception is the Plugins page of `vth serve` in local mode, opened on th
   review changes something; **Cancel** and closing it change nothing.
 * A page (a JS plugin) changes at once. For a package, a market profile or a dataset the page asks you to
   pair it first: `vth serve` writes a code to its own terminal, you type it into the page and press
-  **Pair this page**. That lasts 15 minutes.
+  **Pair this page**. The page stays paired for 15 minutes.
 * While a change runs, **Cancel the change** stops it, until the install itself has begun.
 * When the server cannot show a code (it runs in the background, in the desktop app or on Windows), and
   on a page opened from another machine, the page shows the command to copy into a terminal instead.

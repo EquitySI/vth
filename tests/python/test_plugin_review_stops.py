@@ -36,7 +36,7 @@ from vector_trading.services import (
 )
 from vector_trading.services.bots import paths
 from vector_trading.services.bots.store import BotStore
-from vector_trading.services.plugin_review_facts import (
+from vector_trading.services.plugin_sources.removal import (
     MAX_STOPS,
     stops_of_removal,
     uses_of_removal,

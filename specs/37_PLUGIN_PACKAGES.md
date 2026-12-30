@@ -565,7 +565,7 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 > **CCR-37-27 (FINAL-7403): what a change says before and when it stops.**
 >
 > * **`remove` names what uses the plugin, of every kind, then asks once.** The uses are those of
->   `plugin_review_facts.uses_of_removal`: accounts (`<connector>:<account>`), market profiles that
+>   `plugin_sources.removal.uses_of_removal`: accounts (`<connector>:<account>`), market profiles that
 >   extend a profile, datasets of a data source, followed datasets, alphas, saved strategies (the newest
 >   version and each version an account runs), commands of bots and schedules. The readers are those of
 >   section 16.3. The package is not imported: what it serves is read from its entry points, the list of
