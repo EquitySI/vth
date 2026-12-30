@@ -2222,6 +2222,63 @@
             "closed"
           ]
         },
+        "download": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "requests_done",
+            "requests_total",
+            "rows",
+            "symbol",
+            "symbols",
+            "skipped"
+          ],
+          "properties": {
+            "requests_done": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "requests_total": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "symbol": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            },
+            "symbols": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "skipped": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "description": "CCR-41-34: the counts of the download of a dataset's install or update, null for every other change. requests_done and requests_total are null until it starts; symbol is the one asked for now; symbols and skipped (those the vendor had no bars of) are null until it ended, and rows is then that of the dataset."
+        },
         "result": {
           "type": [
             "object",

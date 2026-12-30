@@ -187,6 +187,13 @@ export const plugins: Readonly<Record<string, string>> = {
   "Its first line says where it came from.": "Dòng đầu cho biết tệp đến từ đâu.",
   "The group {} is counted when it runs, {n} symbols at most": "Nhóm {} được đếm khi công thức chạy, nhiều nhất {} mã",
   "Past bars, once: a recipe never starts a live feed.": "Bar đã qua, một lần: công thức không bao giờ mở luồng trực tiếp.",
+  // The download of a dataset while it runs, and what it made (FINAL-6706).
+  "{n} row so far": "{} dòng cho tới nay",
+  "{n} rows for {n} symbols. They are in your datasets.": "{} dòng cho {} mã. Chúng có trong Dataset của bạn.",
+  "{n} rows for {n} symbol. They are in your datasets.": "{} dòng cho {} mã. Chúng có trong Dataset của bạn.",
+  "{n} row for {n} symbol. It is in your datasets.": "{} dòng cho {} mã. Nó có trong Dataset của bạn.",
+  "{n} symbols had no data for this period.": "{} mã không có dữ liệu trong khoảng thời gian này.",
+  "{n} symbol had no data for this period.": "{} mã không có dữ liệu trong khoảng thời gian này.",
   "in your profiles folder": "trong thư mục hồ sơ của bạn",
   "This page cannot be changed": "Không đổi được trang này",
   "This profile cannot be changed": "Không đổi được hồ sơ này",

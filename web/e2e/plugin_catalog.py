@@ -43,6 +43,7 @@ import struct
 import subprocess
 import sys
 import sysconfig
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -579,11 +580,19 @@ def _pairable(work: Path) -> None:
     plugin_changes.UiSessions = partial(UiSessions, present=lambda: True, tell=tell)  # type: ignore[misc]
 
     class Offline:
-        """The download job of a dataset, which would reach the vendor: it fetches no bar."""
+        """The download job of a dataset, which would reach the vendor: it fetches no bar. It says
+        what the real one says, a request a symbol, each long enough for the page to read it; the
+        last symbol has no data."""
 
         @staticmethod
-        def run_download(_settings: Any, _body: Any, **_kw: Any) -> dict[str, Any]:
-            return {"rows": 0}
+        def run_download(_settings: Any, body: Any, *, progress: Any, **_kw: Any) -> dict[str, Any]:
+            names = [name for leg in body["legs"] for name in leg["symbols"]]
+            for done, name in enumerate(names):
+                said = {"chunks_done": done, "chunks_total": len(names), "rows": 12_050 * done}
+                progress(95.0 * done / len(names), name, {**said, "symbol": name})
+                time.sleep(1.5)
+            *kept, last = names
+            return {"rows": 12_050 * len(kept), "symbols": kept, "skipped": [last]}
 
     plugin_datasets.downloads = Offline  # type: ignore[assignment]
     plugin_datasets._symbols = lambda request, _http: list(request.symbols) or [request.group]

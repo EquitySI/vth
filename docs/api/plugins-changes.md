@@ -27,7 +27,7 @@ All paths are under `/api/v1/plugins`.
 | `GET /changes` | none | `vt.plugins.changes.v1`: what this machine offers |
 | `POST /changes/prepare` | `{kind, action, name, version?, allow_yanked?}` | `{confirm_id, expires_at, review}` |
 | `POST /changes/apply` | `{confirm_id}` | `{job_id}` |
-| `GET /changes/jobs/{job_id}` | none | `{state, stage, result, error}` |
+| `GET /changes/jobs/{job_id}` | none | `{state, stage, percent, log, cancel, download, result, error}` |
 | `POST /pin` | `{kind, name, version}` (`version` null unpins) | `{kind, name, pinned, version}` |
 | `POST /session/pair` | `{}` | `{pairing: "terminal", expires_at}`; the code is on the terminal |
 | `POST /session/confirm` | `{code}` | `{paired: true, expires_at, can_pair}` and a new cookie |
@@ -176,6 +176,19 @@ answers `NOT_FOUND` (`unknown_job`) for a job of another session.
 Limits: one change at a time (`BUSY`, `change_running`; the plugin lock is shared with the
 terminal), `prepare` 6 a minute, `apply` 10 an hour and `pin` 6 a minute (`RATE_LIMITED`,
 `rate_limited`).
+
+`download` of a job is `null`, except for the install or update of a dataset: then it has the counts
+of the download, which the page shows over its bar.
+
+| Key | Meaning |
+|---|---|
+| `requests_done`, `requests_total` | the requests to the data vendor that ended, and all of them; `null` until the download starts |
+| `rows` | the bars received so far; once it ended, the rows of the dataset |
+| `symbol` | the symbol that is asked for now, or `null` |
+| `symbols`, `skipped` | once it ended: the symbols of the dataset, and those the vendor had no bars of; `null` before |
+
+A cancel stops a download at its next request and keeps nothing of it. Once the dataset is written,
+a cancel is too late.
 
 The other refusals: `NOT_FOUND` (`unknown_plugin`, `unknown_version`), `INVALID`
 (`bad_request`, `pinned` for an update of a pinned plugin without a version, `check_failed` when an

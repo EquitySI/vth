@@ -269,6 +269,17 @@ export interface ChangePrepared {
 
 export type ChangeStage = "resolve" | "inspect" | "stage" | "check" | "install" | "verify";
 
+/** `download` of `changeJob` (CCR-41-34): the counts of the download of a dataset. `symbol` is the one asked for now;
+ *  `symbols` and `skipped` (those without data) are null until it ended, and `rows` is then that of the dataset. */
+export interface JobDownload {
+  requests_done: number | null;
+  requests_total: number | null;
+  rows: number;
+  symbol: string | null;
+  symbols: number | null;
+  skipped: number | null;
+}
+
 /** `changeJob` (CCR-41-13): `percent` 0 to 100, the last lines of its log, and whether a cancel can still stop it:
  *  `open`, `requested` (it ends `cancelled` at its next stage) or `closed` (it ended, or it is installing). */
 export interface ChangeJobState {
@@ -277,6 +288,8 @@ export interface ChangeJobState {
   percent?: number | null | undefined;
   log?: string[] | undefined;
   cancel?: "open" | "requested" | "closed" | undefined;
+  /** Null for every change but the install or update of a dataset; an older server has no such field. */
+  download?: JobDownload | null | undefined;
   result: unknown;
   error: string | null;
 }

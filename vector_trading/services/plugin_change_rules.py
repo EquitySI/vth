@@ -67,6 +67,9 @@ MAX_AUDIT_BYTES = 5 * 1024 * 1024
 STAGES = ("resolve", "inspect", "stage", "check", "install", "verify")
 LOG_LINES = 200
 LINE_CHARS = 500
+#: ``download`` of a job (CCR-41-34), and the longest symbol it shows.
+DOWNLOAD_FIELDS = ("requests_done", "requests_total", "rows", "symbol", "symbols", "skipped")
+SYMBOL_CHARS = 64
 _STATUS = {
     "FORBIDDEN": 403,
     "NOT_FOUND": 404,
@@ -136,6 +139,22 @@ class Plan:
     line: str | None = None
 
 
+def _counted(before: dict[str, Any], info: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``download`` of a job after one more report: what the report does not say stays, but
+    the symbol, which is the one that is asked for now."""
+    said = {
+        "requests_done": info.get("chunks_done"),
+        "requests_total": info.get("chunks_total"),
+        **{key: info.get(key) for key in ("rows", "symbols", "skipped")},
+    }
+    symbol = info.get("symbol")
+    return {
+        **before,
+        **{key: int(value) for key, value in said.items() if value is not None},
+        "symbol": None if symbol is None else rules._clean(str(symbol), SYMBOL_CHARS),
+    }
+
+
 @dataclass
 class Job:
     """A change running in the background: its stage, percent, last ``LOG_LINES`` lines and
@@ -155,7 +174,13 @@ class Job:
     token: CancelToken = field(default_factory=CancelToken)
     #: The job passed its point of no return: a cancel is refused from here.
     committed: bool = False
+    #: The counts of a dataset's download (CCR-41-34); ``None`` for every other change.
+    download: dict[str, Any] | None = field(init=False)
     _guard: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def __post_init__(self) -> None:
+        downloads = self.plan.kind == "dataset" and self.plan.action != "remove"
+        self.download = {**dict.fromkeys(DOWNLOAD_FIELDS), "rows": 0} if downloads else None
 
     def note(self, text: str) -> None:
         """One line for the log panel (a notice or a line of pip), made safe to show."""
@@ -164,19 +189,23 @@ class Job:
             with self._guard:
                 self.log.append(line)
 
-    def step(self, stage: str, percent: float | None = None, label: str = "", **_info: Any) -> None:
+    def step(self, stage: str, percent: float | None = None, label: str = "", **info: Any) -> None:
         """The progress callback of the services: raises ``CancelledError`` when a cancel was
-        asked for before the job's point of no return."""
+        asked for before the job's point of no return. ``info`` is what ``downloads.run_download``
+        says of its requests, then of its result."""
         with self._guard:
+            if self.download is not None and info.get("symbols") is not None:
+                self.committed = True  # the dataset is written: a cancel came too late
             if self.token.cancelled and not self.committed:
                 raise CancelledError("the change was cancelled; nothing was installed")
-            downloads = self.plan.kind == "dataset" and self.plan.action != "remove"
-            if stage == "install" and not downloads:
+            if stage == "install" and self.download is None:
                 self.committed = True
             if stage in STAGES:
                 self.stage = stage
             if percent is not None:
                 self.percent = max(self.percent or 0.0, min(float(percent), 99.0))
+            if self.download is not None and "rows" in info:
+                self.download = _counted(self.download, info)
             line = rules._clean(f"{stage}: {label}", LINE_CHARS) if label else ""
             if line and (not self.log or self.log[-1] != line):
                 self.log.append(line)
@@ -211,6 +240,7 @@ class Job:
                 "percent": None if self.percent is None else round(self.percent, 1),
                 "log": list(self.log),
                 "cancel": cancel,
+                "download": self.download,
                 "result": self.result,
                 "error": self.error,
             }

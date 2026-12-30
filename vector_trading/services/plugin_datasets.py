@@ -277,12 +277,15 @@ def place_dataset(
     }  # fmt: skip
     progress("install", 20.0, "downloading")
 
-    def downloaded(percent: float, label: str, _info: dict[str, Any]) -> None:
-        progress("install", 20.0 + 0.75 * percent, label)
+    def downloaded(percent: float, label: str, info: dict[str, Any]) -> None:
+        if percent >= 100.0:
+            return  # the file is written: the report of the result below says it
+        progress("install", 20.0 + 0.75 * percent, label, **info)
 
     result = downloads.run_download(
         settings, body, cancel=cancel, progress=downloaded, log=notice, http=http
     )
+    progress("install", 95.0, "done", **_downloaded(result))
     record = {
         "schema": RECORD_SCHEMA, "id": item_id, "version": version, "commit": commit,
         "source": source, "dataset_id": dataset_id,
@@ -293,6 +296,16 @@ def place_dataset(
     rows = result.get("rows") if isinstance(result, dict) else None
     notice(f"{dataset_id}: downloaded" + (f", {rows} rows" if rows is not None else ""))
     return _doc(action, item_id, _state(mine), after, "changed", manifest)
+
+
+def _downloaded(result: dict[str, Any]) -> dict[str, int]:
+    """What the download made, for the job of the change (CCR-41-34): the rows of the dataset, its
+    symbols, and the symbols that the vendor had no bars of."""
+    return {
+        "rows": int(result.get("rows") or 0),
+        "symbols": len(result.get("symbols") or ()),
+        "skipped": len(result.get("skipped") or ()),
+    }
 
 
 def remove_dataset(item_id: str, *, settings: Settings, notice: Notice) -> dict[str, Any]:

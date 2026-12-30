@@ -273,7 +273,15 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await expect(dialog.getByText("3 of 4 requests", { exact: true })).toBeVisible();
   await expect(dialog.getByText("The group VN30 is counted when it runs, 200 symbols at most")).toBeVisible();
   await expect(dialog.getByText("Past bars, once: a recipe never starts a live feed.")).toBeVisible();
-  await confirm(dialog, /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Downloaded kimnt93/vn30 1.0.0");
+  // While it downloads: which request runs, its symbol, and the rows so far; then what the dataset holds (FINAL-6706).
+  await dialog.getByRole("button", { name: /^Download kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/ }).click();
+  await expect(dialog.getByText(/^Request [2-4] of 4$/)).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText(/^\d\d,\d{3} rows so far$/)).toBeVisible();
+  await expect(dialog.getByText("Downloaded kimnt93/vn30 1.0.0", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("36,150 rows for 3 symbols. They are in your datasets.")).toBeVisible();
+  await expect(dialog.getByText("1 symbol had no data for this period.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(row(page, "VN30 daily").getByText("Installed 1.0.0")).toBeVisible({ timeout: 30_000 });
 
   await remove(page, dialog, "VN30 daily", "kimnt93/vn30", "Removed kimnt93/vn30");
@@ -377,6 +385,35 @@ test("the review of a profile and of a dataset, in both languages", async ({ bro
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+for (const words of [
+  { locale: "en", box: "Code from the terminal", pair: "Pair this page", main: /^Download kimnt93/, running: /^Request [2-4] of 4$/, ended: "36,150 rows for 3 symbols. They are in your datasets." },
+  { locale: "vi", box: "Mã từ terminal", pair: "Ghép nối trang này", main: /^Tải (xuống )?kimnt93/, running: /^Yêu cầu [2-4]\/4$/, ended: "36,150 dòng cho 3 mã. Chúng có trong Dataset của bạn." },
+] as const) {
+  test(`a dataset downloads, as the dialog shows it (${words.locale})`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const folder = mkdtempSync(join(tmpdir(), "vth-plugins-download-"));
+    const own = await start(folder, "serve-paired");
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.addInitScript((value) => localStorage.setItem("vt-locale", value), words.locale);
+      const dialog = page.getByRole("dialog");
+      await page.goto(`${own.at}/plugins/marketplace?change=install:kimnt93/vn30@1.0.0`);
+      await expect.poll(() => codes(folder).length, { timeout: 30_000 }).toBe(1);
+      await dialog.getByRole("textbox", { name: words.box }).fill(codes(folder)[0]!);
+      await dialog.getByRole("button", { name: words.pair }).click();
+      await dialog.getByRole("button", { name: words.main }).click({ timeout: 60_000 });
+      await expect(dialog.getByText(words.running)).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6706/download-running-${words.locale}.png` });
+      await expect(dialog.getByText(words.ended, { exact: true })).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6706/download-ended-${words.locale}.png` });
+      await page.close();
+    } finally {
+      await stop(own.child);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+}
 
 test("the page lists what is installed, and a package is updated and rolled back there with no box for what is not new", async ({ browser }) => {
   test.setTimeout(480_000);

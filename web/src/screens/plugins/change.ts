@@ -1,4 +1,4 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type JobDownload } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
@@ -382,6 +382,8 @@ export interface Job {
   percent?: number | null | undefined;
   log?: readonly string[] | undefined;
   cancel?: JobCancel | undefined;
+  /** How far the download of a dataset is, and what it made. */
+  download?: JobDownload | null | undefined;
   /** A package that changed: it loads after a restart. */
   restart?: boolean | undefined;
 }
