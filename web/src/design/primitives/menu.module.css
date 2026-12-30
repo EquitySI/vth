@@ -122,46 +122,6 @@
   border-color: var(--color-action-danger-active);
 }
 
-/* The app's Menu destination: as tall as the tabs beside it. */
-.trigger[data-look="tab"] {
-  background: transparent;
-  border: 0;
-  color: var(--color-text-muted);
-  flex-direction: column;
-  gap: var(--space-half);
-  justify-content: center;
-  min-height: var(--layout-tab-bar);
-  padding: var(--space-1);
-  position: relative;
-  width: 100%;
-}
-
-.trigger[data-look="tab"] .triggerText {
-  flex: none;
-  font-size: var(--app-tab-label);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-tight);
-}
-
-/* No fill that stays after a tap, as the other tabs have none. */
-.trigger[data-look="tab"]:hover:not(:disabled) {
-  background: transparent;
-}
-
-/* A tab has no room for a word beside its icon: a dot at the icon's corner. The word stays in the button's name
- * and the open menu spells it out. */
-.trigger[data-look="tab"] .badge {
-  background: var(--color-status-warning-fill);
-  font-size: 0;
-  height: var(--space-3);
-  inset-block-start: var(--space-3);
-  inset-inline-start: calc(50% + var(--space-3));
-  overflow: hidden;
-  padding: 0;
-  position: absolute;
-  width: var(--space-3);
-}
-
 .trigger[data-icon-only] {
   justify-content: center;
   min-width: var(--target-control);
