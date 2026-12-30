@@ -95,7 +95,7 @@ CUTS: list[tuple[list[str] | None, str | None, str | None]] = [
     (None, "2026-03-02T12:00:00+07:00", None),
     (None, None, "2026-03-02T05:00:00.000001Z"),
     (None, "2026-03-02T05:00:00.000001Z", None),
-    (None, "2026-03-02T06:00:00", None),  # no offset: local time, as before
+    (None, "2026-03-02T06:00:00", None),  # no offset: UTC
     ([], "", ""),
     (["nobody"], None, None),
     (None, "2030-01-01T00:00:00Z", None),
