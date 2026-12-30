@@ -567,6 +567,15 @@ field exists, and an older vth sends none: a client then shows no state.
    person in that chat clears it; one that another agent sends does not.
 5. **Two turns in one chat.** A second message to a chat whose turn still runs is not refused. The later turn is the
    one `work` shows, and the earlier one writes nothing more to it.
+6. **The rows of a running turn.** The turn's items (its reasoning, tool calls, agent messages and notices) are stored on
+   its question in `messages.items_json`. The same thread writes them while the turn runs, at most once a second and
+   only after a change, and the end of the turn writes them once more. A write that fails changes nothing for the turn;
+   it is tried again a second later. `chat sessions show` gives them as `items`, each with the `message_id` of its
+   question, so another window sees them during the turn. A call stored as `running` whose turn is not the one that
+   `work` shows as `working` never ends: it is given as `failed`.
+7. **The time of a call.** An item of the kind `tool` has `ms`, a whole number: how long the call ran, from the event
+   that started it to the one that ended it, by a clock that never goes back. A call that still runs, one whose start
+   was not seen and one stored by an older vth have no `ms`.
 
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
@@ -793,7 +802,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
 | `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4) |
-| `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
+| `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history, and in `items` the rows of every turn, the running one too (section 5.4) |
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
 | `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages; the current Home of a bot is refused with `BOT_FORBIDDEN` (section 5.2) |

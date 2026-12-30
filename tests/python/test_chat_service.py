@@ -680,3 +680,28 @@ def test_a_file_that_cannot_be_written_never_fails_the_turn() -> None:
     with TurnWork(busy, "m_1") as turn:
         turn.saw({"event": "delta", "text": "x"})
         turn.step()
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("full")])
+def test_a_turn_writes_its_rows_while_it_runs_and_a_failed_write_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    store, sid = _work_store(tmp_path)
+    monkeypatch.setattr(records, "STEP_SECONDS", 0.01)
+    called = threading.Event()
+
+    def rows() -> None:
+        called.set()
+        raise error
+
+    with TurnWork(functools.partial(store.change_work, sid), "m_1", rows=rows) as turn:
+        assert called.wait(10)  # by the turn's own thread, with no new activity
+        turn.saw({"event": "delta", "text": "x"})
+        turn.step()
+        running = _work_of(store, sid)
+
+    assert running is not None
+    assert (running["state"], running["activity"]) == ("working", "writing")
+    ended = _work_of(store, sid)
+    assert ended is not None
+    assert ended["state"] == "done"

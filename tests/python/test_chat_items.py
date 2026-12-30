@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import stat
 import sys
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +27,7 @@ from vector_trading.services.chat.items import (
     Transcript,
     session_items,
 )
-from vector_trading.services.chat.records import activity_of
+from vector_trading.services.chat.records import activity_of, stamp
 
 SECRET = "sk-live-4f9a8b7c6d5e4f3a2b1c"  # noqa: S105 (a fake key the tests look for)
 BEARER = "Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"
@@ -379,8 +382,14 @@ def test_absolute_paths_become_plain_like_page_context() -> None:
     assert other["input"] == "notes.txt"
 
 
+def _ticks(*seconds: float) -> Callable[[], float]:
+    """A clock that gives these seconds, one a call."""
+    moments = iter(seconds)
+    return lambda: next(moments)
+
+
 def test_items_keep_their_order_and_a_tool_is_updated_in_place() -> None:
-    transcript = Transcript(home=None, clock=_clock)
+    transcript = Transcript(home=None, clock=_clock, ticks=_ticks(10.0, 11.2504))
     transcript.add({"event": "reasoning", "text": "first"})
     first = transcript.add({"event": "tool", "key": "t", "name": "Bash", "input": "ls"})
     transcript.add({"event": "notice", "message": "between"})
@@ -401,7 +410,33 @@ def test_items_keep_their_order_and_a_tool_is_updated_in_place() -> None:
         "input": "ls",
         "state": "done",
         "output": "a b",
+        "ms": 1250,
     }
+
+
+def test_the_time_of_a_call_runs_from_its_start_to_its_first_end() -> None:
+    transcript = Transcript(home=None, clock=_clock, ticks=_ticks(5.0, 6.0, 6.5, 9.0))
+    first = transcript.add({"event": "tool", "key": "a", "name": "Bash"})
+    transcript.add({"event": "tool", "key": "b", "name": "Read", "state": "running"})
+    transcript.add({"event": "tool", "key": "a", "state": "running", "output": "half"})
+    failed = transcript.add({"event": "tool", "key": "a", "state": "failed"})
+    again = transcript.add({"event": "tool", "key": "a", "state": "done", "output": "late"})
+    done = transcript.add({"event": "tool", "key": "b", "state": "done"})
+
+    assert first is not None and "ms" not in first
+    assert failed is not None and failed["ms"] == 1500
+    assert again is not None and again["ms"] == 1500
+    assert done is not None and done["ms"] == 3000
+
+
+def test_a_call_whose_start_was_not_seen_and_other_rows_have_no_time() -> None:
+    transcript = Transcript(home=None, clock=_clock)
+    transcript.add({"event": "tool", "key": "t", "name": "edit", "state": "done"})
+    transcript.add({"event": "tool", "key": "t", "state": "done", "output": "again"})
+    transcript.add({"event": "agent", "key": "a", "name": "scout", "text": "go"})
+    transcript.add({"event": "agent", "key": "a", "state": "done", "reply": "ok"})
+    transcript.add({"event": "reasoning", "text": "hm"})
+    assert not [item for item in transcript.items if "ms" in item]
 
 
 def test_at_most_200_items_are_kept_and_later_ones_are_not_streamed() -> None:
@@ -477,6 +512,87 @@ def test_items_are_stored_with_the_turn_and_read_back_in_order(tmp_path: Path) -
         (second.id, "notice"),
     ]
     assert session_items(db, "missing") == []
+
+
+def _running_question(tmp_path: Path, **work: Any) -> tuple[Path, str, str]:
+    """A stored question whose turn left a call running, and what the chat's work says."""
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    session = store.create_session(harness="claude", model="haiku", title="t")
+    asked = store.add_message(session.id, role="user", content="one")
+    transcript = Transcript(home=None, clock=_clock)
+    transcript.add({"event": "tool", "key": "d", "name": "Read", "state": "done"})
+    transcript.add({"event": "tool", "key": "t", "name": "Bash", "input": "ls"})
+    transcript.save(store.db_path, asked.id)
+    beat = stamp(_clock())
+    stored = {
+        "state": "working",
+        "beat": beat,
+        "pid": 2**30,
+        "turn": asked.id,
+        "since": beat,
+        **work,
+    }
+    store.change_work(session.id, lambda _work: stored)
+    return store.db_path, session.id, asked.id
+
+
+@pytest.mark.parametrize(
+    ("work", "age", "state"),
+    [
+        ({}, 1, "running"),
+        ({}, 31, "failed"),  # killed: no heartbeat and no process
+        ({"state": "done"}, 1, "failed"),
+        ({"state": "failed"}, 1, "failed"),
+        ({"turn": "m_later"}, 1, "failed"),
+    ],
+)
+def test_a_running_call_of_a_turn_that_no_longer_runs_is_given_as_failed(
+    tmp_path: Path, work: dict[str, Any], age: int, state: str
+) -> None:
+    db_path, session, asked = _running_question(tmp_path, **work)
+
+    found = session_items(db_path, session, _clock() + timedelta(seconds=age))
+
+    assert [(i["message_id"], i["state"]) for i in found] == [(asked, "done"), (asked, state)]
+
+
+def test_rows_are_stored_again_only_after_a_change(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    session = store.create_session(harness="claude", model="haiku", title="t")
+    asked = store.add_message(session.id, role="user", content="one")
+    transcript = Transcript(home=None, clock=_clock)
+
+    def stored() -> list[str]:
+        """The ids of the stored rows, which are then taken away: a new write puts them back."""
+        found = [item["id"] for item in session_items(store.db_path, session.id)]
+        with contextlib.closing(sqlite3.connect(store.db_path)) as conn, conn:
+            conn.execute("UPDATE messages SET items_json = NULL;")
+        return found
+
+    transcript.save_changed(store.db_path, asked.id)
+    assert stored() == []
+    transcript.add({"event": "tool", "key": "t", "name": "Bash"})
+    transcript.save_changed(store.db_path, asked.id)
+    assert stored() == ["1"]
+    transcript.save_changed(store.db_path, asked.id)
+    assert stored() == []
+    transcript.add({"event": "tool", "key": "t", "state": "done"})
+    transcript.save_changed(store.db_path, asked.id)
+    assert stored() == ["1"]
+
+
+def test_a_write_of_the_rows_that_fails_is_done_again(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    session = store.create_session(harness="claude", model="haiku", title="t")
+    asked = store.add_message(session.id, role="user", content="one")
+    transcript = Transcript(home=None, clock=_clock)
+    transcript.add({"event": "reasoning", "text": "r"})
+
+    with pytest.raises(sqlite3.Error):
+        transcript.save_changed(tmp_path / "missing" / "chat.sqlite3", asked.id)
+    transcript.save_changed(store.db_path, asked.id)
+
+    assert [item["text"] for item in session_items(store.db_path, session.id)] == ["r"]
 
 
 def test_harness_models_carry_a_context_window(tmp_path: Path) -> None:

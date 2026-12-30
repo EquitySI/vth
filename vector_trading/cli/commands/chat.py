@@ -1045,8 +1045,14 @@ def add(app: typer.Typer) -> None:
         # The schedule runner tells a scheduled turn, and an agent's own turn tells what it asked.
         tells = schedule is None and not by_agent
         started = time.monotonic()
+        from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
+
+        transcript = Transcript(home, lambda: datetime.now(UTC))
         with TurnWork(
-            functools.partial(store.change_work, sess.id), asked.id, keep_needs=by_agent
+            functools.partial(store.change_work, sess.id),
+            asked.id,
+            keep_needs=by_agent,
+            rows=functools.partial(transcript.save_changed, store.db_path, asked.id),
         ) as work:
             working = store.get_session(sess.id)
             sess = dataclasses.replace(sess, work=working.work if working is not None else None)
@@ -1081,9 +1087,7 @@ def add(app: typer.Typer) -> None:
                 schedule_id=schedule,
             )
             from vector_trading.services.chat.conversation import Conversation
-            from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
 
-            transcript = Transcript(home, lambda: datetime.now(UTC))
             full_reply = ""
             conversation_id: str | None = sess.conversation_id
             usage: dict[str, Any] | None = None
