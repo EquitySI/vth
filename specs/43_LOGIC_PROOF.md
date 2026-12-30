@@ -667,6 +667,36 @@ no setting and no key of a file turns the price on.
 
 Not covered: a real venue, its own price limits, and whether an order at the close is filled.
 
+### 3.18 The profit and loss of an account
+
+| ID | Rule |
+|---|---|
+| `PNL-R1` | Unrealized is `qty` x (mark - average), with the sign of `qty`; a quantity of 0 gives 0. |
+| `PNL-R2` | No figure is made from a mark that is missing, unusable or more than 5 seconds old, or from an average the venue does not give. |
+| `PNL-R3` | For a symbol not held at the start of the day, the total is the cash flow of its fills plus the value of what is held, and it equals realized plus unrealized at the replayed average. |
+| `PNL-R4` | A position that turns over realizes only what it closed; the rest starts at the price of that fill. |
+| `PNL-R5` | The same fills in another order, or read twice, give the same figures. |
+| `PNL-R6` | A sum has one currency and all of its parts, or it is null. |
+| `PNL-R7` | A day figure needs a claim that holds the start of the day and the snapshot, and an empty page after the snapshot. |
+| `PNL-R8` | A fee that is not in the currency of the account is never counted as zero. |
+| `PNL-R9` | The quantity at the start of a day decides the total: held then, the total is null. |
+| `PNL-R10` | Sums are rounded once, at the end, half-even to 12 decimals. |
+| `PNL-R11` | Reading the figures sends nothing that writes to a venue. |
+
+The code is `vector_trading/services/connector_figures.py` and `connector_positions.py`
+([Spec 33](33_LIVE_CONNECTORS.md) section 10.3); the tests are in `tests/logic/test_pnl_rules.py`. Each works the
+figure out again in sums of `fractions.Fraction`. An average needs a division, so what is realized is compared within
+half of the last written decimal; everything else is compared exactly. There is no Lean or TLA+ model:
+nothing here decides an order.
+
+PNL-R5 stores the fills in the real fill journal, on pages that repeat and turn round. PNL-R7 and PNL-R11 read an account whose
+fills arrive before, between and after the calls, in the same second or later, while another process may store one more
+and the venue may answer with an older snapshot. Whatever is said then is the truth at the moment of the snapshot.
+
+Not covered: a real venue, one whose positions show a fill that its list of fills does not have yet, two fills of one second
+whose ids are not in their order, and a mark that is up to one second more than 5 ahead of the clock, because
+a snapshot has whole seconds.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot

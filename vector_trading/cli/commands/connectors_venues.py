@@ -3,8 +3,9 @@
 ``venues`` lists the ten venues of the account center with their readiness, fields and owner
 (``services/connector_venues.py``); it reads no network. ``positions`` reads every account's
 snapshot, as ``connectors account`` does for one, and lists the positions by account or summed
-by symbol and currency (``services/connector_positions.py``). An account the venue cannot
-answer for is listed under ``errors`` and the others are still shown.
+by symbol and currency (``services/connector_positions.py``), with their mark, notional and
+unrealized profit (``services/connector_figures.py``). An account the venue cannot answer for
+is listed under ``errors`` and the others are still shown.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -53,13 +54,15 @@ async def _snapshots(
     service: "ConnectorService",
 ) -> tuple[list[tuple[str, dict[str, Any]]], list[dict[str, Any]]]:
     from vector_trading.connectors.errors import ConnectorError
+    from vector_trading.connectors.service import utc_now
+    from vector_trading.services.connector_figures import read_account
 
     found: list[tuple[str, dict[str, Any]]] = []
     errors: list[dict[str, Any]] = []
     for view in service.accounts():
         key = str(view["key"])
         try:
-            found.append((key, await service.account_snapshot(key)))
+            found.append((key, await read_account(service, key, utc_now)))
         except ConnectorError as exc:
             errors.append({"key": key, "code": exc.code, "message": str(exc)})
     return found, errors
@@ -76,7 +79,9 @@ def _positions_text(by: str, rows: list[dict[str, Any]], errors: list[dict[str, 
             ("currency", "Currency", "l"),
             ("qty", "Qty", "r"),
             ("avg_price", "Avg price", "r"),
+            ("market_price", "Mark", "r"),
             ("market_value", "Value", "r"),
+            ("unrealized_pnl", "Unrealized", "r"),
         ],
     )
     failed = render.table(

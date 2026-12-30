@@ -38,7 +38,7 @@ const done = (entry: Entry | undefined, answer: AccountAnswer): Entry => ({
 const count = (list: readonly unknown[] | null): number | null => (list === null ? null : list.length);
 
 export function accountOf(head: AccountHead, entry: Entry | undefined): TradingAccount {
-  const empty = { currency: null, equity: null, open_orders: null, positions: null, last_order: null };
+  const empty = { currency: null, equity: null, day: null, open_orders: null, positions: null, last_order: null };
   if (!canRead(head)) {
     return { ...head, ...empty, read: "not_read", error: null };
   }
@@ -55,6 +55,7 @@ export function accountOf(head: AccountHead, entry: Entry | undefined): TradingA
     error: null,
     currency: answer.currency,
     equity: answer.equity,
+    day: answer.day,
     open_orders: count(answer.orders?.filter((order) => order.open) ?? null),
     positions: count(answer.positions),
     last_order: answer.last_order,

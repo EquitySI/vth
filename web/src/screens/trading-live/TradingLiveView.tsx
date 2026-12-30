@@ -1,11 +1,12 @@
 import type { ScreenState } from "../../design/contract/common";
+import type { Decimal } from "../../design/contract/common";
 import type { TradingAccount, TradingRows } from "../../design/contract/trading";
-import { Button, DenseTable, Notice, StatBar, Stack, Text, type DenseColumn } from "../../design/primitives";
+import { Button, DenseTable, HintButton, Notice, StatBar, Stack, Text, type BarStat, type DenseColumn } from "../../design/primitives";
 import { ModeBadge, StatusBadge } from "../connectors/badges";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount } from "../shared/format";
 import { TradingPage } from "../trading-shared/Page";
-import { sideWord, sums, withCurrency } from "../trading-shared/words";
+import { NOT_ALL_READ, answered, dayLines, pnlTone, reasonWords, sideWord, signed, sumReason, sums, sumsText, wholeSums, withCurrency } from "../trading-shared/words";
 
 // Live: one row an account, what it runs and holds, and Halt on every account that is not halted. Each account is read on
 // its own: a row that is still being read says so, a row whose read failed says why and offers Retry, and an account that
@@ -54,6 +55,36 @@ export function gap(account: TradingAccount): string | null {
   return account.read === "reading" ? READING : null;
 }
 
+/** A profit or a loss: its sign and its tone, or a dash. Why there is no figure, and what else is to know of it (`lines`),
+ * shows on hover and on focus, and is read out. */
+export function PnlFigure({ value, why, currency = null, lines = [], strong }: { value: Decimal | null | undefined; why?: string | undefined; currency?: string | null | undefined; lines?: readonly string[] | undefined; strong?: boolean | undefined }) {
+  const known = value ?? null;
+  const said = [...(known === null ? [reasonWords(why)] : []), ...lines];
+  const text = (
+    <Text variant="number" tone={known === null ? "muted" : (pnlTone(known) ?? "default")} weight={strong ? "medium" : undefined}>
+      {known === null ? EMPTY : `${signed(known)}${currency ? ` ${currency}` : ""}`}
+    </Text>
+  );
+  return said.length === 0 ? text : <HintButton lines={said}>{text}</HintButton>;
+}
+
+/** The profit and loss of an account's trading day. Why an account gave no answer is in its Equity. */
+export function DayPnl({ account }: { account: TradingAccount }) {
+  const { day } = account;
+  return gap(account) ? <PnlFigure value={null} why="not_read" /> : <PnlFigure value={day?.total_pnl} why={day?.unknown.total_pnl} currency={account.currency} lines={dayLines(day)} />;
+}
+
+/** The day of the live accounts as one figure for each currency, or why there is none. */
+function profitToday(accounts: readonly TradingAccount[]): BarStat {
+  const label = "Real profit today";
+  const state = answered(accounts);
+  if (state !== "all") {
+    return state === "reading" ? { label, value: READING, loading: true } : { label, value: EMPTY, note: NOT_ALL_READ };
+  }
+  const totals = wholeSums(accounts, ({ day }) => ({ value: day?.total_pnl, why: day?.unknown.total_pnl }), (account) => account.currency);
+  return { label, value: sumsText(totals, signed), note: sumReason(totals), tone: totals.length === 1 && totals[0]?.total && pnlTone(totals[0].total) === "danger" ? "danger" : undefined };
+}
+
 /** The sum of the counts that are known. */
 const known = (accounts: readonly TradingAccount[], value: (account: TradingAccount) => number | null): number =>
   accounts.reduce((sum, account) => sum + (value(account) ?? 0), 0);
@@ -71,6 +102,7 @@ function Totals({ accounts }: { accounts: readonly TradingAccount[] }) {
         { label: "Halted", value: formatCount(count("halted")), tone: count("halted") > 0 ? "danger" : undefined },
         { label: "Needs sign-in", value: formatCount(count("needs_auth")) },
         { label: "Real money", value: sums(live, (a) => a.equity, (a) => a.currency) },
+        profitToday(live),
         { label: "Open orders", value: formatCount(known(accounts, (a) => a.open_orders)) },
         { label: "Positions", value: formatCount(known(accounts, (a) => a.positions)) },
       ]}
@@ -118,6 +150,7 @@ function Accounts({ accounts, onOpen, onHaltAsk, onRetryAccount }: { accounts: T
         );
       },
     },
+    { key: "today", header: "Today", means: "profit or loss of the trading day", align: "end", drop: 1, control: true, cell: (a) => <DayPnl account={a} /> },
     { key: "orders", header: "Orders", means: "open orders", align: "end", drop: 1, cell: (a) => <Text variant="number">{formatCount(a.open_orders)}</Text> },
     { key: "positions", header: "Positions", align: "end", drop: 1, cell: (a) => <Text variant="number">{formatCount(a.positions)}</Text> },
     { key: "last", header: "Last order", drop: 1, cell: (a) => <Text size="sm" tone="muted">{lastOrder(a, now)}</Text> },

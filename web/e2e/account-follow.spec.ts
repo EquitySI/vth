@@ -41,8 +41,8 @@ async function terminal(argv: string[], stdin?: string) {
   expect(envelope.ok, JSON.stringify(envelope.error)).toBe(true);
 }
 
-const buy = (id: string, qty: string) =>
-  terminal(["connectors", "submit", account, "--order", "-", "--live"], JSON.stringify({ client_order_id: id, symbol: "BTCUSDT", side: "BUY", type: "MARKET", qty }));
+const buy = (id: string, qty: string, symbol = "BTCUSDT") =>
+  terminal(["connectors", "submit", account, "--order", "-", "--live"], JSON.stringify({ client_order_id: id, symbol, side: "BUY", type: "MARKET", qty }));
 const limit = (cap: number) => terminal(["connectors", "enable", account, `--max-order-value=${cap}`, "--caps-currency=USDT"]);
 
 test.beforeEach(async ({ request }) => {
@@ -101,6 +101,48 @@ test("a fill and a changed limit of a second process show on the open page withi
     await shot(page, `${name}-2-the-new-fill`);
     await page.close();
   }
+});
+
+/** "+1,234.5 USDT": a profit as the page writes it. */
+const profit = (value: string) => {
+  const [whole = "", fraction] = value.replace("-", "").split(".");
+  const sign = value === "0" ? "" : value.startsWith("-") ? "-" : "+";
+  return `${sign}${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${fraction === undefined ? "" : `.${fraction}`} USDT`;
+};
+
+test("the profit of the account and of the day are those of the command, and one that is not known says why", async ({ page, request }) => {
+  const figure = (label: string) => page.getByRole("group", { name: "Profit and loss" }).locator("dl > div").filter({ hasText: label });
+  const command = async () => (await answer(request, ["connectors", "account", account, "--day"])) as { totals: Record<string, string>; day: Record<string, string | null> };
+  const open = async () => {
+    await page.goto(`/live/accounts?account=${account}`);
+    await expect(figure("Notional total")).toContainText("19,500 USDT");
+  };
+  // The test connector holds 0.5 BTCUSDT and 2 ETHUSDT and never moves them: with no fill they are from before the day.
+  await open();
+  await expect(figure("Unrealized P&L")).toContainText("+700 USDT");
+  const positions = page.getByRole("table", { name: "Positions" });
+  await expect(positions.getByText("+500", { exact: true })).toBeVisible();
+  await expect(positions.getByText("+200", { exact: true })).toBeVisible();
+  await expect(figure("Realized P&L (day)")).toContainText("0 USDT");
+  await expect(figure("Day P&L")).toContainText("price of that moment is not known");
+  // Bought today, as much as it holds: the day has a total, the one the command prints.
+  await buy("day-btc-1", "0.5");
+  await buy("day-eth-1", "2", "ETHUSDT");
+  await open();
+  const { day } = await command();
+  expect(day.total_pnl).toMatch(/^-?\d+(\.\d+)?$/);
+  await expect(figure("Day P&L").getByText(profit(day.total_pnl ?? ""), { exact: true })).toBeVisible();
+  await expect(figure("Realized P&L (day)").getByText(profit(day.realized_pnl ?? ""), { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "About Day P&L" }).hover();
+  await expect(page.locator("[role=tooltip]")).toHaveText(/^Trading day \d{4}-\d\d-\d\d, UTC$/);
+  await figure("Day P&L").scrollIntoViewIfNeeded();
+  await shot(page, "profit-of-the-day");
+  // A second buy is more than it holds: then a part was held at the start, and the total is not known.
+  await buy("day-btc-2", "0.5");
+  await open();
+  expect((await command()).day).toMatchObject({ total_pnl: null, unknown: { total_pnl: "open_at_day_start" } });
+  await expect(figure("Day P&L").getByText("-", { exact: true })).toBeVisible();
+  await expect(figure("Day P&L")).toContainText("price of that moment is not known");
 });
 
 /** Takes the place of `connectors watch` in the page: `window.play(event)` is the next line of its answer. */

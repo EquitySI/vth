@@ -134,6 +134,8 @@ interface Pc {
   fills: unknown[];
   /** What `live slot` says runs on the account. */
   slot: unknown;
+  /** `connectors account`: the venue's snapshot with the PC's figures. */
+  snapshot: (argv: string[]) => Envelope;
 }
 
 let pc: Pc;
@@ -156,7 +158,7 @@ const transport: Transport = {
       case "connectors show":
         return ok(CONNECTORS.find((item) => item.id === argv[2]));
       case "connectors account":
-        return ok(SNAPSHOT);
+        return pc.snapshot(argv);
       case "connectors orders":
         return ok({ key: argv[2], open_orders: [OPEN_ORDER], history: [] });
       case "connectors fills":
@@ -236,13 +238,14 @@ function Probe() {
 
 function open(address: string, partial: Partial<Pc> = {}) {
   pc = {
-    calls: [], stdin: [], accounts: [FAKE_MAIN, LEGACY], hold: {}, list: null, checks: [{ name: "auth", ok: true, detail: "session valid", fix: "" }], fills: [FILL], slot: null,
+    calls: [], stdin: [], accounts: [FAKE_MAIN, LEGACY], hold: {}, list: null, checks: [{ name: "auth", ok: true, detail: "session valid", fix: "" }], fills: [FILL], slot: null, snapshot: () => ok(SNAPSHOT),
     send: () => ok(orderResult(true)), dry: () => ok(orderResult(false)),
     halt: () => ok({ action: "halt", key: "fake:main", account: account("fake:main", "SANDBOX", { halted: true }) }),
     auth: () => ok({ key: "fake:new", authenticated: true, step: null, account: account("fake:new", "SANDBOX") }),
     ...partial,
   };
-  setTransport(transport);
+  // An object of its own: the page remembers a server that refused the day.
+  setTransport({ ...transport });
   router = createMemoryRouter([{ element: <Probe />, children: tradingRoutes }], { initialEntries: [address] });
   return render(
     <I18nProvider>
@@ -581,6 +584,58 @@ describe("an account's detail", () => {
     expect(screen.getByText("ui-20261210-0001")).toBeInTheDocument();
     expect(count("connectors account")).toBe(1);
     expect(pc.calls).toContainEqual(["connectors", "orders", "fake:main", "--open"]);
+  });
+
+  // The figures of Spec 33 section 10.3, as the PC writes them.
+  const held = { mark_at: "2026-12-10T09:00:00Z", mark_source: "venue", average_source: "venue", unknown: {} };
+  const today = { date: "2026-12-10", timezone: "Asia/Ho_Chi_Minh", start: "2026-12-09T17:00:00Z", read_through: "2026-12-10T09:00:01Z", symbols: [] };
+  const about = (label: string) => screen.findByRole("button", { name: `About ${label}` });
+  const figure = async (label: string) => (await about(label)).closest("dd")?.parentElement as HTMLElement;
+
+  it("shows the profit of the account and of each position with its sign, its day and the time of its mark", async () => {
+    const positions = [{ ...SNAPSHOT.positions[0], ...held, notional: "116.82", unrealized_pnl: "500" }, { ...SNAPSHOT.positions[1], ...held, notional: "159.67", unrealized_pnl: "-20.5" }];
+    const document_ = { ...SNAPSHOT, positions, totals: { notional: "276.49", unrealized_pnl: "479.5", unknown: {} }, day: { ...today, realized_pnl: "-12.25", fees: null, fees_included: false, total_pnl: "0", unknown: { fees: "other_currency" } } };
+    open("/live/accounts?account=fake:main", { snapshot: () => ok(document_) });
+    expect(within(await figure("Unrealized P&L")).getByText("+479.5 USDT")).toHaveAttribute("data-tone", "success");
+    expect(within(await figure("Realized P&L (day)")).getByText("-12.25 USDT")).toHaveAttribute("data-tone", "danger");
+    expect(await about("Realized P&L (day)")).toHaveAccessibleDescription("Trading day 2026-12-10, Asia/Ho_Chi_Minh. Before fees");
+    expect(within(await figure("Day P&L")).getByText("0 USDT")).not.toHaveAttribute("data-tone");
+    expect(within(await figure("Notional total")).getByText("276.49 USDT")).toBeInTheDocument();
+    const table = within(screen.getByRole("table", { name: "Positions" }));
+    expect(table.getByRole("columnheader", { name: /^P&L \(USDT\)/ })).toBeInTheDocument();
+    expect(table.getByText("+500")).toHaveAttribute("data-tone", "success");
+    expect(table.getByText("-20.5")).toHaveAttribute("data-tone", "danger");
+    expect(table.getByRole("button", { name: "97,350.10" })).toHaveAccessibleDescription("Read at 09:00:00 UTC");
+    expect(pc.calls).toContainEqual(["connectors", "account", "fake:main", "--day"]);
+  });
+
+  it("shows a dash with its reason for every figure that is not known", async () => {
+    const none = { notional: "116.82", average_source: null, unrealized_pnl: null, unknown: { unrealized_pnl: "no_average_price", average_source: "no_average_price" } };
+    const document_ = {
+      ...SNAPSHOT, positions: [{ ...SNAPSHOT.positions[0], ...held, ...none }], totals: { notional: "116.82", unrealized_pnl: null, unknown: { unrealized_pnl: "no_average_price" } },
+      day: { ...today, timezone: "UTC", realized_pnl: null, fees: null, fees_included: null, total_pnl: null, unknown: { realized_pnl: "fills_not_complete", total_pnl: "fills_not_complete", fees: "fills_not_complete" } },
+    };
+    open("/live/accounts?account=fake:main", { snapshot: () => ok(document_) });
+    expect(within(await figure("Unrealized P&L")).getByText("-")).toBeInTheDocument();
+    expect(await about("Unrealized P&L")).toHaveAccessibleDescription("Profit or loss on what is still held. The venue gives no average price");
+    for (const label of ["Realized P&L (day)", "Day P&L"]) {
+      expect(within(await figure(label)).getByText("-")).toBeInTheDocument();
+      expect(await about(label)).toHaveAccessibleDescription("Trading day 2026-12-10, UTC. Not every fill of the day is known");
+    }
+    const table = within(screen.getByRole("table", { name: "Positions" }));
+    expect(table.getByText("Not given by the venue")).toBeInTheDocument();
+    expect(table.queryByText("97,100.00")).toBeNull();
+    expect(table.getByRole("button", { name: "-" })).toHaveAccessibleDescription("The venue gives no average price");
+  });
+
+  it("reads an account of an older vth, which has no figures, as dashes", async () => {
+    open("/live/accounts?account=fake:main", { snapshot: (argv) => (argv.includes("--day") ? fail("USAGE", "No such option: --day") : ok(SNAPSHOT)) });
+    for (const label of ["Unrealized P&L", "Realized P&L (day)", "Day P&L", "Notional total"]) {
+      expect(within(await figure(label)).getByText("-")).toBeInTheDocument();
+      expect((await about(label)).getAttribute("aria-describedby")).toBeTruthy();
+      expect(await about(label)).toHaveAccessibleDescription(/The PC did not give this figure$/);
+    }
+    expect(within(screen.getByRole("table", { name: "Positions" })).getByText("97,100.00")).toBeInTheDocument();
   });
 
   it("draws each block's loading part with its name, and a second read keeps the data", async () => {

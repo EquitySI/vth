@@ -4,7 +4,8 @@ The rows come from each account's snapshot (``connectors account``). Money stays
 figure is a ``Decimal`` written as its string, never a float. Summing by symbol groups by
 ``(symbol, currency)``: two accounts in different currencies are never added together, so a
 symbol held in two currencies is two rows. A sum that needs a figure the venue did not give is
-null, never a partial sum.
+null, never a partial sum. The snapshots carry the figures of
+``services/connector_figures.py`` (``with_figures``), which also makes the sums over them.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any
+
+from vector_trading.services import connector_figures
 
 __all__ = ["BY", "by_account", "by_symbol"]
 
@@ -38,8 +41,9 @@ def by_account(snapshots: Iterable[Snapshot]) -> list[dict[str, Any]]:
 
 
 def by_symbol(snapshots: Iterable[Snapshot]) -> list[dict[str, Any]]:
-    """One row per ``(symbol, currency)``, sorted by them: the summed quantity and market
-    value, the quantity-weighted average price and the accounts that hold it."""
+    """One row per ``(symbol, currency)``, sorted by them: the summed quantity, market value,
+    notional and unrealized profit, the quantity-weighted average price, the newest mark and the
+    accounts that hold it."""
     groups: dict[tuple[str, str], list[tuple[str, Mapping[str, Any]]]] = {}
     for key, snapshot in snapshots:
         currency = str(snapshot.get("currency") or "")
@@ -55,6 +59,15 @@ def by_symbol(snapshots: Iterable[Snapshot]) -> list[dict[str, Any]]:
              for _, p in held),
             Decimal(0),
         )  # fmt: skip
+        figures = connector_figures.written(
+            {
+                name: connector_figures.total(connector_figures.unrounded(p, name) for _, p in held)
+                for name in ("notional", "unrealized_pnl")
+            }
+        )
+        mark, mark_at, no_mark = connector_figures.newest_mark(held)
+        if no_mark is not None:
+            figures["unknown"] |= {"market_price": no_mark, "mark_at": no_mark}
         rows.append(
             {
                 "symbol": symbol,
@@ -62,6 +75,9 @@ def by_symbol(snapshots: Iterable[Snapshot]) -> list[dict[str, Any]]:
                 "qty": _text(qty),
                 "avg_price": _text(cost / qty) if qty != 0 else None,
                 "market_value": _text(value),
+                "market_price": mark,
+                "mark_at": mark_at,
+                **figures,
                 "accounts": sorted({key for key, _ in held}),
             }
         )

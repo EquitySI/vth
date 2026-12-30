@@ -430,7 +430,15 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 
 ### 4.39 `vt.connectors.account.v1`
 
-`{key: str, account_id: str, environment: enum(SANDBOX,LIVE), currency: str, cash: str, equity: str, buying_power: str, positions: list[Position], at: dt}`.
+`{key: str, account_id: str, environment: enum(SANDBOX,LIVE), currency: str, cash: str, equity: str, buying_power: str, positions: list[Position & Figures], at: dt, totals: {notional: str?, unrealized_pnl: str?, unknown: Unknown}, day: Day?}`.
+`day` is there only with `--day`. `Unknown` is `{field: reason}` for each null field beside it; the reasons are in
+[Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 10.3.
+
+- `Figures`: `{notional: str?, unrealized_pnl: str?, mark_at: dt?, mark_source: enum(venue)?, average_source: enum(venue)?, unknown: Unknown}`.
+- `Day`: `{date: str, timezone: enum(Asia/Ho_Chi_Minh,UTC), start: dt, read_through: dt?, realized_pnl: str?, fees: str?, fees_included: bool?, total_pnl: str?, symbols: list[{symbol: str, realized_pnl: str?, fees: str?, fees_included: bool?, total_pnl: str?, unknown: Unknown}], unknown: Unknown}`.
+
+`vt.connectors.positions.v1` has a `Position & Figures` with `account` and `currency` for each row of `--by account`. A row of `--by symbol` is
+`{symbol: str, currency: str?, qty: str, avg_price: str?, market_value: str?, market_price: str?, mark_at: dt?, notional: str?, unrealized_pnl: str?, unknown: Unknown, accounts: list[str]}`.
 
 ### 4.40 `vt.connectors.instruments.v1`
 
