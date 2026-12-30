@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import functools
 import json
 import multiprocessing
@@ -47,6 +48,9 @@ from vector_trading.cli.main import app as cli_app
 from vector_trading.connectors import demo_guard, registry
 from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import (
+    AuthFailed,
+    AuthRequired,
+    ChallengeExpired,
     ConnectorConfigError,
     ConnectorError,
     ConstraintViolation,
@@ -2193,6 +2197,175 @@ def test_a_refused_sign_in_waits_for_a_newer_one(world: World) -> None:
     ended = world.play("04:30", story)
     assert asked[0] == asked[1] and world.told()[0] == ("waiting", "SIGN_IN")
     assert world.hours() == [4] and ended["counts"]["decided"] == 1
+
+
+class LateAnswer:
+    """The venue holds its first answer at ``path``: the session gives that question up after its
+    deadline and pauses. With ``meanwhile`` that happens first, and the session looks once more.
+    Then the answer comes, with this ``status``. The venue accepts every later request."""
+
+    def __init__(self, world: World, status: int, *, path: str = "/account",
+                 meanwhile: Callable[[], object] | None = None) -> None:  # fmt: skip
+        self.world, self.status, self.path, self.meanwhile = world, status, path, meanwhile
+        self.real, self.pause = world.handler, world.sleep
+        self.gate: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+        #: How many requests had come when the answer came, and whether nobody listened any more.
+        self.requests: int | None = None
+        self.cut = False
+        world.handler, world.sleep = self.handler, self.sleep  # type: ignore[method-assign, assignment]
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        answer = self.real(request)
+        if self.gate is not None or not request.url.path.startswith(self.path):
+            return answer
+        gate = asyncio.Event()
+        self.gate = asyncio.get_running_loop(), gate
+        self.world._to(self.world.clock() + timedelta(seconds=600))  # longer than any deadline here
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            self.cut = True
+            raise
+        body = {"code": -2015, "msg": "Invalid API-key"}
+        return answer if self.status == 200 else httpx.Response(self.status, json=body)
+
+    def sleep(self, seconds: float) -> None:
+        self.pause(seconds)
+        if self.gate is None or self.requests is not None:
+            return
+        if self.meanwhile is not None:
+            self.meanwhile()
+            self.meanwhile = None
+        else:
+            self.requests = len(self.world.reached)
+            loop, gate = self.gate
+            with contextlib.suppress(RuntimeError):  # the loop is closed: the request was cut off
+                loop.call_soon_threadsafe(gate.set)
+            self.ended()
+
+    def ended(self) -> None:
+        """Wait for the end of the call."""
+        for thread in threading.enumerate():
+            if thread.name == "live-read":
+                thread.join(30)
+                assert not thread.is_alive()
+
+
+def signed_in_anew(world: World) -> None:
+    world.store.save(replace(world.document(), authenticated_at=world.clock()))
+
+
+def test_a_refusal_that_comes_late_waits_for_a_new_sign_in_and_sends_nothing(world: World) -> None:
+    """The venue would accept the same sign-in again. The session asks and sends nothing until the
+    account was signed in anew."""
+    late = LateAnswer(world, 401)
+    seen: list[tuple[int, int]] = []
+
+    def sign_in() -> None:
+        seen.append((len(world.reached), len(world.sends())))
+        signed_in_anew(world)
+
+    ended = world.play("04:30", [("03:30", sign_in)])
+    assert seen == [(late.requests, 0)] and not late.cut
+    assert world.told() == [
+        ("waiting", "VENUE"),
+        ("waiting", "SIGN_IN"),
+        ("back", "SIGN_IN"),
+        ("stopped", "LIVE_SESSION_STOPPED"),
+    ]
+    assert world.hours() == [4] and ended["counts"]["decided"] == 1
+
+
+def test_a_new_sign_in_ends_the_request_of_the_one_before(world: World) -> None:
+    """The person signed in anew before the refusal came: it would be one of the earlier sign-in, so
+    nobody listens to it any more, and the session goes on with the new one."""
+    late = LateAnswer(world, 401, meanwhile=lambda: signed_in_anew(world))
+    ended = world.play("01:30")
+    assert late.cut and ("waiting", "SIGN_IN") not in world.told()
+    assert world.document().authenticated_at is not None
+    assert world.hours() == [0, 1] and ended["counts"]["decided"] == 2
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_every_other_answer_that_comes_late_is_dropped(world: World, status: int) -> None:
+    """The venue counts as away, as without an answer: the account is read again, and each bar is
+    decided once."""
+    late = LateAnswer(world, status)
+    ended = world.play("01:30")
+    assert late.requests == 1 and world.reached[:2] == ["GET /account"] * 2
+    assert world.told() == [
+        ("waiting", "VENUE"),
+        ("back", "VENUE"),
+        ("stopped", "LIVE_SESSION_STOPPED"),
+    ]
+    assert world.hours() == [0, 1] and ended["counts"]["decided"] == 2
+
+
+@pytest.mark.parametrize("why", ["stop", "halt", "lock"])
+def test_the_request_that_was_given_up_ends_with_its_session(
+    world: World, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """A stop, a halt and a lost lock cut it off at once: the session ends without its answer, and
+    nothing is sent."""
+    locks: list[FileLock] = []
+    take = live_wait.take_lock
+
+    def taken(lock: FileLock, key: str) -> None:
+        take(lock, key)
+        locks.append(lock)
+
+    monkeypatch.setattr(live_session, "take_lock", taken)
+    ends: dict[str, Callable[[], object]] = {
+        "stop": lambda: setattr(world, "gone", True),
+        "halt": lambda: a_halt(world),
+        "lock": lambda: locks[0].release(),
+    }
+    late = LateAnswer(world, 401, meanwhile=ends[why])
+    if why == "lock":  # the session sees it when it writes its journal, as before
+        with pytest.raises(RuntimeError, match="runner lock"):
+            world.play("03:30")
+    else:
+        code = {"stop": "LIVE_SESSION_STOPPED", "halt": "LIVE_SESSION_HALTED"}[why]
+        assert world.play("03:30")["stop"]["code"] == code
+        assert late.requests is None and world.reached == ["GET /account"]
+    late.ended()
+    assert late.cut and world.sends() == [] and ("waiting", "SIGN_IN") not in world.told()
+
+
+def test_which_late_answers_refuse_the_sign_in() -> None:
+    """The errors that wait for a sign-in in the table of LIV-R8, also as the answer of a cancel; an
+    answer of any other kind does not."""
+    refusals = [AuthRequired(), AuthFailed("refused"), ChallengeExpired("over")]
+    others = [VenueUnavailable("away"), OrderRejected("no"), asyncio.CancelledError(), {}, None, []]
+    for error in refusals:
+        assert live_wait.refuses(error) and live_wait.refuses((error, False))
+    for answer in others:
+        assert not live_wait.refuses(answer) and not live_wait.refuses((answer, True))
+
+
+def test_a_late_refusal_is_the_last_answer_of_its_call(world: World) -> None:
+    """Two orders have no result. The question about the first one is refused late: the second one is
+    not asked for before the account was signed in anew."""
+    first = an_open_order(world)
+    ref = live_session.AccountRef.parse(KEY)
+    second = live.client_order_id(ref, T0, "BTCUSDT", 2)
+    line = OrderRequest(second, "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal("1"))
+    world.service(lambda: False).send_journal(KEY).reserve(
+        second, world.clock(), Decimal("1"), line.to_dict()
+    )
+    late = LateAnswer(world, 401, path="/order")
+    seen: list[int] = []
+
+    def sign_in() -> None:
+        seen.append(len(world.reached))
+        signed_in_anew(world)
+
+    world.play("03:50", [("02:30", sign_in)])
+    assert seen == [late.requests] and not late.cut
+    settled = Journal(world.home, ref).settled()
+    assert set(settled) == {first, second}
+    assert {line["result"] for line in settled.values()} == {"not_at_venue"}
+    assert world.hours() == [3]
 
 
 def an_open_order(world: World) -> str:

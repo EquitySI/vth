@@ -890,6 +890,7 @@ def test_delete_asks_on_a_terminal(
     refused = vth("delete", BACKTEST, "--json", input="n\n")
     assert refused.exit_code == 4
     assert _error(refused)["code"] == "CANCELLED"
+    assert _error(refused)["message"] == "Cancelled. Nothing was changed."
     assert BACKTEST in _ids(store)
     assert f"Delete run {BACKTEST}" in refused.stderr
     assert _data(vth("delete", BACKTEST, "--json", input="y\n")) == {"deleted": BACKTEST}

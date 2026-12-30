@@ -9,7 +9,7 @@ import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { systemRoutes } from "../src/routes/system";
-import { FP, GPU, GPU_REPORT, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
+import { FP, GONE, GPU, GPU_REPORT, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
 import { FIXTURE_RUN, FIXTURE_SCHEDULE_MORNING } from "./fixtures/schedules";
 import { RAN_ON_MAIN } from "../src/screens/workers/jobs/jobs";
 
@@ -146,6 +146,54 @@ describe("Workers", () => {
     expect(screen.getByRole("table", { name: "Jobs on gpu-box" })).toBeInTheDocument();
     expect(screen.getByText("0.9.4, the same as the main")).toBeInTheDocument();
     expect(screen.getByText("speaks protocol 1")).toBeInTheDocument();
+  });
+
+  describe("Accepts commands", () => {
+    const SERVE = "vth serve --node --accept-commands";
+    const accepts = async (state: Main, node = GPU) => {
+      open(state, `/workers/${node.id}`);
+      await screen.findByRole("heading", { level: 1, name: node.name });
+      return (await screen.findByText("Accepts commands")).closest("div")?.textContent;
+    };
+
+    it("is Yes for a worker whose report has the job, with no command to type", async () => {
+      expect(await accepts(main({ reports: { [GPU.id]: { ...GPU_REPORT, accepts: ["backtest", "bots command"] } } }))).toBe("Accepts commandsYes");
+      expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+    });
+
+    it("is No else, with the command to copy and to type at the worker's own console", async () => {
+      const write = vi.fn(async () => undefined);
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: write } });
+      expect(await accepts(main())).toBe("Accepts commandsNo");
+      expect(screen.getByText("gpu-box does not run command schedules. To let it, type this at its own console:")).toBeInTheDocument();
+      expect(screen.getByText(SERVE)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /^Copy .*Command for gpu-box's console/ }));
+      await settle();
+      expect(write).toHaveBeenCalledWith(SERVE);
+      vi.unstubAllGlobals();
+      // The page never turns it on.
+      expect(screen.queryByRole("button", { name: /accept/i })).not.toBeInTheDocument();
+      for (const text of ["Accepts commands", "gpu-box does not run command schedules. To let it, type this at its own console:", "Command for gpu-box's console"]) {
+        expect(translate(text, "vi"), text).not.toBe(text);
+      }
+    });
+
+    it("is unchecked while the worker is checked", async () => {
+      const node = { ...GPU, state: "checking", checked: null, verified: null };
+      expect(await accepts(main({ nodes: [node], reports: {} }), node)).toBe("Accepts commandsunchecked");
+      expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+    });
+
+    it("is unverifiable for one that does not answer, that is revoked, or that does not say", async () => {
+      expect(await accepts(main(), LAPTOP)).toBe("Accepts commandsunverifiable");
+      expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+      cleanup();
+      expect(await accepts(main(), GONE)).toBe("Accepts commandsunverifiable");
+      cleanup();
+      const { accepts: _, ...older } = GPU_REPORT;
+      expect(await accepts(main({ reports: { [GPU.id]: older } }))).toBe("Accepts commandsunverifiable");
+      expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+    });
   });
 
   it("renames a worker from its row menu: nodes rename with the name typed", async () => {

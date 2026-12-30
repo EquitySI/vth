@@ -4,6 +4,10 @@
 person's own profiles and the schedules of one home, and gives the ids that no installed code
 serves, each with the places that use it. It writes nothing and sends nothing; an account gives its
 connector and its environment, never a credential.
+
+``uses`` reads the same places for the other question: what of this home uses the ids that one
+plugin serves, before that plugin is removed. It imports no plugin, and what it cannot read is
+said, never left out.
 """
 
 from __future__ import annotations
@@ -15,17 +19,17 @@ import os
 import re
 import shlex
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from pathlib import PurePath
-from typing import Final
+from pathlib import Path, PurePath
+from typing import Any, Final
 
 from vector_trading.errors import ConfigError, VectorTradingError
 from vector_trading.services.plugin_starter import WORDS, Row, rows, serving
 from vector_trading.services.settings import Settings
 
-__all__ = ["Home", "Need", "needs", "summary"]
+__all__ = ["Home", "Need", "kept_connectors", "needs", "summary", "uses"]
 
 
 @dataclass(frozen=True)
@@ -64,9 +68,11 @@ class Home:
 
 #: ``(kind, id, place)``: one use of an id in this home.
 _Use = tuple[str, str, str]
+#: Told what one reader left out, in words: a name, never a path or a value.
+_Skip = Callable[[str], None]
 
 
-def _accounts(settings: Settings) -> Iterator[_Use]:
+def _accounts(settings: Settings, skip: _Skip) -> Iterator[_Use]:
     from vector_trading.connectors import registry
     from vector_trading.connectors.credentials import FileStore
     from vector_trading.connectors.errors import ConnectorError
@@ -91,18 +97,19 @@ def _dataset_sources(settings: Settings, dataset_id: str) -> list[str]:
     return [str(leg["source"]) for leg in legs if leg.get("source")]
 
 
-def _datasets(settings: Settings) -> Iterator[_Use]:
+def _datasets(settings: Settings, skip: _Skip) -> Iterator[_Use]:
     for path in sorted(settings.data_dir.glob("*.meta.json")):
         dataset_id = path.name.removesuffix(".meta.json")
         try:
             found = _dataset_sources(settings, dataset_id)
         except (VectorTradingError, KeyError, TypeError, ValueError):
-            continue  # a sidecar that cannot be read names no source: ``data list`` reports it
+            skip(f"the dataset {dataset_id}")  # it names no source: ``data list`` reports it
+            continue
         for source in found:
             yield "dataset", source, f"dataset {dataset_id}"
 
 
-def _follows(settings: Settings) -> Iterator[_Use]:
+def _follows(settings: Settings, skip: _Skip) -> Iterator[_Use]:
     from vector_trading.services import follows
 
     for item in follows.followed(settings):
@@ -110,19 +117,20 @@ def _follows(settings: Settings) -> Iterator[_Use]:
             yield "dataset", source, f"follow {item.dataset}"
 
 
-def _profiles(settings: Settings) -> Iterator[_Use]:
+def _profiles(settings: Settings, skip: _Skip) -> Iterator[_Use]:
     from vector_trading.services import profiles
 
     for path in profiles._yaml_files(settings.profiles_dir):
         try:
             parent = profiles._mapping(profiles._read(path)).get(profiles.EXTENDS)
         except ConfigError:
-            continue  # ``profiles list`` reports it
+            skip(f"the market profile {path.name}")  # ``profiles list`` reports it
+            continue
         if isinstance(parent, str) and parent:
             yield "profile", parent, f"profile {path.name}"
 
 
-def _alphas(settings: Settings) -> Iterator[_Use]:
+def _alphas(settings: Settings, skip: _Skip) -> Iterator[_Use]:
     from vector_trading.host import spec
 
     folder = settings.alphas_dir
@@ -130,6 +138,7 @@ def _alphas(settings: Settings) -> Iterator[_Use]:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         except (OSError, SyntaxError, ValueError):
+            skip(f"the alpha file {path.name}")
             continue
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -141,20 +150,22 @@ def _alphas(settings: Settings) -> Iterator[_Use]:
                 try:
                     declared = spec.declared_in(node, call)  # type: ignore[arg-type]
                 except ConfigError:
-                    continue  # ``alphas check`` reports it
+                    skip(f"the alpha file {path.name}")  # ``alphas check`` reports it
+                    continue
                 for part in (*declared["targets"], *declared["legs"]):
                     if part.get("profile"):
                         yield "profile", str(part["profile"]), f"alpha {declared['name']}"
 
 
-def _strategies(settings: Settings) -> Iterator[_Use]:
-    """The profile of the newest version of each strategy and of every version an account runs."""
+def _versions(settings: Settings) -> list[tuple[str, int, dict[str, Any]]]:
+    """``(strategy, version, pins)`` of the newest version of each strategy and of every version an
+    account runs."""
     if not settings.db_path.is_file():
-        return
+        return []
     with closing(sqlite3.connect(f"{settings.db_path.as_uri()}?mode=ro", uri=True)) as conn:
         held = conn.execute("SELECT name FROM sqlite_master WHERE name = 'strategy_versions'")
         if held.fetchone() is None:
-            return
+            return []
         found = conn.execute(
             "SELECT strategy, version, pins_json FROM strategy_versions v WHERE version = "
             "(SELECT MAX(version) FROM strategy_versions WHERE strategy = v.strategy) "
@@ -163,8 +174,13 @@ def _strategies(settings: Settings) -> Iterator[_Use]:
             "(SELECT MAX(seq) FROM account_assignments WHERE account = a.account)) "
             "ORDER BY strategy, version"
         ).fetchall()
-    for name, version, pins in found:
-        profile = (json.loads(pins).get("profile") or {}).get("id")
+    return [(str(name), int(version), json.loads(pins)) for name, version, pins in found]
+
+
+def _strategies(settings: Settings, skip: _Skip) -> Iterator[_Use]:
+    """The market profile of each of ``_versions``."""
+    for name, version, pins in _versions(settings):
+        profile = (pins.get("profile") or {}).get("id")
         if profile:
             yield "profile", str(profile), f"strategy {name} version {version}"
 
@@ -220,34 +236,46 @@ def _command_uses(args: Sequence[str], place: str) -> Iterator[_Use]:
         return  # a file or standard input: what it holds is not in the schedule
 
 
-def _schedules(settings: Settings) -> Iterator[_Use]:
+def _programs(root: Path, bot_id: str) -> dict[str, list[str]]:
+    """The words of each registered command of a bot, by its name."""
     from vector_trading.services.bots import paths
     from vector_trading.services.bots.commands import load_commands_file
+
+    file = paths.commands_file(root, bot_id)
+    held = load_commands_file(file.read_bytes(), bot_id=bot_id) if file.is_file() else []
+    return {item["name"]: [item["program"], *item["args"]] for item in held}
+
+
+def _scheduled(root: Path, bot_id: str) -> Iterator[tuple[str, list[str]]]:
+    """``(schedule id, arguments)`` of each ``vth`` command that the schedules of a bot run."""
+    from vector_trading.services.bots import paths
     from vector_trading.services.bots.schedule_model import load_schedules_file
+
+    file = paths.schedule_file(root, bot_id)
+    if not file.is_file():
+        return
+    programs = _programs(root, bot_id)
+    for schedule in load_schedules_file(file.read_bytes(), bot_id=bot_id):
+        if schedule["kind"] == "command":
+            lines = [programs.get(str(schedule["command"]), [])]
+        else:
+            lines = [_split(line) for line in str(schedule["prompt"]).splitlines()]
+        for words in lines:
+            for args in _commands(words):
+                yield str(schedule["id"]), args
+
+
+def _schedules(settings: Settings, skip: _Skip) -> Iterator[_Use]:
+    from vector_trading.services.bots import paths
 
     root = paths.bots_root(settings.home)
     for bot_id in paths.list_bot_ids(root):
-        file = paths.schedule_file(root, bot_id)
-        if not file.is_file():
-            continue
-        registry = paths.commands_file(root, bot_id)
-        held = (
-            load_commands_file(registry.read_bytes(), bot_id=bot_id) if registry.is_file() else []
-        )
-        programs = {item["name"]: [item["program"], *item["args"]] for item in held}
-        for schedule in load_schedules_file(file.read_bytes(), bot_id=bot_id):
-            place = f"schedule {bot_id}/{schedule['id']}"
-            if schedule["kind"] == "command":
-                lines = [programs.get(str(schedule["command"]), [])]
-            else:
-                lines = [_split(line) for line in str(schedule["prompt"]).splitlines()]
-            for words in lines:
-                for args in _commands(words):
-                    yield from _command_uses(args, place)
+        for schedule_id, args in _scheduled(root, bot_id):
+            yield from _command_uses(args, f"schedule {bot_id}/{schedule_id}")
 
 
 #: What of a home names an id, and how a person calls it.
-_READERS: Final[tuple[tuple[str, Callable[[Settings], Iterator[_Use]]], ...]] = (
+_READERS: Final[tuple[tuple[str, Callable[[Settings, _Skip], Iterator[_Use]]], ...]] = (
     ("accounts", _accounts),
     ("datasets", _datasets),
     ("follows", _follows),
@@ -296,7 +324,7 @@ def needs(settings: Settings) -> Home:
     unread = []
     for what, reader in _READERS:
         try:
-            for kind, item_id, place in reader(settings):
+            for kind, item_id, place in reader(settings, lambda _what: None):
                 if not here(kind, item_id):
                     places = found.setdefault((kind, item_id), [])
                     if place not in places:
@@ -333,3 +361,160 @@ def summary(settings: Settings) -> tuple[bool, str]:
     said += home.unread
     end = ". Run: vth plugins install --missing" if command else ""
     return False, "; ".join(said) + end
+
+
+# ---- what uses one plugin ---------------------------------------------------------------------
+
+#: What a damaged or locked store raises; the answer is then that it could not be checked.
+_UNREADABLE = (
+    VectorTradingError,
+    OSError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+    sqlite3.Error,
+)
+_ACCOUNT = re.compile(r"([a-z0-9-]+):[A-Za-z0-9_.-]+")
+#: ``(kind, name)`` of what uses a plugin.
+_Named = tuple[str, str]
+
+
+def kept_connectors(settings: Settings) -> dict[str, str]:
+    """``{connector id: distribution}``, the package each connector id of an account came from, as
+    vth kept it when the account was added. A damaged file is an error here, not an empty answer."""
+    file = settings.home / "connectors" / "plugins.json"
+    if not file.is_file():
+        return {}
+    kept = json.loads(file.read_bytes())
+    if not isinstance(kept, dict) or not all(isinstance(name, str) for name in kept.values()):
+        raise ValueError(f"{file.name} is not a map of names")
+    return {str(connector_id): name for connector_id, name in kept.items()}
+
+
+def _of_accounts(settings: Settings, served: frozenset[str]) -> Iterator[_Named]:
+    from vector_trading.connectors import registry
+    from vector_trading.connectors.credentials import FileStore
+
+    for document in FileStore(settings.home / "connectors", env=os.environ).list():
+        connector_id = document.connector
+        if registry.is_legacy_account(connector_id, document.environment):
+            connector_id = registry.LEGACY_SANDBOX[connector_id]
+        if connector_id in served:
+            yield "account", document.key
+
+
+def _names_one(args: Sequence[str], served: Mapping[str, frozenset[str]]) -> bool:
+    """Whether the arguments of a ``vth`` command name an id of ``served``."""
+    if any(item_id in served.get(kind, ()) for kind, item_id, _place in _command_uses(args, "")):
+        return True
+    words = {part.strip("`'\".,;()") for word in args for part in (word, word.partition("=")[2])}
+    accounts = {found[1] for word in words if (found := _ACCOUNT.fullmatch(word)) is not None}
+    return bool(
+        accounts & served.get("connector", frozenset())
+        or words & (served.get("profile", frozenset()) | served.get("data", frozenset()))
+    )
+
+
+def _of_bot(root: Path, bot_id: str, served: Mapping[str, frozenset[str]]) -> Iterator[_Named]:
+    for name, words in _programs(root, bot_id).items():
+        if any(_names_one(args, served) for args in _commands(words)):
+            yield "bot", f"{bot_id}/{name}"
+    for schedule_id, args in _scheduled(root, bot_id):
+        if _names_one(args, served):
+            yield "schedule", f"{bot_id}/{schedule_id}"
+
+
+def _listed(folder: Path) -> bool:
+    """Whether ``folder`` is there. One that may not be read is an ``OSError``: a search in it
+    would find nothing and say nothing."""
+    if not folder.is_dir():
+        return False
+    with os.scandir(folder):
+        return True
+
+
+def uses(
+    settings: Settings, served: Mapping[str, Iterable[str]]
+) -> tuple[tuple[_Named, ...], tuple[str, ...]]:
+    """What of this home uses the ids that one plugin serves, and what could not be checked.
+
+    ``served`` has the ids by kind: ``connector``, ``dataset`` (a data source), ``profile``,
+    ``execution``, and ``data`` (a dataset by its own id). A use is ``(kind, name)``: an
+    ``account``, a ``download`` (a dataset that came from the source), a ``follow``, an ``alpha``, a
+    ``strategy``, a ``profile`` (one that extends it), a command of a ``bot`` or a ``schedule``.
+    Both answers are names only: no path, no value and no text of an error. No plugin is imported,
+    nothing is written and nothing is sent."""
+    from vector_trading.services import follows, profiles
+    from vector_trading.services.bots import paths
+
+    ids = {kind: frozenset(given) for kind, given in served.items() if given}
+    none: frozenset[str] = frozenset()
+    connectors, sources = ids.get("connector", none), ids.get("dataset", none)
+    markets, data = ids.get("profile", none), ids.get("data", none)
+    found: set[_Named] = set()
+    unread: list[str] = []
+
+    def check(what: str, read: Callable[[], Iterable[_Named]]) -> None:
+        try:
+            found.update(read())
+        except _UNREADABLE:
+            unread.append(what)
+
+    def placed(kind: str, reader: Callable[[Settings, _Skip], Iterator[_Use]]) -> Iterator[_Named]:
+        """The places of a reader of ``needs`` that name a served id, without their first word."""
+        for of, item_id, place in reader(settings, unread.append):
+            if item_id in ids.get(of, none):
+                yield kind, place.partition(" ")[2]
+
+    def accounts() -> Iterator[_Named]:
+        if _listed(settings.home / "connectors"):
+            yield from _of_accounts(settings, connectors)
+
+    def downloads() -> Iterator[_Named]:
+        if _listed(settings.data_dir):
+            yield from placed("download", _datasets)
+
+    def followed() -> Iterator[_Named]:
+        if sources:
+            yield from placed("follow", _follows)
+        yield from (("follow", f.dataset) for f in follows.followed(settings) if f.dataset in data)
+
+    def alphas() -> Iterator[_Named]:
+        if _listed(settings.alphas_dir):
+            yield from placed("alpha", _alphas)
+
+    def strategies() -> Iterator[_Named]:
+        for name, version, pins in _versions(settings):
+            market = (pins.get("profile") or {}).get("id")
+            if market in markets or (pins.get("data") or {}).get("dataset") in data:
+                yield "strategy", f"{name} version {version}"
+
+    def extending() -> Iterator[_Named]:
+        if _listed(settings.profiles_dir):
+            for _kind, name in placed("profile", _profiles):
+                yield "profile", profiles._declared_id(settings.profiles_dir / name)
+
+    if connectors:
+        check("the accounts", accounts)
+    if sources:
+        check("the datasets", downloads)
+    if sources or data:
+        check("the followed datasets", followed)
+    if markets:
+        check("the alphas", alphas)
+        check("the market profiles", extending)
+    if markets or data:
+        check("the saved strategies", strategies)
+    if ids:
+        root = paths.bots_root(settings.home)
+        bots: list[str] = []
+
+        def listed() -> Iterable[_Named]:
+            bots.extend(paths.list_bot_ids(root) if _listed(root) else ())
+            return ()
+
+        check("the bots", listed)
+        for bot_id in bots:
+            check(f"the bot {bot_id}", functools.partial(_of_bot, root, bot_id, ids))
+    return tuple(sorted(found)), tuple(sorted(set(unread)))

@@ -7,6 +7,7 @@ import { type Envelope, setTransport, type Transport } from "../src/api/transpor
 import { translate } from "../src/i18n/translate";
 import { DeviceProvider } from "../src/design/primitives";
 import { Bots } from "../src/pages/Bots";
+import { Chat } from "../src/pages/Chat";
 import {
   FIXTURE_BOT_HELPER,
   FIXTURE_BOTS_LIST,
@@ -292,8 +293,9 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for Research" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete department/ }));
     const dialog = await dialogOf("Delete Research?");
-    expect(within(dialog).getByText(/Research has 2 bots. The bots are not deleted./)).toBeInTheDocument();
-    await within(dialog).findByRole("combobox", { name: "What happens to its bots" });
+    expect(within(dialog).getByText("Research has 2 agents. The agents are not deleted.")).toBeInTheDocument();
+    await within(dialog).findByRole("combobox", { name: "What happens to its agents" });
+    expect(within(dialog).queryByText(/\bbots?\b/i)).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete department" }));
     await waitFor(() => expect(callsOf("departments", "delete")).toHaveLength(1));
     expect(callsOf("departments", "delete")[0]).toEqual(["departments", "delete", "--force", "--", "research"]);
@@ -305,10 +307,20 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for Operations" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete department/ }));
     const dialog = await dialogOf("Delete Operations?");
-    expect(within(dialog).getByText(/has no bots/)).toBeInTheDocument();
+    expect(within(dialog).getByText("The department has no agents. Deleting it removes the department only.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete department" }));
     await waitFor(() => expect(callsOf("departments", "delete")).toHaveLength(1));
     expect(callsOf("departments", "delete")[0]).toEqual(["departments", "delete", "--", "ops"]);
+  });
+
+  it("says in the form of an empty department that it has no agents to pick a head from", async () => {
+    renderBots("/agents", {
+      answer: (argv) => (starts(argv, "departments", "show") ? ok({ id: "ops", name: "Operations", description: "", head: null, members: [], position: 1, created_at: "", updated_at: "" }) : undefined),
+    });
+    await grouped();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Operations" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Edit|Rename/ }));
+    expect(await screen.findByText("A department with no agents has no head to pick.")).toBeInTheDocument();
   });
 
   it("offers none of this on a phone", async () => {
@@ -316,5 +328,44 @@ describe("delete an agent and manage departments (QA-04 BUG-11)", () => {
     await screen.findByRole("button", { name: /^Analyst/ });
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "New department" })).toBeNull();
+  });
+});
+
+describe("the word for an agent", () => {
+  it("is on the button of a chat that did not open", async () => {
+    setTransport({ run: async () => fail("INTERNAL", "the store is locked"), stream: () => ({ cancel() {}, done: new Promise(() => undefined) }) });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/chat?bot=scout"]}>
+          <Chat />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Back to the agent" })).toBeInTheDocument();
+  });
+
+  it.each([
+    "Back to the agent",
+    "The agent's own",
+    "Agent disabled",
+    "Unknown agent",
+    "A department with no agents has no head to pick.",
+    "The department has no agents. Deleting it removes the department only.",
+    "Research has 2 agents. The agents are not deleted.",
+    "Research has 1 agent. The agents are not deleted.",
+    "What happens to its agents",
+    "Move the agents to Operations",
+    // The English of these never said bot; the Vietnamese did.
+    "Name or what it does",
+    "Scout. Its row below shows it.",
+    "What it does",
+    "Pick what it does.",
+    "It has no chats, skills of its own or files yet. Start a chat with it to begin.",
+    "No chat yet. Its Home chat starts when you first talk to it.",
+  ])("is agent in the Vietnamese of '%s'", (text) => {
+    const vietnamese = translate(text, "vi");
+    expect(vietnamese).not.toBe(text);
+    expect(vietnamese).toMatch(/\bagent\b/i);
+    expect(vietnamese).not.toMatch(/\bbots?\b/i);
   });
 });

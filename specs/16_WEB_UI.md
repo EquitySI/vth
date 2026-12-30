@@ -2380,6 +2380,31 @@ open orders, the fills and the drift). The health check is not read again.
   three are shown. An open dialog, a typed value, the older fills asked for with "Show 100 more" and
   the scroll position stay. An answer that was asked for before a halt or another change is not used.
 
+**The live session** (`web/src/screens/account-detail/SessionCard.tsx`). An account of a demo connector (a row of
+`DEMO_ENDPOINTS`) has the card "Live session" under the account's own card; no other account has it, and an account
+that no connector serves has none. Source: `["live", "status", KEY]` (`vt.live.session.v1`,
+[Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9), through `POST /api/v1/cli`. The card only shows. It has no
+button that starts or stops a session: `vth live start` and `vth live stop` do that.
+
+| State | What the card says |
+|---|---|
+| `none` | "No session. Ask an agent to start one, or run vth live start." |
+| `running` | since when, and the last bar with its state |
+| `waiting` | the reason in words, the message of the PC, "Next try 10:05" only when the PC names a next try, and Sign in only for the reason `SIGN_IN` |
+| `stopped` | the message with its code and the code of its cause, small; "Nothing starts it again: start it when the reason is gone." while `needs_restart` is true. A stop that was asked for has a quiet badge |
+| `starting`, `stopping` | the badge, and the facts below |
+
+Below the state stand the last bar (a skipped or failed one with its reason or message, and "Look at the open orders
+below." when an earlier order is still open), how often the session came back, who started it, the orders sent, the
+skipped and failed bars, and its two limits. A value the PC does not send is `-`. A state or a reason this version does
+not know is shown with the PC's own word and message.
+
+- **Reads.** 15 s after each answer while the page is visible, one at a time; at once when the page is visible again,
+  and after a sign-in, a halt or a switch made here. A hidden page reads nothing.
+- **A failed read.** The first one shows the error of the block with Try again. A later one keeps the values and says
+  "The live session could not be read again", with the time of the values shown and Try again.
+- **Seats.** A seat that may not run `live status` has no card and does not ask again.
+
 **On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
 tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
 in front, the health and the drift when it opens or the person comes back. Halt is there from the first moment, also
@@ -2756,6 +2781,15 @@ not see the earlier messages of this chat." when there are any, and offers "Use 
 `/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
+**A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
+started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being
+asked, one line for each such account stands above the message box: "binance-demo:main waits: the venue does not
+answer." in the warning tone, or "binance-demo:main stopped:" with the PC's message in the danger tone. "Open the
+account" leads to 18.19; below 1024 px there is no account page, so the button is not there. Close hides the line until the
+state, the reason or the start of the wait is another one, also after a reload. The line is not a message: it is not
+stored and never sent. It is read as the card of 18.19 is, from `["connectors", "accounts"]` and `["live", "status",
+KEY]`; an account that does not answer keeps its last line, and a seat that may not ask has none.
+
 **The web below 1024 px** shows the conversation alone, with a composer for text. Its header names the agent and the
 open session; pressing the session opens one sheet with every chat by agent and a search, and New session: Renew Home,
 or a session with a harness that is ready. The menu has Rename, Copy address, Delete and New chat with another agent.
@@ -2816,26 +2850,51 @@ Empty: "No jobs." Cancel is shown on `queued` and `running` rows, and Open on a 
 
 ### 18.26 Plugins (S-27, PC)
 
-As built ([Spec 37](37_PLUGIN_PACKAGES.md)). Source: `["plugins", "list"]` (`vt.plugins.list.v1`).
+As built ([Spec 37](37_PLUGIN_PACKAGES.md), [Spec 41](41_EXTENSION_INTERFACES.md) sections 15 to 17). `/plugins` lists every plugin
+this PC has, of the five kinds (profile, connector, dataset, execution, page), each once; `/plugins/marketplace` has every
+entry of the catalog as a card.
 
-```ts
-interface PluginsView {
-  install_mode: string; changes: "terminal" | "by_hand" | "none"; cli: string;
-  items: { name: string; kind: "connectors" | "execution"; package: string; installed: boolean;
-           version: string | null; status: "ok" | "broken" | "not_installed"; error: string | null;
-           provides: string[] }[];
-}
-```
+Source of the list: the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
+(`GET /api/v1/plugins/changes`), `["plugins", "list"]` (`vt.plugins.list.v1`: the packages, the profiles and the datasets) and
+`["plugins", "js-list"]` (the pages; in the browser `GET /api/v1/plugins-js`). The number of installed plugins, and the numbers
+of the chips, show once all of them were read; a part that could not be read is said above the list.
 
-```json
-{"install_mode": "pip_wheel", "changes": "terminal", "cli": "vth",
- "items": [{"name": "connectors", "kind": "connectors", "package": "vector-trading-connectors", "installed": true,
-            "version": "0.4.0", "status": "ok", "error": null, "provides": ["binance", "bybit", "dnse", "okx", "ssi"]},
-           {"name": "execution", "kind": "execution", "package": "vector-trading-exec", "installed": false,
-            "version": null, "status": "not_installed", "error": null, "provides": []}]}
-```
+**Kinds.** Above the list stand five chips, Profile, Connector, Dataset, Execution and Page, each with its number, 0 as well.
+Several may be on; none on is every kind, and so are all five. A press is a step of the browser's history. With one kind on, its
+name is the heading of the list: Profiles, Connectors, Datasets, Execution algorithms, Pages.
 
-States: a row never has an Install button; it shows the terminal command to run (D-101).
+**Address.** The address is the view: a reload, Back and a pasted link bring it back.
+
+| Address | Page |
+|---|---|
+| `/plugins?kind=dataset,page`, with only the five names | the list of these kinds |
+| `/plugins` with `tab=`, `tier=`, `source=`, `installed=` or `q=`, or with a `kind=` that holds any other word (`js` and `source` of before) | replaced by `/plugins/marketplace` with these filters; `tab=js` alone by `/plugins` |
+| `/plugins?create=1&kind=connector` | the list with "Create a plugin" open at Connector; at Page when `kind=` names no kind or several |
+
+**A row** has the title, the id, the owner's badge, the chip of its kind, the summary, the installed and the latest version, how it
+stands and what a click does. Under the id stands what matters of its kind, only as far as an answer reports it:
+
+| Kind | Line | From |
+|---|---|---|
+| profile | Market | `provides` of `plugins list`, else `adds` of the catalog |
+| connector | Venues, each once | `provides` (`venue:environment`) |
+| execution | Algorithms | `provides` |
+| page | Permissions ("None" when the installed page asks for none), and Opens in: its own tab in the left bar | `permissions` of `plugins js-list`, else of the catalog |
+| dataset | none: no answer reports its feeds | - |
+
+No answer reports whether a profile is of spot, stock or future either, so its row does not say it. A page that does not load has
+no line.
+
+**Create a plugin** (New plugin, `?create=1`) asks "What will you create?" with the five kinds in two groups, No Python code
+(Profile, Page) and Python code (Connector, Dataset, Execution), each with what its template holds, and gives two commands to
+copy, `make new TYPE=<kind> OWNER=your-login SLUG=my-<kind>` and `make check TYPE=<kind> ENTRY=<kind>/your-login/my-<kind>`, for a
+copy of the community repository. For a page it also shows how to write one with Vite: the layout, the commands and the rules.
+The page runs none of these commands. A kind chosen here is the `kind=` of the address, so the list below shows that kind.
+
+States: nothing of the chosen kinds is installed ("No dataset is installed", or "Nothing of these kinds is installed" for
+several), with "Open the Marketplace", which keeps the kinds. With nothing installed at all, `/plugins` alone opens the
+marketplace. A change by click opens its review first; a kind that does not change by click here shows the terminal command to
+run (D-101).
 
 ### 18.27 Connections (S-28, PC)
 
@@ -3126,6 +3185,10 @@ interface AlertsView {
   `warning` or `critical`: a system notification on the desktop (12.4), an in-page toast on the web;
   at most three at once, then one line "and N more". An `info` alert changes only the badge. The
   first answer after a start only records `newest`, so an old alert never pops up.
+- **The live session's alerts** `live_session_waiting`, `live_session_back` and `live_session_stopped`
+  ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9) say in their detail why the session waited, or why it ended with the
+  code behind the words ("The account is halted (LIVE_SESSION_HALTED)"), and the time of the last bar. A reason or a code this
+  version does not know is shown as it came. Their link opens the account.
 - The PC holds no alert rule of its own: what an alert is, its severity and its words come from
   `vth` (section 2, rule 1).
 
@@ -3349,7 +3412,31 @@ What each step shows:
   member's weight over time; each member's cumulative contribution and the line "Netting, costs and
   limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
   contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
-  a note.
+  a note. After a look the card "Holdout result" draws the equity of the look above its table, 110 px
+  high, with the equal-weight line and the start value of the fit's backtest as its baseline. It reads
+  `["runs", "series", RUN, "--what", W]` of the look's own run (`W`: `equity`, `equal_weight`). A failed
+  read says so with **Try again**, and the table stays; a look without the series says "This look has no
+  equity series."; without equal weight the holdout line stands alone.
+
+**A Returns view** (`mode=returns` with `target` in the address) is the other product of the same steps,
+for research only (Spec 40 section 18). It starts no job, it is never saved, and it cannot run on an
+account. Source: `["strategies", "returns", "--target", SYMBOL, "--candidates", "a,b"]`, and the same
+with `"--method", M, "--cap", C, "--floor", F, "--max-change", X` to combine; one candidate holds weight 1
+and sends the method alone.
+- **Candidates**: the target instead of the dataset and the profile, then the returns with each
+  candidate's own figures and their correlation. The Correlation step says "Shown with the returns" and
+  cannot be opened.
+- **Combine**: the three built-in methods with cap, floor and change cap, and **Combine the returns**. A
+  method written as code stays check only. A refusal stands in this step with its message and what to do,
+  and the view of before stays.
+- **Results**: the figures in the three blocks (out of sample, in sample, equal weight), with "-" for a
+  figure a mix of returns does not have; the growth of 10,000 with equal weight; the drawdown; each fold
+  with its weights and what it dropped; the weights for the next days. It says "Net of the fees and
+  slippage of each candidate's own backtest." Below it: "A Returns view is not saved and cannot run on an
+  account. A strategy needs a profile for its fees, slippage and gates." with **Make a strategy from
+  this**, which opens Candidates of a strategy with the same candidates. Before there is a combination:
+  "Combine the returns first".
+- A change of the target, the candidates, the method or a limit takes the old result away.
 
 | State | Shows |
 |---|---|

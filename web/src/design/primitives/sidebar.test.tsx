@@ -69,6 +69,20 @@ describe("an agent's row", () => {
     expect(row).not.toHaveAttribute("aria-current");
   });
 
+  it("draws the mark it was given, or its picture in place of the mark", () => {
+    const art = { style: 3, seed: "Chief", tint: 2, custom: null, picture: null };
+    const row = (src?: string) => (
+      <ul>
+        <SidebarAgent {...target} name="Chief" line="Manages every agent" meta="" status={null} current={false} art={art} src={src} />
+      </ul>
+    );
+    const { container, rerender } = render(row());
+    expect(container.querySelector("[data-size='28']")).toHaveAttribute("data-tint", "2");
+    expect(container.querySelector("img")).toBeNull();
+    rerender(row("data:image/png;base64,aGk="));
+    expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,aGk=");
+  });
+
   it("says in words that it is replying, and marks the open one", () => {
     render(
       <ul>

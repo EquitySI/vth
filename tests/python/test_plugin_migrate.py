@@ -236,7 +236,6 @@ def test_migrate_then_list_shows_the_same_ids_under_the_new_kinds(home: Path) ->
     before = _cli("list")
     expected = [
         (CONNECTORS, "connector", True),
-        ("vector-trading-exec", "execution", False),
         ("equitysi/vn-stocks", "profile", False),
         ("kimnt93/vn30-1d", "dataset", True),
     ]

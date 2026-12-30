@@ -1,6 +1,7 @@
 """``strategies returns``, ``methods`` and ``method-check``: the research side of the builder.
 
-``returns`` is the Returns view, research only (no profile, never assignable); ``methods`` the
+``returns`` is the Returns view, research only (no profile, never assignable), with ``--method``
+also the candidates combined under weights fitted walk-forward; ``methods`` the
 three built-in combine methods with their parameters; ``method-check`` reads a method written as
 code and lists its problems without running any of it. All three only read.
 """
@@ -17,6 +18,77 @@ from vector_trading.cli.runner import Env, Result, cmd
 def _names(values: list[str]) -> list[str]:
     """``--candidates`` given repeated or comma-separated, blanks dropped."""
     return [part.strip() for value in values for part in value.split(",") if part.strip()]
+
+
+def _weights_line(members: list[dict[str, Any]]) -> str:
+    return ", ".join(f"{m['candidate']} {render.pct(m['weight'], signed=False)}" for m in members)
+
+
+def _combined_text(combined: dict[str, Any]) -> str:
+    limits, walk = combined["weights"], combined["walk_forward"]
+    names = {"out_of_sample": "Out of sample", "in_sample": "In sample", "equal_weight": "Equal"}
+    blocks = []
+    for key, name in names.items():
+        block = combined["metrics"][key]
+        sharpe = block["sharpe_ratio"]
+        blocks.append(
+            {
+                "block": name,
+                "total": render.pct(block["total_return"]),
+                "sharpe": "-" if sharpe is None else f"{sharpe:.2f}",
+                "vol": render.pct(block["annual_volatility"], signed=False),
+                "mdd": render.pct(block["max_drawdown"]),
+            }
+        )
+    folds = [
+        {
+            "fold": fold["fold"],
+            "test": f"{fold['test']['start']} to {fold['test']['end']}",
+            "method": fold["method_used"],
+            "weights": _weights_line(fold["members"]),
+            "dropped": ", ".join(d["candidate"] for d in fold["dropped"]) or "-",
+        }
+        for fold in combined["folds"]
+    ]
+    return render.join(
+        render.record(
+            [
+                ("combined by", combined["method"]),
+                (
+                    "limits",
+                    f"cap {limits['cap']:g}, floor {limits['floor']:g}, "
+                    f"largest change {limits['max_change']:g}",
+                ),
+                (
+                    "walk-forward",
+                    f"{walk['mode']}, {walk['window_days']} days fitted, "
+                    f"{walk['step_days']} days tested",
+                ),
+                ("next weights", _weights_line(combined["next"]["members"])),
+            ]
+        ),
+        render.table(
+            blocks,
+            [
+                ("block", "Block", "l"),
+                ("total", "Total", "r"),
+                ("sharpe", "Sharpe", "r"),
+                ("vol", "Vol/year", "r"),
+                ("mdd", "MDD", "r"),
+            ],
+        ),
+        render.table(
+            folds,
+            [
+                ("fold", "Fold", "r"),
+                ("test", "Tested on", "l"),
+                ("method", "Method", "l"),
+                ("weights", "Weights", "l"),
+                ("dropped", "Dropped", "l"),
+            ],
+        ),
+        "Net of the fees and slippage of each candidate's own backtest.",
+    )
 
 
 def _returns_text(document: dict[str, Any]) -> str:
@@ -56,6 +128,7 @@ def _returns_text(document: dict[str, Any]) -> str:
                 ("total", "Shared total", "r"),
             ],
         ),
+        *([_combined_text(document["combined"])] if document["combined"] else []),
         "\n".join(document["notes"]),
     )
 
@@ -109,11 +182,36 @@ def add(strategies_app: typer.Typer) -> None:
         min_days: Annotated[
             int, typer.Option("--min-days", help="The fewest shared days (20 to 2520).")
         ] = 120,
+        method: Annotated[
+            str | None,
+            typer.Option(
+                "--method",
+                help="Combine them: equal, inverse_vol or risk_parity (none without it).",
+            ),
+        ] = None,
+        cap: Annotated[
+            float | None, typer.Option("--cap", help="The most one weight may be (0.2).")
+        ] = None,
+        floor: Annotated[
+            float | None, typer.Option("--floor", help="The least a kept weight is (0.01).")
+        ] = None,
+        max_change: Annotated[
+            float | None,
+            typer.Option("--max-change", help="The most a weight moves between two folds (0.1)."),
+        ] = None,
     ) -> Result:
         """The Returns view: the daily returns of alphas trading one symbol. Research only."""
         from vector_trading.services.strategies import returns_view
+        from vector_trading.services.strategies.request import METHODS
 
-        document = returns_view.build(env.settings, env.store, target, _names(candidates), min_days)
+        limits = {"cap": cap, "floor": floor, "max_change": max_change}
+        if method is None and any(value is not None for value in limits.values()):
+            raise typer.BadParameter("--cap, --floor and --max-change need --method")
+        if method is not None and method not in METHODS:
+            raise typer.BadParameter(f"--method is {', '.join(METHODS)}")
+        document = returns_view.build(
+            env.settings, env.store, target, _names(candidates), min_days, method, limits
+        )
         return Result("vt.strategies.returns.v1", document, _returns_text(document))
 
     @cmd(strategies_app, "methods", "vt.strategies.methods.v1", group="strategies")

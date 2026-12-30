@@ -20,6 +20,7 @@ from exec_algos import KINDS, stand_in
 from exec_algos import installed as install
 
 from vector_trading.cli.commands import exec as exec_cmd
+from vector_trading.connectors.fake import FakeConnector
 from vector_trading.services.execution import FakeClock
 
 NOW = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
@@ -401,6 +402,47 @@ def test_best_bid_ask_names_the_touch_sources(pbt: Pbt) -> None:
     # A new venue needs no CLI change: the help names no venue and no task card.
     assert not any(name in text for name in ("CNX-05", "binance", "okx", "dnse"))
     assert "installed package" in text and "vector_trading.execution" in text
+
+
+def notices(document: dict[str, Any]) -> list[str]:
+    """The sentences about ``supports_quote`` that a run prints."""
+    return [text for text in document.get("warnings", []) if "supports_quote" in text]
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["dry-run", "live"])
+def test_a_connector_with_quotes_that_has_none_for_the_symbol_prints_only_the_reason(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    """FINAL-7405: "reads that half's published touch" is not true beside ``EXEC_NO_QUOTE``."""
+
+    async def none(self: FakeConnector, symbol: str, *, at: Any = None) -> None:
+        return None
+
+    monkeypatch.setattr(FakeConnector, "quote", none)
+    add_account(pbt, cap="100000")
+    out = run(pbt, algo="best-bid-ask", live=live)
+    document = envelope(out)
+    assert document["data"]["state"] == ("STOPPED" if live else "PLANNED")
+    (error,) = document["data"]["errors"]
+    assert error["code"] == "EXEC_NO_QUOTE" and error["details"]["reason"] == "missing"
+    assert notices(document) == []
+    assert "supports_quote" not in out.stderr
+    assert audit_rows(home) == []
+
+
+def test_a_connector_that_states_no_quotes_keeps_its_notice(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notice says why there is no quote and where to look: it stays beside the reason."""
+    capabilities = replace(FakeConnector.capabilities, supports_quote=False)
+    monkeypatch.setattr(FakeConnector, "capabilities", capabilities)
+    add_account(pbt, cap="100000")
+    document = envelope(run(pbt, algo="best-bid-ask"))
+    (error,) = document["data"]["errors"]
+    assert error["code"] == "EXEC_NO_QUOTE" and error["details"]["reason"] == "unsupported"
+    (notice,) = notices(document)
+    assert "does not declare supports_quote" in notice
+    assert audit_rows(home) == []
 
 
 def test_the_best_bid_ask_warning_names_a_live_half_that_refuses() -> None:

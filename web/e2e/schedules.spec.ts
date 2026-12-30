@@ -26,6 +26,7 @@ const SCHEDULE_NAME = "Daily note";
 const PROMPT = "Write the daily note.";
 
 const COMMAND = "fake-login";
+const SHOTS = "test-results/schedules";
 const COMMAND_SCHEDULE = "Fake login";
 /** Fails with exit code 3 on every run after the first: a file beside it remembers that it ran. */
 const FAKE_SCRIPT = `import pathlib, sys
@@ -237,6 +238,12 @@ test("schedules: add a command schedule with a fake command, run it, read its ex
   await rows.first().getByRole("button", { name: /^Log of/ }).click();
   const viewer = page.getByRole("dialog", { name: `Log of ${COMMAND_SCHEDULE}` });
   await expect(viewer.getByRole("log")).toContainText("logged in to the fake broker");
+  // It says when the run was due (a person started it) and where it ran: this main, by its name.
+  const fact = (label: string) => viewer.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+  await expect(fact("Due")).toHaveText("By hand");
+  await expect(fact("Node")).toHaveText(((await rows.first().getByTitle(/ \(main\)$/).getAttribute("title")) ?? "").replace(/ \(main\)$/, ""));
+  // The dialog alone: the page behind it shows paths of this machine.
+  await viewer.screenshot({ path: `${SHOTS}/command-run-log.png` });
   await viewer.getByRole("button", { name: "Close" }).last().click();
   await expect(viewer).toHaveCount(0);
 

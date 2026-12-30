@@ -82,11 +82,23 @@ const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
   execution: (name) => `The execution algorithm ${name}`,
   market: (name) => `The market profile ${name}: a backtest that names it no longer runs`,
   dataset: (name) => `The dataset ${name} and its bars: a backtest that reads it no longer runs`,
+  account: (name) => `The account ${name}: it becomes unavailable`,
+  profile: (name) => `The market profile ${name}, which extends it`,
+  download: (name) => `New bars of the dataset ${name}, which was downloaded from it`,
+  follow: (name) => `The updates of the followed dataset ${name}`,
+  alpha: (name) => `The alpha ${name}, which names it`,
+  strategy: (name) => `The saved strategy ${name}, which names it`,
+  bot: (name) => `The bot command ${name}, which uses it`,
+  schedule: (name) => `The schedule ${name}, which uses it`,
+  unread: (name) => `Could not be checked: ${name}`,
 };
 
-/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. */
-export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "stops">>): readonly string[] {
-  const named = (review.stops ?? []).flatMap(({ kind, name }) => (Object.hasOwn(STOPS, kind) ? [STOPS[kind](name)] : []));
+/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. An account
+ *  that the review lists in `accounts` has its own notice below and is not said twice. */
+export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "stops" | "accounts">>): readonly string[] {
+  const named = (review.stops ?? []).flatMap(({ kind, name }) =>
+    Object.hasOwn(STOPS, kind) && !(kind === "account" && review.accounts?.includes(name)) ? [STOPS[kind](name)] : [],
+  );
   if (named.length > 0) {
     return named;
   }

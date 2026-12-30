@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Notice,
+  Skeleton,
   SettingList,
   SettingRow,
   SettingSection,
@@ -15,6 +16,8 @@ import { CodeMethod, type CodeMethodProps } from "./codemethod/CodeMethod";
 import { MethodBlock } from "./MethodBlock";
 import { CODE_ONLY, builtinProblems } from "./method";
 import { Failed, Refused, StepBar } from "./parts";
+import { ReturnsNote } from "./ReturnsNote";
+import { ReturnsRefused, type ReturnsState } from "./ReturnsPanel";
 import {
   busy,
   correlationChanges,
@@ -26,7 +29,7 @@ import {
 
 // Step 3: how the members are weighted (the Method: built-in, or code that is checked only), and what the fit uses
 // without asking (Advanced, read only). Every setting shows its default, and that the default was not validated on data
-// (Spec 40 section 12).
+// (Spec 40 section 12). A Returns view has the same Method and combines the returns instead of a fit (Spec 40 section 18).
 
 export interface CombineStepProps {
   model: BuilderModel;
@@ -104,6 +107,62 @@ export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelatio
         }
       >
         <Button label="Fit" disabled={locked || model.candidates.length === 0 || bad || checkOnly} onPress={onFit} />
+      </StepBar>
+    </>
+  );
+}
+
+/** What a method written as code is to a Returns view. */
+const CODE_NOT_COMBINED = "A method written as code is checked, never run: a Returns view cannot use it. Choose Built-in to combine.";
+
+export interface ReturnsCombineProps {
+  model: BuilderModel;
+  dispatch: (action: BuilderAction) => void;
+  /** The combination of what is chosen now. */
+  state: ReturnsState;
+  onCombine: () => unknown;
+  onCandidates: () => void;
+  code?: CodeMethodProps | undefined;
+}
+
+export function ReturnsCombineStep({ model, dispatch, state, onCombine, onCandidates, code }: ReturnsCombineProps) {
+  const { settings } = model;
+  const count = model.candidates.length;
+  const single = count === 1;
+  const working = state.status === "loading";
+  const checkOnly = !single && model.source === "code";
+  const bad = !single && !checkOnly && Object.keys(builtinProblems({ cap: settings.cap, floor: settings.floor, max_change: settings.max_change })).length > 0;
+  return (
+    <>
+      {state.status === "refused" ? <ReturnsRefused refusal={state.refusal} asked={state.asked} onCandidates={onCandidates} /> : null}
+      {state.status === "failed" ? (
+        <Notice tone="danger" title="The returns were not combined" action={{ label: "Try again", onPress: onCombine }}>
+          {state.message}
+        </Notice>
+      ) : null}
+      <Stack gap={4}>
+        <Stack gap={1}>
+          <ReturnsNote combined />
+          <Text size="sm" tone="muted">
+            Walk-forward: the weights of each fold are fitted on 252 shared days and judged on the 63 days after them. That needs 315 shared days.
+          </Text>
+        </Stack>
+        <MethodBlock model={{ ...model, refused: null }} dispatch={dispatch} locked={working} single={single} code={<CodeMethod {...code} />} />
+        {single ? null : <Text size="sm" tone="muted">{`${capHint(count)}. A fold that drops a duplicate needs a higher one.`}</Text>}
+        {working ? <Skeleton label="Combining the returns" shape="table" rows={3} slow={state.slow} /> : null}
+      </Stack>
+      <StepBar
+        label="Combine"
+        note={
+          <>
+            <Text weight="medium">{`${plural(count, "candidate")}, ${single ? "one member" : checkOnly ? "a code method" : methodName(settings.method)}`}</Text>
+            <Text size="sm" tone={bad ? "danger" : "muted"}>
+              {bad ? "Fix the method's parameters first." : checkOnly ? CODE_NOT_COMBINED : "The results open when the returns are combined. Nothing is saved."}
+            </Text>
+          </>
+        }
+      >
+        <Button label="Combine the returns" busy={working} disabled={working || count === 0 || bad || checkOnly} onPress={onCombine} />
       </StepBar>
     </>
   );

@@ -1881,12 +1881,16 @@ def test_plugins_remove_asks_nothing_when_no_account_uses_it(
 def test_plugins_remove_takes_out_a_package_that_does_not_load(
     pbt: Pbt, plugin: Plugin, uninstalls: list[str]
 ) -> None:
+    """Its accounts are named all the same: the package is not imported to find them."""
+    add_account(pbt, "demo-venue:old", env="live")
     (plugin.site / f"{plugin.module}.py").write_text("raise RuntimeError('broken')\n")
     plugin.forget()
-    out = pbt("plugins", "remove", PLUGIN, "--json")
+    failed(pbt("plugins", "remove", PLUGIN, "--json"), "CONFIG_ERROR", 1)
+    assert uninstalls == []
+    out = pbt("plugins", "remove", PLUGIN, "--yes", "--json")
     assert ok_plugin(out)["status"] == "changed"
-    assert "cannot tell which accounts" in out.stderr
-    assert uninstalls == [PLUGIN]
+    assert "accounts: demo-venue:old" in out.stderr
+    assert uninstalls == [PLUGIN] and plugin.module not in sys.modules
 
 
 # -- who may order --------------------------------------------------------------------------------
