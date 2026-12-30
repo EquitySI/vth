@@ -6,7 +6,8 @@ The rules are Spec 33 sections 14.8 and 14.9; ``services.live_session`` decides 
 - LIV-R14: nothing here sends. Its reads go through a service whose ``abandoned`` is always true.
 - LIV-R15: only reads are repeated, and only here, before a bar is claimed.
 - LIV-R19: without a live sign-in nothing is asked of the venue; the account file is read until a
-  newer sign-in is there, and the bars that closed meanwhile are left out.
+  newer sign-in is there, and the bars that closed meanwhile are left out. A refusal of the
+  sign-in that comes late counts; every other late answer is dropped.
 """
 
 from __future__ import annotations
@@ -96,6 +97,12 @@ def meaning(code: str, handed_over: bool) -> Action:
     return action("CONNECTOR_AUTH_REQUIRED" if code == SIGN_IN else code, handed_over)
 
 
+def refuses(answer: Any) -> bool:
+    """Whether the venue refused the sign-in with this answer. That of a cancel has two parts."""
+    error = answer[0] if isinstance(answer, tuple) else answer
+    return isinstance(error, ConnectorError) and meaning(error.code, False).reason == "SIGN_IN"
+
+
 # -- one piece of work that can be left ------------------------------------------------------------
 
 
@@ -110,6 +117,7 @@ class Call:
         #: Held while something is written for the runner, so nothing is after :meth:`leave`.
         self.guard = threading.Lock()
         self.outcome: tuple[str, Any] = ("error", VenueUnavailable(_NO_ANSWER))
+        self.refusal: ConnectorError | None = None  # of the sign-in, when others are asked after it
         self._work = work
         self._running: list[tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]]] = []
         run = contextvars.copy_context().run
@@ -128,10 +136,11 @@ class Call:
         finally:
             self.done.set()
 
-    def leave(self) -> None:
+    def leave(self, listen: bool = False) -> None:
+        """Give the work up. ``listen``: the question that is out stays open, and is the last."""
         with self.guard:
             self.left.set()
-        for loop, task in self._running:
+        for loop, task in () if listen else self._running:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(task.cancel)
 
@@ -189,12 +198,8 @@ def take_lock(lock: FileLock, key: str) -> None:
     deadline = time.monotonic() + _LOCK_WAIT
     while not lock.try_acquire():
         if time.monotonic() >= deadline:
-            raise SessionRefused(
-                RUNNING,
-                f"a live session of '{key}' is running. One account has one session: see "
-                f"'vth live status {key}'.",
-                account=key,
-            )
+            said = f"a live session of '{key}' is running. One account has one session: see "
+            raise SessionRefused(RUNNING, f"{said}'vth live status {key}'.", account=key)
         time.sleep(0.05)
 
 
@@ -208,11 +213,8 @@ def stored(desk: ConnectorService, ref: AccountRef) -> AccountDocument:
         said = f"account '{ref.key}' cannot be read. Nothing was sent."
         raise SessionRefused(STATE, said) from exc
     if document is None:
-        raise SessionRefused(
-            STATE,
-            f"account '{ref.key}' does not exist. Add it with 'vth connectors add'. "
-            "Nothing was sent.",
-        )
+        said = f"account '{ref.key}' does not exist. Add it with 'vth connectors add'."
+        raise SessionRefused(STATE, f"{said} Nothing was sent.")
     require_demo_account(document)
     return document
 
@@ -223,11 +225,7 @@ def open_orders(desk: ConnectorService, key: str, journal: Journal) -> list[str]
 
 
 def orders_checked(
-    settings: Settings,
-    target: str,
-    connect: Connect,
-    *,
-    clock: Callable[[], datetime] = utc_now,
+    settings: Settings, target: str, connect: Connect, *, clock: Callable[[], datetime] = utc_now
 ) -> list[str]:
     """``live start --orders-checked``: a person looked at the venue, so each order without a
     known result is settled by their word. The ids it settled; it asks no venue."""
@@ -251,14 +249,12 @@ def orders_checked(
 
 def finite(snapshot: Any) -> dict[str, Any]:
     """The account as the venue shows it, or ``VENUE_UNAVAILABLE`` when an amount is no number."""
-    try:
+    with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
         amounts = [snapshot["cash"], snapshot.get("equity", 0)]
         for position in snapshot["positions"]:
             amounts += [position["qty"], position["avg_price"]]
         if all(Decimal(str(amount)).is_finite() for amount in amounts):
             return dict(snapshot)
-    except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
-        pass
     raise VenueUnavailable("the venue's account cannot be read: an amount is no number.")
 
 
@@ -269,19 +265,11 @@ class Waiting:
     """The part of the runner that looks, waits and settles. It decides and sends nothing."""
 
     def __init__(
-        self,
-        settings: Settings,
-        options: Options,
-        connect: Connect,
-        cancel: Any,
-        emit: Emit,
-        actor: str,
-        gone: Callable[[], bool] | None,
-        clock: Callable[[], datetime],
-        monotonic: Callable[[], float],
-        sleep: Callable[[float], None] = time.sleep,
+        self, settings: Settings, options: Options, connect: Connect, cancel: Any, emit: Emit,
+        actor: str, gone: Callable[[], bool] | None, clock: Callable[[], datetime],
+        monotonic: Callable[[], float], sleep: Callable[[float], None] = time.sleep,
         on_change: Callable[[Change], None] | None = None,
-    ) -> None:
+    ) -> None:  # fmt: skip
         self.settings, self.options, self.connect = settings, options, connect
         self.cancel, self.emit, self.actor = cancel, emit, actor
         self.gone = gone or (lambda: False)
@@ -301,6 +289,8 @@ class Waiting:
         self.heard = clock()
         #: The time of the sign-in that the venue refused: only a newer one counts.
         self.refused: datetime | None = None
+        #: The call that passed its deadline, open until the next question, and its sign-in's time.
+        self.late: tuple[Call, datetime] | None = None
         #: The session waited for a sign-in up to here: a bar that closed before it is left out.
         self.missed: datetime | None = None
         self._out = False
@@ -353,9 +343,8 @@ class Waiting:
     def _shown(self) -> dict[str, Any]:
         return {key: self.state[key] for key in ("account", "session", "bar", "counts", "stop")}
 
-    def _note(
-        self, bar: datetime, state: str, reason: str | None = None, message: str | None = None
-    ) -> None:
+    def _note(self, bar: datetime, state: str, reason: str | None = None,
+              message: str | None = None) -> None:  # fmt: skip
         said = {} if message is None else {"message": message}
         self.state["bar"] = {"at": _iso(bar), "state": state, "reason": reason, **said}
         self.files.write(self.state)
@@ -365,21 +354,19 @@ class Waiting:
         at, session = _iso(self.clock()), self.state["session"]
         self.journal.append({"at": at, "session": session, "event": event})
 
-    def _tell(
-        self, kind: Kind, message: str, *, code: str | None = None, reason: str | None = None
-    ) -> None:
+    def _tell(self, kind: Kind, message: str, *, code: str | None = None,
+              reason: str | None = None) -> None:  # fmt: skip
+        if kind == "stopped":
+            self._hear(cut=True)  # no request outlives its session
         self.teller.tell(Change(kind, self.ref.key, self.clock(), message, code, reason))
 
     def _begin(self, reason: Reason, message: str, next_try: datetime | None = None) -> None:
         """The session waits for ``reason``. Only a new reason is a change that is told."""
         before = self.state["wait"]
         new = before is None or before["reason"] != reason
-        wait = {
-            "reason": reason,
-            "since": _iso(self.clock()) if new else before["since"],
-            "next_try": None if next_try is None else _iso(next_try),
-            "message": message,
-        }
+        since = _iso(self.clock()) if new else before["since"]
+        again = None if next_try is None else _iso(next_try)
+        wait = {"reason": reason, "since": since, "next_try": again, "message": message}
         if wait != before:
             self.state["wait"] = wait
             self.files.write(self.state)
@@ -399,13 +386,15 @@ class Waiting:
 
     # -- the looks --
 
-    def look(self) -> AccountDocument:
+    def look(self, cut: bool = False) -> AccountDocument:
         """The account, or the end of a session that must not go on. It asks no venue."""
         if self._stop_asked():
             raise Ended(STOPPED, "a stop was asked for. Nothing more is sent.")
         if self.desk.halted(self.ref.key):
             raise Ended(HALTED, self._halted())
         document = stored(self.desk, self.ref)
+        new = self.late is not None and (document.authenticated_at or _EPOCH) > self.late[1]
+        self._hear(cut or new or not self.lock.held)
         now = self.clock()
         drift = now - _EPOCH - timedelta(seconds=self.monotonic())
         if self.drift is not None and drift < self.drift - CLOCK_SLACK:
@@ -419,17 +408,24 @@ class Waiting:
 
     def check(self) -> None:
         """Before every read of the dataset: end the session, wait for a sign-in, miss the feed."""
-        if not self._signed_in(self.look()):
+        if not self._signed_in(self.look(cut=True)):  # a late cancel frees the account's lock
             self.ready(account=False)
         quiet = self.clock() - self.heard > QUIET_INTERVALS * self.interval
         if not quiet or self._feed_runs():
             return self._resume()
         dataset = self.state["dataset"]
-        self._begin(
-            "FEED",
-            f"no bar of '{dataset}' came for {QUIET_INTERVALS} intervals, and nothing keeps it "
-            f"current. Run 'vth data follow {dataset}' and keep 'vth serve' running.",
-        )
+        said = f"no bar of '{dataset}' came for {QUIET_INTERVALS} intervals, and nothing keeps it "
+        said += f"current. Run 'vth data follow {dataset}' and keep 'vth serve' running."
+        self._begin("FEED", said)
+
+    def _hear(self, cut: bool) -> None:
+        """A refusal that comes after the deadline of its call counts, for the sign-in that the call
+        used. Every other late answer is dropped (LIV-R19). ``cut``: the request ends here."""
+        if self.late is not None and (cut or self.late[0].done.is_set()):
+            (call, signed), self.late = self.late, None
+            if refuses(call.refusal or call.outcome[1]):
+                self.refused = signed
+            call.leave()
 
     def _feed_runs(self) -> bool:
         """Whether ``vth data follow --list`` shows the feed of the dataset at work."""
@@ -437,10 +433,8 @@ class Waiting:
             items = follows.listing(self.settings)["items"]
         except Exception:  # a list that cannot be read keeps nothing current
             return False
-        return any(
-            item["dataset"] == self.state["dataset"] and item["state"] in ("starting", "running")
-            for item in items
-        )
+        name, runs = self.state["dataset"], ("starting", "running")
+        return any(item["dataset"] == name and item["state"] in runs for item in items)
 
     # -- the reads before a bar is claimed --
 
@@ -454,11 +448,9 @@ class Waiting:
             document = self.look()
             if not self._signed_in(document):
                 self._out = True
-                self._begin(
-                    "SIGN_IN",
-                    f"the sign-in of '{self.ref.key}' ended. Nothing is sent without it. Run "
-                    f"'vth connectors auth {self.ref.key}'; the session then goes on by itself.",
-                )
+                said = f"the sign-in of '{self.ref.key}' ended. Nothing is sent without it. Run "
+                said += f"'vth connectors auth {self.ref.key}'; the session then goes on by itself."
+                self._begin("SIGN_IN", said)
                 self._pause(min(self.options.poll, _LOOK_EVERY))
                 continue
             if self._out:
@@ -491,14 +483,26 @@ class Waiting:
         async def work(call: Call) -> Settled:
             async def nap(seconds: float) -> None:
                 until = self.monotonic() + seconds
-                while (left := until - self.monotonic()) > 0:
-                    await asyncio.sleep(0)  # a call that was left ends here
+                while (left := until - self.monotonic()) > 0 and not call.left.is_set():
                     self.sleep(min(left, 1.0))
+                if call.left.is_set():
+                    raise asyncio.CancelledError
                 if not self._signed_in(stored(self.desk, self.ref)):
                     raise AuthRequired()  # it ended while this waited: the venue is not asked
 
             async with self.connect(lambda: True) as service:
-                lent = _Lent(self.journal, call)
+                find, lent = service.find_order, _Lent(self.journal, call)
+
+                async def find_order(target: str, client_order_id: str) -> dict[str, Any] | None:
+                    if call.left.is_set():  # the question before this one was the last
+                        raise asyncio.CancelledError
+                    try:
+                        return await find(target, client_order_id)
+                    except ConnectorError as error:
+                        call.refusal = error if refuses(error) else call.refusal
+                        raise
+
+                service.find_order = find_order  # type: ignore[method-assign]
                 return await settle(service, self.ref.key, ids, lent, self.clock, sleep=nap)
 
         kind, value = self._read(work, SETTLE_SECONDS + 2 * READ_SECONDS * len(ids))
@@ -524,7 +528,10 @@ class Waiting:
         return False
 
     def _read(self, work: Work, seconds: float) -> tuple[str, Any]:
-        """Run ``work`` and look at the session meanwhile; leave it when it takes too long."""
+        """Run ``work`` and look at the session meanwhile; go on without it after ``seconds``."""
+        document = self.look(cut=True)
+        if not self._signed_in(document):
+            return "error", AuthRequired()
         looked = self.monotonic()
         deadline = looked + seconds
         call = Call(work, "live-read")
@@ -532,7 +539,8 @@ class Waiting:
             while not call.done.wait(0.05):
                 now = self.monotonic()
                 if now >= deadline:
-                    call.leave()
+                    call.leave(listen=True)
+                    self.late = call, document.authenticated_at or _EPOCH
                     return "error", VenueUnavailable(_NO_ANSWER)
                 if self._stop_asked() or now - looked >= 1.0:
                     looked = now
@@ -542,9 +550,8 @@ class Waiting:
             raise
         return call.outcome
 
-    def _failed_read(
-        self, errors: Iterable[BaseException], document: AccountDocument, ids: list[str]
-    ) -> None:
+    def _failed_read(self, errors: Iterable[BaseException], document: AccountDocument,
+                     ids: list[str]) -> None:  # fmt: skip
         """Wait after reads that failed, or end the session on what is no lost venue or sign-in."""
         lost: ConnectorError | None = None
         refused = False
@@ -555,10 +562,8 @@ class Waiting:
             if what.kind == "end":
                 said = str(error)
                 if error.code == UNSETTLED:
-                    said += (
-                        f" Then run 'vth live start {self.ref.key}' with its options and "
-                        "--orders-checked."
-                    )
+                    said += f" Then run 'vth live start {self.ref.key}' with its options and "
+                    said += "--orders-checked."
                 sent = None if ids else False
                 raise self._classified(error.code, error.details, said, sent) from error
             if what.reason == "SIGN_IN":
@@ -574,11 +579,8 @@ class Waiting:
         pause = self.pauses.failed(details.get("retry_after"))
         if pause is not None:
             why = own_reason(code, said, details) or code
-            self._begin(
-                reason,
-                f"the venue does not answer: {why}. Nothing is decided until it does.",
-                self.clock() + timedelta(seconds=pause),
-            )
+            said = f"the venue does not answer: {why}. Nothing is decided until it does."
+            self._begin(reason, said, self.clock() + timedelta(seconds=pause))
             until = self.monotonic() + pause
             while (left := until - self.monotonic()) > 0:
                 self._pause(min(left, _LOOK_EVERY))
@@ -590,9 +592,8 @@ class Waiting:
 
     # -- the end of a session for an error: the runner has the words --
 
-    def _classified(
-        self, code: str, details: Mapping[str, Any], message: str, sent: bool | None
-    ) -> Ended:
+    def _classified(self, code: str, details: Mapping[str, Any], message: str,
+                    sent: bool | None) -> Ended:  # fmt: skip
         raise NotImplementedError
 
     def _unclassified(self, exc: BaseException, sent: bool | None = None) -> Ended:
