@@ -3,19 +3,20 @@ import type { CatalogItem, ChangeAction } from "../../api/plugins";
 import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Menu, ProgressBar, Stack, Table, Text, type Column, type MenuGroup } from "../../design/primitives";
 import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, primaryOf, statusOf, versionChoices, type Offer } from "./model";
-import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
+import type { InstalledItem } from "./installed";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, primaryOf, statusOf, versionChoices, type Offer } from "./model";
+import { KindChip, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 
-// The catalog list (PLG-15, the PLG-05 and PLG-29 designs): one dense table, one row per item of the community
-// repository. A row says what it is (title, shown name, the tier badge and the kind chip, the summary), what is installed, the
+// The list of the Plugins page (PLG-15, the PLG-05 and PLG-29 designs; FINAL-7402): one dense table, one row per installed
+// plugin. A row says what it is (title, shown name, the tier badge and the kind chip, the summary), what is installed, the
 // latest, how it stands, and what a click does. A plugin that changes by click has Install or Update, the version menu
 // (an older version is the roll back, Show yanked reveals the withdrawn ones) and Open, Pin and Remove; nothing changes
 // before the review's own button. A kind that does not change by click here shows its command with Copy instead, and only
-// what still works (Open). A press on the row, not on one of its buttons, opens the detail as its title does.
+// what still works (Open), and so does a plugin that the catalog does not list. A press on the row, not on one of its buttons, opens the detail as its title does.
 
 export interface PluginListProps {
   label: string;
-  items: CatalogItem[];
+  items: InstalledItem[];
   offerOf: (item: CatalogItem) => Offer;
   jobs: Readonly<Record<string, Job>>;
   showYanked: boolean;
@@ -31,14 +32,14 @@ export interface PluginListProps {
   onOpen: (item: CatalogItem) => void;
   onCopy: (text: string) => void;
   onDismissJob: (id: string) => void;
-  /** The installed JS plugins the host cannot load, by id, with why. */
+  /** The installed plugins that do not load, by id, with why. */
   broken?: ReadonlyMap<string, string | null> | undefined;
 }
 
 const SHOW_YANKED = "show-yanked";
 
 export function PluginList(props: PluginListProps) {
-  const columns: Column<CatalogItem>[] = [
+  const columns: Column<InstalledItem>[] = [
     { key: "plugin", header: "Plugin", primary: true, cell: (item) => <Entry item={item} cover={props.cover} onDetail={props.onDetail} /> },
     {
       key: "installed",
@@ -65,7 +66,11 @@ export function PluginList(props: PluginListProps) {
       header: "Latest",
       share: 10,
       cell: (item) =>
-        isBuiltIn(item) ? null : (
+        isBuiltIn(item) ? null : item.elsewhere ? (
+          <Text tone="muted" nowrap>
+            Not known
+          </Text>
+        ) : (
           <Stack direction="row" gap={2} align="center" wrap>
             <Text variant="number">{item.latest}</Text>
             {item.installed && item.current === item.latest ? <Badge label="Latest" tone="success" quiet /> : null}
@@ -75,15 +80,15 @@ export function PluginList(props: PluginListProps) {
     { key: "status", header: "Status", share: 18, cell: (item) => <Status item={item} broken={props.broken} /> },
     { key: "actions", header: "Actions", share: 24, cell: (item) => <Actions {...props} item={item} /> },
   ];
-  return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense onRowPress={props.onDetail} />;
+  return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense onRowPress={props.onDetail ? (item) => (item.elsewhere ? undefined : props.onDetail?.(item)) : undefined} />;
 }
 
-function Entry({ item, cover, onDetail }: { item: CatalogItem; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
+function Entry({ item, cover, onDetail }: { item: InstalledItem; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
   return (
     <Stack direction="row" gap={3} align="start">
       {cover ? cover(item) : null}
       <Stack gap={0} align="start">
-        {onDetail ? <Button variant="link" label={item.title} onPress={() => onDetail(item)} /> : <Text weight="medium">{item.title}</Text>}
+        {onDetail && !item.elsewhere ? <Button variant="link" label={item.title} onPress={() => onDetail(item)} /> : <Text weight="medium">{item.title}</Text>}
         <Stack direction="row" gap={2} align="center" wrap>
           <Text variant="mono" size="sm">
             <PluginId {...shownParts(item.id, item.tier)} />
@@ -101,7 +106,7 @@ function Entry({ item, cover, onDetail }: { item: CatalogItem; cover: PluginList
   );
 }
 
-function Status({ item, broken }: { item: CatalogItem; broken: PluginListProps["broken"] }) {
+function Status({ item, broken }: { item: InstalledItem; broken: PluginListProps["broken"] }) {
   const status = statusOf(item, broken?.has(item.id) ?? false);
   const why = broken?.get(item.id) ?? null;
   return (
@@ -112,19 +117,19 @@ function Status({ item, broken }: { item: CatalogItem; broken: PluginListProps["
           {why}
         </Text>
       ) : null}
-      {status === "current" ? <Badge label="Up to date" tone="success" dot /> : null}
+      {status === "current" ? <Badge label={item.elsewhere ? "Installed" : "Up to date"} tone="success" dot /> : null}
       {status === "update" ? <Badge label={`Update available (to ${item.latest})`} tone="info" icon="arrowUp" /> : null}
       {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
-      {status === "yanked" ? <Badge label="Yanked" tone="warning" icon="alert" /> : null}
+      {status === "yanked" || (status === "not_installed" && isWithdrawn(item)) ? <WithdrawnBadge /> : null}
       {status === "not_installed" ? <Badge label="Not installed" tone="muted" /> : null}
       {status === "built_in" ? <Badge label="Built in" tone="muted" icon="layers" /> : null}
       {status === "yanked" ? <Text size="sm" tone="warning">{`The installed version ${item.current ?? ""} was withdrawn by its author.`}</Text> : null}
-      {status === "pinned" && item.current !== item.latest ? <Text size="sm" tone="muted">{`${item.latest} is available.`}</Text> : null}
+      {status === "pinned" && !item.elsewhere && item.current !== item.latest ? <Text size="sm" tone="muted">{`${item.latest} is available.`}</Text> : null}
     </Stack>
   );
 }
 
-function Actions(props: PluginListProps & { item: CatalogItem }) {
+function Actions(props: PluginListProps & { item: InstalledItem }) {
   const { item } = props;
   const job = props.jobs[item.id];
   const broken = props.broken?.has(item.id) ?? false;
@@ -137,6 +142,16 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
   }
   if (job) {
     return <Strip {...props} job={job} />;
+  }
+  if (item.elsewhere) {
+    return (
+      <Stack gap={1} align="start">
+        <Text size="sm" tone="muted">
+          The catalog does not list it, so it changes only on a terminal.
+        </Text>
+        {opens(item, broken) ? <RowMenu {...props} changes={false} /> : null}
+      </Stack>
+    );
   }
   const offer = props.offerOf(item);
   if (!isClickable(offer)) {

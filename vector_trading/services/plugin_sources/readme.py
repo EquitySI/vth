@@ -3,10 +3,10 @@
 
 The file is **untrusted text**: anybody can write one, and the checker of the community repository
 is another program. So nothing here trusts its form, nothing draws it, and no function returns HTML:
-``split`` gives the front matter and the body as text, ``changelog`` reads the one key it needs from
-the parsed YAML nodes without building any value of the document, and ``pictures`` finds the files
-of ``assets/`` that the body names. ``check_picture`` reads the header of one, and ``release_of``
-says where the files of a version are.
+``split`` gives the front matter and the body as text, ``changes`` and ``changelog`` read the one
+key they need from the parsed YAML nodes without building any value of the document, ``pictures``
+finds the files of ``assets/`` that the body names. ``check_picture`` reads the header of one, and
+``release_of`` says where the files of a version are.
 
 The module is pure: text in, no disk, no network. ``files.py`` reads the bytes.
 """
@@ -43,6 +43,7 @@ __all__ = [
     "Text",
     "asset_url",
     "changelog",
+    "changes",
     "check_picture",
     "pictures",
     "release_of",
@@ -175,26 +176,38 @@ def check_picture(path: str, data: bytes) -> str:
     return media
 
 
-def changelog(front: str) -> str | None:
-    """The ``changelog`` of the front matter as text: ``## <version>``, its note and an empty line,
-    newest first, at most ``CHANGELOG_VERSIONS`` versions and cut at ``CHANGELOG_CHARS`` characters.
-    ``None`` when it has none, when the front matter is outside its limits (``front_excess``), or
-    when YAML cannot read it."""
+def changes(front: str) -> list[dict[str, str]]:
+    """The notes of the ``changelog`` of the front matter, ``{version, text}``, newest first, each
+    as plain text: at most ``CHANGELOG_VERSIONS`` of them, cut where the text of ``changelog`` has
+    ``CHANGELOG_CHARS`` characters. Empty when it has none, when the front matter is outside its
+    limits (``front_excess``), or when YAML cannot read it."""
     try:
         # ``split`` keeps the last line end, which the checker does not count
         notes = {} if front_excess(front.removesuffix("\n")) else _notes(front)
     except (yaml.YAMLError, RecursionError, ValueError):
-        return None
+        return []
     newest = sorted(notes, key=lambda version: (version_key(version), version), reverse=True)
-    parts: list[str] = []
-    room = CHANGELOG_CHARS
+    found: list[dict[str, str]] = []
+    room = CHANGELOG_CHARS + 1  # `changelog` ends without the empty line of the last section
     for version in newest[:CHANGELOG_VERSIONS]:
-        if room <= 0:
+        room -= len(_section(version, ""))
+        text = notes[version][: max(room, 0)].rstrip()
+        if not text:
             break
-        part = f"## {version}\n{notes[version]}\n\n"[:room]
-        parts.append(part)
-        room -= len(part)
-    return "".join(parts)[: CHANGELOG_CHARS - 1].rstrip("\n") + "\n" if parts else None
+        found.append({"version": version, "text": text})
+        room -= len(text)
+    return found
+
+
+def _section(version: str, text: str) -> str:
+    return f"## {version}\n{text}\n\n"
+
+
+def changelog(front: str) -> str | None:
+    """The same notes as one text: ``## <version>``, the note and an empty line for each; ``None``
+    when there is none."""
+    sections = [_section(item["version"], item["text"]) for item in changes(front)]
+    return "".join(sections).removesuffix("\n") if sections else None
 
 
 def _notes(front: str) -> dict[str, str]:

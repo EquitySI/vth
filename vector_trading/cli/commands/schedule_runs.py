@@ -22,6 +22,7 @@ import os
 import re
 import signal
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,9 @@ __all__ = ["add"]
 #: The UTC text of ``--now`` and of every timestamp in the JSON data (Spec 32 section 10).
 _UTC_TEXT_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", re.ASCII)
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+#: The longest single wait of the daemon in seconds: so soon it hears SIGINT and SIGTERM.
+_POLL_S = 0.2
 
 
 def _clock() -> datetime:
@@ -185,6 +189,15 @@ def _holder_text(root: Path) -> str:
     except (OSError, ValueError, KeyError, TypeError):
         return "another scheduler runs for this home"
     return f"another scheduler runs for this home (pid {pid}, {host})"
+
+
+def _wait(stop: threading.Event, seconds: float) -> None:
+    """Wait ``seconds``, or until ``stop``. Python runs a signal handler in the main thread only,
+    and one long wait does not wake up for a signal that the system gave to another thread."""
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:
+        if stop.wait(min(left, _POLL_S)):
+            return
 
 
 def _install_stop_handlers(stop: threading.Event) -> Callable[[], None]:
@@ -457,7 +470,7 @@ def add(app: typer.Typer) -> None:
                     ticks += 1
                 except Exception as exc:  # one bad tick must not stop the loop
                     logger.warning("scheduler tick failed: %s", exc)
-                stop.wait(scheduler.wait_seconds(clock()))
+                _wait(stop, scheduler.wait_seconds(clock()))
         finally:
             restore()
             scheduler.shutdown()

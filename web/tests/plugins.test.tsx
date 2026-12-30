@@ -94,7 +94,7 @@ describe("the Plugins page", () => {
   });
 
   it("reads the catalog of every kind and the offers, and changes nothing on load", async () => {
-    page();
+    page("/plugins/marketplace");
     expect(await screen.findByText("Yahoo chart")).toBeInTheDocument();
     expect(server.calls).toContain("GET /api/v1/plugins/catalog?kind=all");
     expect(server.calls).toContain("GET /api/v1/plugins/changes");
@@ -328,6 +328,7 @@ describe("words", () => {
 
 describe("the nav item", () => {
   it("sits after Connections in the System menu and opens /plugins", async () => {
+    serve({ catalog: listing([item({ installed: true, current: "1.1.0" }), EXEC]) });
     const router = createMemoryRouter(
       [{ element: <Layout />, children: [{ path: "/", element: <p>home</p> }, { path: "/connections", element: <p>connections</p> }, { path: "/plugins", element: <Plugins /> }] }],
       { initialEntries: ["/"] },
@@ -346,7 +347,7 @@ describe("the nav item", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/plugins");
     await flush();
-    // The page lists the JS plugins only: a package is in the marketplace.
+    // The page lists what is installed: a package that is not is in the marketplace.
     expect(within(document.body).getAllByText("Yahoo chart").length).toBeGreaterThan(0);
     expect(within(document.body).queryByText("Execution algorithms")).toBeNull();
   });

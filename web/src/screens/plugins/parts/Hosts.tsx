@@ -24,6 +24,23 @@ export function HostChips({ label, origins, stacked = false }: { label: string; 
   return <Chips label={label} origins={origins.map(parseOrigin)} stacked={stacked} />;
 }
 
+/** "Connects to" of a plugin: its hosts with the note that belongs under them, or what an empty list means for its kind. */
+export function HostList({ label, hosts, reach }: { label: string; hosts: readonly string[]; reach: { none: string; note: string | null } }) {
+  if (hosts.length === 0) {
+    return <Text>{reach.none}</Text>;
+  }
+  return (
+    <Stack gap={1}>
+      <HostChips label={label} origins={hosts} stacked />
+      {reach.note === null ? null : (
+        <Text size="sm" tone="muted">
+          {reach.note}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 /** A line with a leading icon: what a plugin can or cannot do. */
 export function IconLine({ icon, tone = "default", children }: { icon: IconName; tone?: "default" | "success" | "muted" | "danger"; children: ReactNode }) {
   return (

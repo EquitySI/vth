@@ -4,14 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogItem, JsPluginItem, PluginsApi } from "../src/api/plugins";
 import { movedPluginsAddress, readPluginsAddress } from "../src/screens/plugins/address";
 import { PLUGIN_COMMANDS, PLUGIN_RULES } from "../src/screens/plugins/createPlugin";
-import { installedCount, type InstalledRow } from "../src/screens/plugins/model";
+import { installedCount } from "../src/screens/plugins/installed";
+import type { InstalledRow } from "../src/screens/plugins/model";
 import { checkedOf } from "../src/screens/plugins/news";
 import { pageOf, sortItems } from "../src/screens/plugins/Market";
 import { Plugins } from "../src/screens/plugins/Plugins";
 import { DNSE, EXEC, fakeApi, item, listing, offers, SHA, TIGHT, YAHOO } from "../src/screens/plugins/testing";
 import { missing, textsOf } from "./i18n-words";
 
-// The states of the plugins page (JS plugins only, with the create-plugin panel) and of the marketplace (every entry of
+// The states of the plugins page (every installed plugin, with the create-plugin panel) and of the marketplace (every entry of
 // the catalog as a card) that the design draws: loading, slow, error, empty, the list, refreshed from outside, the panel
 // open, its commands copied, filtered, no result, official or community only, installed only, the order, many pages.
 
@@ -60,6 +61,8 @@ const cards = () => screen.queryAllByRole("article");
 const never = () => new Promise<never>(() => undefined);
 const INSTALLED_YAHOO = { ...YAHOO, installed: true, current: "1.1.0", versions: YAHOO.versions.map((row) => ({ ...row, installed: row.version === "1.1.0" })) };
 
+const HELD_DNSE = { ...DNSE, installed: true, current: "1.2.0" };
+
 function many(count: number): CatalogItem[] {
   return Array.from({ length: count }, (_, at) => {
     const n = String(at + 1).padStart(2, "0");
@@ -67,7 +70,7 @@ function many(count: number): CatalogItem[] {
   });
 }
 
-describe("the plugins page (JS plugins only)", () => {
+describe("the plugins page", () => {
   it("draws the table skeleton while the catalog loads, and says it is slow after ten seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
@@ -108,27 +111,28 @@ describe("the plugins page (JS plugins only)", () => {
     expect(where()).toBe("/plugins");
   });
 
-  it("says nothing is installed and the repository lists no plugins on an empty catalog", async () => {
+  it("says nothing is installed and points to the marketplace, also on an empty catalog", async () => {
     view(fakeApi({ catalog: listing([]) }), "/plugins?create=1");
-    expect(await screen.findByText("The repository lists no plugins")).toBeInTheDocument();
-    expect(await screen.findByText("Nothing is installed yet")).toBeInTheDocument();
-    expect(screen.getByText("Press Check for updates to read the repository again.")).toBeInTheDocument();
+    expect(await screen.findByText("No plugin is installed")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is installed yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open the Marketplace" }));
+    expect(where()).toBe("/plugins/marketplace");
   });
 
-  it("lists the JS plugins only, counts the installed ones and leads to the marketplace", async () => {
-    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, EXEC, TIGHT]) }));
+  it("lists the installed plugins of every kind and no other, counts them and leads to the marketplace", async () => {
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, { ...EXEC, installed: true, current: "0.1.0" }, TIGHT]) }));
     expect(await screen.findByText("Yahoo chart")).toBeInTheDocument();
-    expect(screen.getByText("DNSE data")).toBeInTheDocument();
-    expect(screen.queryByText("Execution algorithms")).toBeNull();
+    expect(screen.getByText("Execution algorithms")).toBeInTheDocument();
+    expect(screen.queryByText("DNSE data")).toBeNull();
     expect(screen.queryByText("VN tight")).toBeNull();
-    expect(await screen.findByText("1 installed")).toBeInTheDocument();
+    expect(await screen.findByText("2 installed")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Marketplace" }));
     expect(where()).toBe("/plugins/marketplace");
   });
 
   it("reads the catalog again on Check for updates, and the catalog and the offers on Refresh", async () => {
-    const api = fakeApi();
+    const api = fakeApi({ catalog: listing([INSTALLED_YAHOO]) });
     view(api);
     await screen.findByText("Yahoo chart");
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
@@ -141,9 +145,9 @@ describe("the plugins page (JS plugins only)", () => {
 
   it("says which plugin was installed outside the page once the catalog is read again, until Dismiss", async () => {
     const api = fakeApi();
-    api.catalog.mockResolvedValueOnce(listing([YAHOO, DNSE])).mockResolvedValue(listing([INSTALLED_YAHOO, DNSE]));
+    api.catalog.mockResolvedValueOnce(listing([YAHOO, HELD_DNSE])).mockResolvedValue(listing([INSTALLED_YAHOO, HELD_DNSE]));
     view(api);
-    await screen.findByText("Yahoo chart");
+    await screen.findByText("DNSE data");
     expect(screen.queryByText(/^Refreshed:/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     expect(await screen.findByText("Refreshed: yahoo-chart is installed")).toBeInTheDocument();
@@ -188,6 +192,7 @@ describe("the first line of the plugins page", () => {
 
   it("says no number and not Nothing while the installed list loads, and when it could not be read", async () => {
     const quiet = async (api: PluginsApi, installed?: Installed) => {
+      api.catalog = async () => listing([INSTALLED_YAHOO]);
       view(api, "/plugins", installed);
       await screen.findByText("Yahoo chart");
       await act(async () => undefined);
@@ -266,7 +271,7 @@ describe("the create-plugin panel", () => {
   it("copies a command and marks it copied, running nothing", async () => {
     const api = fakeApi();
     const { copy } = view(api, "/plugins?create=1");
-    await screen.findByText("Yahoo chart");
+    await screen.findByText("No plugin is installed");
     fireEvent.click(screen.getByRole("button", { name: /^Copy Install the build on this PC/ }));
     // By its id <owner>/<name>: a bare name would install as equitysi/<name>.
     expect(copy).toHaveBeenCalledWith("vth plugins js-install your-name/my-plugin --path dist");

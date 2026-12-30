@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
@@ -11,6 +12,7 @@ import { listAddressOf, listQueryOf, newOptimizeAddress } from "../src/screens/o
 import { freshRows, shownRows } from "../src/screens/optimize/list";
 import { optimizeRowOf } from "../src/screens/optimize/listClient";
 import { resetOptimizeApi } from "../src/screens/optimize/client";
+import { OptimizeListView, type OptimizeListViewProps } from "../src/screens/optimize/OptimizeListView";
 import { forgetEarliest } from "../src/screens/research-home/PeriodControl";
 
 // The Optimize list (`/research/optimize`, design optimize-list: ready, loading, empty, error, slow, large, realtime,
@@ -249,6 +251,32 @@ describe("empty", () => {
     expect(await screen.findByText("No optimizations yet")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open the alphas" }));
     await waitFor(() => expect(address()).toBe("/research/alphas"));
+  });
+
+  /** The block that holds the empty text and what follows it. */
+  const body = () => screen.getByRole("button", { name: "Open the alphas" }).closest("main")!.lastElementChild!;
+  /** The view alone, with an empty store. */
+  const drawn = (plugins?: ReactNode) => {
+    const nothing = () => undefined;
+    const props = { state: { status: "empty", data: null, error: null, stale: false, slow: false, fetched_at: null }, query: listQueryOf(new URLSearchParams()), askingNew: false, newAlpha: "" };
+    const calls = { onFilter: nothing, onSortColumn: nothing, onSortBy: nothing, onPage: nothing, onPageSize: nothing, onAskNew: nothing, onNewAlpha: nothing, onCancelNew: nothing, onRetry: nothing, onOpen: nothing };
+    return render(<OptimizeListView {...({ ...props, ...calls } as unknown as OptimizeListViewProps)} plugins={plugins} />);
+  };
+
+  it("shows the plugin section under the empty list", async () => {
+    open("/research/optimize", { rows: [] });
+    const words = await screen.findByText("No optimizations yet");
+    const section = screen.getByRole("heading", { name: "Optimizer methods" });
+    expect(words.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has no section and no gap without one, and with one it stands right under the empty text", () => {
+    const after = () => [...body().children].slice(1).map((one) => one.getAttribute("data-testid"));
+    drawn();
+    expect(after()).toEqual([]);
+    cleanup();
+    drawn(<p data-testid="methods">Methods</p>);
+    expect(after()).toEqual(["methods"]);
   });
 
   it("says the period holds none and offers a wider one when older ones exist", async () => {

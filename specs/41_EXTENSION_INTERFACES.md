@@ -599,12 +599,13 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 #### 8.2.1 The README that is kept with a plugin (CCR-41-27)
 
 An install or an update of a plugin of any of the five kinds, from the catalog, an address or a
-local folder, keeps the `README.md` of that release and the pictures it names, so its page needs no
-network. The code is `services/plugin_readme_store.py`.
+local folder, keeps the `README.md` of that release, the pictures it names and its manifest, so its
+page needs no network. The code is `services/plugin_readme_store.py`.
 
 ```text
 ~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/<version>/README.md
                                                                  assets/<file>     the pictures of section 15.6
+                                                                 src/vth-plugin.json, src/dataset.json or pyproject.toml     the manifest
                                                                  kept.json         {"commit": "<40 hex>"} or {"token": "<40 hex>"}
 ```
 
@@ -614,6 +615,10 @@ network. The code is `services/plugin_readme_store.py`.
   of a picture of a README (section 17.2). A dry run and a review read and keep nothing.
 * **`token`** stands in place of a commit for a local folder: the first 40 hex digits of the SHA-256
   over the names and the SHA-256 of the kept files, so other files have another address.
+* **The manifest** (CCR-41-29) is what `needs` of section 15.6 is read from: `src/vth-plugin.json` of
+  a page, `src/dataset.json` of a recipe, `pyproject.toml` of a package. Of a release with a version
+  folder it is kept without `src/`. A profile has none: it is a file of settings. A copy without its
+  manifest, as one kept before this rule, gives `needs` null and still asks no host.
 * **It never makes a change fail.** The copy is written to a temporary folder and moved into place
   after the change. A README or a picture that breaks a rule is left out, with one notice.
 * **It is no part of the plugin.** It is outside the version folder of a page, whose content id
@@ -1350,6 +1355,10 @@ pointer when its owner next edits it.
 | CCR-41-26 | Sections 4, 5, 5.1, 17.3 and 17.5 (FINAL-5511): **the official plugins of what core still ships.** `origins` in `[tool.vth]` of a `dataset`; a recipe names any installed source, with the hosts `Source.download_hosts` gives; `HC-NET` counts a direct WebSocket import; an official profile entry with its own file is no built-in entry; a note for a package without a login that does not ship its manifest. Additive: a package without the new fields installs and runs as before, and revision 1 stays | 2026-12-27 |
 | CCR-41-27 | Section 17.2 and the new 8.2.1 (FINAL-5115): **the README of an installed plugin is kept with it and shown offline.** `readme.from` of `vt.plugins.entry.v1` gains `installed`; the asset route gains the source `installed`. The git session of an install also reads the `README.md` and at most 12 pictures of the same commit; no new host. Additive: a plugin installed before has no copy and reads its release as before | 2026-12-28 |
 | CCR-41-28 | Section 16.1 (FINAL-23): **the review of a removal names the accounts it makes unavailable**, as `vth plugins remove` does. `changeReview` of the remove of a package gains `accounts` and `accounts_error`. Additive: no field changes and nothing is sent for any other change | 2026-12-28 |
+| CCR-41-29 | Sections 8.2.1, 15.5 and 15.6 (FINAL-6703): **the page of a plugin says what changed by version and what the version needs.** `vt.plugins.entry.v1` gains `changes` (the notes of the change log, each with its version) and `needs` (the hosts, permissions, credentials and the sentence of the manifest of that version, or null). An install keeps that manifest beside the README. One more read of the raw host: the manifest of a version that this machine has no copy of. Additive: `changelog` stays one text, and a copy that was kept before has no manifest and gives `needs` null | 2026-12-30 |
+| CCR-37-25 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6703): the read of the manifest of a version this machine has no copy of, one more GET of the raw host, named by issue #1314 | 2026-12-30 |
+| CCR-41-30 | Section 15.6 (FINAL-6704): **the page of a dataset recipe says what it downloads.** `vt.plugins.entry.v1` gains `recipe`: the requests of the recipe of that version, its hosts and the limits of a recipe, or null for every other kind and for a recipe that cannot be read here. It comes from the file that `needs` already reads, so nothing more is sent. Additive | 2026-12-30 |
+| CCR-41-31 | Sections 16.1 and 16.2 (FINAL-7402): **"widened" names only what is new, for every kind.** The review of a package or a dataset compares with the manifest kept with the installed version (section 15.5) and no longer lists every host and credential. `changeReview` gains `compared`, false when the manifest of the installed version cannot be read: `widened` then lists all, and the page says that vth cannot compare. A new host, permission or credential, and a review without a comparison whose version asks for anything, still need the second checkbox. Additive: one optional field | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
@@ -1712,15 +1721,19 @@ repository**.
 A catalog read sends one HTTPS `GET` to `raw.githubusercontent.com` for the path of the default
 repository's `index.json` (the path, the ETag of the copy, vth's fixed User-Agent and the machine's
 IP address). When a person opens a plugin's detail page or runs `vth plugins entry`, the same `GET`
-to the same host reads that plugin's `README.md` and the pictures it names, at the release commit
-or on `main` ([Spec 37](37_PLUGIN_PACKAGES.md) section 12, CCR-37-21); at a commit it carries no
-ETag. An install adds anonymous git smart-HTTP requests to `github.com` for the same
-repository to stage its files; for a Python package it adds what
-[Spec 37](37_PLUGIN_PACKAGES.md) section 12 already allows for a build, and for a dataset the
-download job to the hosts of section 17.3. No wheel is read (CCR-41-16). It sends nothing about the machine, the installed
-plugins, the usage or the datasets. It runs only on a command, on the Plugins page's own request
-or on a click; the catalog is never polled in the background and nothing of this section runs at
-start-up. Spec 37 section 12 holds the same rule.
+to the same host reads that plugin's `README.md` and the pictures it names, at the release commit or
+on `main` ([Spec 37](37_PLUGIN_PACKAGES.md) section 12, CCR-37-21); at a commit it carries no ETag.
+One `GET` more reads the manifest of that version (section 15.6, CCR-41-29, CCR-37-25):
+`vth-plugin.json`, `dataset.json` or `pyproject.toml`, and nothing for a profile. It is sent only
+when this machine has no copy of that version, so not for an installed one that was kept (section
+8.2.1), and carries the path and the standard headers: nothing about the machine, the person or the
+installed plugins. An install adds anonymous git smart-HTTP requests to `github.com` for the same
+repository to stage its files; for a Python package it adds what [Spec 37](37_PLUGIN_PACKAGES.md)
+section 12 already allows for a build, and for a dataset the download job to the hosts of section
+17.3. No wheel is read (CCR-41-16). It sends nothing about the machine, the installed plugins, the
+usage or the datasets. It runs only on a command, on the Plugins page's own request or on a click;
+the catalog is never polled in the background and nothing of this section runs at start-up. Spec 37
+section 12 holds the same rule.
 
 The one background polling is of **followed datasets**, and it is off by default: `vth serve` polls,
 or holds the push connection of, only the datasets a person followed, at the hosts of each one's own
@@ -1790,7 +1803,8 @@ shown, or refused, whatever it holds.
   characters is cut there, and `cut` says so. The answer is this text, never HTML.
 * **Change log.** `## <version>`, the note and an empty line for each entry of `changelog`, newest
   first; a key that is no version and a note that is not plain text are left out; at most 200
-  versions, cut at 20 000 characters. Front matter that YAML cannot read, or that is outside the
+  versions, cut at 20 000 characters. `changes` has the same notes as a list, `{version, text}`,
+  under the same limits, for a reader that draws one block for each version. Front matter that YAML cannot read, or that is outside the
   limits above, gives no change log, and the README is still shown. The YAML is read as nodes only:
   no value is made from it, so an alias, a merge key or a long number costs nothing.
 * **Pictures.** The first 12 different files that the body names as `assets/<file>` or
@@ -1808,6 +1822,43 @@ shown, or refused, whatever it holds.
  "readme": {"state": "ready", "from": "release", "version": "1.0.1", "commit": "<40 hex>",
             "cut": false, "pictures": [{"file": "assets/shot.png", "url": "/api/v1/plugins/assets/<source>/<40 hex>/<kind>/<owner>/<name>/assets/shot.png"}]}}
 ```
+
+`changes` and `needs` (CCR-41-29) stand beside them:
+
+```json
+{"changes": [{"version": "1.0.1", "text": "Faster."}],
+ "needs": {"hosts": ["wss://stream.example"], "permissions": ["market.read"], "credentials": [], "sends": "The symbols you chart."}}
+```
+
+`changes` is empty without a change log, and for an entry of a version 1 catalog, whose change log is
+one text. `needs` is what the manifest of **that version** says, at the commit of its release and in
+the folder an install reads (section 15.7); the hosts and permissions of the catalog line are those of
+the latest version.
+
+| Kind | File | From it |
+|---|---|---|
+| `page` | `src/vth-plugin.json` | `connect` as `hosts`, `permissions`, `sends` |
+| `connector`, `execution`, package of a `dataset` | `pyproject.toml` | `hosts`, `credentials`, `sends` |
+| recipe of a `dataset` | `src/dataset.json` | `hosts`, `sends` |
+| `profile` | none | nothing: every field is empty |
+
+A field that the manifest of the kind does not have is empty. `needs` is null when the manifest is
+missing, is larger than 128 000 bytes, does not parse (a recipe whose data source is not installed
+here does not) or cannot be read now; the rest of the document answers. When the copy of another
+installed version is shown (section 8.2.1), `needs` stays that of the version asked for. The lists of a
+Python package are its author's statement (section 5.2).
+
+`recipe` (CCR-41-30) is the content of the same `dataset.json`, null for every kind but a dataset
+recipe and whenever its `needs` is null:
+
+```json
+{"requests": [{"source": "binance", "market": "spot-usdt", "interval": "1d", "symbols": ["BTCUSDT"], "group": null, "start": "2020-01-01"}],
+ "hosts": ["https://data.example"], "limits": {"requests": 4, "symbols": 200}}
+```
+
+A request has its `symbols`, or its `group` with `symbols` empty: only the source lists a group, when
+the recipe runs, and nobody is asked before. `limits` are those of every recipe (section 17.3). A
+recipe that breaks a rule of section 17.3 or whose source is not installed here is null.
 
 `state` is `ready`; `missing` when the release has no README; or `offline` when the host cannot be
 read and this machine has no copy. The last two are normal answers (200, exit code 0) with
@@ -1936,7 +1987,7 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 | `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), whose URL holds scheme, host and path only, null for a JS plugin, a profile, a dataset and a package that is not installed. CCR-41-23: an entry also carries `display_name` (section 8.6.1), `repository` (the plugin's own repository, or null) and `former_names` |
 | `changePrepareRequest` | `{kind: "js"\|"python", action: "install"\|"update"\|"remove"\|"use", name, version?: "latest"\|X.Y.Z, allow_yanked?: bool}`. `version` defaults to `latest`. `use` is JS only and names an installed version (a rollback needs no download); a Python rollback is `install` of an older catalog version. **There is no `url`, no `path` and no `commit`: any other field is invalid** |
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
-| `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the commit of its release, or the catalog revision it is read at when the version names none, CCR-41-18); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind. CCR-41-28: the remove of a package also has `accounts`, the `<connector>:<account>` keys it makes unavailable, and `accounts_error`, why they are not known (a package that does not load), else null |
+| `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the commit of its release, or the catalog revision it is read at when the version names none, CCR-41-18); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version asks for that the installed one does not (all of it for a first install); `compared` (CCR-41-31) is false when a version is installed whose manifest cannot be read here, and `widened` then lists all; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind. CCR-41-28: the remove of a package also has `accounts`, the `<connector>:<account>` keys it makes unavailable, and `accounts_error`, why they are not known (a package that does not load), else null |
 | `changeApplyRequest` | `{confirm_id}` and nothing else |
 | `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` is refused, CCR-41-23) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
 | `changeApplyResponse` | `{job_id}` |
@@ -1948,14 +1999,17 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 ### 16.2 What the person sees before anything is installed
 
 One screen, the review: kind, name, `from_version -> to_version`, the full commit and the
-repository, the manifest, and the `widened` block that highlights a new permission or host on an
-update. A chosen yanked version shows "yanked version, chosen on purpose". A Python package shows
-the banner "This runs code on this computer with your rights" and a required checkbox. The button
-reads `Install <name> <version> (<commit7>)`, and only a click on it calls `apply`. A widened
-update needs its own second checkbox (what `--accept-changes` is in the terminal). `prepare` takes
-`version: "latest"` by default; the page offers a version dropdown (the non-yanked versions with
-`latest` marked; **Show yanked** reveals the others behind the "chosen on purpose" checkbox, which
-sets `allow_yanked`) beside **Install**, **Update**, **Roll back** and **Pin**.
+repository, the manifest, and the `widened` block that highlights a new permission, host or
+credential on an update. When `compared` is false the block says that vth cannot compare with the
+installed version and lists all that the new version asks for. A review that goes to an older
+version than the installed one is titled `Roll back`. A chosen yanked version shows "yanked version,
+chosen on purpose". A Python package shows the banner "This runs code on this computer with your
+rights" and a required checkbox. The button reads `Install <name> <version> (<commit7>)`, and only a
+click on it calls `apply`. A widened update, and one without a comparison unless the version asks
+for nothing at all, needs its own second checkbox (what `--accept-changes` is in the terminal).
+`prepare` takes `version: "latest"` by default; the page offers a version dropdown (the non-yanked
+versions with `latest` marked; **Show yanked** reveals the others behind the "chosen on purpose"
+checkbox, which sets `allow_yanked`) beside **Install**, **Update**, **Roll back** and **Pin**.
 
 `apply` runs only the kept plan: if the commit it resolves now differs from the reviewed one it
 refuses with `commit_moved`. The plan runs as a background job with the stages of Spec 37 section
