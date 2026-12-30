@@ -794,6 +794,15 @@ desktop spawns the same argv.
 2. Edit an alpha: type `ta.ts_e`, accept `ts_ema` from the completion list, introduce an unknown name and see the marker, fix it, save, run.
 3. Optimize two parameters, watch progress, open the best run.
 
+**The list of screens.** `web/e2e/screens.json` is the only list of the pages. `screens` has for each page its address and the
+parts that make it what it is (1 to 5 pairs of an ARIA role and its exact name), `skipped` a route without an entry and the reason,
+`open` a row of the design that is not built yet and its issue. In an address and a name `{run}` stands for the id of a backtest and
+`{optimize}` for that of an optimization; `"fake": "error"` answers every command of the page with status 500.
+`web/e2e/screens.spec.ts` opens every entry at 1,024 x 800 and at 1,440 x 900: the parts are visible, nothing scrolls sideways, no
+error goes uncaught. `web/tests/screens.test.ts` fails when a route has no line. A new page adds its line in the pull request that
+adds the page. A part that goes on purpose changes its line, and the pull request says why. A row that gets built leaves `open`, and
+its part joins `screens`.
+
 ### 9.5 Directory layout
 
 ```
