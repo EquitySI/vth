@@ -1,0 +1,152 @@
+/* A list put in order by hand (ReorderList): one grouped card, with a caption where it is in two parts. */
+
+.list {
+  border-radius: var(--app-card-radius);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  padding: var(--space-3) var(--space-5) var(--space-2);
+}
+
+.row {
+  align-items: center;
+  background: var(--color-app-card);
+  display: flex;
+  min-width: 0;
+  padding-inline-end: var(--space-1);
+  position: relative;
+}
+
+/* The caption is the page showing between two cards: the rows beside it get the card's round corners. */
+.caption + .row {
+  border-start-start-radius: var(--app-card-radius);
+  border-start-end-radius: var(--app-card-radius);
+}
+
+.row:has(+ .caption),
+.row:last-child {
+  border-end-start-radius: var(--app-card-radius);
+  border-end-end-radius: var(--app-card-radius);
+}
+
+.row + .row::before {
+  background: var(--color-app-line);
+  content: "";
+  height: var(--border-width-thin);
+  inset-block-start: 0;
+  inset-inline: var(--space-5) 0;
+  position: absolute;
+}
+
+/* The row in the hand: over the others, with a shadow. */
+.row[data-held] {
+  background: var(--color-app-fill);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--elevation-popover);
+  z-index: var(--z-raised);
+}
+
+.row[data-held]::before {
+  display: none;
+}
+
+.open {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  display: flex;
+  flex: 1 1 auto;
+  font: inherit;
+  gap: var(--space-4);
+  min-height: calc(var(--target-touch) + var(--space-3));
+  min-width: 0;
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-5);
+  text-align: start;
+}
+
+button.open {
+  cursor: pointer;
+}
+
+button.open:active {
+  background: var(--color-app-fill);
+}
+
+.open:focus-visible,
+.move:focus-visible {
+  outline-offset: var(--focus-inset);
+}
+
+/* The open place: heavier, not a colour alone. */
+.open[aria-current] .name {
+  font-weight: var(--font-weight-bold);
+}
+
+.open[aria-current] svg {
+  stroke-width: 2.5;
+}
+
+.name {
+  font-size: var(--app-row-title);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.move,
+.handle {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  flex: none;
+  height: var(--target-touch);
+  justify-content: center;
+  width: var(--target-touch);
+}
+
+.move {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.move:active:not(:disabled) {
+  background: var(--color-app-fill);
+}
+
+.move:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* The page must not scroll under a finger that drags. */
+.handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.row[data-held] .handle {
+  cursor: grabbing;
+}
+
+.said {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}

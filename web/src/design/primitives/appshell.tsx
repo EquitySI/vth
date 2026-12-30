@@ -3,9 +3,9 @@ import css from "./appshell.module.css";
 import { DeviceProvider, ShellSlotsProvider, useViewportWidth, widthClassOf, type ShellSlots, type WidthClass } from "./device";
 import { Icon, type IconName } from "./icons";
 
-// The app (tablet and phone): only two places, Chat and Agents. Below 700 pt a bottom tab bar, from 700 a side rail.
-// The width decides, not the device. The system menu (theme, language) is one small button at the end of the bar or
-// the foot of the rail; it is not a tab.
+// The app (tablet and phone): its places in the person's own order. Below 700 pt a bottom tab bar with the first few and
+// More; from 700 a side rail with all of them, the ones the bar has no room for under a line, and Arrange at its foot. The
+// width decides which, not the device.
 
 export interface Destination {
   id: string;
@@ -14,46 +14,60 @@ export interface Destination {
 }
 
 export interface AppShellProps {
-  destinations: Destination[];
+  /** In the bar of a phone, and first in a tablet's rail. */
+  destinations: readonly Destination[];
+  /** Under More on a phone, below the line of a tablet's rail. */
+  more?: readonly Destination[] | undefined;
   /** The destination the open view belongs to. */
   active: string | null;
   onNavigate: (id: string) => void;
-  /** The system menu's button: the last item of a phone's bar, the foot of a tablet's rail. */
-  menu: ReactNode;
+  /** Opens every place in one list, where they are put in order. */
+  onMore: () => void;
   /** The paired PC, for the line under a large title. */
   host?: ShellSlots["host"] | undefined;
   /** The connection banner, at the top. */
   banner?: ReactNode | undefined;
+  /** A sheet of the shell's own, over the screen. */
+  sheet?: ReactNode | undefined;
   children: ReactNode;
 }
 
-export function AppShell({ destinations, active, onNavigate, menu, host, banner, children }: AppShellProps) {
+function NavButton({ icon, label, active, current, onPress }: { icon: IconName; label: string; active: boolean; current: "page" | "true"; onPress: () => void }) {
+  return (
+    <button type="button" className={css.navButton} data-active={active || undefined} aria-current={active ? current : undefined} onClick={onPress}>
+      <span className={css.navIcon}>
+        <Icon name={icon} size={24} />
+      </span>
+      <span className={css.navLabel}>{label}</span>
+    </button>
+  );
+}
+
+export function AppShell({ destinations, more = [], active, onNavigate, onMore, host, banner, sheet, children }: AppShellProps) {
   const width = useViewportWidth();
   const widthClass: WidthClass = widthClassOf(width);
   const phone = widthClass === "phone";
-  const items = destinations.map((destination) => (
+  const item = (destination: Destination) => (
     <li key={destination.id} className={css.navItem}>
-      <button
-        type="button"
-        className={css.navButton}
-        data-active={destination.id === active || undefined}
-        aria-current={destination.id === active ? "page" : undefined}
-        onClick={() => onNavigate(destination.id)}
-      >
-        <span className={css.navIcon}>
-          <Icon name={destination.icon} size={24} />
-        </span>
-        <span className={css.navLabel}>{destination.label}</span>
-      </button>
+      <NavButton icon={destination.icon} label={destination.label} active={destination.id === active} current="page" onPress={() => onNavigate(destination.id)} />
     </li>
-  ));
+  );
   return (
     <DeviceProvider value={{ platform: "app", widthClass }}>
       <div className={css.app} data-width={widthClass} data-platform="app">
         {phone ? null : (
           <nav className={css.sideRail} aria-label="Main navigation">
-            <ul className={css.navList}>{items}</ul>
-            <div className={css.railFoot}>{menu}</div>
+            <div className={css.railPlaces}>
+              <ul className={css.navList}>{destinations.map(item)}</ul>
+              {more.length > 0 ? (
+                <ul className={css.navList} data-more="">
+                  {more.map(item)}
+                </ul>
+              ) : null}
+            </div>
+            <div className={css.railFoot}>
+              <NavButton icon="sliders" label="Arrange" active={false} current="true" onPress={onMore} />
+            </div>
           </nav>
         )}
         <div className={css.column}>
@@ -64,12 +78,15 @@ export function AppShell({ destinations, active, onNavigate, menu, host, banner,
           {phone ? (
             <nav className={css.tabBar} aria-label="Main navigation">
               <ul className={css.navList} data-direction="row">
-                {items}
-                <li className={css.menuItem}>{menu}</li>
+                {destinations.map(item)}
+                <li className={css.navItem}>
+                  <NavButton icon="more" label="More" active={more.some((destination) => destination.id === active)} current="true" onPress={onMore} />
+                </li>
               </ul>
             </nav>
           ) : null}
         </div>
+        {sheet}
       </div>
     </DeviceProvider>
   );
