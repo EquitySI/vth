@@ -42,6 +42,16 @@ describe("the review", () => {
     expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"), "official")).toBe("Roll back yahoo-chart to 1.0.0 (3f9a7c1)");
     expect(mainLabel(review({}, "remove"), "official")).toBe("Remove yahoo-chart");
   });
+  it("reads the file of a profile and the recipe of a dataset, and null from a server that sends neither", () => {
+    const profile = review({ kind: "profile", manifest: { market_id: "tight", file: "tight.yaml", path: "/srv/vth/profiles/tight.yaml", text: "# from\nmarket_id: tight\n" } });
+    expect([profile.file, profile.path, profile.text, profile.recipe]).toEqual(["tight.yaml", "/srv/vth/profiles/tight.yaml", "# from\nmarket_id: tight\n", null]);
+    const recipe = { requests: [], hosts: [], limits: { requests: 4, symbols: 200 } };
+    expect(review({ kind: "dataset", manifest: { recipe, symbols: 35 } })).toMatchObject({ recipe, symbols: 35, path: null, text: null });
+    // A group is not counted yet: null, never 0.
+    expect(review({ kind: "dataset", manifest: { recipe, symbols: null } }).symbols).toBeNull();
+    const older = review({ kind: "profile", manifest: { market_id: "tight", file: "tight.yaml" } });
+    expect([older.file, older.path, older.text, older.recipe, older.symbols]).toEqual(["tight.yaml", null, null, null, null]);
+  });
   it("names the plugin by its tier in the title, the main button and the result", () => {
     const { name: id, version } = INSTALL;
     for (const [tier, name] of [["official", "yahoo-chart"], ["community", "equitysi/yahoo-chart"], [null, "equitysi/yahoo-chart"]] as const) {

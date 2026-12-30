@@ -52,6 +52,14 @@ in the page's sandbox), a profile and a dataset, and true for a Python package. 
 profile or dataset, `manifest` is the dry run's (`[tool.vth]`, the profile's `market_id`, the
 dataset's `hosts`), and `files` and `size_bytes` are 0.
 
+The `manifest` of a profile also has `path`, the full path of the one file it writes, and `text`, all
+that is written there: `apply` writes those bytes. A profile whose text would be over 20 000 bytes is
+refused. The `manifest` of a dataset also has `recipe` (`requests`, each with its `source`, `market`,
+`interval`, `symbols` or `group`, and `start`; `hosts`; and `limits`, the most requests and symbols of a
+recipe) and `symbols`, how many symbols the requests list. `symbols` is `null` when a request names a
+group: the review asks no data vendor, so a group is counted when the recipe runs. `requests` is still
+the number of requests.
+
 `widened` names the permissions, hosts (the `connect` origins of a JS plugin) and credentials that the
 new version asks for and the installed one does not. An update, or a way back, that adds nothing has
 three empty lists; a first install lists all of them. For a package or a dataset, the manifest of the

@@ -1,4 +1,4 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
@@ -137,6 +137,12 @@ export interface Review {
   /** A profile: the market it holds the rules of, and the file it is in the profiles folder. */
   market: string | null;
   file: string | null;
+  /** A profile: the whole path of that file, and the text that is written. Null from a server that does not say. */
+  path: string | null;
+  text: string | null;
+  /** A dataset: what it downloads, and how many symbols it lists; null when a request names a group. */
+  recipe: EntryRecipe | null;
+  symbols: number | null;
   /** A package: the name pip knows it by, the module it imports as, and the contract revision it was built for. */
   distribution: string | null;
   imports_as: string | null;
@@ -148,7 +154,7 @@ export interface Review {
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
-  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; file?: unknown; runtime?: unknown } = review.manifest ?? {};
+  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { runtime?: unknown } = review.manifest ?? {};
   const widened = review.widened;
   const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts], credentials: [...(widened.credentials ?? [])], compared: review.compared !== false } : null;
   const asks = added !== null && added.permissions.length + added.hosts.length + added.credentials.length > 0;
@@ -176,6 +182,10 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     widened: review.from_version !== null && asks ? added : null,
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
     file: typeof manifest.file === "string" ? manifest.file : null,
+    path: manifest.path ?? null,
+    text: manifest.text ?? null,
+    recipe: manifest.recipe ?? null,
+    symbols: manifest.symbols ?? null,
     distribution: review.distribution ?? null,
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,

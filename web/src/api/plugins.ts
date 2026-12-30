@@ -229,7 +229,22 @@ export interface ChangeReview {
   to_version: string | null;
   commit: string | null;
   source_url: string | null;
-  manifest: { permissions?: string[]; connect?: string[]; hosts?: string[]; sends?: string; host_api?: number; credentials?: string[] } | null;
+  /** A profile also has its `market_id`, `file`, the full `path` it is written to and the `text` that is written; a dataset
+   *  its `recipe` and how many `symbols` it lists, null when a request names a group (CCR-41-33). */
+  manifest: {
+    permissions?: string[];
+    connect?: string[];
+    hosts?: string[];
+    sends?: string;
+    host_api?: number;
+    credentials?: string[];
+    market_id?: string;
+    file?: string;
+    path?: string;
+    text?: string;
+    recipe?: EntryRecipe;
+    symbols?: number | null;
+  } | null;
   widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
   /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
   compared?: boolean | undefined;

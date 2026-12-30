@@ -182,6 +182,11 @@ export const plugins: Readonly<Record<string, string>> = {
   "Plugins come from the default repository": "Plugin lấy từ kho mặc định",
   "The package did not say what it sends, or to whom.": "Gói không nói nó gửi gì, hay gửi cho ai.",
   "The package's own words, from its manifest": "Lời của chính gói, trích từ manifest của nó",
+  // The review of a profile and of a dataset (FINAL-6705).
+  "The file": "Tệp",
+  "Its first line says where it came from.": "Dòng đầu cho biết tệp đến từ đâu.",
+  "The group {} is counted when it runs, {n} symbols at most": "Nhóm {} được đếm khi công thức chạy, nhiều nhất {} mã",
+  "Past bars, once: a recipe never starts a live feed.": "Bar đã qua, một lần: công thức không bao giờ mở luồng trực tiếp.",
   "in your profiles folder": "trong thư mục hồ sơ của bạn",
   "This page cannot be changed": "Không đổi được trang này",
   "This profile cannot be changed": "Không đổi được hồ sơ này",

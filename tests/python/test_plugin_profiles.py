@@ -137,6 +137,41 @@ def test_a_dry_run_writes_nothing(shelf: Shelf) -> None:
     assert plugin_profiles.record_of(ITEM) is None
 
 
+def test_the_review_shows_the_path_and_the_bytes_the_install_writes(shelf: Shelf) -> None:
+    commit = shelf.release("profile", "simple-spot", "1.0.0", {"profile.yaml": SPOT})
+    review = _install(shelf, dry_run=True)["manifest"]
+    target = shelf.settings.profiles_dir / "my_spot.yaml"
+    assert {k: review[k] for k in ("kind", "market_id", "file", "path")} == {
+        "kind": "profile", "market_id": "my_spot", "file": "my_spot.yaml", "path": str(target),
+    }  # fmt: skip
+    assert review["text"].startswith(f"# installed from {ITEM} 1.0.0 {commit}\n")
+    assert not target.exists()
+    assert _install(shelf)["status"] == "changed"
+    assert Path(review["path"]).read_bytes() == review["text"].encode()
+
+
+def test_the_review_shows_the_text_of_a_file_with_the_setup_object_under_profile(
+    shelf: Shelf,
+) -> None:
+    """What is written is the setup object alone, so that is what the review shows."""
+    setup = f"market_id: my_spot\nkind: spot\n{BODY}# Phí <script>alert(1)</script>\n"
+    shelf.release("profile", "simple-spot", "1.0.0", {"profile.yaml": _v1(setup)})
+    review = _install(shelf, dry_run=True)["manifest"]
+    assert "changelog" not in review["text"] and "market_id: my_spot" in review["text"]
+    _install(shelf)
+    assert Path(review["path"]).read_bytes() == review["text"].encode()
+
+
+def test_a_profile_whose_written_text_is_over_the_limit_is_refused(shelf: Shelf) -> None:
+    """The review shows the whole file, so it holds at most ``PROFILE_BYTES`` with its comment."""
+    room = plugin_profiles.PROFILE_BYTES - len(SPOT) - 3
+    shelf.release("profile", "simple-spot", "1.0.0", {"profile.yaml": f"{SPOT}# {'x' * room}\n"})
+    for dry_run in (True, False):
+        with pytest.raises(ConfigError, match="20000 bytes"):
+            _install(shelf, dry_run=dry_run)
+    assert _files(shelf) == []
+
+
 @pytest.mark.parametrize(
     ("text", "problem"),
     [

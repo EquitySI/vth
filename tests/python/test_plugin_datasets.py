@@ -251,6 +251,43 @@ def test_a_dry_run_sends_nothing_to_the_vendor(shelf: Shelf, vendor: Vendor) -> 
     assert not _parquet(shelf).exists()
 
 
+@pytest.mark.parametrize(
+    ("requests", "symbols"),
+    [
+        ([["AAAUSDT", "BBBUSDT"]], 2),
+        ([["AAAUSDT", "BBBUSDT"], ["CCCUSDT"]], 3),
+        ([["AAAUSDT", "BBBUSDT"], "top"], None),
+        (["top"], None),
+    ],
+)
+def test_the_review_shows_the_recipe_and_its_symbols_and_opens_no_connection(
+    shelf: Shelf,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    requests: list[Any],
+    symbols: int | None,
+) -> None:
+    """A group is counted when the recipe runs: only its vendor knows its size, and a review asks
+    no vendor. It is null then, never 0."""
+    fake_vendor.serve(monkeypatch, "binance")
+
+    def no_transport(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a review opens no connection")
+
+    monkeypatch.setattr(plugin_datasets, "_http", no_transport)
+    monkeypatch.setattr(httpx.Client, "send", no_transport)
+    named = {"source": "binance", "market": "spot-usdt", "interval": "1d", "start": "2020-01-01"}
+    text = _recipe(
+        requests=[
+            {**named, "group": one} if isinstance(one, str) else {**named, "symbols": one}
+            for one in requests
+        ]
+    )
+    shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": text})
+    review = _install(shelf, dry_run=True)["manifest"]
+    assert review["recipe"] == plugin_datasets.recipe_rows(plugin_datasets.check_recipe(text))
+    assert (review["requests"], review["symbols"]) == (len(requests), symbols)
+
+
 def test_a_dataset_vth_did_not_install_is_never_written_over(
     shelf: Shelf,  # noqa: F811
     vendor: Vendor,

@@ -257,8 +257,13 @@ def place_dataset(
         "sends": recipe.sends, "requests": len(recipe.requests),
     }  # fmt: skip
     after = {"version": version, "commit": commit}
-    if dry_run:
-        return _doc(action, item_id, _state(mine), after, "dry_run", manifest)
+    if dry_run:  # the review of a change (CCR-41-33); it asks no vendor, so a group has no size
+        listed = [len(r.symbols) for r in recipe.requests if r.symbols]
+        shown = {
+            "recipe": recipe_rows(recipe),
+            "symbols": sum(listed) if len(listed) == len(recipe.requests) else None,
+        }
+        return _doc(action, item_id, _state(mine), after, "dry_run", {**manifest, **shown})
     http = _http(cancel, notice)
     legs = [
         {"source": r.source, "market": r.market, "symbols": _symbols(r, http), "start": r.start}
