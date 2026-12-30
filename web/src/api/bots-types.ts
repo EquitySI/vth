@@ -23,6 +23,8 @@ export interface BotStats {
 export interface BotAvatar {
   style: number;
   tint: number | null;
+  /** A colour of one's own, `#rrggbb`; an older PC does not send it. */
+  custom?: string | null;
   picture: { mime: string; bytes: number; sha256: string; path: string } | null;
 }
 

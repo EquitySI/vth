@@ -39,6 +39,8 @@ const runs: string[][] = [];
 const streams: PendingStream[] = [];
 /** The stored messages of a session, by id (`chat sessions show`). */
 let messages: Record<string, unknown[]> = {};
+/** The stored rows of a session's turns, by id. */
+let items: Record<string, unknown[]> = {};
 /** A read of this command waits for `open` (a slow answer, to see the loading parts). */
 let held: { command: string; open: Promise<void> } | null = null;
 let made = 0;
@@ -70,7 +72,7 @@ function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transpor
       if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
       if (a === "chat" && b === "sessions" && c === "show") {
         const found = sessions.find((one) => (one as { id: string }).id === argv[3]);
-        return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: found, messages: messages[argv[3] ?? ""] ?? [] } };
+        return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: found, messages: messages[argv[3] ?? ""] ?? [], items: items[argv[3] ?? ""] ?? [] } };
       }
       if (a === "bots" && b === "schedules" && c === "list") {
         return { ok: true, schema: "vt.bots.schedules.list.v1", data: { items: [{ bot_id: "analyst", id: "morning-report", name: "Morning report" }], total: 1, scheduler: { enabled: true, running: true } } };
@@ -153,6 +155,7 @@ const STORED = [
 beforeEach(() => {
   localStorage.clear();
   messages = {};
+  items = {};
   held = null;
   made = 0;
   levels = {};
@@ -416,6 +419,42 @@ describe("loading, updating and busy", () => {
       again();
       expect(await screen.findByText("Posted by someone else.")).toBeInTheDocument();
       expect(screen.queryByText("Updating")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the rows of a turn another window runs come as it runs, each once, with the time of a call; then the answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const working = { ...CHAT, work: { state: "working", activity: "tool", since: "2026-11-30T09:29:40Z", needs: null } };
+      const call = { id: "1", kind: "tool", at: "2026-11-30T09:29:41Z", name: "Bash", input: "vth runs list", state: "running", message_id: "m_1" };
+      const listed: unknown[] = [working];
+      messages = { s_1: STORED.slice(0, 1) };
+      items = { s_1: [call] };
+      setTransport(transport([harness("claude")], listed));
+      renderChat("/chat?session=s_1");
+      const log = await screen.findByRole("log");
+      expect(await within(log).findByText("Bash vth runs list")).toBeInTheDocument();
+      expect(screen.getByText(/is replying to a message from another device/)).toBeInTheDocument();
+
+      items = { s_1: [{ ...call, state: "done", output: "3 runs", ms: 4200 }, { id: "2", kind: "notice", at: call.at, text: "Took a second look", message_id: "m_1" }] };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(within(log).getByText("Took a second look")).toBeInTheDocument();
+      expect(within(log).getAllByText("Bash vth runs list")).toHaveLength(1);
+      expect(within(log).getByText("4.2 s")).toBeInTheDocument();
+
+      listed[0] = { ...working, work: { ...working.work, state: "done", activity: null } };
+      messages = { s_1: STORED };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(within(log).getAllByText("Equity is up 0.4 %.")).toHaveLength(1);
+      expect(within(log).getAllByText("Bash vth runs list")).toHaveLength(1);
+      expect(within(log).getAllByText("Took a second look")).toHaveLength(1);
+      expect(screen.queryByText(/is replying to a message/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

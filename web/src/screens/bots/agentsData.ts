@@ -6,6 +6,7 @@ import { SKILL_NAMES } from "../../design/contract/agentSkills";
 import type { AgentTemplate } from "../../design/contract/agentTemplates";
 import type { DepartmentRow } from "../../design/contract/bots";
 import type { HarnessId } from "../../design/contract/chatStream";
+import { artTint } from "../../design/primitives";
 
 // The Agents list as data (UX11-34) over what the PC answers: `bots list` (with `replying`, `paused`, `last_spoke_at`),
 // `departments list`, `chat sessions list`, `bots avatar` for each agent and `bots templates list` (with `role`,
@@ -34,6 +35,8 @@ export interface AvatarRead {
   bot_id: string;
   style: number;
   tint: number | null;
+  /** A colour of one's own, `#rrggbb`; an older PC does not send it. */
+  custom?: string | null;
   picture: { mime: string; bytes: number; sha256: string; path: string; base64?: string } | null;
 }
 
@@ -41,6 +44,7 @@ export interface AvatarRead {
 export interface AgentFace {
   style: number;
   tint: number | null;
+  custom?: string | null | undefined;
   /** `data:image/png;base64,...`, or null for the generated mark. */
   src: string | null;
 }
@@ -69,14 +73,21 @@ export function statusOf(bot: Pick<BotInfo, "enabled" | "replying" | "paused">):
   return bot.paused ? "paused" : "idle";
 }
 
-/** The art of a mark the PC keeps: the seed is the name, as the design draws it. */
-export const artOf = (name: string, face: Pick<AgentFace, "style" | "tint"> | null): AvatarArt => ({
+const OWN_COLOUR = /^#[0-9a-f]{6}$/i;
+
+/** The art of a mark the PC keeps: the seed is the name, as the design draws it. A colour that is not `#rrggbb` is none. */
+export const artOf = (name: string, face: Pick<AgentFace, "style" | "tint" | "custom"> | null): AvatarArt => ({
   style: face?.style ?? 0,
   seed: name,
   tint: face?.tint ?? null,
-  custom: null,
+  custom: face?.custom && OWN_COLOUR.test(face.custom) ? face.custom : null,
   picture: null,
 });
+
+/** The tint `bots avatar` writes for a mark, when the PC has the mark `was`. No option of the command takes a tint or a
+ * colour away, so "Follow the name" over one of them writes the tint the name gives; over none it writes none. */
+export const writtenTint = (art: AvatarArt, was: Pick<AgentFace, "tint" | "custom"> | null): number | null =>
+  art.tint ?? (art.custom === null && was !== null && (was.tint !== null || Boolean(was.custom)) ? artTint(art) : null);
 
 export const pictureSrc = (read: AvatarRead): string | null => (read.picture?.base64 ? `data:${read.picture.mime};base64,${read.picture.base64}` : null);
 

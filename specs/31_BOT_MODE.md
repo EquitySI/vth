@@ -884,9 +884,31 @@ Times are UTC `YYYY-MM-DDTHH:MM:SSZ`. Paths in JSON are relative to the home (ne
 The Father: `"kind": "father"`, `"department": null`, `"is_head": false`. `stats.files` counts
 regular files below `files/` (no links), recursively.
 
-`bots list` and `bots show` add `"avatar": {"style": 3, "tint": 2, "picture": null}`, the data of `bots avatar`
-without a call for each agent. `tint` and `picture` may be null; a picture is `{"mime", "bytes", "sha256"}`, never its
+`bots list` and `bots show` add `"avatar": {"style": 3, "tint": 2, "custom": null, "picture": null}`, the data of
+`bots avatar` without a call for each agent. `custom` is a colour of the person's own, `#` and six hex digits in lower
+case (`bots avatar <bot_id> --custom '#2f6f9f'`; anything else is `BOT_INVALID`, reason `custom`). It stands in the
+tint's place: `--custom` clears the tint and `--tint` the colour, both together are refused (reason `options`), and
+`--style` alone keeps either. Each of the three drops a picture. `tint`, `custom` and `picture` may be null, and an
+`avatar.json` without `custom` reads as null; a picture is `{"mime", "bytes", "sha256"}`, never its
 content, which `bots avatar --read` gives. A client that does not know the field ignores it.
+
+`bots needs <bot_id>` (`vt.bots.needs.v1`) lists what the bot needs from the person, newest first: rows of the kinds
+`failed`, `confirmation`, `share` and `question`, each `{id, kind, title, detail, at, session, command}`. A question is
+
+```json
+{"id": "question:m_0123456789ab", "kind": "question", "title": "Asks you something",
+ "detail": "Shall I fill the gaps?", "at": "2026-12-31T05:00:00Z", "session": "s_0123456789ab", "command": null}
+```
+
+A chat of the bot gives one when all of this holds; no model is asked:
+
+- its newest message is an answer of the bot, and no turn of the chat runs ([Spec 29](29_CHAT_HARNESSES.md) section 5.4);
+- the last line of that answer that is not empty and is in no fenced code block ends with `?` or the full-width `？`;
+  `detail` is that line, cut at 200 characters;
+- the message before it did not come from another agent (`by_agent`, Spec 29 section 5.1).
+
+The row goes when a message is written in that chat, and with `--seen`. The chat database is only read; one that lacks
+a column of a later version counts as one where no turn runs and no agent wrote.
 
 `Department` (the `data` of `vt.departments.show.v1`, `create`, `edit`; items of `list`):
 
