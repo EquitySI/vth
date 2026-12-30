@@ -158,7 +158,7 @@ def test_a_halt_raises_live_halted_with_the_words_of_the_spec(
         "Reason: halted from work phone."
     )
     assert alert["ref"] == "fake:main"
-    assert alert["link"] == "/connectors?account=fake:main"
+    assert alert["link"] == "/live/accounts?account=fake:main"
     assert alert["time"] == "2026-12-06T09:00:00Z"
     assert alert["count"] == 1
     assert alert["details"] == {
@@ -294,7 +294,7 @@ def test_an_account_that_needs_a_step_raises_required_once(
     assert alert["severity"] == "warning"
     assert alert["subject"] == "fake-two:desk needs a sign-in"
     assert alert["ref"] == "fake-two:desk"
-    assert alert["link"] == "/connectors?account=fake-two:desk"
+    assert alert["link"] == "/live/accounts?account=fake-two:desk"
     assert alert["details"] == {
         "account": "fake-two:desk",
         "environment": "LIVE",

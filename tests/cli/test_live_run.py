@@ -36,6 +36,7 @@ KEYS = {
     "strategy",
     "members",
     "switch_deferred",
+    "run_mode",
 }
 
 Out = Any

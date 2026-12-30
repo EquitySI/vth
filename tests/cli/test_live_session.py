@@ -63,8 +63,8 @@ from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import ConnectorService, _busy
 from vector_trading.errors import ConfigError
-from vector_trading.services import data as data_service
 from vector_trading.services import (
+    alpha_sources,
     follows,
     live,
     live_process,
@@ -73,9 +73,11 @@ from vector_trading.services import (
     live_wait,
     paper,
 )
+from vector_trading.services import data as data_service
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_want import Want
+from vector_trading.services.profiles import get_profile
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import evidence
@@ -2695,6 +2697,102 @@ def test_a_stop_during_the_start_is_kept(world: World, monkeypatch: pytest.Monke
     world.start()
     world.until(lambda: world.outcome is not None)
     assert world.end()["stop"]["code"] == "LIVE_SESSION_STOPPED"
+
+
+# -- a version on paper or live (section 14.13) ----------------------------------------------------
+
+
+@pytest.fixture
+def versioned(world: World, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """The alpha ``steady`` saved as ``core@1``, with its evidence; the call puts it on the account
+    from the bar ``hour`` on. A mode or symbols are stored as ``strategies assign`` stores them."""
+    with strategy_db.connect(world.settings) as conn:
+        held = alpha_sources.record(conn, ALPHA, "steady", "save", T0)
+    member = {"alpha": "steady", "source_hash": held, "params": {"weight": 0.2}, "weight": 1.0,
+              "first_saved": strategy_db.stamp(T0)}  # fmt: skip
+    pins = {
+        "members": [member], "operators": [], "backtest": {}, "risk": {}, "warnings": [],
+        "data": {"dataset": "feed", "interval": "60m"},
+        "profile": {"id": "binance_spot",
+                    "content": get_profile(world.settings, "binance_spot").to_dict()},
+        "metrics": {"out_of_sample": {}, "in_sample": {}, "equal_weight": {}},
+    }  # fmt: skip
+    with strategy_db.connect(world.settings) as conn:
+        strategy_db.add_version(conn, "core", "fit1", None, pins, "", "t:t", strategy_db.stamp(T0))
+    monkeypatch.setattr(evidence, "reproducible", lambda *args: (True, "reproduced."))
+    monkeypatch.setattr(evidence, "paper_stage", lambda *args: (True, "Paper stage: passed."))
+
+    def put(hour: int, mode: str | None = None, symbols: list[str] | None = None) -> None:
+        with strategy_db.connect(world.settings) as conn:
+            strategy_db.add_assignment(
+                conn, KEY, "assign", ("core", 1), strategy_db.stamp(T0 + HOUR * hour), "ap_t", [],
+                "t:t", strategy_db.stamp(T0), run_mode=mode, symbols=symbols,
+            )  # fmt: skip
+
+    return put
+
+
+OF_THE_SLOT = {"alpha": None, "dataset": None}
+
+
+def test_a_session_on_paper_decides_every_bar_and_sends_nothing(
+    world: World, versioned: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It needs no paper stage, and its bars are decisions without an order."""
+    monkeypatch.setattr(evidence, "paper_stage", lambda *args: (False, "Paper stage: 0 of 100."))
+    versioned(-9, "paper")
+
+    ended = world.play("03:30", **OF_THE_SLOT)
+
+    assert ended["evidence"] == "Paper: no order is sent. reproduced."
+    assert ended["counts"] == {"decided": 4, "skipped": 0, "failed": 0, "orders": 0, "errors": 0}
+    assert world.sends() == [] and not any(row.startswith("POST") for row in world.reached)
+    with strategy_db.connect(world.settings) as conn:
+        assert len(strategy_db.decisions_of(conn, KEY, ("core", 1), dry_run=True)) == 4
+        assert strategy_db.decisions_of(conn, KEY, ("core", 1), dry_run=False) == []
+
+
+def test_a_session_on_paper_needs_a_reproduced_version(
+    world: World, versioned: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evidence, "reproducible", lambda *args: (False, "never reproduced."))
+    versioned(-9, "paper")
+
+    with pytest.raises(ConnectorError, match=r"never reproduced\. Nothing was started\.") as caught:
+        world.play("01:30", **OF_THE_SLOT)
+    assert caught.value.code == "LIVE_SESSION_NO_EVIDENCE"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("paper", ("live",)), ("live", ("paper",)), (None, ("live", ["BTCUSDT"]))],
+    ids=["paper to live", "live to paper", "another symbol"],
+)
+def test_a_change_with_a_session_running_ends_it_at_its_bar(
+    world: World, versioned: Callable[..., None], before: str | None, after: tuple[Any, ...]
+) -> None:
+    versioned(-9, before)
+
+    ended = world.play("04:30", [("01:30", lambda: versioned(2, *after))], **OF_THE_SLOT)
+
+    assert ended["stop"]["code"] == "LIVE_SESSION_ERROR"
+    assert ended["stop"]["message"].endswith(
+        f"account '{KEY}' does not run what its session was started with any more. Start it again."
+    )
+    assert world.hours() == ([] if before == "paper" else [0, 1])
+    with strategy_db.connect(world.settings) as conn:
+        rows = conn.execute("SELECT bar FROM strategy_decisions ORDER BY bar").fetchall()
+    assert [row["bar"] for row in rows] == ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]
+
+
+def test_a_mode_that_says_the_same_does_not_end_a_session(
+    world: World, versioned: Callable[..., None]
+) -> None:
+    versioned(-9)
+
+    ended = world.play("03:30", [("01:30", lambda: versioned(2, "live"))], **OF_THE_SLOT)
+
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED" and world.hours() == [0, 1, 2, 3]
 
 
 # -- the commands ----------------------------------------------------------------------------------
