@@ -209,7 +209,7 @@ test.describe("Plugins", () => {
     const panel = page.getByRole("heading", { level: 2, name: "Create a plugin" });
     await expect(panel).toBeVisible();
     await expect(page.getByText("npm run build", { exact: true })).toBeVisible();
-    await expect(page.getByText("vth plugins js-install your-name/my-plugin --path dist", { exact: true })).toBeVisible();
+    await expect(page.getByText("vth plugins js-install your-login/my-page --path dist", { exact: true })).toBeVisible();
     await expect(page.getByText("No dynamic import", { exact: true })).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/plugins-create.png`, fullPage: true });
     await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -217,6 +217,24 @@ test.describe("Plugins", () => {
     await expect(panel).toHaveCount(0);
     // The page reads what it read before UX-08m: the catalog and the offers through its own API, nothing elsewhere.
     expect(sent.filter((line) => line.includes("://"))).toEqual([]);
+  });
+
+  test("Create a plugin has the template of each kind, and its kind in the address", async ({ page }) => {
+    await page.goto("/plugins?create=1");
+    const choice = page.getByRole("group", { name: "What will you create?" });
+    await expect(choice.getByRole("radio")).toHaveCount(5);
+    await expect(choice.getByRole("radio", { name: /^Page/ })).toBeChecked();
+    await expect(page.getByText("make new TYPE=page OWNER=your-login SLUG=my-page", { exact: true })).toBeVisible();
+    // The address holds the choice, so the button is on once the address changed: `check()` looks before that.
+    await choice.getByRole("radio", { name: /^Connector/ }).click();
+    await expect(page).toHaveURL(/\/plugins\?create=1&kind=connector$/);
+    await expect(choice.getByRole("radio", { name: /^Connector/ })).toBeChecked();
+    await page.reload();
+    await expect(choice.getByRole("radio", { name: /^Connector/ })).toBeChecked();
+    for (const line of ["make new TYPE=connector OWNER=your-login SLUG=my-connector", "make check TYPE=connector ENTRY=connector/your-login/my-connector"]) await expect(page.getByText(line, { exact: true })).toBeVisible();
+    // The part on Vite is of a page.
+    await expect(page.getByText("npm run build", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/plugins-create-connector.png`, fullPage: true });
   });
 
   test("the marketplace shows every entry, or why it did not load, and opens in place of an empty Plugins", async ({ page }) => {
