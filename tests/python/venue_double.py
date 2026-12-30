@@ -77,6 +77,8 @@ START = datetime(2026, 3, 24, 3, tzinfo=UTC)
 OPEN = ("NEW", "PARTIALLY_FILLED", "PENDING", "UNKNOWN")
 #: Names the file to which a ``CodedVenue`` of another process writes what the core tells it.
 TOLD_FILE = "VENUE_DOUBLE_TOLD"
+#: Names the file with the time of day of a stand-in venue and of every process that uses it.
+CLOCK_FILE = "VENUE_DOUBLE_CLOCK"
 WRITES = ("POST", "DELETE")
 
 
@@ -91,6 +93,19 @@ class Clock:
 
     def advance(self, length: timedelta) -> None:
         self.now += length
+
+
+def wall_clock() -> datetime:
+    """The time in the file of ``CLOCK_FILE``, else the PC's."""
+    path = os.environ.get(CLOCK_FILE)
+    return datetime.fromisoformat(Path(path).read_text()) if path else datetime.now(UTC)
+
+
+def tell_time(service: Any) -> None:
+    """Give the module of the connector service that clock."""
+    if os.environ.get(CLOCK_FILE):
+        service.utc_now = wall_clock
+        service.ConnectorService.__init__.__kwdefaults__["clock"] = wall_clock
 
 
 def coin(symbol: str) -> dict[str, str]:
@@ -174,7 +189,8 @@ class Exchange:
     # -- what a test sets and reads --
 
     def inject(self, answer: str | Answer, method: str = "POST", path: str = "") -> None:
-        """Answer the next ``method`` request whose path ends so with a fault instead."""
+        """Answer the next ``method`` request whose path ends so with a fault instead. With ``lost``
+        the venue does what was asked, and then the connection ends without an answer."""
         self._faults.append((method, path, answer))
 
     @property
@@ -283,6 +299,9 @@ class Exchange:
             method, end, answer = fault
             if request.method == method and path.endswith(end):
                 self._faults.remove(fault)
+                if answer == "lost":
+                    self._answer(request, path, body)
+                    raise httpx.ReadTimeout("no answer")
                 return (FAULTS[answer] if isinstance(answer, str) else answer)(request)
         status, found = self._answer(request, path, body)
         return httpx.Response(status, json=found)
@@ -1161,6 +1180,12 @@ def serve(module):
     venue_double.serve_all(*@IDS@, checks=@CHECKS@, bare=@BARE@)
 
 
+def tell_time(module):
+    import venue_double
+
+    venue_double.tell_time(module)
+
+
 def pass_on(module):
     real, path = module.child_env, os.environ["PYTHONPATH"]
     module.child_env = lambda *given: {**real(*given), "PYTHONPATH": path}
@@ -1169,6 +1194,7 @@ def pass_on(module):
 class After(importlib.abc.MetaPathFinder):
     does = {
         "vector_trading.connectors.registry": serve,
+        "vector_trading.connectors.service": tell_time,
         "vector_trading.services.live_process": pass_on,
     }
 
@@ -1232,7 +1258,7 @@ def answer_from(
     """The answer of the venue whose state is the file ``book``."""
     with open(wire, "a", encoding="utf-8") as lines:
         lines.write(f"{request.method} {request.url.host} {request.url.path}\n")
-    venue = Exchange(lambda: datetime.now(UTC), coded=coded, bare=bare)
+    venue = Exchange(wall_clock, coded=coded, bare=bare)
     kept = Path(book)
     venue.settles = True
     if kept.exists():
@@ -1241,6 +1267,7 @@ def answer_from(
         for row in venue.orders.values():
             if row["status"] == "NEW" and venue.reached(row):
                 venue.fill(row["id"])
-    answered = venue.handler(request)
-    venue.save(kept)
-    return answered
+    try:
+        return venue.handler(request)
+    finally:
+        venue.save(kept)
