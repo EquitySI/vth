@@ -549,6 +549,14 @@ newest first.
 - `Metrics = {sharpe_ratio: num?, cagr: num?, max_drawdown: num?, win_rate: num?, turnover: num?}`, or an error `{code: str, message: str}` (at most 500 characters).
 - `before` is `null` when the alpha has no old revision (the card shows "new").
 
+### 4.47a `vt.alphas.setup.v1`: `lookahead` **[spec]**
+
+The answer of `vth alphas setup NAME --lookahead` ([04_alphas_profiles.md](04_alphas_profiles.md) A7);
+`null` without the option. The rest of the schema is in [Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md) §4.2.
+
+- `lookahead = {status: enum(passed,refused,skipped), cells_checked: int, bars_tested: int, seconds: num, text: str}?`.
+- `refused` adds a row to `checks`: `{id: "lookahead:CELL", kind: "lookahead", severity: "refused", text: str}`.
+
 ### 4.48 `vt.alphas.auto_eval.v1` **[spec]**
 
 The switch of those evaluations, from `vth alphas auto-eval [on|off]`: `{enabled: bool}`. It is

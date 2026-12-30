@@ -1437,6 +1437,13 @@ The subtitle is the latest run, the file and the owner (`owner` of `alphas show`
 section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
 deleted, and nothing when the owner is not known.
 
+Setup tab: Run and Run grid ask `alphas setup NAME ... --lookahead` first ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2), as a streamed command that Stop cancels. The run bar says "Checking for look-ahead". `passed` and
+`skipped` start the run and Checks shows the text. `refused` adds a refused row to Checks, starts no run and keeps Run
+off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
+for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
+is said in the run bar and nothing starts.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 

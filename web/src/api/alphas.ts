@@ -195,6 +195,17 @@ export interface SetupAnswer {
   plan: SetupPlan;
   plans: { one: SetupPlan; grid: SetupPlan };
   checks: SetupCheck[];
+  /** The look-ahead check of the setup (`--lookahead`); null or absent when it was not asked. */
+  lookahead?: SetupLookahead | null;
+}
+
+/** What `--lookahead` found. A refused one also adds the check `lookahead:CELL` to `checks`. */
+export interface SetupLookahead {
+  status: "passed" | "refused" | "skipped";
+  cells_checked: number;
+  bars_tested: number;
+  seconds: number;
+  text: string;
 }
 
 /** What the person changed from the code's defaults. `grid` null: the grid the code declares; an empty grid: none
@@ -237,5 +248,8 @@ export function alphaSetupArgv(name: string, ask: SetupAsk, run?: { confirm: boo
     ...(run ? ["--run", ...(run.confirm ? ["--confirm"] : []), ...(ask.on ?? [])] : []),
   ];
 }
+
+/** The argv that checks the setup of `ask` for look-ahead: it runs nothing, and always on the main. */
+export const alphaLookaheadArgv = (name: string, ask: SetupAsk): string[] => [...alphaSetupArgv(name, ask), "--lookahead"];
 
 export const alphaSetup = (name: string, ask: SetupAsk) => run<SetupAnswer>(alphaSetupArgv(name, ask));

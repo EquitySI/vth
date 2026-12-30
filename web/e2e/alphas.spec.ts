@@ -382,12 +382,82 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   await page.getByRole("button", { name: "Run grid" }).click();
   await expect(page.getByText(/^Best of 3 trials: Sharpe ratio /)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("The run is done: 3 backtests stored.")).toBeVisible();
+  // the look-ahead check came first, and Checks says that it passed
+  await expect(page.getByText(/^Look-ahead: passed\. Cells checked: 1\. Bars tested: 6\.$/)).toBeVisible();
   await shot(page, "page-setup-done");
   // the runs it stored are on Results
   await page.getByRole("tab", { name: "Results" }).click();
   await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}$`));
   await expect(page.getByRole("table", { name: `Runs of ${DECLARED}` }).getByText("New").first()).toBeVisible({ timeout: 30_000 });
   expect(outside).toEqual([]);
+});
+
+/** The streamed commands of the page that run a matrix (`alphas setup --run`). */
+function watchRuns(page: Page): string[] {
+  const started: string[] = [];
+  page.on("request", (call) => {
+    const body = call.method() === "POST" ? (call.postData() ?? "") : "";
+    if (body.includes('"setup"') && body.includes('"--run"')) started.push(body);
+  });
+  return started;
+}
+
+/** An alpha of this file whose function is `body`. */
+async function saveAlpha(request: APIRequestContext, name: string, body: string) {
+  const stdin = `from vector_trading import DataFrame, Series, register_alpha\n\n\n@register_alpha(name="${name}")\ndef ${name}(df: DataFrame, window: int = 10) -> Series:\n${body}\n`;
+  const saved = await request.post("/api/v1/cli", { data: { argv: ["alphas", "save", name, "-"], stdin } });
+  expect((await saved.json()).ok).toBeTruthy();
+}
+const runsOf = (request: APIRequestContext, name: string) => names(request, ["runs", "list", "--alpha", name, "--page-size", "50"], "id");
+
+test("Run asks for look-ahead first: an alpha that reads later bars is refused and starts no job, until its code changes (RA-10)", async ({ page, request }) => {
+  const outside = watchOutside(page);
+  const started = watchRuns(page);
+  const name = "e2e_peeks";
+  await saveAlpha(request, name, '    return df["close"] * 0.0 + float(len(df))');
+  await page.goto(`/research/alphas/${name}?tab=setup`);
+  const bar = page.getByRole("group", { name: "Run", exact: true });
+  const run = bar.getByRole("button", { name: "Run", exact: true });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  const refusal = page.getByText(/^Look-ahead: the weight of \S+ at \S+ is \S+ with the later bars and \S+ without them\. The alpha uses future data\.$/);
+  await expect(refusal).toBeVisible({ timeout: 60_000 });
+  await expect(bar.getByText("Run is off: 1 check is refused above.")).toBeVisible();
+  await expect(run).toBeDisabled();
+  await refusal.scrollIntoViewIfNeeded();
+  await shot(page, "page-lookahead-refused");
+  expect(started).toEqual([]);
+  expect(await runsOf(request, name)).toEqual([]);
+  // the code is mended: Run is on again by itself, the check passes and the run starts
+  await saveAlpha(request, name, '    return df["close"] * 0.0');
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  await expect(page.getByText("The run is done: 1 backtest stored.")).toBeVisible({ timeout: 60_000 });
+  expect(started).toHaveLength(1);
+  expect(await runsOf(request, name)).toHaveLength(1);
+  expect(outside).toEqual([]);
+});
+
+test("Stop ends the look-ahead check of an alpha that never ends, and nothing starts (RA-10)", async ({ page, request }) => {
+  const started = watchRuns(page);
+  const name = "e2e_hangs";
+  await saveAlpha(request, name, "    while True:\n        pass");
+  await page.goto(`/research/alphas/${name}?tab=setup`);
+  const bar = page.getByRole("group", { name: "Run", exact: true });
+  const run = bar.getByRole("button", { name: "Run", exact: true });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  await expect(bar.getByText("Checking for look-ahead")).toBeVisible();
+  await shot(page, "page-lookahead-checking");
+  const jobs = async () => ((await (await cli(request, ["jobs", "list"])).json()).data.items as { argv: string[]; state: string }[]).filter((job) => job.argv.includes(name) && job.argv.includes("--lookahead")).map((job) => job.state);
+  await expect.poll(jobs, { timeout: 30_000 }).toEqual(["running"]);
+  await bar.getByRole("button", { name: "Stop" }).click();
+  await expect(bar.getByText("The run did not start. The look-ahead check was stopped.")).toBeVisible({ timeout: 30_000 });
+  await expect(run).toBeEnabled();
+  expect(started).toEqual([]);
+  // the command ended with it: its row in Jobs is cancelled, and none runs
+  await expect.poll(jobs, { timeout: 30_000 }).toEqual(["cancelled"]);
+  expect(await runsOf(request, name)).toEqual([]);
 });
 
 test("Optimize fills the form from the declared ranges, asks first above the cap, and starts in the tab", async ({ page }) => {

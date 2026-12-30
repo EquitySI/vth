@@ -377,6 +377,25 @@ started").
 `vth alphas eval-run` and `vth alphas eval-step` are started by `chat send` and by the
 supervisor; they are not in the gateway, and the Father and the phone are refused them.
 
+## A7. `vth alphas setup NAME --lookahead`
+
+`vth alphas setup NAME` shows the run setup an alpha declares and its checks, and runs nothing.
+With `--lookahead` it also checks that setup for look-ahead before you start its run: it computes
+the weights of five sampled bars and the last one again without the later bars, for each cell of
+the matrix, and stops at the first cell where a weight differs.
+
+```text
+$ vth alphas setup momentum -d sample_panel --lookahead
+...
+Checks
+Look-ahead: passed. Cells checked: 1. Bars tested: 6.
+```
+
+An alpha that uses future data gets a refused check that names the symbol, the bar and the two
+weights. The option does not go with `--run`; every backtest checks for look-ahead itself before
+it runs. Nothing is stored. An alpha that fails, or that takes longer than the check allows, is
+the error of the command.
+
 ---
 
 # Part B. `vth profiles`
