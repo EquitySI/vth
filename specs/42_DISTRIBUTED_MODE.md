@@ -121,8 +121,10 @@ scope; `vth serve --node` serves none. Code: `server/remote_access.py`, `server/
   form or a link of another site cannot add; without it the answer is 403 `CROSS_SITE_REQUEST`. The
   web transport sends it with every call; a 401 reloads to the sign-in page.
 - **Commands.** The gateway checks every command against the `operator` scope (Spec 28 section
-  3.2). The guard of Spec 26 section 4.7 still answers first; its remote-mode message is now
-  "remote mode takes no requests from pages of other sites, only from its own web UI".
+  3.2). It has `jobs places`, `alphas setup`, `data list --all` and `metrics list`, so Run on works
+  on the Setup, Optimize and Download forms as at the main; a phone has none of the four. The guard
+  of Spec 26 section 4.7 still answers first; its remote-mode message is now "remote mode takes no
+  requests from pages of other sites, only from its own web UI".
 - **Websockets** are closed (code 1008) in remote mode.
 - **Banner.** Without `--node`, the banner of Spec 30 section 5.4 ends with
   `  laptop: open the address above in a browser and type a code from: vth remote pair --scope operator`.

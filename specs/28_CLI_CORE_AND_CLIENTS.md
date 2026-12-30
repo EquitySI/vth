@@ -179,9 +179,11 @@ operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../
 - **Scopes.** `worker`: `version` and `nodes ready` (dispatched jobs use the node routes of
   section 3.3). `operator` (a laptop or desktop): the `mobile` rules, without the rows that set up agents
   (`scopes_agents.AGENT_SETUP`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): they are the phone's alone), plus `backtest`, `compare`,
-  `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
-  `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
-  the command's own options but `--home` and the options that name a file on the main; never
+  `check`, `optimize`, `alphas setup`, `data download`, `data list` with `--all`, `metrics list`,
+  `paper start|status|pause|resume|stop|table`, the `bots schedules` commands a person uses,
+  `connectors halt` and `jobs list|places|show|cancel`, each with
+  the command's own options but `--home` and the options that name a file on the main, each given
+  once but `--param` and `--grid`; never
   `live run`, `exec run`, keys, account setup, pairing, devices, `jobs retry` or `jobs import`.
   The `jobs` and `nodes` commands are refused to the `mobile` scope; bots may read
   `jobs list|places|show`, must ask for `jobs cancel` and `jobs import` and never run `jobs retry` or a

@@ -1091,6 +1091,7 @@ LAPTOP_PATHS = {
     "alerts read",
     "alphas library",
     "alphas list",
+    "alphas setup",
     "alphas show",
     "alphas source",
     "backtest",
@@ -1141,8 +1142,10 @@ LAPTOP_PATHS = {
     "departments list",
     "jobs cancel",
     "jobs list",
+    "jobs places",
     "jobs show",
     "live drift",
+    "metrics list",
     "optimize",
     "paper pause",
     "paper resume",
@@ -1179,6 +1182,109 @@ def test_a_laptop_keeps_its_rows() -> None:
     with pytest.raises(CommandForbidden) as refused:
         check(["bots", "create", "--name", "Scout"], "operator")
     assert refused.value.reason == "command"
+
+
+#: The rights of Run on: path -> the options a laptop may give it, written out.
+RUN_ON: dict[str, set[str]] = {
+    "jobs places": {"--alpha", "--dataset"},
+    "alphas setup": {
+        "--dataset", "--param", "--grid", "--profile", "--symbol", "--from", "--to", "--bar",
+        "--leg-profile", "--leg-leverage", "--mode", "--run", "--confirm", "--lookahead", "--on",
+    },
+    "data list": {"--all"},
+    "metrics list": set(),
+}  # fmt: skip
+
+
+def test_run_on_from_a_laptop_and_never_from_a_phone() -> None:
+    """The four rights are the laptop's: a phone keeps `data list` without `--all` and no other."""
+    from vector_trading.services.remote.scopes_nodes import WORKER, operator_rules
+
+    root_command()
+    rules = operator_rules()
+    for path, options in RUN_ON.items():
+        assert set(rules[path].options) == options, path
+        for refused in ("--home", "--db", "--out"):
+            with pytest.raises(CommandForbidden) as forbidden:
+                check([*path.split(), refused, "x"], "operator")
+            assert forbidden.value.reason == "option"
+        assert path not in WORKER
+    calls = (
+        ["jobs", "places", "setup", "--alpha", "x", "--dataset", "d"],
+        ["alphas", "setup", "x", "--dataset", "d", "--run", "--on", "auto"],
+        ["metrics", "list"],
+        ["data", "list", "--all"],
+    )
+    for argv in calls:
+        path = " ".join(argv[:2])
+        assert check(argv, "operator") == path
+        with pytest.raises(CommandForbidden) as phone:
+            check(argv, "mobile")
+        assert phone.value.reason == ("option" if path == "data list" else "command")
+    assert dict(MOBILE["data list"].options) == {}
+    assert not (set(RUN_ON) - {"data list"}) & set(MOBILE)
+
+
+#: Where a laptop may repeat `--param` and `--grid`, written out.
+REPEATED = {
+    "alphas setup": {"--param", "--grid"},
+    "backtest": {"--param"},
+    "check": {"--param"},
+    "compare": {"--param"},
+    "optimize": {"--grid"},
+    "paper start": {"--param"},
+}
+
+
+def test_a_laptop_repeats_param_and_grid_and_no_other_option() -> None:
+    from vector_trading.services.remote.scopes_nodes import operator_rules
+
+    root_command()
+    for path, rule in operator_rules().items():
+        words = [*path.split(), *["x"] * rule.min_positionals]
+        for option, kind in rule.options.items():
+            once = [option] if kind == "flag" else [option, "a=1"]
+            if option in REPEATED.get(path, set()):
+                assert check([*words, *once, *once, *once], "operator") == path
+                continue
+            with pytest.raises(CommandForbidden) as refused:
+                check([*words, *once, *once], "operator")
+            assert (refused.value.reason, refused.value.option) == ("repeated", option), path
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+@pytest.mark.parametrize("path", ["alphas setup x", "optimize"])
+def test_each_value_of_a_repeated_option_is_checked(path: str, place: int) -> None:
+    root_command()
+    values = ["a=1", "b=2", "c=3"]
+    values[place] = "-c=3"
+    argv = [*path.split(), *(word for value in values for word in ("--grid", value))]
+    with pytest.raises(CommandForbidden) as refused:
+        check(argv, "operator")
+    assert (refused.value.reason, refused.value.option) == ("value", "--grid")
+    # the last one without its value
+    with pytest.raises(CommandForbidden) as missing:
+        check([*path.split(), "--grid", "a=1", "--grid"], "operator")
+    assert missing.value.reason == "syntax"
+
+
+def test_a_phone_and_an_agent_repeat_no_option() -> None:
+    """No rule of a phone, a worker or an agent has the laptop's repeats."""
+    from vector_trading.services.bots import scopes as bots
+    from vector_trading.services.remote.scopes_nodes import WORKER, LaptopRule
+
+    root_command()
+    tables = (MOBILE, WORKER, bots.BOT)
+    for rules in tables:
+        assert rules
+        for path, rule in rules.items():
+            assert not isinstance(rule, LaptopRule), path
+            words = [*path.split(), *["x"] * rule.min_positionals]
+            for option, kind in rule.options.items():
+                once = [option] if kind == "flag" else [option, "a=1"]
+                with pytest.raises(CommandForbidden) as refused:
+                    parse([*words, *once, *once], rules)
+                assert refused.value.reason == "repeated", (path, option)
 
 
 def test_the_worker_scope_is_the_ready_check() -> None:

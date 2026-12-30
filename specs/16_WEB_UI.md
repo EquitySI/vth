@@ -1450,6 +1450,7 @@ Start sends (Spec 28 section 3.3), again when one of them changes. A dataset a w
 limit and a missing plugin (with the command to install it at the worker) are a notice and Start is off. A worker that
 gave no answer is "Unchecked: not asked". When the read fails, or the job cannot travel, the line says why, the job runs
 on this main and Start sends no `--on`. A broker market's dataset never travels, so Download data offers no worker for it.
+A paired laptop has the same control. A seat that may not run `jobs places` has none: the line says the job runs on the main.
 
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.

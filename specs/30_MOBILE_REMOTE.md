@@ -688,9 +688,11 @@ accepts, so an argv it accepts means the same to the CLI (tests in 4.6 prove the
    - The element starts with `--`: it is an option name. Not in the command's options nor in the
      global flags it accepts: `reason="option"`, `option=<name>` (this covers `--home`, `--db`,
      `--help`, `--out`, `--path`, `--arg`, `--clear-breaker` and every abbreviation, since names
-     must match exactly). Seen before in this argv: `reason="repeated"`. A `flag` consumes nothing.
-     A valued option consumes the next element as its value; no next element: `reason="syntax"`;
-     the value starts with `-`: `reason="value"`.
+     must match exactly). Seen before in this argv: `reason="repeated"`, except `--param` and
+     `--grid` of a laptop (`operator` scope, Spec 28 section 3.2) on a command that takes them more
+     than once, one for each parameter; each value is checked as a single one. A `flag` consumes
+     nothing. A valued option consumes the next element as its value; no next element:
+     `reason="syntax"`; the value starts with `-`: `reason="value"`.
    - The element starts with `-` (one dash, longer than one character): `reason="syntax"` (short
      options and negative numbers are refused).
    - Anything else: a positional.

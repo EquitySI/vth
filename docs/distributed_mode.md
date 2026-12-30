@@ -148,11 +148,11 @@ vth remote pair --scope operator
   certificate fingerprint (`vth remote status` shows it) and the code. Every command of the app
   then runs on that main.
 
-A laptop or the desktop app can start backtests, optimizations and downloads, control paper
-sessions and schedules, halt an account and list or cancel jobs. It can never run live, touch a
-key or an account's setup, pair or revoke a device, or retry or import a job. A code lasts at most
-900 s and works once; a device not used for 90 days is revoked. Revoke one at the main with
-`vth remote revoke ID`.
+A laptop or the desktop app can start backtests, alpha setups, optimizations and downloads and
+choose where they run (Run on), control paper sessions and schedules, halt an account and list or
+cancel jobs. It can never run live, touch a key or an account's setup, pair or revoke a device, or
+retry or import a job. A code lasts at most 900 s and works once; a device not used for 90 days is
+revoked. Revoke one at the main with `vth remote revoke ID`.
 
 `vth serve --host <address> --allow-remote` still exists, but it serves every command with no
 login; use remote mode for a laptop.
