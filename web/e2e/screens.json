@@ -1,8 +1,8 @@
 {
   "screens": [
     {"screen": "home", "at": "/", "parts": [["heading", "Home"], ["list", "Now"], ["heading", "Live accounts"], ["heading", "Latest runs"], ["heading", "Research pulse"]]},
-    {"screen": "examples", "at": "/examples", "parts": [["heading", "Generate examples"], ["heading", "What Generate examples makes"]]},
-    {"screen": "home: generate examples", "at": "/examples/generate", "parts": [["heading", "Home"], ["list", "Now"], ["button", "Generate examples"]]},
+    {"screen": "examples", "at": "/examples", "parts": [["heading", "Generate examples"]]},
+    {"screen": "home: generate examples", "at": "/examples/generate", "parts": [["heading", "Home"], ["list", "Now"], ["button", "New backtest"]]},
     {"screen": "research summary", "at": "/research/summary", "parts": [["heading", "Research"], ["list", "Research now"], ["heading", "Runs per day"], ["heading", "Best alphas"], ["heading", "Data coverage"]]},
     {"screen": "alphas", "at": "/research/alphas", "parts": [["heading", "Alphas"], ["radio", "Library"], ["table", "Alphas"]]},
     {"screen": "alphas: pool", "at": "/research/alphas?view=pool&pool=sample_momentum", "parts": [["heading", "Pool"], ["group", "Result of the pool"], ["table", "Members of the pool"], ["heading", "Suggestions"]]},
