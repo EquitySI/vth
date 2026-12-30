@@ -1,8 +1,9 @@
+import { shownName } from "../../design/contract/pluginIds";
 import type { ProfileRow } from "../../design/contract/profiles";
 import { Button, Facts, Notice, Sheet, Stack, Text, type FactGroup } from "../../design/primitives";
 import { profileBadges } from "./badges";
 import { problemCount } from "./format";
-import { sourceOf } from "./model";
+import { SOURCE_WORDS, sourceOf } from "./model";
 import { ProblemList } from "./ProblemList";
 import { fileGroup, ruleGroups } from "./rules";
 import { limitsOf } from "./words";
@@ -19,14 +20,14 @@ export interface ProfileSheetProps {
   readOnly: boolean;
   onBacktest: (id: string) => void;
   onCheck: () => void;
-  /** Open the plugin of a community profile (PC). */
+  /** Open the plugin that installed the profile (PC). */
   onPlugin?: ((plugin: string) => void) | undefined;
 }
 
 export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck, onPlugin }: ProfileSheetProps) {
   const profile = row.valid ? row.profile : null;
   const limits = limitsOf(row.id);
-  const { plugin } = sourceOf(row);
+  const { plugin, tier } = sourceOf(row);
   const own: FactGroup[] =
     profile && limits.own.length > 0
       ? [
@@ -60,10 +61,10 @@ export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck, onPl
           {plugin ? (
             <Notice
               tone="info"
-              title={`Community profile from the plugin ${plugin}`}
+              title={`${SOURCE_WORDS[tier]} profile from the plugin ${shownName(plugin, tier)}`}
               {...(onPlugin && !readOnly ? { secondaryAction: { label: "Open its plugin", onPress: () => onPlugin(plugin) } } : {})}
             >
-              A community profile is a YAML file of rules: fees, lot size, leverage and sessions, with no code.
+              {`${tier === "official" ? "An official" : "A community"} profile is a YAML file of rules: fees, lot size, leverage and sessions, with no code.`}
             </Notice>
           ) : null}
           {row.valid ? null : (

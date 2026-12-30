@@ -111,13 +111,16 @@ def _index(lines: list[dict[str, Any]], revision: int = 1) -> str:
 
 
 class FakeRaw:
-    """The raw host: it serves ``index`` as the root ``index.json`` and counts the requests."""
+    """The raw host: it serves ``index`` as the root ``index.json`` and counts the requests for it;
+    it has no ``releases.json``."""
 
     def __init__(self) -> None:
         self.index = ""
         self.requests = 0
 
     def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
+        if path == "/test/community/main/releases.json":
+            return Reply(404, None, b"")
         self.requests += 1
         assert path == "/test/community/main/index.json", path
         body = self.index.encode()

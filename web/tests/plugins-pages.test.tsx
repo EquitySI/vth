@@ -366,6 +366,39 @@ describe("the marketplace", () => {
     expect(sortItems([YAHOO, { ...DNSE, installed: true }], "installed").map((row) => row.id)).toEqual([DNSE.id, YAHOO.id]);
   });
 
+  const dated = (one: CatalogItem, at: string | null): CatalogItem => ({ ...one, versions: one.versions.map((row) => ({ ...row, released_at: row.version === one.latest ? at : null })) });
+
+  it("orders by the newest release, then the entries without a date by title", async () => {
+    const rows = [dated(YAHOO, "2026-12-10T08:00:00Z"), dated(DNSE, "2026-12-28T08:00:00Z"), dated(TIGHT, null), EXEC];
+    view(fakeApi({ catalog: listing(rows) }), "/plugins/marketplace");
+    await screen.findByText("Yahoo chart");
+    const titles = () => cards().map((card) => within(card).getByRole("heading").textContent);
+    expect(titles()).toEqual(["DNSE data", "Execution algorithms", "VN tight", "Yahoo chart"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Sort/ }));
+    expect(screen.getAllByRole("menuitemcheckbox").map((one) => one.textContent)).toEqual(["Newest", "Name", "Installed first"]);
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Newest" }));
+    expect(where()).toBe("/plugins/marketplace?sort=newest");
+    expect(titles()).toEqual(["DNSE data", "Yahoo chart", "Execution algorithms", "VN tight"]);
+    expect(screen.getByRole("button", { name: /^Sort/ })).toHaveTextContent("Sort: Newest");
+    // The date of an older version does not count, and entries of one moment are by title.
+    const old = { ...TIGHT, versions: [{ ...TIGHT.versions[0]!, version: "0.9.0", released_at: "2027-01-01T00:00:00Z" }, ...TIGHT.versions] };
+    const same = "2026-12-01T00:00:00Z";
+    expect(sortItems([old, dated(YAHOO, same), dated(DNSE, same)], "newest").map((row) => row.id)).toEqual([DNSE.id, YAHOO.id, TIGHT.id]);
+  });
+
+  it("offers no Newest without a date, and shows an address that asks for it, or for Popular, by name", async () => {
+    for (const sort of ["newest", "popular"]) {
+      view(fakeApi({ catalog: listing([YAHOO, { ...DNSE, title: "Zeta data" }, TIGHT]) }), `/plugins/marketplace?sort=${sort}`);
+      await screen.findByText("Zeta data");
+      expect(cards().map((card) => within(card).getByRole("heading").textContent)).toEqual(["VN tight", "Yahoo chart", "Zeta data"]);
+      const button = screen.getByRole("button", { name: /^Sort/ });
+      expect(button).toHaveTextContent("Sort: Name");
+      fireEvent.click(button);
+      expect(screen.getAllByRole("menuitemcheckbox").map((one) => one.textContent)).toEqual(["Name", "Installed first"]);
+      cleanup();
+    }
+  });
+
   it("pages a large catalog 24 cards at a time", async () => {
     view(fakeApi({ catalog: listing(many(30)) }), "/plugins/marketplace");
     await screen.findByText("Plugin 01");
@@ -416,6 +449,7 @@ describe("words", () => {
       [failing, "/plugins/marketplace"],
       [refreshed, "/plugins", "Check for updates"],
       [fakeApi({ catalog: listing(many(30)) }), "/plugins/marketplace?sort=installed"],
+      [fakeApi({ catalog: listing([{ ...YAHOO, versions: YAHOO.versions.map((row) => ({ ...row, released_at: "2026-12-10T08:00:00Z" })) }]) }), "/plugins/marketplace?sort=newest"],
       [fakeApi(), "/plugins/marketplace?q=nothing&installed=1"],
       [fakeApi({ offers: offers({ local: false }) }), "/plugins/marketplace?source=official"],
     ];

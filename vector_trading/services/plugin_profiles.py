@@ -14,7 +14,8 @@ came from, and keeps its record in ``~/.vector-trading/plugins/profile/<market_i
 plugins migrate`` moves it). Only an official item takes the ``market_id`` of a built-in or of a
 profile that left the core, and only the one its name says (``equitysi/vn-stock-hose`` takes
 ``vn_stock_hose``); its file then wins over the core's. A file that vth did not install from this
-item is never written over. Nothing is written when a check fails.
+item is never written over. Nothing is written when a check fails. A dry run (the review of a
+change) gives the path and the text of the file, and the install writes those bytes.
 
 ``remove`` deletes only the file vth installed, and only while it is what vth wrote.
 """
@@ -205,6 +206,22 @@ def install_profile(
     )  # fmt: skip
 
 
+def _written(
+    item_id: str, version: str, commit: str | None, setup: str, target: Path
+) -> tuple[bytes, dict[str, Any]]:
+    """``(data, shown)``: the bytes an install writes to ``target``, and what its review says of
+    them (CCR-41-33), ``path`` and ``text``. Both come from here, so what is written is what was
+    reviewed. The review shows the file whole, so a longer one than ``PROFILE_BYTES`` is refused."""
+    text = f"# installed from {item_id} {version} {commit or 'folder'}\n{setup}"
+    data = text.encode()
+    if len(data) > PROFILE_BYTES:
+        raise ConfigError(
+            f"{target.name} would hold {len(data)} bytes; a profile holds at most "
+            f"{PROFILE_BYTES} bytes"
+        )
+    return data, {"path": str(target), "text": text}
+
+
 def place_profile(
     item_id: str,
     version: str,
@@ -258,9 +275,9 @@ def place_profile(
     after = {"version": version, "commit": commit}
     notice(f"{item_id} {version}: market profile {market_id}")
     notice(f"writes: {target}")
+    data, shown = _written(item_id, version, commit, setup, target)
     if dry_run:
-        return _doc(action, item_id, before, after, "dry_run", manifest)
-    data = f"# installed from {item_id} {version} {commit or 'folder'}\n{setup}".encode()
+        return _doc(action, item_id, before, after, "dry_run", {**manifest, **shown})
     if (
         mine is not None
         and mine.get("version") == version

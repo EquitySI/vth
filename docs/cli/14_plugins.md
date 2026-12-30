@@ -367,7 +367,8 @@ gives the ids, how a version is released or yanked, and the commands below.
 ## 10. Versions from the catalog
 
 vth reads the catalog, the root `index.json` of the community repository it ships with, and
-installs an entry by its id at its latest version or at `--version`:
+installs an entry by its id at its latest version or at `--version`. With the catalog it reads
+`releases.json` of the same repository, which says when each version was released:
 
 ```text
 vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
@@ -384,6 +385,8 @@ vth plugins js-prune <owner>/<name>
 
 * `<id>` is `<owner>.<slug>` for a package and `<owner>/<name>` for a JS plugin, a profile or a
   dataset; the other names of [the names of plugins](#the-names-of-plugins) work too.
+* `vth plugins catalog --json` gives `released_at` for every version: when it was released (UTC), or
+  `null` when the repository does not say.
 * A package: `update` moves to the latest version, `pin` holds it there until `update --version`
   names another, and `install --version` with an older version rolls back. `list` shows `latest`,
   `update_available`, `pinned` and `yanked`.

@@ -27,7 +27,7 @@ All paths are under `/api/v1/plugins`.
 | `GET /changes` | none | `vt.plugins.changes.v1`: what this machine offers |
 | `POST /changes/prepare` | `{kind, action, name, version?, allow_yanked?}` | `{confirm_id, expires_at, review}` |
 | `POST /changes/apply` | `{confirm_id}` | `{job_id}` |
-| `GET /changes/jobs/{job_id}` | none | `{state, stage, result, error}` |
+| `GET /changes/jobs/{job_id}` | none | `{state, stage, percent, log, cancel, download, result, error}` |
 | `POST /pin` | `{kind, name, version}` (`version` null unpins) | `{kind, name, pinned, version}` |
 | `POST /session/pair` | `{}` | `{pairing: "terminal", expires_at}`; the code is on the terminal |
 | `POST /session/confirm` | `{code}` | `{paired: true, expires_at, can_pair}` and a new cookie |
@@ -52,6 +52,14 @@ in the page's sandbox), a profile and a dataset, and true for a Python package. 
 profile or dataset, `manifest` is the dry run's (`[tool.vth]`, the profile's `market_id`, the
 dataset's `hosts`), and `files` and `size_bytes` are 0.
 
+The `manifest` of a profile also has `path`, the full path of the one file it writes, and `text`, all
+that is written there: `apply` writes those bytes. A profile whose text would be over 20 000 bytes is
+refused. The `manifest` of a dataset also has `recipe` (`requests`, each with its `source`, `market`,
+`interval`, `symbols` or `group`, and `start`; `hosts`; and `limits`, the most requests and symbols of a
+recipe) and `symbols`, how many symbols the requests list. `symbols` is `null` when a request names a
+group: the review asks no data vendor, so a group is counted when the recipe runs. `requests` is still
+the number of requests.
+
 `widened` names the permissions, hosts (the `connect` origins of a JS plugin) and credentials that the
 new version asks for and the installed one does not. An update, or a way back, that adds nothing has
 three empty lists; a first install lists all of them. For a package or a dataset, the manifest of the
@@ -60,6 +68,12 @@ those that are installed: the package is not imported and nothing more is downlo
 be read (a version installed before vth kept it, or changed with another tool), `compared` is false
 and `widened` lists all that the new version asks for, which does not mean that it is new. In every
 other review `compared` is true.
+
+The review of a `remove` also has `stops`, what stops working on this machine, by name:
+`[{"kind", "name"}]`, sorted by kind, then name, at most 50. `kind` is `tab` (a page, by its title),
+`connector`, `source` or `execution` (each one that a package adds), `market` (the `market_id` of a
+profile) or `dataset`. A package is not imported for it, so one that does not load is named too. The
+list is empty when nothing is found, and the removal goes on. Any other review has no `stops`.
 
 The review of a package's `remove` also has `accounts`: the connector accounts (`<connector>:<account>`)
 that become unavailable, the ones `vth plugins remove` names. Their stored credentials stay until
@@ -169,6 +183,19 @@ Limits: one change at a time (`BUSY`, `change_running`; the plugin lock is share
 terminal), `prepare` 6 a minute, `apply` 10 an hour and `pin` 6 a minute (`RATE_LIMITED`,
 `rate_limited`).
 
+`download` of a job is `null`, except for the install or update of a dataset: then it has the counts
+of the download, which the page shows over its bar.
+
+| Key | Meaning |
+|---|---|
+| `requests_done`, `requests_total` | the requests to the data vendor that ended, and all of them; `null` until the download starts |
+| `rows` | the bars received so far; once it ended, the rows of the dataset |
+| `symbol` | the symbol that is asked for now, or `null` |
+| `symbols`, `skipped` | once it ended: the symbols of the dataset, and those the vendor had no bars of; `null` before |
+
+A cancel stops a download at its next request and keeps nothing of it. Once the dataset is written,
+a cancel is too late.
+
 The other refusals: `NOT_FOUND` (`unknown_plugin`, `unknown_version`), `INVALID`
 (`bad_request`, `pinned` for an update of a pinned plugin without a version, `check_failed` when an
 install check fails) and `UNAVAILABLE` (`no_git`, `catalog_unavailable`, `source_unavailable`).
@@ -212,7 +239,8 @@ Each entry keeps `kind`, the catalog kind the page has always read (`js`, `sourc
 is a `page`, and a `source` package and a dataset recipe are both a `dataset`. `wheels` is always
 an empty list: every package is built from its source. The core reads a version 1 and a version
 2 catalog alike ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §15.6), so the listing is the
-same for both.
+same for both. Each version has `released_at`, when it was released (UTC, `YYYY-MM-DDTHH:MM:SSZ`), or
+`null` when the repository does not say.
 
 ## What this machine offers
 
@@ -255,7 +283,8 @@ to `audit.jsonl.1` at 5 MiB.
 ## What leaves the machine
 
 The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET of
-the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
+the catalog and one of its `releases.json` from `raw.githubusercontent.com` (each at most once a
+minute) and git over HTTPS to
 `github.com` for the files of the version and, when the catalog names no commit, the head commit; a
 dataset's download job to the hosts its recipe lists, which the review shows. The git session of an
 install or an update also reads the `README.md` of the plugin and at most 12 pictures it names, from

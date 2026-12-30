@@ -22,7 +22,10 @@ export const profiles: Readonly<Record<string, string>> = {
   // The label of a problem that names no field: the profile itself.
   "profile": "profile",
 
-  // the plugin of a community profile (FINAL-22)
+  // the plugin that installed a profile (FINAL-22)
+  "Official profile from the plugin {}": "Profile chính thức từ plugin {}",
+  "An official profile is a YAML file of rules: fees, lot size, leverage and sessions, with no code.":
+    "Profile chính thức là một file YAML quy tắc: phí, lot size, đòn bẩy và phiên, không có code.",
   "A community profile is a YAML file of rules: fees, lot size, leverage and sessions, with no code.":
     "Profile cộng đồng là một file YAML quy tắc: phí, lot size, đòn bẩy và phiên, không có code.",
 };

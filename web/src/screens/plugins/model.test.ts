@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { CATALOG_KINDS, pluginKindOf } from "../../api/plugins";
 import * as ids from "../../design/contract/pluginIds";
-import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, KIND_LABEL, KINDS, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, shownKind, slugOf, statusOf, versionChoices } from "./model";
+import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, KIND_LABEL, KINDS, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, releasedAt, shownKind, slugOf, statusOf, versionChoices } from "./model";
 import { BUILT_IN, DNSE, EXEC, item, listing, offers, pairable, TIGHT, YAHOO } from "./testing";
 
 describe("an id as a person reads it", () => {
@@ -17,6 +17,22 @@ describe("an id as a person reads it", () => {
   it("puts every Python kind under Packages", () => {
     expect(["source", "execution", "connector"].map((kind) => familyOf(kind as never))).toEqual(["python", "python", "python"]);
     expect(familyOf("js")).toBe("js");
+  });
+});
+
+describe("when a version came out", () => {
+  const dated = item({ versions: item({}).versions.map((row) => (row.version === "1.0.0" ? { ...row, released_at: "2026-11-02T08:00:00Z" } : row)) });
+  it("is the time of the version named, the latest by default, and null when nobody says", () => {
+    expect(releasedAt(dated, "1.0.0")).toBe("2026-11-02T08:00:00Z");
+    expect(releasedAt(dated)).toBeNull();
+    expect(releasedAt(dated, "9.9.9")).toBeNull();
+  });
+  it("is an order the address keeps, and Popular reads as the order by name", () => {
+    const read = (query: string) => readPluginsAddress(new URLSearchParams(query), "/plugins/marketplace");
+    expect(read("sort=newest").sort).toBe("newest");
+    expect(pluginsAddress(read("sort=newest"))).toBe("/plugins/marketplace?sort=newest");
+    expect(read("sort=popular").sort).toBe("name");
+    expect(pluginsAddress(read("sort=name"))).toBe("/plugins/marketplace");
   });
 });
 
