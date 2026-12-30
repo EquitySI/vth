@@ -190,4 +190,12 @@ export const strategies: Readonly<Record<string, string>> = {
   "Read in the server, never run": "Được đọc trên máy chủ, không bao giờ chạy",
   "A range cannot be declared in code today: the signature gives a type and a default, nothing more. The Range column stays empty until a new declaration exists.":
     "Hiện chưa khai báo được khoảng giá trị trong mã: chữ ký hàm chỉ cho kiểu và mặc định. Cột Khoảng để trống cho đến khi có khai báo mới.",
+
+  // the equity of a holdout look (RD-39)
+  "Holdout equity": "Equity của holdout",
+  "Holdout equity against equal weight: {}": "Equity của holdout so với tỷ trọng đều: {}",
+  "Holdout equity: {}": "Equity của holdout: {}",
+  "Loading the holdout equity": "Đang tải equity của holdout",
+  "The holdout equity did not load": "Chưa tải được equity của holdout",
+  "This look has no equity series.": "Lần xem này không có chuỗi equity.",
 };

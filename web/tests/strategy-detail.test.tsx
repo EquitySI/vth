@@ -169,7 +169,7 @@ describe("the holdout result draws the equity of the look", () => {
     expect(screen.getByText("Holdout equity")).toBeInTheDocument();
     expect((drawn.parentElement as HTMLElement).style.height).toBe("110px");
     // A point is read with the arrow keys, as on the other charts.
-    expect(screen.getByRole("slider", { name: "Holdout equity" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Values of Holdout equity" })).toBeInTheDocument();
     // The chart reads two stored series: it asks for no other run and starts nothing.
     expect(argvs("strategies", "holdout")).toHaveLength(0);
   });

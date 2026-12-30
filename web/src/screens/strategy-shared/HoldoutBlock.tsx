@@ -1,8 +1,12 @@
+import type { ReactNode } from "react";
+import type { ScreenState } from "../../design/contract/common";
 import type { StrategyFit, StrategyHoldout } from "../../design/contract/strategies";
-import { Badge, BlockTable, Button, Card, Dialog, Notice, ProgressBar, Stack, Text } from "../../design/primitives";
-import { formatDateTime, plural } from "../shared/format";
+import { Badge, BlockTable, Button, Card, Dialog, LineChart, Notice, ProgressBar, Skeleton, Stack, Text } from "../../design/primitives";
+import { formatCompact } from "../run-detail/format";
+import { formatDateTime, formatMoney, formatMonth, plural } from "../shared/format";
 import type { HoldoutActions, HoldoutLook } from "./holdout";
 import { blockRows } from "./metrics";
+import { holdoutLines, type HoldoutSeries } from "./series";
 import { WarningList } from "./WarningList";
 import { dayText, periodText } from "./words";
 
@@ -19,14 +23,49 @@ export const kept = (months: number) =>
 export const lookedLine = (holdout: StrategyHoldout) =>
   `Looked at ${dayText(holdout.look.at)} ${formatDateTime(holdout.look.at).slice(11)} by ${holdout.look.by}, fit ${holdout.fit_run}`;
 
-/** What the look found, beside the design period: full width under the results, once the look is made. A look keeps no series
- * of its own, so it has no equity chart. */
-export function HoldoutResult({ fit, holdout }: { fit: StrategyFit; holdout: StrategyHoldout }) {
+/** The equity of the look over the holdout days with equal weight beside it, from `cash`, the start value of the fit. */
+export function HoldoutEquity({ series, cash, onRetry }: { series: ScreenState<HoldoutSeries>; cash: number; onRetry: () => void }) {
+  if (!series.data) {
+    return series.error ? (
+      <Notice title="The holdout equity did not load" tone="danger" action={{ label: "Try again", onPress: onRetry }}>
+        {series.error.message}
+      </Notice>
+    ) : (
+      <Skeleton label="Loading the holdout equity" shape="chart" slow={series.slow} />
+    );
+  }
+  if (series.data.equity.length === 0) {
+    return <Text size="sm" tone="muted">This look has no equity series.</Text>;
+  }
+  const lines = holdoutLines(series.data);
+  const ends = lines.map((line) => `${line.label} ends at ${formatMoney(line.points.at(-1)?.v)}`).join("; ");
+  return (
+    <Stack gap={1}>
+      <Text size="sm" tone="muted" weight="medium">Holdout equity</Text>
+      <LineChart
+        label={`Holdout equity${lines.length > 1 ? " against equal weight" : ""}: ${ends}`}
+        name="Holdout equity"
+        series={lines}
+        baseline={cash}
+        yFormat={formatCompact}
+        xFormat={formatMonth}
+        valueFormat={(value) => formatMoney(value)}
+        height={110}
+        legend
+      />
+    </Stack>
+  );
+}
+
+/** What the look found, beside the design period: full width under the results, once the look is made. `chart` is its
+ * equity, which loads and fails on its own while the table stays. */
+export function HoldoutResult({ fit, holdout, chart }: { fit: StrategyFit; holdout: StrategyHoldout; chart: ReactNode }) {
   const { blocks } = holdout;
   const design = fit.metrics?.out_of_sample;
   return (
     <Card title="Holdout result" actions={<Text size="sm" tone="muted">{periodText(holdout.period)}</Text>}>
       <Stack gap={2}>
+        {chart}
         <BlockTable
           label="Metrics of the holdout beside the design period"
           columns={[

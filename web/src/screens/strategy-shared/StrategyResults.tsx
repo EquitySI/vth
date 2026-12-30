@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { StrategyFit, StrategySeries } from "../../design/contract/strategies";
 import { Card, Columns, Notice, Skeleton, Stack, Text } from "../../design/primitives";
@@ -22,11 +23,13 @@ export interface StrategyResultsProps {
   onRetrySeries: () => void;
   look: HoldoutLook;
   actions: HoldoutActions;
+  /** The equity of the look, drawn in its result once there is one. */
+  holdoutChart?: ReactNode;
   /** The point shown on every chart before anyone points at it (the gallery). */
   point?: number | undefined;
 }
 
-export function StrategyResults({ fit, series, onRetrySeries, look, actions, point }: StrategyResultsProps) {
+export function StrategyResults({ fit, series, onRetrySeries, look, actions, holdoutChart, point }: StrategyResultsProps) {
   const oos = fit.periods.oos;
   return (
     <Stack gap={3}>
@@ -51,7 +54,7 @@ export function StrategyResults({ fit, series, onRetrySeries, look, actions, poi
           side={<HoldoutBlock fit={fit} look={look} actions={actions} />}
         />
       ) : null}
-      {look.holdout ? <HoldoutResult fit={fit} holdout={look.holdout} /> : null}
+      {look.holdout ? <HoldoutResult fit={fit} holdout={look.holdout} chart={holdoutChart} /> : null}
       {series.data ? (
         series.data.equity.length > 1 ? (
           <Charts fit={fit} series={series.data} point={point} />
