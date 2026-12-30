@@ -2410,6 +2410,15 @@ interface OrderTicketView {
 States: Send is disabled until a dry run passed for exactly these values; any change clears the dry
 run. A refusal shows the guard's code and `problems[0].field` (Spec 33 D8).
 
+**Refused or unknown.** "The order was refused" and "The order was not cancelled" are only for a definite answer:
+`ORDER_REJECTED` and `ORDER_CONSTRAINT`, the two codes of `SEND-R9` ([Spec 43](43_LOGIC_PROOF.md)). Any other end of a send
+or a cancel (another code, also one that the web does not know, a time limit, a lost connection, an answer that cannot be
+read) is a warning, not an error, with the code and the service's words under it:
+
+- a send: "Result unknown. The order may be at the venue. Look at Orders before you send again.", with a link to Orders;
+- a cancel: "The result of the cancel is not known. The order may still be open at the venue.", and the state of the order
+  once the open orders were read after it.
+
 **The ticket sends nothing by itself**: an order, a cancel or a repeat goes out only when a person presses the
 button.
 
@@ -3569,8 +3578,9 @@ the id shows "-" for its symbol, side, type and quantity. An older vth gives no 
 Columns:
 Symbol, Account, Side, Filled of quantity, Price, State, Updated (UTC), Client order id, and Cancel on
 an open order. Filters, in the address (13.2): account, state (all, open, filled, canceled) and a part
-of the symbol in any case. 100 rows, then "Show 100 more". A failed cancel shows "The order was not
-cancelled" with the error, and the row stays.
+of the symbol in any case. 100 rows, then "Show 100 more". A refused cancel shows "The order was not
+cancelled" with the error; one without a definite answer (18.20) shows "The result of the cancel is not known", and the
+account is read again. The row stays.
 
 ### 18.42 Positions (S-45, PC)
 

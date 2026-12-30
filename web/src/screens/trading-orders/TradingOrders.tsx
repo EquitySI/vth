@@ -1,13 +1,15 @@
 import { useRef, useState } from "react";
 import type { ErrorView } from "../../design/contract/common";
 import type { TradingApi } from "../../design/contract/trading";
+import { isRefusal } from "../order-ticket/ticket";
 import { toErrorView } from "../shared/resource";
 import { useBook } from "../trading-shared/useBook";
 import { orderKey, type OrderFilters } from "./model";
 import { TradingOrdersView } from "./TradingOrdersView";
 
 // Orders reads the open orders and the first page of fills of each account (Spec 16 section 18.41). Cancel asks first, sends
-// one `connectors cancel` for the order's client order id, and keeps the row with "The order was not cancelled" when it fails.
+// one `connectors cancel` for the order's client order id, and keeps the row when it fails. It says "The order was not
+// cancelled" for a refusal only; else the result is not known, and the account is read again.
 
 export interface TradingOrdersProps {
   api: TradingApi;
@@ -43,8 +45,12 @@ export function TradingOrders({ api, now, navigate, filters, onFilters }: Tradin
       },
       (error: unknown) => {
         sending.current = false;
-        setFailure(toErrorView(error));
+        const view = toErrorView(error);
+        setFailure(view);
         setCancelling(null);
+        if (!isRefusal(view.code)) {
+          book.reread(order.account);
+        }
       },
     );
   };
