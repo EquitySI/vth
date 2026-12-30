@@ -403,7 +403,9 @@ vth plugins js-prune <owner>/<name>
 * `entry <id> [--version <version>]` shows one version of an entry: the text of its `README.md`, its
   change log (`changelog`, and `changes` with one note per version) and what it needs (`needs`: the
   hosts, the permissions, the credentials and what its author says it sends, from the manifest of
-  that version). `needs` is `null` when that manifest cannot be read. An installed version answers
+  that version). A dataset recipe also has its `recipe`: the downloads it runs, their hosts and the
+  limits. `needs` and `recipe` are `null` when that manifest cannot be read, and `recipe` for every
+  other kind. An installed version answers
   from this machine; any other reads its files from the catalog's host.
 * `js-outdated` compares every installed JS plugin with the catalog (latest, yanked, whether an
   update adds a permission or a host). It changes nothing and runs from any terminal or program.

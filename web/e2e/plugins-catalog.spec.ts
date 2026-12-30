@@ -162,11 +162,9 @@ test("the description draws no HTML: a <script> in it is gone, never run, and a 
   await page.close();
 });
 
-/** The command line the detail shows, run as typed by the CLI the person has: a dry run it accepts as it is. */
-function typed(line: string): { status: string | null; name: string | null; stderr: string } {
-  const words = line.split(" ");
-  expect(words.slice(0, 3)).toEqual(["vth", "plugins", "install"]);
-  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), work, "cli", ...words.slice(1), "--dry-run", "--json"], {
+/** A command line of the page, run as typed by the CLI the person has, with `more` after it: its `data` and its stderr. */
+function run(line: string, ...more: string[]): { data: Record<string, unknown>; stderr: string } {
+  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), work, "cli", ...line.split(" ").slice(1), ...more, "--json"], {
     cwd: root,
     env: { ...process.env, PYTHONPATH: root },
     encoding: "utf8",
@@ -176,8 +174,14 @@ function typed(line: string): { status: string | null; name: string | null; stde
     .split("\n")
     .reverse()
     .find((text) => text.startsWith("{"));
-  const answer = json ? (JSON.parse(json) as { data?: { status?: string; name?: string } }) : {};
-  return { status: answer.data?.status ?? null, name: answer.data?.name ?? null, stderr: ran.stderr };
+  const answer = json ? (JSON.parse(json) as { data?: Record<string, unknown> }) : {};
+  return { data: answer.data ?? {}, stderr: ran.stderr };
+}
+
+/** The install line of the detail: a dry run that the CLI accepts as it is. */
+function typed(line: string) {
+  expect(line.split(" ").slice(0, 3)).toEqual(["vth", "plugins", "install"]);
+  return run(line, "--dry-run");
 }
 
 for (const [id, version, name] of [
@@ -198,11 +202,36 @@ for (const [id, version, name] of [
     expect(line).toBe(shown);
     expect(line).toBe(`vth plugins install ${id} --version ${version}`);
     const answer = typed(line);
-    expect(answer, answer.stderr).toMatchObject({ status: "dry_run", name: id });
+    expect(answer.data, answer.stderr).toMatchObject({ status: "dry_run", name: id });
     expect(seen.outside()).toEqual([]);
     await context.close();
   });
 }
+
+test("a dataset shows its recipe, and the CLI accepts each download it offers by hand", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins/marketplace?item=kimnt93/vn30");
+  const table = page.getByRole("table", { name: "Recipe of kimnt93/vn30" });
+  await expect(table).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("3 downloads from 1 host. Live feeds are never started.")).toBeVisible();
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await expect(table.getByText("group VN30")).toBeVisible();
+  await expect(table.getByText("AAA, BBB")).toBeVisible();
+  const steps = page.getByRole("region", { name: "How to install" }).getByRole("listitem");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toHaveText("The group VN30 is read from dnse when the recipe runs: use the command above.");
+  const lines = [];
+  for (const at of [1, 2]) lines.push((await steps.nth(at).getByLabel("Command", { exact: true }).innerText()).trim());
+  expect(lines).toEqual([
+    "vth data download --id vn30 --source dnse --market hose --interval 1d --symbols AAA,BBB --start 2016-01-01",
+    "vth data download --id vn30 --source dnse --market hose --interval 1d --symbols CCC --start 2018-01-01 --mode merge",
+  ]);
+  for (const line of lines) {
+    const answer = run(line, "--check");
+    expect(answer.data, answer.stderr).toMatchObject({ dataset_id: "vn30", refusals: [] });
+  }
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
 
 test("a package says why it installs from the terminal, keeps its command, and has no dead button", async ({ browser }) => {
   const { page } = await open(browser, "/plugins/marketplace?item=kimnt93.twap");

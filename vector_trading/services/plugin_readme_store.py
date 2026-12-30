@@ -430,9 +430,9 @@ def title(kept: Kept) -> str:
 
 
 def about(kept: Kept) -> dict[str, Any] | None:
-    """``description``, ``changelog``, ``changes``, ``readme`` and ``needs`` of
+    """``description``, ``changelog``, ``changes``, ``readme``, ``needs`` and ``recipe`` of
     ``vt.plugins.entry.v1`` from a copy; ``None`` when the copy cannot be read any more. A copy that
-    was kept without the manifest does not know the ``needs``."""
+    was kept without the manifest knows neither of the last two."""
     read = _from_folder(kept.folder)
     try:
         text = readme.split(read(readme.README, README_BYTES))

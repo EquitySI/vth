@@ -1,5 +1,5 @@
 """What the page of a plugin says of one version, from that version's own manifest (Spec 41 section
-15.6): ``needs`` and ``changes`` of ``vt.plugins.entry.v1``.
+15.6): ``needs``, ``recipe`` and ``changes`` of ``vt.plugins.entry.v1``.
 
 The host is the fake one of ``test_plugin_readme``; the installed plugins are those of
 ``test_plugin_readme_kept``: real git on local repositories, a fake pip, no network.
@@ -97,6 +97,7 @@ def test_the_needs_of_each_kind_come_from_the_manifest_of_the_version(
     _put(machine, entry, name, FILES[kind])
     answer = machine.entry(package or entry.partition("/")[2])
     assert answer["needs"] == needs
+    assert (answer["recipe"] is None) == (kind != "dataset recipe")
     # one file more than the README, at the commit of the release, and nothing else
     assert _asked(machine) == [f"{NEW}/{entry}/README.md", f"{NEW}/{entry}/{name}"]
 
@@ -109,7 +110,8 @@ def test_a_profile_needs_nothing_and_no_file_of_it_is_read(
     machine.publish(_line(SPOT, {"version": "1.0.1", **version}))
     ref = version.get("commit", "main")
     machine.put(ref, f"{SPOT}/README.md", _readme("text\n"))
-    assert machine.entry("equitysi/spot")["needs"] == NOTHING
+    entry = machine.entry("equitysi/spot")
+    assert (entry["needs"], entry["recipe"]) == (NOTHING, None)
     assert _asked(machine) == [f"{ref}/{SPOT}/README.md"]
 
 
@@ -171,6 +173,7 @@ REQUEST = {"source": "synthetic", "market": "synthetic", "interval": "1d", "star
         {"source": ["synthetic"]},
         {"source": "binance"},
         {"source": "nobody"},
+        {"group": "a group beside the symbols"},
     ],
 )
 def test_a_recipe_that_does_not_parse_here_gives_null(
@@ -183,7 +186,37 @@ def test_a_recipe_that_does_not_parse_here_gives_null(
     machine.publish(_line(MAJORS, {"version": "1.0.1", "commit": NEW}))
     _put(machine, MAJORS, "src/dataset.json", text)
     entry = machine.entry("equitysi/majors-1d")
-    assert (entry["needs"], entry["description"]) == (None, "text\n")
+    assert (entry["needs"], entry["recipe"], entry["description"]) == (None, None, "text\n")
+
+
+def test_the_recipe_of_a_dataset_says_each_download(
+    machine: Machine,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_vendor.serve(monkeypatch, "binance")
+    first = {"source": "binance", "market": "spot-usdt", "interval": "1d", "start": "2020-01-01"}
+    requests = [{**first, "symbols": ["AAAUSDT", "BBBUSDT"]}, {**first, "group": "top"}]
+    text = _recipe(schema="vth.dataset.v2", version="1.0.1", requests=requests)
+    machine.publish(_line(MAJORS, {"version": "1.0.1", "commit": NEW}))
+    _put(machine, MAJORS, "src/dataset.json", text)
+    assert machine.entry("equitysi/majors-1d")["recipe"] == {
+        "requests": [
+            {**first, "symbols": ["AAAUSDT", "BBBUSDT"], "group": None},
+            {**first, "symbols": [], "group": "top"},
+        ],
+        "hosts": [HOST],
+        "limits": {"requests": 4, "symbols": 200},
+    }
+    assert _asked(machine) == [f"{NEW}/{MAJORS}/README.md", f"{NEW}/{MAJORS}/src/dataset.json"]
+
+
+def test_a_recipe_of_two_intervals_gives_null(machine: Machine) -> None:  # noqa: F811
+    """The rule of the install, not of the parser: such a recipe makes no dataset."""
+    requests = [{**REQUEST, "symbols": ["AAA"], "interval": i} for i in ("1d", "1h")]
+    text = _recipe(schema="vth.dataset.v2", version="1.0.1", requests=requests, hosts=[])
+    machine.publish(_line(MAJORS, {"version": "1.0.1", "commit": NEW}))
+    _put(machine, MAJORS, "src/dataset.json", text)
+    assert machine.entry("equitysi/majors-1d")["recipe"] is None
 
 
 def test_a_host_that_is_down_is_asked_once_and_the_needs_are_not_known(machine: Machine) -> None:  # noqa: F811
@@ -280,6 +313,7 @@ def test_an_installed_version_says_its_needs_with_no_request(
             released.raw.get, get = refuse, released.raw.get  # type: ignore[method-assign]
         entry = _vth("entry", shape.id)[1]["data"]
         assert entry["needs"] == INSTALLED[shape.kind]
+        assert (entry["recipe"] is None) == (shape.kind != "dataset")
         assert entry["changes"] == [{"version": "1.1.0", "text": "Note 1.1.0."}]
         assert released.raw.asked == []
         released.raw.get = get  # type: ignore[method-assign]
@@ -297,6 +331,7 @@ def test_a_copy_kept_without_a_manifest_does_not_know_the_needs(
     released.raw.asked.clear()
     entry = _vth("entry", shape.id)[1]["data"]
     assert entry["needs"] == (NOTHING if shape.kind == "profile" else None)
+    assert entry["recipe"] is None
     assert entry["readme"]["from"] == "installed" and released.raw.asked == []
 
 
@@ -311,6 +346,7 @@ def test_the_copy_of_another_version_does_not_say_what_the_asked_one_needs(
     entry = _vth("entry", shape.id)[1]["data"]
     assert (entry["version"], entry["readme"]["version"]) == ("1.1.1", "1.1.0")
     assert entry["needs"] == (NOTHING if shape.kind == "profile" else None)
+    assert entry["recipe"] is None
 
 
 def _down(*_args: Any, **_kw: Any) -> Any:

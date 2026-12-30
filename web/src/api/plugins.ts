@@ -165,9 +165,26 @@ export interface EntryNeeds {
   sends: string;
 }
 
+/** One download of a dataset recipe: its `symbols`, or the `group` that its source lists when the recipe runs. */
+export interface RecipeRequest {
+  source: string;
+  market: string;
+  interval: string;
+  symbols: string[];
+  group: string | null;
+  start: string;
+}
+
+/** What a dataset recipe downloads, the hosts it reaches and the limits of a recipe. */
+export interface EntryRecipe {
+  requests: RecipeRequest[];
+  hosts: string[];
+  limits: { requests: number; symbols: number };
+}
+
 /** `vt.plugins.entry.v1` of one version: the README without its front matter as `description` (markdown, drawn without
  *  HTML), the changelog as one text and as `changes` (a note per version, newest first), what the version `needs` (null when
- *  its manifest is not known) and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
+ *  its manifest is not known), the `recipe` of a dataset recipe (null for any other kind, and when it is not known) and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
  *  a description and no README. `source` and `revision` name the catalog copy the asset route serves its pictures from. */
 export interface CatalogEntryText {
   id: string;
@@ -182,6 +199,7 @@ export interface CatalogEntryText {
   changelog: string | null;
   changes?: { version: string; text: string }[] | undefined;
   needs?: EntryNeeds | null | undefined;
+  recipe?: EntryRecipe | null | undefined;
   cover: { url: string; alt: string } | null;
   screenshots: { url: string; alt: string }[];
 }

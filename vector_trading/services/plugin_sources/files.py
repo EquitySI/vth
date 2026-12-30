@@ -333,12 +333,12 @@ def read_entry(
 ) -> dict[str, Any]:
     """``vt.plugins.entry.v1``: the description and the changelog (``null`` when the item has none),
     its notes by version (``changes``), the images of an item with the URL of each, and of
-    ``version`` (the latest without one) its ``commit``, what is known of its ``readme`` and what
-    its manifest ``needs``. An installed version answers from the copy that
-    was kept with it, without a request; when another version cannot be read, the copy of an
-    installed one is given with its own ``readme.version``. ``NotListed`` when the catalog holds no
-    such item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id or
-    an exact package name; with ``command`` it is what a person typed on a terminal."""
+    ``version`` (the latest without one) its ``commit``, what is known of its ``readme``, what its
+    manifest ``needs`` and the ``recipe`` of a dataset recipe. An installed version answers from the
+    copy that was kept with it, without a request; when another version cannot be read, the copy of
+    an installed one is given with its own ``readme.version``. ``NotListed`` when the catalog holds
+    no such item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id
+    or an exact package name; with ``command`` it is what a person typed on a terminal."""
     copies = store.find(plugin_id, command)
     if copies and (known := _kept_entry(copies, version, sources)) is not None:
         return known
@@ -350,8 +350,9 @@ def read_entry(
             raise
         return _installed_document(*other)
     if (document["readme"] or {}).get("state") == "offline" and (other := _any_copy(copies)):
-        # the copy is of another version: what the asked one needs is not known from it
-        return {**document, **other[1], "needs": document["needs"]}
+        # the copy is of another version: what the asked one needs or loads is not known from it
+        known = {key: document[key] for key in ("needs", "recipe")}
+        return {**document, **other[1], **known}
     return document
 
 

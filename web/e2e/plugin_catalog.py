@@ -167,7 +167,21 @@ RECIPE = {
             "interval": "1d",
             "group": "VN30",
             "start": "2015-01-01",
-        }
+        },
+        {
+            "source": "dnse",
+            "market": "hose",
+            "interval": "1d",
+            "symbols": ["AAA", "BBB"],
+            "start": "2016-01-01",
+        },
+        {
+            "source": "dnse",
+            "market": "hose",
+            "interval": "1d",
+            "symbols": ["CCC"],
+            "start": "2018-01-01",
+        },
     ],
     "hosts": ["https://vendor.example"],
     "sends": "The symbols, the interval and the date range.",

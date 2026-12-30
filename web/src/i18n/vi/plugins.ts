@@ -121,6 +121,11 @@ export const plugins: Readonly<Record<string, string>> = {
   "It names no host.": "Không nêu máy chủ nào.",
   "Nothing: it is a file of settings.": "Không có: đây là một tệp cài đặt.",
   "The author names nothing.": "Tác giả không nêu gì.",
+  // The recipe of a dataset, and its downloads by hand (FINAL-6704).
+  "{n} download from {n} hosts. Live feeds are never started.": "{} lượt tải từ {} máy chủ. Luồng dữ liệu trực tiếp không bao giờ được mở.",
+  "{n} downloads from {n} hosts. Live feeds are never started.": "{} lượt tải từ {} máy chủ. Luồng dữ liệu trực tiếp không bao giờ được mở.",
+  "group {}": "nhóm {}",
+  "The group {} is read from {} when the recipe runs: use the command above.": "Nhóm {} được đọc từ {} khi công thức chạy: hãy dùng lệnh ở trên.",
   // the detail of the marketplace, and what an install adds (FINAL-25)
   "{} has its own tab in the left bar.": "{} có tab riêng trong thanh bên trái.",
   "Adds its own tab to the left bar: {}.": "Thêm một tab riêng vào thanh bên trái: {}.",

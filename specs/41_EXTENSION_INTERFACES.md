@@ -1357,6 +1357,7 @@ pointer when its owner next edits it.
 | CCR-41-28 | Section 16.1 (FINAL-23): **the review of a removal names the accounts it makes unavailable**, as `vth plugins remove` does. `changeReview` of the remove of a package gains `accounts` and `accounts_error`. Additive: no field changes and nothing is sent for any other change | 2026-12-28 |
 | CCR-41-29 | Sections 8.2.1, 15.5 and 15.6 (FINAL-6703): **the page of a plugin says what changed by version and what the version needs.** `vt.plugins.entry.v1` gains `changes` (the notes of the change log, each with its version) and `needs` (the hosts, permissions, credentials and the sentence of the manifest of that version, or null). An install keeps that manifest beside the README. One more read of the raw host: the manifest of a version that this machine has no copy of. Additive: `changelog` stays one text, and a copy that was kept before has no manifest and gives `needs` null | 2026-12-30 |
 | CCR-37-25 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6703): the read of the manifest of a version this machine has no copy of, one more GET of the raw host, named by issue #1314 | 2026-12-30 |
+| CCR-41-30 | Section 15.6 (FINAL-6704): **the page of a dataset recipe says what it downloads.** `vt.plugins.entry.v1` gains `recipe`: the requests of the recipe of that version, its hosts and the limits of a recipe, or null for every other kind and for a recipe that cannot be read here. It comes from the file that `needs` already reads, so nothing more is sent. Additive | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
 | CCR-37-22 | [Spec 37](37_PLUGIN_PACKAGES.md) sections 3, 6, 10 and 12 and the new 4.1 (FINAL-5103): **install, update and roll back a plugin of any of the five kinds from an address or a local folder.** A release is a tag `v<version>` and `yanked/v<version>` takes it back; the manifest decides the kind, the name and the version; the address or the folder in it says the owner, and `equitysi` only at EquitySI; the source is recorded for every kind and read again by `update`; a moved tag is refused. The reads of the tags and of the plugin's own files at the typed host are the new outbound data, in the owner's words. Terminal only, as before | 2026-12-25 |
@@ -1845,6 +1846,18 @@ missing, is larger than 128 000 bytes, does not parse (a recipe whose data sourc
 here does not) or cannot be read now; the rest of the document answers. When the copy of another
 installed version is shown (section 8.2.1), `needs` stays that of the version asked for. The lists of a
 Python package are its author's statement (section 5.2).
+
+`recipe` (CCR-41-30) is the content of the same `dataset.json`, null for every kind but a dataset
+recipe and whenever its `needs` is null:
+
+```json
+{"requests": [{"source": "binance", "market": "spot-usdt", "interval": "1d", "symbols": ["BTCUSDT"], "group": null, "start": "2020-01-01"}],
+ "hosts": ["https://data.example"], "limits": {"requests": 4, "symbols": 200}}
+```
+
+A request has its `symbols`, or its `group` with `symbols` empty: only the source lists a group, when
+the recipe runs, and nobody is asked before. `limits` are those of every recipe (section 17.3). A
+recipe that breaks a rule of section 17.3 or whose source is not installed here is null.
 
 `state` is `ready`; `missing` when the release has no README; or `offline` when the host cannot be
 read and this machine has no copy. The last two are normal answers (200, exit code 0) with

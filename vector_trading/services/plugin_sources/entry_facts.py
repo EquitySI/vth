@@ -1,10 +1,11 @@
 """What the manifest of one version says for the page of a plugin (Spec 41 section 15.6).
 
-``needs_of`` gives the hosts, the permissions, the credentials and the sentence of what is sent, as
-the author wrote them in the manifest of that version. The catalog line has the hosts and the
-permissions of the latest version only. A market profile is a file of settings: none of its files
-is read for this. The file is **untrusted text**: one that is missing, too large or does not parse
-gives ``None``, never an error, so the rest of the page is still shown.
+``needs`` are the hosts, the permissions, the credentials and the sentence of what is sent, as the
+author wrote them in the manifest of that version, and ``recipe`` the downloads of a dataset recipe.
+The catalog line has the hosts and the permissions of the latest version only. A market profile is a
+file of settings: none of its files is read for this. The file is **untrusted text**: one that is
+missing, too large or does not parse gives ``None``, never an error, so the rest of the page is
+still shown.
 
 ``read_facts`` reads the manifest at the release from the source, ``kept_facts`` the one that was
 kept with an installed plugin (``plugin_readme_store``), which asks no host.
@@ -17,15 +18,14 @@ from typing import Any, Final
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import release
-from vector_trading.extensions.contracts import parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
 from vector_trading.services.plugin_sources.base import FileMissing, Listing, PluginSource
 
 __all__ = [
     "MANIFEST_BYTES",
+    "facts_of",
     "kept_facts",
     "manifests",
-    "needs_of",
     "offline_facts",
     "read_facts",
 ]
@@ -47,23 +47,29 @@ def manifests(folder: str) -> dict[str, str]:
     return {f"{last}/{(name := path.rpartition('/')[2])}": name for path in names}
 
 
-def needs_of(kind: str, raw: bytes | None, *, src: bool) -> dict[str, Any] | None:
-    """``{hosts, permissions, credentials, sends}`` of a plugin of the catalog ``kind`` from the
-    bytes of its manifest; ``src`` says it is the file of a release's ``src/``. ``None`` when there
-    is no such file here or it does not parse, also a recipe whose data source is not installed."""
+def facts_of(kind: str, raw: bytes | None, *, src: bool) -> dict[str, Any]:
+    """``needs``, ``{hosts, permissions, credentials, sends}``, of a plugin of the catalog ``kind``
+    from the bytes of its manifest, and the ``recipe`` of a dataset recipe
+    (``plugin_datasets.recipe_rows``), ``None`` for any other kind; ``src`` says it is the file of a
+    release's ``src/``. Both are ``None`` when there is no such file here or it breaks a rule, as a
+    recipe does whose data source is not installed."""
     shape = release.shape_of(kind)
     needs: dict[str, Any] = {"hosts": [], "permissions": [], "credentials": [], "sends": ""}
     if shape == "profile":
-        return needs
+        return {"needs": needs, "recipe": None}
     if raw is None or len(raw) > MANIFEST_BYTES:
-        return None
+        return {"needs": None, "recipe": None}
+    rows: dict[str, Any] | None = None
     try:
         text = raw.decode("utf-8")
         if shape == "page":
             page = parse_js_manifest(text)
             found = {"hosts": page.connect, "permissions": page.permissions, "sends": page.sends}
         elif shape == "recipe":
-            recipe = parse_dataset(text, src=src)
+            from vector_trading.services import plugin_datasets
+
+            recipe = plugin_datasets.check_recipe(text, src=src)
+            rows = plugin_datasets.recipe_rows(recipe)
             found = {"hosts": recipe.hosts, "sends": recipe.sends}
         else:
             package = parse_package_manifest(text)
@@ -71,17 +77,17 @@ def needs_of(kind: str, raw: bytes | None, *, src: bool) -> dict[str, Any] | Non
                 "hosts": package.hosts, "credentials": package.credentials, "sends": package.sends,
             }  # fmt: skip
     except (ConfigError, DataError, ValueError, TypeError, RecursionError):
-        return None  # the text is anybody's: a list in place of a name is a TypeError
-    return needs | {key: v if isinstance(v, str) else list(v) for key, v in found.items()}
-
-
-def _facts(kind: str, raw: bytes | None, *, src: bool) -> dict[str, Any]:
-    return {"needs": needs_of(kind, raw, src=src)}
+        # the text is anybody's: a list in place of a name is a TypeError
+        return {"needs": None, "recipe": None}
+    return {
+        "needs": needs | {k: v if isinstance(v, str) else list(v) for k, v in found.items()},
+        "recipe": rows,
+    }
 
 
 def offline_facts(kind: str) -> dict[str, Any]:
     """The facts of a plugin of ``kind`` whose manifest is not known: ``None`` but of a profile."""
-    return _facts(kind, None, src=False)
+    return facts_of(kind, None, src=False)
 
 
 def read_facts(source: PluginSource, listing: Listing, version: str) -> dict[str, Any]:
@@ -99,7 +105,7 @@ def read_facts(source: PluginSource, listing: Listing, version: str) -> dict[str
         raw = source.read_file(path, limit=MANIFEST_BYTES, **at)
     except (FileMissing, ConfigError, DataError):
         return offline_facts(entry.kind)
-    return _facts(entry.kind, raw, src=release.in_src(folder))
+    return facts_of(entry.kind, raw, src=release.in_src(folder))
 
 
 def kept_facts(kind: str, read: Callable[[str, int], bytes]) -> dict[str, Any]:
@@ -110,5 +116,5 @@ def kept_facts(kind: str, read: Callable[[str, int], bytes]) -> dict[str, Any]:
             raw = read(name, MANIFEST_BYTES)
         except (FileMissing, ConfigError, OSError):
             continue
-        return _facts(kind, raw, src=name.startswith(f"{release.SRC}/"))
+        return facts_of(kind, raw, src=name.startswith(f"{release.SRC}/"))
     return offline_facts(kind)

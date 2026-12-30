@@ -9,7 +9,7 @@ import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
 import { ChangeLog } from "./ChangeLog";
 import { stripText, type Job } from "./change";
-import { entryLines, InstallMethod, type InstallLines } from "./InstallMethod";
+import { entryLines, InstallMethod } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
 import { actionFor, compareVersions, hasYanked, isClickable, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
@@ -23,12 +23,13 @@ import { parseReadme } from "./parts/readme";
 import { placedPictures, Readme } from "./parts/Readme";
 import { ExtLink } from "./parts/Words";
 import { Strip } from "./PluginList";
+import { Recipe } from "./Recipe";
 
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
 // shown name with the author's title under it. The left column says what it is: the owner's badge, the kind, how it stands
 // and the summary; the README of the version shown, with its pictures in place (FINAL-5112); the cover and the screenshots
 // the README does not place itself; a profile's fields; how it is installed, as the command the click runs and the same
-// thing by hand; the changelog by version, and what the version shown needs. The right column is the install card (one primary action
+// thing by hand; the downloads of a dataset recipe; the changelog by version, and what the version shown needs. The right column is the install card (one primary action
 // by state and the version) and the facts. A kind that does not change by click here says why and keeps its command;
 // nothing is a dead button. Opened from the marketplace the same page is one level (the UX-06 design): the button split
 // from its version menu in the header, the versions in a short table, and beside them what it adds to the app.
@@ -130,7 +131,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
         <Columns
           ratio="2:1"
           // Another version is another README: the key asks for it again and drops an answer that comes late.
-          main={<About key={row.version} {...props} name={name} version={row.version} lines={entryLines(item, row.version, offer)} clickable={clickable} why={market && offer.state === "command" && offer.reason === NO_TERMINAL ? offer.reason : null} />}
+          main={<About key={row.version} {...props} name={name} version={row.version} offer={offer} clickable={clickable} why={market && offer.state === "command" && offer.reason === NO_TERMINAL ? offer.reason : null} />}
           side={
             market ? (
               <Stack gap={4}>
@@ -151,7 +152,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
 }
 
 /** The left column: what one version of the item is, in the words and the pictures of its author. */
-function About({ item, context, api, now, name, version, lines, clickable, why, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; lines: InstallLines; clickable: boolean; why: string | null }) {
+function About({ item, context, api, now, name, version, offer, clickable, why, market }: Omit<DetailProps, "version"> & { item: CatalogItem; name: string; version: string; offer: Offer; clickable: boolean; why: string | null }) {
   const entry = useResource((signal) => api.entry(item.id, { version, signal }), { now });
   const [shot, setShot] = useState(0);
   const { data } = entry.state;
@@ -194,8 +195,9 @@ function About({ item, context, api, now, name, version, lines, clickable, why, 
       {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={api.profiles} now={now} /> : null}
       <Stack gap={2}>
         <Heading level={2}>How to install</Heading>
-        <InstallMethod lines={lines} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
+        <InstallMethod lines={entryLines(item, version, offer, data?.recipe ?? null)} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
       </Stack>
+      {data?.recipe ? <Recipe item={item} recipe={data.recipe} /> : null}
       {logged ? <ChangeLog item={item} entry={data} version={version} /> : null}
       {market ? <Versions item={item} context={context} market={market} clickable={clickable} /> : null}
       <Needs item={item} needs={data?.needs ?? null} />
