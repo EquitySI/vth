@@ -88,7 +88,8 @@ def limit_of(case: Priced) -> int:
 def priced(rng: Drawn) -> Priced:
     """Most closes lie on a tick or one hundredth beside it, and most caps at the value or beside it."""
     tick, lot = rng.choice((1, 5, 100, 1000, 5000, 10000)), rng.choice((1, 10, 100))
-    close = rng.randint(1, 1000) * tick + rng.choice((0, 0, 1, -1, rng.randint(0, tick)))
+    ticks = rng.randint(0, rng.choice((1000, 1000, 1000, 1)))  # some closes lie below one tick
+    close = ticks * tick + rng.choice((0, 0, 1, -1, rng.randint(0, tick)))
     qty = rng.randint(1, 50) * lot + rng.choice((0, 0, 0, 0, 0, 1))
     case = Priced(rng.choice(("BUY", "SELL")), max(1, close), tick, lot, qty, 1)
     near = qty * rng.choice((limit_of(case), limit_of(case), case.close))
