@@ -1,5 +1,5 @@
-//! REC-R1 and REC-R2 (Spec 43, section 3.10): the orders of the reconciler are whole lots, and an
-//! increase stays within the buying power.
+//! REC-R1 to REC-R3 (Spec 43, section 3.10): the orders of the reconciler are whole lots, an
+//! increase stays within the buying power, and a held symbol without a usable price is reported.
 //!
 //! A case is a story: an account that holds something, and up to three decisions with their fills,
 //! between which the prices move. Each decision is judged against what the account held before it.
@@ -161,6 +161,15 @@ impl Decision<'_> {
 
 /// Plays a story on the real account and reconciler; `judge` sees every decision before its fills.
 fn play(story: &Story, judge: impl Fn(&Decision) -> Result<(), String>) -> Result<(), String> {
+    play_seen(story, |_, _| {}, judge)
+}
+
+/// [`play`], where `see` changes the prices that the decision of this number is given.
+fn play_seen(
+    story: &Story,
+    see: impl Fn(usize, &mut Prices),
+    judge: impl Fn(&Decision) -> Result<(), String>,
+) -> Result<(), String> {
     let market = &story.market;
     let profile = market.profile();
     let rules = SymbolRules::from_profile(&profile);
@@ -224,11 +233,13 @@ fn play(story: &Story, judge: impl Fn(&Decision) -> Result<(), String>) -> Resul
             };
             targets.insert((*symbol).to_owned(), weight);
         }
-        let (intents, rejections) = reconcile(&targets, &prices, &account, &rules, &config, 1);
+        let mut seen = prices.clone();
+        see(number, &mut seen);
+        let (intents, rejections) = reconcile(&targets, &seen, &account, &rules, &config, 1);
         judge(&Decision {
             story,
             number,
-            prices: &prices,
+            prices: &seen,
             targets: &targets,
             before: &account,
             intents: &intents,
@@ -571,6 +582,160 @@ fn rec_r2_an_increase_is_cut_to_the_buying_power() {
         ),
     ];
     rule(&fixed, &stories(), |story| play(story, rec_r2));
+}
+
+/// What a decision is given as the price of a symbol.
+#[derive(Debug, Clone, Copy)]
+enum Quote {
+    /// The price of the story.
+    Usable,
+    /// No price: the symbol has no bar.
+    Missing,
+    /// A price that no order can be sized with.
+    Bad(f64),
+}
+
+/// The quote of each symbol, for each decision of a story.
+type Quotes = Vec<Vec<Quote>>;
+
+fn quotes() -> impl Strategy<Value = Quotes> {
+    let bad = prop_oneof![
+        prop::sample::select(vec![
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -0.0,
+            -f64::MIN_POSITIVE,
+        ]),
+        (1e-12f64..1e12).prop_map(|price| -price),
+    ];
+    let quote = prop_oneof![
+        2 => Just(Quote::Usable),
+        1 => Just(Quote::Missing),
+        3 => bad.prop_map(Quote::Bad),
+    ];
+    prop::collection::vec(prop::collection::vec(quote, 3), 3)
+}
+
+/// A story whose decisions see `quotes` instead of its prices.
+fn play_quoted(
+    story: &Story,
+    quotes: &Quotes,
+    judge: impl Fn(&Decision) -> Result<(), String>,
+) -> Result<(), String> {
+    let see = |number: usize, prices: &mut Prices| {
+        for (symbol, quote) in SYMBOLS.iter().zip(&quotes[number]) {
+            match (quote, prices.get_mut(*symbol)) {
+                (Quote::Bad(bad), Some(price)) => *price = *bad,
+                (Quote::Missing, Some(_)) => drop(prices.remove(*symbol)),
+                (Quote::Usable, _) | (_, None) => {}
+            }
+        }
+    };
+    play_seen(story, see, judge)
+}
+
+fn rec_r3(d: &Decision) -> Result<(), String> {
+    for symbol in SYMBOLS {
+        let usable = matches!(d.prices.get(symbol), Some(p) if *p > 0.0 && *p < f64::INFINITY);
+        let held = d.before.position_qty(symbol);
+        let rows: Vec<(f64, f64, RejectCode)> = d
+            .rejections
+            .iter()
+            .filter(|r| r.symbol == symbol && (!usable || r.code == RejectCode::NoPrice))
+            .map(|r| (r.wanted_qty, r.allowed_qty, r.code))
+            .collect();
+        let expected = if usable || held == 0.0 {
+            vec![]
+        } else {
+            vec![(-held, 0.0, RejectCode::NoPrice)]
+        };
+        if rows != expected {
+            return Err(d.wrong("REC-R3", &format!("expected {symbol} rows {expected:?}")));
+        }
+        if !usable && d.intents.iter().any(|i| i.symbol == symbol) {
+            return Err(d.wrong("REC-R3", &format!("expected no order of {symbol}")));
+        }
+    }
+    Ok(())
+}
+
+/// The unusable prices, by name.
+const BAD: [(&str, f64); 6] = [
+    ("NaN", f64::NAN),
+    ("infinity", f64::INFINITY),
+    ("minus infinity", f64::NEG_INFINITY),
+    ("zero", 0.0),
+    ("minus zero", -0.0),
+    ("a negative price", -100.0),
+];
+
+/// Every bad price for a symbol that holds `held`, at a target of 0, of more and of nothing said:
+/// what differs from the orders and rows that `expected` names.
+fn wrong_at_bad_prices(held: f64, expected: &[(f64, f64, RejectCode)]) -> Vec<String> {
+    let profile = example(1.0, false).profile();
+    let rules = SymbolRules::from_profile(&profile);
+    let mut account = SimAccount::new(profile, 10_000.0, Some(1.0), 0.002).expect("an account");
+    if held != 0.0 {
+        account.apply_trade("A", held, 100.0, 0.0);
+    }
+    let mut wrong = Vec::new();
+    for (name, price) in BAD {
+        for weight in [Some(0.0), Some(0.5), None] {
+            let targets = weight.map(|w| ("A".to_owned(), w)).into_iter().collect();
+            let prices = Prices::from([("A".to_owned(), price)]);
+            let config = ReconcileConfig::default();
+            let (intents, rejections) = reconcile(&targets, &prices, &account, &rules, &config, 7);
+            let rows: Vec<(f64, f64, RejectCode)> = rejections
+                .iter()
+                .map(|r| (r.wanted_qty, r.allowed_qty, r.code))
+                .collect();
+            let named = rejections
+                .iter()
+                .all(|r| r.symbol == "A" && r.datetime == 7);
+            if !intents.is_empty() || rows != expected || !named {
+                wrong.push(format!(
+                    "{name}, held {held}, weight {weight:?}: expected no order and rows \
+                     {expected:?}, got orders {intents:?} and rows {rejections:?}"
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
+fn rec_r3_a_position_at_an_unusable_price_is_reported_and_not_traded() {
+    let wrong = wrong_at_bad_prices(10.0, &[(-10.0, 0.0, RejectCode::NoPrice)]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn rec_r3_an_unusable_price_without_a_position_gets_no_record() {
+    let wrong = wrong_at_bad_prices(0.0, &[]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn rec_r3_a_held_symbol_without_a_usable_price_gets_one_record() {
+    let held = |sign: f64| {
+        simple(
+            example(1.0, true),
+            2.0,
+            &[(100.0, Dec::of(10.0 * sign)), (50.0, Dec(0))],
+            &[Target::Zero, Target::Tenths(1_000)],
+        )
+    };
+    let quotes_of = |a: Quote, b: Quote| vec![vec![a, b, Quote::Usable]; 3];
+    let fixed = [
+        (held(1.0), quotes_of(Quote::Bad(f64::NAN), Quote::Usable)),
+        (held(-1.0), quotes_of(Quote::Bad(0.0), Quote::Bad(0.0))),
+        (held(1.0), quotes_of(Quote::Missing, Quote::Missing)),
+    ];
+    rule(&fixed, &(stories(), quotes()), |(story, quotes)| {
+        play_quoted(story, quotes, rec_r3)
+    });
 }
 
 /// The numbers of E2 and E8, as `logic.json` states them: the drawn stories only judge.
