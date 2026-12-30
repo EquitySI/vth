@@ -1,54 +1,36 @@
-import type { ReactNode } from "react";
-import type { ShellView } from "../../design/contract/workspace";
-import { AppShell, Menu, Notice, useLang, useViewportWidth, widthClassOf, type Destination } from "../../design/primitives";
-import { pathOf } from "../workspace/places";
-import { systemMenu, systemPick, type ThemeChoice } from "../workspace/systemMenu";
+import { useState, type ReactNode } from "react";
+import { DEFAULT_TABS, type PlaceId } from "../../design/contract/appPrefs";
+import { AppShell, Notice, useViewportWidth, widthClassOf } from "../../design/primitives";
+import { useAppPrefs } from "../shared/appPrefs";
+import { MoreSheet } from "./MoreSheet";
+import { APP_PLACES, appPlaceOf, splitPlaces } from "./places";
 
-// The app shell (UX-06), the web below 1 024 px: Chat and Agents, nothing else. A phone has them in a bottom tab bar, a
-// tablet in a side rail; the system menu (theme, language) is one small button. Every other address of the web lands on
-// Chat: see `appAddressOf`.
+// The app shell (UX-12), the web below 1 024 px: the places in the person's own order, in a bottom bar with More on a phone
+// and in a side rail with Arrange on a tablet; the server's name and state under every place's title; and the connection
+// banner. Which places there are and where an address lands: see `places.ts`.
 
 export type Connection = "checking" | "connected" | "reconnecting" | "unreachable" | "offline";
 
-export type AppSection = "chat" | "bots";
-
-export function appDestinations(): Destination[] {
-  return [
-    { id: "chat", label: "Chat", icon: "message" },
-    { id: "bots", label: "Agents", icon: "bot" },
-  ];
-}
-
-/** Where a destination opens. */
-const APP_START: Record<AppSection, string> = { chat: "/chat", bots: "/agents" };
-
-/** What the app has of the web: Chat (`/chat`), Agents (`/agents`, `/agents/:id`) and the pairing address. */
-export function isAppAddress(address: string): boolean {
-  const path = pathOf(address);
-  if (path === "/pair" || path === "/chat" || path === "/agents") {
-    return true;
-  }
-  return path.startsWith("/agents/") && path !== "/agents/schedules" && !path.startsWith("/agents/schedules/");
-}
-
-/** The address the app opens for any address of the web: its own, or Chat (the `?context=` of the web is left out). */
-export function appAddressOf(address: string): string {
-  return isAppAddress(address) ? address : "/chat";
-}
-
-/** The destination an address belongs to: the agent list and an agent's page are Agents, the rest is Chat. */
-export function appSectionOf(address: string): AppSection {
-  return isAppAddress(address) && pathOf(address).startsWith("/agents") ? "bots" : "chat";
-}
-
-/** The word and dot beside the PC's name under a large title. */
-const HOST_STATE = {
+/** The word and dot of a connection: under a large title, and in Settings. */
+export const CONNECTION_STATE = {
   checking: { word: "Checking", tone: "muted" },
   connected: { word: "Connected", tone: "success" },
   reconnecting: { word: "Reconnecting", tone: "warning" },
   unreachable: { word: "Unreachable", tone: "danger" },
   offline: { word: "Offline", tone: "danger" },
 } as const;
+
+/** The link of this window to its server, as the shell hands it to the pages under it (Settings). */
+export interface AppLink {
+  connection: Connection;
+  serverName: string;
+  /** Its address in this window, `host:port`. */
+  host: string;
+  /** The version of vth there; null until it is read. */
+  version: string | null;
+  /** Read the server's state again: the reads of the banner's Retry. */
+  onRetry: () => void;
+}
 
 /** How long a server that stopped answering is "reconnecting" before it is "unreachable" with Retry. */
 export const RECONNECT_MS = 30_000;
@@ -65,20 +47,10 @@ export function connectionOf(input: { online: boolean; checking: boolean; downSi
   return input.checking ? "checking" : "connected";
 }
 
-export interface AppShellViewProps {
+export interface AppShellViewProps extends Omit<AppLink, "version"> {
   /** The open address. */
   address: string;
   onOpen: (address: string) => void;
-  connection: Connection;
-  serverName: string;
-  host: string;
-  onRetry: () => void;
-  /** What the system menu names: the PC and its version. */
-  shell: ShellView | null;
-  theme: ThemeChoice;
-  onTheme: (theme: ThemeChoice) => void;
-  /** The system menu open from the start: the gallery draws it so. */
-  menuOpen?: boolean | undefined;
   children: ReactNode;
 }
 
@@ -95,42 +67,40 @@ function banner(connection: Connection, serverName: string, host: string, onRetr
   }
 }
 
-export function AppShellView(props: AppShellViewProps) {
-  const { address, onOpen } = props;
-  const section = appSectionOf(address);
-  const { lang, setLang } = useLang();
-  const menu = systemMenu(props.shell, props.theme, lang, "app");
+export function AppShellView({ address, onOpen, connection, serverName, host, onRetry, children }: AppShellViewProps) {
+  const { prefs, change } = useAppPrefs();
+  const [arranging, setArranging] = useState(false);
   const phone = widthClassOf(useViewportWidth()) === "phone";
+  const place = appPlaceOf(address);
+  const { bar, more } = splitPlaces(prefs.tabs);
+  const close = () => setArranging(false);
   return (
     <AppShell
-      destinations={appDestinations()}
-      active={section}
-      onNavigate={(id) => onOpen(APP_START[id as AppSection])}
-      menu={
-        <Menu
-          label="Menu"
-          icon="menu"
-          look="tab"
-          iconOnly={phone}
-          side="top"
-          header={menu.header}
-          groups={menu.groups}
-          badge={menu.badge}
-          defaultOpen={props.menuOpen}
-          onPick={(id) => {
-            const pick = systemPick(id);
-            if (pick?.type === "theme") {
-              props.onTheme(pick.theme);
-            } else if (pick?.type === "language") {
-              setLang(pick.lang);
-            }
-          }}
-        />
+      destinations={bar}
+      more={more}
+      active={place}
+      onNavigate={(id) => onOpen(APP_PLACES[id as PlaceId].address)}
+      onMore={() => setArranging(true)}
+      host={{ name: serverName, ...CONNECTION_STATE[connection] }}
+      banner={banner(connection, serverName, host, onRetry)}
+      sheet={
+        arranging ? (
+          <MoreSheet
+            order={prefs.tabs}
+            current={place}
+            phone={phone}
+            onOrder={(tabs) => change({ tabs })}
+            onReset={() => change({ tabs: DEFAULT_TABS })}
+            onOpen={(id) => {
+              close();
+              onOpen(APP_PLACES[id].address);
+            }}
+            onClose={close}
+          />
+        ) : null
       }
-      host={{ name: props.serverName, ...HOST_STATE[props.connection] }}
-      banner={banner(props.connection, props.serverName, props.host, props.onRetry)}
     >
-      {props.children}
+      {children}
     </AppShell>
   );
 }

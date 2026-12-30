@@ -40,7 +40,6 @@ export const shell: Readonly<Record<string, string>> = {
   "in {n}d": "sau {}d",
 
   // system menu
-  "Menu": "Menu",
   "Pairing code": "Mã ghép nối",
   "pairing code shown": "đang hiện mã ghép nối",
   "Update": "Cập nhật",
@@ -219,4 +218,21 @@ export const shell: Readonly<Record<string, string>> = {
   "{n} pixels, the narrowest": "{} pixel, hẹp nhất",
   "{n} pixels, the widest": "{} pixel, rộng nhất",
   "Chat panel width": "Độ rộng khung chat",
+
+  // the places below 1 024 px: the bar, the rail, More and Arrange
+  "Arrange": "Sắp xếp",
+  "Places": "Các trang",
+  "In the bar": "Trên thanh",
+  "Under More": "Trong Thêm",
+  "Over the line": "Trên vạch",
+  "Under the line": "Dưới vạch",
+  "Reset the order": "Đặt lại thứ tự",
+  "Move {} up": "Chuyển {} lên",
+  "Move {} down": "Chuyển {} xuống",
+  // Said after a place was moved: its name, where it is now, and the part of the list.
+  "{}: {n} of {n}": "{}: {} trên {}",
+  "{}: {n} of {n}, In the bar": "{}: {} trên {}, Trên thanh",
+  "{}: {n} of {n}, Under More": "{}: {} trên {}, Trong Thêm",
+  "{}: {n} of {n}, Over the line": "{}: {} trên {}, Trên vạch",
+  "{}: {n} of {n}, Under the line": "{}: {} trên {}, Dưới vạch",
 };

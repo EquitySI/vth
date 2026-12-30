@@ -10,6 +10,9 @@ import { MODE_TEXT, RESTART_APP_TEXT, RESTART_TEXT, canInstall, newerOf, type Se
 // newest published release with its progress and result. A failed check keeps the version visible. On the desktop
 // the check and the install are the app's own (`desktop_app`), so the card is the app's update too.
 
+/** What the card and its question can do: the PC's Settings and the About page of the app below 1 024 px hand these down. */
+export type UpdateActions = Pick<SettingsActions, "onCheck" | "onAskInstall" | "onInstall" | "onCloseDialog" | "onRefresh" | "onRestart">;
+
 /** How this vth was installed, when a check has said so. */
 function modeOf(flow: UpdateFlow, loaded: UpdateInfo | null): UpdateInfo["install_mode"] | null {
   if (flow.step === "checked" || flow.step === "installing" || flow.step === "install-failed") {
@@ -26,7 +29,7 @@ export function UpdateCard({
 }: {
   data: SettingsData;
   ui: SettingsUi;
-  actions: SettingsActions;
+  actions: UpdateActions;
   headingLevel?: 2 | 3 | undefined;
 }) {
   const flow = ui.update;
@@ -49,11 +52,11 @@ export function UpdateCard({
   );
 }
 
-function CheckButton({ label = "Check for updates", actions, busy = false }: { label?: string; actions: SettingsActions; busy?: boolean }) {
+function CheckButton({ label = "Check for updates", actions, busy = false }: { label?: string; actions: UpdateActions; busy?: boolean }) {
   return <Button variant="secondary" icon="refresh" label={label} busy={busy} onPress={actions.onCheck} />;
 }
 
-function Flow({ flow, actions }: { flow: UpdateFlow; actions: SettingsActions }) {
+function Flow({ flow, actions }: { flow: UpdateFlow; actions: UpdateActions }) {
   switch (flow.step) {
     case "idle":
       return (
@@ -129,7 +132,7 @@ function Flow({ flow, actions }: { flow: UpdateFlow; actions: SettingsActions })
   }
 }
 
-function Checked({ info, actions }: { info: UpdateInfo; actions: SettingsActions }) {
+function Checked({ info, actions }: { info: UpdateInfo; actions: UpdateActions }) {
   const now = useNow();
   const newer = newerOf(info);
   if (!newer) {
