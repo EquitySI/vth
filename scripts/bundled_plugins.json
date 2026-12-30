@@ -1,8 +1,8 @@
 [
   {
     "id": "equitysi/dnse-sandbox",
-    "version": "2.0.4",
-    "commit": "7d2479b806b8ebf985e9ea787c767dffa9d812ad"
+    "version": "2.0.5",
+    "commit": "7c60a99211414db24aec4474e201cc6dc8892006"
   },
   {
     "id": "equitysi/binance-demo",
@@ -36,8 +36,8 @@
   },
   {
     "id": "equitysi/vn-futures-vn30",
-    "version": "1.1.0",
-    "commit": "72a84b7dd9a26cf4818cad85af6c44915313a8e6"
+    "version": "1.2.0",
+    "commit": "d925d56ca91b835d6b38488b1cbcbdd77b3b4d8b"
   },
   {
     "id": "equitysi/vn-stock-hose",
@@ -56,13 +56,13 @@
   },
   {
     "id": "equitysi/twap",
-    "version": "1.0.0",
-    "commit": "50e627a125821367ec9078e658cae1374cc5322b"
+    "version": "1.0.1",
+    "commit": "9402374617fafd30c06d76b78acaa00b9c339bf3"
   },
   {
     "id": "equitysi/vwap",
-    "version": "1.0.0",
-    "commit": "50e627a125821367ec9078e658cae1374cc5322b"
+    "version": "1.0.1",
+    "commit": "7d3377e9689b0550c647a39fa67565854dc3ad70"
   },
   {
     "id": "equitysi/best-bid-ask",

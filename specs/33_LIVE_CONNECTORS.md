@@ -380,6 +380,12 @@ without waiting.
   acknowledgement is not refreshed: its `status` is the one the venue gave at the first send (a
   `NEW` may have filled since), so status comes from reconciliation. `binance` and `okx` used to
   look a repeated id up at the venue; they no longer see the repeat.
+- **Known or unknown (CCR-33-23).** The result of an order is known when the audit has the venue's
+  acknowledgement of it, or when every send of it ended in a definite refusal (`ORDER_CONSTRAINT`,
+  `ORDER_REJECTED`). Every other order that was handed over is "result unknown", also one with an error code
+  that vth does not know (`SEND-R9`). `send_journal.answered` is the one copy of this rule: the list of
+  section 5.7 and the live session (14.9) use it. An unknown order counts as sent: its id stays used and the
+  caps count it. What becomes of it is found out by reading only (5.7).
 - **Daily caps.** `max_orders_per_day` and `max_notional_per_day` count sends, not ids: every
   journal line, and every audit `submit` row with `sent: true`, whose `at` falls on the current UTC
   day, each at its own recorded value, whatever its outcome: a send killed by `SIGKILL`, a timeout,
@@ -663,23 +669,56 @@ is sent anywhere, and nothing reads it to decide an order.
   link in place of the journal is followed. The lock is `msvcrt` (section 5.6). Not run on
   Windows; a test runs the journal with `os.pread` and `os.fchmod` removed.
 
-**Orders without a result (CCR-33-16).** The send journal (section 5.6) gets an order's line before the
-venue does, and the order audit its row after the venue answered. A process that ends between the two
-leaves a line without a row. `vth connectors orders` lists each such order under `unknown`, oldest first:
-the time of its line, the id, symbol, side, type, quantity, limit price and value the journal holds, and
-its `state`:
+**Orders without a result (CCR-33-16, CCR-33-23).** The send journal (section 5.6) gets an order's line before
+the venue does, and the order audit its row after the venue answered. A process that ends between the two
+leaves a line without a row, and a connection that ends leaves a row with an error that says nothing about the
+order. `vth connectors orders` lists each order whose result is not known (5.6, `SEND-R9`) under `unknown`,
+oldest first: the time of its line, the id, symbol, side, type, quantity, limit price and value the journal
+holds, and its `state`:
 
-- `result unknown`, with a note that names the open orders, `vth connectors fills` and `vth live status`;
+- `result unknown`, with a note that names the look-up below, the open orders and `vth connectors fills`; on
+  an account that is not looked up it names `vth live status` instead of the look-up;
 - the `result` of its `settled` line (`at_venue`, `not_at_venue`, `day_over` or `by_person`) when the
-  session journal has one (section 5.6), with `settled_at` and the venue's order id.
+  session journal has one (section 14.9), with `settled_at` and the venue's order id.
 
-Only a row of the send itself counts as its row: a dry run, a refusal or a cancel of the same id does not
-hide the order. An order that another process is sending at that moment is listed too, until its answer is
-written. The journal is read before the audit, so an order that ends between the two reads is not listed.
-It is a read of three local files: no audit row, no file, no lock, and no request besides that for the open
-orders. `history`, its order, the counts and the caps stay as they were. When the send journal is missing or
-damaged, the list is that of the audit alone and `notes` says that the journal could not be read; an account
-that never sent an order has no journal. With `--open`, `unknown` and `notes` are empty.
+Only a row of the send itself says something about it: a dry run, a refusal before the send or a cancel of the
+same id does not hide the order. An order that another process is sending at that moment is listed too, until
+its answer is written. The journal is read before the audit, so an order that ends between the two reads is not
+listed. An order that only the audit holds is listed from its row. `history`, its order, the counts and the
+caps stay as they were. When the send journal is missing or damaged, the list is that of the audit alone and
+`notes` says that the journal could not be read; an account that never sent an order has no journal and gets no
+such note. With `--open`, `unknown` and `notes` are empty, and nothing is looked up.
+
+**The look-up (CCR-33-23).** `vth connectors orders` asks the venue what became of such an order
+(`live_settle.look_up`), once for each order in each call, with `find_order` (5.3). It asks when all of this
+holds:
+
+- the account is a proved demo account (`require_demo_account`, 14.8); a live account is never asked;
+- its send journal line is at least 90 s and at most 24 hours old;
+- it has no `settled` line, and its id does not have the form of a session's order
+  (`<connector>-<account>-<bar>-...`): a session settles its own (14.9). The orders of `vth live run` have that
+  form too, and the note says to look at the venue's own order list;
+- it is one of the 5 newest such orders. One question takes at most 10 s, and the command never waits or sleeps.
+
+| The venue's answer | What follows |
+|---|---|
+| the order, in any state | `at_venue` with the venue's order id |
+| `day_over` | `day_over` |
+| "no such order", any other `reason`, an error, no answer | nothing: the order stays "result unknown" |
+
+- It only reads (`SEND-R10`): `GET`, to the host that the account already uses. No order, cancel or repeat follows
+  from an answer. The same id is still refused, and the order counts as sent (`SEND-R11`).
+- One answer never says that an order was not sent, so the look-up never gives `not_at_venue`.
+- A venue order gets the name of at most one id (`SEND-R12`): one that answers for two ids, or that an
+  acknowledgement or a `settled` line of another id has, settles none of them. In doubt an order stays "result
+  unknown".
+- The answer is one `settled` line of the session journal, as a live session writes it. The files are read again and
+  the line is written under the runner lock, which is taken for that only. While a session holds the lock
+  nothing is written, and this call shows the answer with `settled_at` null.
+- `_remember_orders` also takes the orders that were settled as `at_venue`, with the time of their send journal
+  line, so the fills, the open orders and `cancel` use vth's own id from the next command on. A venue id that
+  an acknowledgement has stays with that one. A file that cannot be read is logged and changes nothing.
+  `find_order` is not told them, so `settle` (14.9) gets the answers it always got.
 
 ### 5.8 A sandbox without market data (CCR-33-9)
 
@@ -1027,6 +1066,7 @@ output.
 | CCR-33-20 | Sections 5.2, 5.3, 5.6 and 9 (#1326): the line of the send journal is the one point at which an order counts as sent. A connector may say before the line that it would refuse an order or a cancel: the optional protocol `ChecksBeforeSending` (`check_order`, `check_cancel`), which only reads. New checks `venue_rules` and `order_id`; a dry run says what `--live` would do; contract behaviour 33. A line whose write ended in doubt is audited with `sent: true`. A connector without the methods works as before; the send journal, the caps, the halt file and the order right do not change, no stored line is rewritten, and no contract revision bump. | Spec 33 |
 | CCR-33-21 | Section 5.3 (#1323): a connector may ask for the time at which each order was sent. The optional method `remember_send_times` (the `RemembersSendTimes` protocol) gets, right before `remember_orders`, the time of the acknowledgement of each order in the order audit; a time that cannot be read is left out. A connector without the method, and one with `names_by_client_id`, is called as before. The audit, the send journal, the caps, `submit` and `cancel` do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-22 | Sections 10 and 14.12 (#1327): the command `vth connectors watch` (`vt.connectors.watch.v1`, the events `state` and `changed`) runs `ConnectorService.watch` through the existing stream route; an event names a part and holds no figure. A connection without a message for 300 seconds is asked with an empty ping frame and stays when a pong comes within 20 seconds; before, it was closed. The watch ends when the account is removed, and a close waits at most 3 seconds for the venue. `watch`, `WatchUpdate`, the four methods of `StreamsEvents`, the reads, the journals and every plugin do not change; no new route and no contract revision bump. | Spec 33 |
+| CCR-33-23 | Sections 5.6, 5.7 and 14.9 (#1342): an order without an answer is "result unknown", and `vth connectors orders` looks it up on a proved demo account by reading only: from 90 s to 24 hours after its line, 5 orders in one call, 10 s each. `unknown` of `vt.connectors.orders.v1` also lists an order whose audit row has no answer of the venue. What is found is a `settled` line of the session journal, in its present form, and gives the order its name in `remember_orders`. No key, command or code is new. `submit`, `cancel`, `settle`, the send journal, the audit, the caps and the halt file do not change; at most 5 more `GET` look-ups in one call, to the same host, and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1427,7 +1467,8 @@ takes its `seq`, and readers leave it out. Any other damaged line, and a gap in 
 **Orders without a known result** are worked out from the files each time and never stored. An id of the
 runner (`<connector>-<account>-<bar>-...`) that is in the send journal (5.6) is unanswered until the order
 audit holds the venue's acknowledgement, or a definite refusal (`ORDER_REJECTED`, `ORDER_CONSTRAINT`)
-of every send of it, or the session journal holds a `settled` line.
+of every send of it, or the session journal holds a `settled` line. The first two are the rule of 5.6
+(`SEND-R9`).
 
 **Settling them** (`services/live_settle.py`). `settle(service, key, ids, journal, clock)` asks the venue
 of a proved demo account what became of each id, by `find_order` (5.3) and by reading only:
@@ -1458,6 +1499,10 @@ of a proved demo account what became of each id, by `find_order` (5.3) and by re
 - What this cannot tell: whether an equal order at DNSE that another program sent after ours is ours, when
   ours never arrived (it is taken for ours); and whether a venue shows an order later than 100 s after the
   send. Binance refuses a request that is over 60 s old; for DNSE the wait is an assumption.
+
+`look_up` of the same file is for the orders of a person or a bot. It asks once, never waits and never says
+`not_at_venue`; `vth connectors orders` runs it (section 5.7). Its `settled` lines have this form too, and an account
+that never had a session can have them: `live status` then still says `none`.
 
 **What each error means** (`services/live_errors.py`). The first row that names the code counts:
 

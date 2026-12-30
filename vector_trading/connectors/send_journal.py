@@ -56,9 +56,12 @@ from vector_trading.services.bots.audit import format_audit_timestamp
 
 __all__ = [
     "JOURNAL_VERSION",
+    "NOT_PLACED",
     "Reservation",
     "SendJournal",
     "SendJournalMissing",
+    "acknowledged",
+    "answered",
     "counted_sends",
     "reservations",
     "same_order",
@@ -67,6 +70,8 @@ __all__ = [
 ]
 
 JOURNAL_VERSION: Final = 1
+#: The venue or vth refused the order, so it is known not to be at the venue. No other code says so.
+NOT_PLACED: Final = frozenset({"ORDER_CONSTRAINT", "ORDER_REJECTED"})
 _KEYS: Final = frozenset({"v", "client_order_id", "at", "order_value", "request"})
 #: The shape ``format_audit_timestamp`` writes; ``_timestamp`` also checks that the date is real.
 _AT: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
@@ -370,14 +375,43 @@ def _order(document: Mapping[str, Any]) -> OrderRequest:
     return OrderRequest(**values)
 
 
+def answered(audit_rows: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The ids whose result the audit holds (SEND-R9): the venue's acknowledgement, or a definite
+    refusal (:data:`NOT_PLACED`) of every send. The result of any other id is unknown, whatever its
+    rows say: a code that vth does not know, or a send without an answer, is no refusal."""
+    known: set[str] = set()
+    refused: dict[str, bool] = {}
+    for row in audit_rows:
+        order_id = str(row.get("client_order_id") or "")
+        if stored_ack((row,), order_id):
+            known.add(order_id)
+        elif _sent(row):
+            error = row.get("error")
+            code = error.get("code") if isinstance(error, Mapping) else None
+            refused[order_id] = refused.get(order_id, True) and code in NOT_PLACED
+    return known | {order_id for order_id, every in refused.items() if every}
+
+
 def without_result(
     journal: Mapping[str, Reservation], audit_rows: Iterable[Mapping[str, Any]]
 ) -> list[Reservation]:
-    """The journal's lines whose send has no row in the audit, oldest first: vth handed the order
-    over and ended before it wrote what came of it. A dry run, a refusal or a cancel of the same id
-    is no row of the send. It only reads."""
-    known = {str(row.get("client_order_id") or "") for row in audit_rows if _sent(row)}
-    return [line for order_id, line in journal.items() if order_id not in known]
+    """Every order this home handed over whose result vth does not know, oldest first
+    (:func:`answered`). An order that the journal lacks comes from its audit row. It only reads."""
+    rows = list(audit_rows)
+    known = answered(rows)
+    lines = [line for key, line in reservations(journal, rows).items() if key not in known]
+    return sorted(lines, key=lambda line: line.at)
+
+
+def acknowledged(audit_rows: Iterable[Mapping[str, Any]]) -> dict[str, set[str]]:
+    """The venue's order id -> the ids of this home that an audit row gives it."""
+    found: dict[str, set[str]] = {}
+    for row in audit_rows:
+        ack = row.get("result")
+        if row.get("action") == "submit" and isinstance(ack, Mapping) and ack.get("venue_order_id"):
+            order_id = str(row.get("client_order_id") or "")
+            found.setdefault(str(ack["venue_order_id"]), set()).add(order_id)
+    return found
 
 
 def stored_ack(audit_rows: Iterable[Mapping[str, Any]], client_order_id: str) -> dict[str, Any]:

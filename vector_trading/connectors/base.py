@@ -40,7 +40,7 @@ from vector_trading.connectors.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     import httpx
 
@@ -50,6 +50,7 @@ __all__ = [
     "Connector",
     "check_constraints",
     "normalize_base_url",
+    "one_sentence",
 ]
 
 #: The connector contract this core implements (Spec 34, C18). A class declares the revision it
@@ -103,6 +104,11 @@ def normalize_base_url(url: str | None) -> str | None:
     return f"{scheme}://{trimmed}" if trimmed else f"{scheme}://"
 
 
+def one_sentence(problems: Iterable[Mapping[str, Any]]) -> str:
+    """The messages of ``problems`` with one full stop, at the end."""
+    return "; ".join(str(item["message"]).rstrip(". ") for item in problems) + "."
+
+
 def check_constraints(
     instrument: Instrument,
     request: OrderRequest,
@@ -128,9 +134,9 @@ def check_constraints(
     if not problems:
         return constraints.not_applicable(request, market_price=reference_price)
     listed = [item for problem in problems for item in problem.problems]
-    summary = "; ".join(item["message"] for item in listed)
     raise ConstraintViolation(
-        f"order {request.client_order_id} for {instrument.symbol} is rejected locally: {summary}. "
+        f"order {request.client_order_id} for {instrument.symbol} is rejected locally: "
+        f"{one_sentence(listed)} "
         "Fix the request or fetch the instrument constraints again.",
         problems=listed,
     )

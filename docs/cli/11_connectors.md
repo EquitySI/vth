@@ -34,7 +34,7 @@ Every command takes `--json` (one `{"ok", "schema", "data"}` envelope), `--home`
 | `instruments <id>[:<account>] [--search TEXT]` | Instruments and constraints; a static source needs no account | `vt.connectors.instruments.v1` |
 | `submit <id>:<account> --order FILE\|- [--live] [--reference-price P]` | Check the live guard; send only with `--live` | `vt.connectors.order.v1` |
 | `cancel <id>:<account> --client-order-id ID` | Cancel one open order (allowed while halted) | `vt.connectors.change.v1` |
-| `orders <id>:<account> [--open]` | Open orders at the venue, the account's order audit, and each order whose result vth never learned: "result unknown", or what a live session settled later | `vt.connectors.orders.v1` |
+| `orders <id>:<account> [--open]` | Open orders at the venue, the account's order audit, and each order whose result vth never learned: "result unknown", or what the venue said later. On a demo account it asks the venue for such an order, by reading only | `vt.connectors.orders.v1` |
 | `fills <id>:<account> [--since CURSOR]` | The next page of fills; pass the returned `cursor` to `--since` | `vt.connectors.fills.v1` |
 | `watch <id>:<account>` | Follow the account until you stop it: one line for each change ([section 7](#7-follow-an-account)) | `vt.connectors.watch.v1` |
 
@@ -398,6 +398,19 @@ account file instead of ignoring the currency.
 not placed. An error whose outcome may be unknown says so in its message, which ends "Reconcile at
 <venue> with open_orders and fills_since before using a new id." Send the intent again under a new
 `client_order_id` only once the venue shows no order for the old one.
+
+**An order without an answer** is "result unknown" in `vth connectors orders <id>:<account>`: the venue may
+have it. It counts as sent, its id stays used and vth never sends it again. On a demo account the same command
+asks the venue for it, by reading only:
+
+- from 90 seconds to 24 hours after the order was sent, for the 5 newest such orders in each call, at most 10
+  seconds each. Run the command again when it is too early;
+- found: the state is `at_venue` with the venue's order id, and the next `fills`, `orders` and `cancel` use your
+  `client_order_id`. `day_over`: the venue lists only today's orders, and the order is of an earlier day;
+- any other answer, "no such order" too, leaves it at "result unknown". Look at the venue's own order list then;
+- an order of `vth live start` is settled by its session. One of `vth live run` is not looked up: look at the
+  venue's own order list;
+- a live account is not asked.
 
 `CONNECTOR_SEND_JOURNAL_MISSING` means the send journal of the account is missing or empty while its
 order audit holds sent orders: nothing is sent until the journal is restored from a copy or written

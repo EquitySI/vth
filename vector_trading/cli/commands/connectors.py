@@ -827,42 +827,70 @@ def _unknown_table(rows: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
-def _order_files(home: Path, ref: "AccountRef", service: "ConnectorService") -> dict[str, Any]:
-    """The order audit of one account, the orders that vth handed over without writing a result,
-    and what to know about them. It reads three local files and writes nothing."""
+async def _order_files(
+    home: Path, ref: "AccountRef", service: "ConnectorService"
+) -> dict[str, Any]:
+    """The order audit of one account, the orders that vth handed over and whose result it never
+    learned, and what to know about them. It reads three local files; on a proved demo account it
+    also asks the venue what became of such an order (``live_settle.look_up``)."""
     from vector_trading.connectors import trail
     from vector_trading.connectors.errors import ConnectorError
-    from vector_trading.services.live_journal import Journal
+    from vector_trading.connectors.send_journal import reservations
+    from vector_trading.connectors.service import utc_now
+    from vector_trading.services.live_journal import Journal, of_a_session
+    from vector_trading.services.live_settle import look_up, looks_up
 
     notes = []
     missing = "so an order whose result vth never learned may be missing here."
     journal = service.send_journal(ref.key)
     sends: dict[str, Any] = {}
+    readable = True
     # Before the audit: an order that ends between the two reads has its row then.
     try:
         sends = journal.read()
-        if not journal.path.exists():
-            notes.append(
-                f"The send journal could not be read: there is no {journal.path.name}, {missing} "
-                "An account that never sent an order has none."
-            )
     except (ConnectorError, RecursionError) as exc:  # brackets nested without end are damage too
+        readable = False
         why = str(exc) if isinstance(exc, ConnectorError) else "It holds no journal line."
         notes.append(f"The send journal could not be read, {missing} {why}")
     history = service.audit(ref.key).read()
-    unknown = trail.unknown_orders(sends, history, {})
+    if readable and reservations({}, history) and not journal.path.exists():
+        notes.append(
+            f"The send journal could not be read: there is no {journal.path.name}, {missing}"
+        )
+
+    settled: dict[str, dict[str, Any]] = {}
+    unknown = trail.unknown_orders(sends, history, settled)
     if unknown:
         try:
-            unknown = trail.unknown_orders(sends, history, Journal(home, ref).settled())
-        except ConnectorError as exc:
+            settled = Journal(home, ref).settled()
+            if readable:
+                answers = await look_up(service, home, ref.key, utc_now)
+                settled = {**answers, **Journal(home, ref).settled()}
+        except (ConnectorError, RecursionError) as exc:
             notes.append(f"What a live session settled could not be read. {exc}")
-    if any(row["state"] == trail.RESULT_UNKNOWN for row in unknown):
+        unknown = trail.unknown_orders(sends, history, settled)
+    left = [row["client_order_id"] for row in unknown if row["state"] == trail.RESULT_UNKNOWN]
+    if left and not looks_up(service, ref.key):
         notes.append(
             f"{trail.RESULT_UNKNOWN}: vth handed the order to the venue and wrote no answer; it "
             "ended before, or still waits for it. Look at the open orders above and at "
             f"'vth connectors fills {ref.key}'. A live session asks the venue itself when it runs "
             f"again: 'vth live status {ref.key}' shows it, and the result is then listed here."
         )
+    elif left:
+        notes.append(
+            f"{trail.RESULT_UNKNOWN}: vth handed the order to the venue and has no answer, so the "
+            "order counts as sent and vth does not send it again. This command asks the venue for "
+            "it, by reading only, from 90 seconds to 24 hours after the order was sent, the 5 "
+            "newest orders in each call. Look at the open orders above and at "
+            f"'vth connectors fills {ref.key}' too."
+        )
+        if any(of_a_session(ref, order_id) for order_id in left):
+            notes.append(
+                "An order of 'vth live start' is settled by its session when it runs again: "
+                f"'vth live status {ref.key}' shows it. For an order of 'vth live run', look at "
+                "the venue's own order list; vth will not send it again."
+            )
     return {"history": history, "unknown": unknown, "notes": notes}
 
 
@@ -1504,7 +1532,7 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Open orders at the venue and, without --open, this account's order audit and each order
-        whose result vth never learned."""
+        whose result vth never learned. On a demo account it asks the venue what became of it."""
         from vector_trading.connectors.service import AccountRef
 
         ref = AccountRef.parse(target)
@@ -1514,7 +1542,7 @@ def add(app: typer.Typer) -> None:
             listed = await service.open_orders(key)
             found: dict[str, Any] = {"history": [], "unknown": [], "notes": []}
             if not open_only:
-                found = _order_files(env.settings.home, ref, service)
+                found = await _order_files(Path(env.settings.home), ref, service)
             return {"key": key, "open_orders": listed, **found}
 
         data = _run(env, read)

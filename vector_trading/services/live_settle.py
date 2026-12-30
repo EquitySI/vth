@@ -1,6 +1,7 @@
 """What became of an order without a known result: the venue is asked, by reading only.
 
-The rules are Spec 33 section 14.9:
+:func:`settle` is for the orders of a live session, which waits for the answers. Its rules are
+Spec 33 section 14.9:
 
 - LIV-R11: "not at the venue" needs two answers "no such order", the first at least 90 s after the
   send journal line, the second at least 10 s after the first. An error is not an answer, and it
@@ -10,14 +11,20 @@ The rules are Spec 33 section 14.9:
 
 A venue is asked for the first time 90 s after the send, also for an order that it may have: until
 then the order can still be on its way, and a venue without client ids could show another equal one.
+
+:func:`look_up` is for every other order. ``connectors orders`` asks once and never waits (Spec 33
+section 5.7, SEND-R10 to SEND-R12): in doubt an order stays "result unknown" and counts as sent.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.connectors.errors import (
@@ -27,18 +34,26 @@ from vector_trading.connectors.errors import (
     VenueUnavailable,
 )
 from vector_trading.connectors.models import OrderStatus
-from vector_trading.connectors.send_journal import Reservation
+from vector_trading.connectors.send_journal import (
+    Reservation,
+    acknowledged,
+    without_result,
+)
 from vector_trading.connectors.service import AccountRef, ConnectorService
-from vector_trading.services.live_journal import Journal
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.live_journal import Journal, of_a_session
 from vector_trading.services.live_session_base import (
     CLOCK,
     UNSETTLED,
+    Files,
     SessionRefused,
     require_demo_account,
 )
 from vector_trading.services.paper import _iso
 
-__all__ = ["Settled", "settle"]
+__all__ = ["Settled", "look_up", "looks_up", "settle"]
+
+logger = logging.getLogger(__name__)
 
 #: LIV-R11. Binance takes a request for at most 60 s; DNSE names no limit.
 FIRST_ANSWER: Final = timedelta(seconds=90)
@@ -47,6 +62,11 @@ SECOND_ANSWER: Final = timedelta(seconds=10)
 CLOCK_SLACK: Final = timedelta(seconds=60)
 #: The longest one question may take.
 READ_SECONDS: Final = 60.0
+#: How long after its send journal line :func:`look_up` still asks for an order, for how many orders
+#: in one call, and the longest one question may take.
+LAST_LOOK: Final = timedelta(hours=24)
+MOST_LOOKS: Final = 5
+LOOK_SECONDS: Final = 10.0
 _OPEN: Final = frozenset(
     str(status)
     for status in (
@@ -249,3 +269,148 @@ def _write(
             line = {"client_order_id": order_id, "result": result, "venue_order_id": venue_id}
             written.append(journal.append({**event, **line}))
     return tuple(written)
+
+
+# -- the look-up of ``connectors orders`` ----------------------------------------------------------
+
+
+def looks_up(service: ConnectorService, key: str) -> bool:
+    """Whether the venue of this account may be asked: it is stored as a proved demo account."""
+    ref = AccountRef.parse(key)
+    try:
+        require_demo_account(service.store.load(ref.connector, ref.account))
+    except ConnectorError:
+        return False
+    return True
+
+
+async def look_up(
+    service: ConnectorService,
+    home: Path,
+    key: str,
+    clock: Callable[[], datetime],
+    *,
+    read_seconds: float = LOOK_SECONDS,
+) -> dict[str, dict[str, Any]]:
+    """Ask the venue of ``key`` once for each order that is "result unknown" and may be asked for.
+
+    The result has a ``settled`` line for each order that it settled. The lines are in the session
+    journal; while a session holds the runner lock, or when they cannot be written, they are not,
+    and their ``at`` is ``None``. Every other answer and every error leaves the order out. Nothing
+    is sent, and nothing waits. Raises a ``ConnectorError`` when a journal cannot be read.
+    """
+    ref = AccountRef.parse(key)
+
+    def due(line: Reservation) -> bool:
+        return FIRST_ANSWER <= clock() - datetime.fromisoformat(line.at) <= LAST_LOOK
+
+    def unsettled() -> tuple[list[Reservation], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        """The orders of the send journal without a known result, the newest first; the audit; the
+        ``settled`` lines."""
+        sends = service.send_journal(key).read()  # before the audit, which gets its row later
+        rows, settled = service.audit(key).read(), Journal(home, ref).settled()
+        left = [
+            line
+            for line in reversed(without_result(sends, rows))
+            if line.client_order_id in sends and line.client_order_id not in settled
+        ]
+        return left, rows, settled
+
+    lines = [
+        line
+        for line in unsettled()[0]
+        if line.request is not None and not of_a_session(ref, line.client_order_id) and due(line)
+    ]
+    asked = lines[:MOST_LOOKS]
+    results: dict[str, tuple[str, str | None]] = {}
+    replied: set[str] = set()
+    for line in asked:
+        order_id = line.client_order_id
+        if not due(line) or not looks_up(service, key):
+            continue
+        try:
+            state = await _within(read_seconds, service.find_order(key, order_id))
+        except UnknownOrderState as error:
+            reason = error.details.get("reason")
+            if reason is not None:
+                replied.add(order_id)
+            if reason == "day_over":
+                results[order_id] = ("day_over", None)
+        except Exception as error:  # whatever is wrong, it says nothing about the order
+            logger.warning("order %s of %s: no answer (%s)", order_id, key, type(error).__name__)
+        else:
+            replied.add(order_id)
+            if state is not None:
+                results[order_id] = ("at_venue", str(state["venue_order_id"]))
+    if not results:
+        return {}
+
+    lock = FileLock(Files(home, ref).lock)
+    held = lock.try_acquire()
+    try:
+        # The files are read again: a send may have ended, or begun, while the venue was asked.
+        left, rows, settled = unsettled()
+        ids = {line.client_order_id for line in asked}
+        results = _sure(results, left, ids, replied, rows, settled)
+        if held:
+            try:
+                found = _write(Journal(home, ref, lock), results, results, clock)
+                return {line["client_order_id"]: line for line in found}
+            except (ConnectorError, OSError) as error:
+                logger.warning("%s: an answer was not kept (%s)", key, type(error).__name__)
+    finally:
+        lock.release()
+    return {
+        order_id: {"result": result, "venue_order_id": venue_id, "at": None}
+        for order_id, (result, venue_id) in results.items()
+    }
+
+
+def _sure(
+    results: Mapping[str, tuple[str, str | None]],
+    left: Iterable[Reservation],
+    asked: set[str],
+    replied: set[str],
+    rows: Iterable[Mapping[str, Any]],
+    settled: Mapping[str, Mapping[str, Any]],
+) -> dict[str, tuple[str, str | None]]:
+    """The ``results`` without those in doubt (SEND-R12), and without an order whose result is known
+    by now. ``left`` are the orders without a known result, the newest first."""
+    owners = acknowledged(rows)
+    named = {order_id: line["venue_order_id"] for order_id, line in settled.items()}
+    named |= {order_id: venue_id for order_id, (_, venue_id) in results.items()}
+    for order_id, venue_id in named.items():
+        if venue_id is not None:
+            owners.setdefault(venue_id, set()).add(order_id)
+    lines = {line.client_order_id: line for line in left}
+    #: The contents of the orders without a reply: in doubt an order stays "result unknown".
+    silent = {_content(lines[order_id]) for order_id in asked - replied if order_id in lines}
+    sure = {}
+    for order_id, line in lines.items():
+        if order_id not in replied:
+            silent.add(_content(line))
+        elif order_id in results:
+            _, venue_id = results[order_id]
+            if venue_id is None or (
+                owners[venue_id] == {order_id} and _content(line) not in silent
+            ):
+                sure[order_id] = results[order_id]
+    return sure
+
+
+def _content(line: Reservation) -> tuple[Any, ...]:
+    """The symbol, the side, the quantity and the price of an order."""
+
+    def number(raw: Any) -> Any:
+        try:
+            return None if raw is None else Decimal(str(raw))
+        except InvalidOperation:
+            return str(raw)
+
+    order = line.request or {}
+    return (
+        str(order.get("symbol")),
+        str(order.get("side")),
+        number(order.get("qty")),
+        number(order.get("limit_price")),
+    )
