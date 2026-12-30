@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTransport, type Envelope } from "../src/api/transport";
+import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { RichText } from "../src/design/primitives";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 import { ChatTranscript } from "../src/screens/chat/Transcript";
-import type { ChatItem } from "../src/screens/chat/items";
+import { createChatApi } from "../src/screens/chat/client";
+import { transcriptOf, type ChatItem, type ItemMessage } from "../src/screens/chat/items";
 
 // UX11-22: an agent's answer in the chat is the design's Markdown reply (`richtext` over `markdownreply`): headings,
 // lists, a quote, a table cut to 8 rows and sortable, code with its language and Copy, links to pages of the app (any
@@ -216,5 +217,70 @@ describe("the pictures of an answer on the Chat page", () => {
     expect(await screen.findByText(/!\[Code\]/)).toBeInTheDocument();
     expect(document.querySelector("img[src^='http']")).toBeNull();
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the files of a stored question", () => {
+  const look: ItemMessage = { id: "m1", role: "user", content: "look", created_at: "2026-12-20T07:00:00Z" };
+
+  it("shows the files the PC stored with a question, and says which one is gone", () => {
+    const asked = (attachments: ItemMessage["attachments"]): ItemMessage => ({ ...look, attachments });
+    const filesOf = (message: ItemMessage, sent: Parameters<typeof transcriptOf>[0]["sent"] = []) => {
+      const row = transcriptOf({ messages: [message, { ...look, id: "m2", role: "assistant", content: "b" }], stored: [], sent, author: { id: "analyst", name: "Analyst" }, bots: [] })[0];
+      return row && "files" in row ? row.files : undefined;
+    };
+    const stored = [
+      { name: "chart.png", kind: "image", bytes: 2_048, present: true },
+      { name: "notes.txt", kind: "text", bytes: 10, present: false },
+      { name: "odd.bin", kind: "new-kind", bytes: 10, present: true },
+    ];
+    expect(filesOf(asked(stored))).toEqual([
+      { id: "chart.png", name: "chart.png", kind: "image", size: "2 KB" },
+      { id: "notes.txt", name: "notes.txt", kind: "text", size: "The file is gone" },
+      { id: "odd.bin", name: "odd.bin", kind: "text", size: "10 B" },
+    ]);
+    // The window that sent it also knows the run that went along, which is no file; the files are those of the PC.
+    const run = { id: "/research/runs/r_1", name: "r_1", kind: "run" as const, size: "Run of this app" };
+    const chart = { id: "chart.png", name: "my chart.png", kind: "image" as const, size: "2 KB" };
+    const sent = [{ at: 0, text: "look", files: [run, chart] }];
+    expect(filesOf(asked(stored.slice(0, 1)), sent)).toEqual([run, { ...chart, name: "chart.png" }]);
+    // A message from before, and an older server: what this window knows of it.
+    expect(filesOf(asked(null), sent)).toEqual([run, chart]);
+    expect(filesOf(look)).toBeUndefined();
+    expect(filesOf(asked([]))).toBeUndefined();
+  });
+});
+
+describe("the pictures of a session", () => {
+  const fake = (reply: (argv: string[]) => Envelope): Transport => ({ run: async (argv) => reply(argv), stream: () => ({ done: new Promise(() => undefined), cancel: () => undefined }) });
+  const ready = (id: string) => ({ id, ref: `img:${id}`, state: "ready", mime: "image/png", bytes: 4, width: 640, height: 360 });
+
+  it("are listed once, and only the ready ones are asked for, at most 20 in a call", async () => {
+    const ids = Array.from({ length: 45 }, (_, at) => `p${at}`);
+    const listed = [...ids.map(ready), { id: "big", ref: "img:big", state: "too_large" }, { id: "text", ref: "img:text", state: "not_picture" }, ready("unnamed")];
+    const seen: string[][] = [];
+    setTransport(
+      fake((argv) => {
+        seen.push(argv);
+        const asked = argv.slice(4);
+        return { ok: true, schema: "vt.chat.pictures.v1", data: { session_id: "s_1", pictures: asked.length === 0 ? listed : asked.map((id) => ({ ...ready(id), base64: "iVBORw==" })) } };
+      }),
+    );
+    const found = await createChatApi().pictures!("s_1", [...ids, "big", "text", "gone"]);
+    expect(seen[0]).toEqual(["chat", "pictures", "--", "s_1"]);
+    expect(seen.slice(1).map((argv) => argv.length - 4)).toEqual([20, 20, 5]);
+    expect(seen.slice(1).flatMap((argv) => argv.slice(4))).toEqual(ids);
+    expect(found).toHaveLength(48);
+    expect(found[0]).toEqual({ id: "p0", src: "data:image/png;base64,iVBORw==", width: 640, height: 360 });
+    expect(found.slice(45).map((picture) => [picture.id, picture.src, picture.preview])).toEqual([["big", "", "failed"], ["text", "", "failed"], ["gone", "", "failed"]]);
+  });
+
+  it("have failed when the PC refuses or sends something else than a picture; a lost connection is told apart", async () => {
+    setTransport(fake(() => ({ ok: false, schema: "vt.error.v1", error: { code: "SCOPE_FORBIDDEN", message: "no" } })));
+    expect(await createChatApi().pictures!("s_1", ["p"])).toEqual([expect.objectContaining({ id: "p", src: "", preview: "failed" })]);
+    setTransport(fake(() => ({ ok: true, schema: "vt.chat.pictures.v1", data: { session_id: "s_1", pictures: [{ ...ready("p"), mime: "image/svg+xml", base64: "PHN2Zz4=" }] } })));
+    expect(await createChatApi().pictures!("s_1", ["p"])).toEqual([expect.objectContaining({ id: "p", src: "", preview: "failed" })]);
+    setTransport({ ...fake(() => ({ ok: true, schema: "vt.ok.v1", data: {} })), run: () => Promise.reject(new Error("connection lost")) });
+    await expect(createChatApi().pictures!("s_1", ["p"])).rejects.toBeDefined();
   });
 });

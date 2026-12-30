@@ -10,7 +10,7 @@ import {
   chatSessionNew,
   chatSessionRename,
   chatSessionShow,
-  chatSessionsList,
+  chatSessions,
   startChatSend,
 } from "../src/api/commands";
 import { dismissJob } from "../src/api/jobs";
@@ -236,12 +236,12 @@ describe("chat command wrappers", () => {
     ]);
 
     // List with bot
-    const listWithBot = await chatSessionsList(20, "analyst");
+    const listWithBot = (await chatSessions(20, "analyst")).items;
     expect(listWithBot).toHaveLength(1);
     expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20", "--bot", "analyst"]);
 
     // List without bot
-    const list = await chatSessionsList(20);
+    const list = (await chatSessions(20)).items;
     expect(list).toHaveLength(1);
     expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20"]);
 
@@ -558,37 +558,6 @@ describe("a turn another window runs", () => {
     leave();
     await pass(10_000);
     expect(reads()).toBe(1);
-  });
-});
-
-describe("the pictures of a session", () => {
-  const ready = (id: string) => ({ id, ref: `img:${id}`, state: "ready", mime: "image/png", bytes: 4, width: 640, height: 360 });
-
-  it("are listed once, and only the ready ones are asked for, at most 20 in a call", async () => {
-    const ids = Array.from({ length: 45 }, (_, at) => `p${at}`);
-    const listed = [...ids.map(ready), { id: "big", ref: "img:big", state: "too_large" }, { id: "text", ref: "img:text", state: "not_picture" }, ready("unnamed")];
-    setTransport(
-      fake((argv) => {
-        const asked = argv.slice(4);
-        return { ok: true, schema: "vt.chat.pictures.v1", data: { session_id: "s_1", pictures: asked.length === 0 ? listed : asked.map((id) => ({ ...ready(id), base64: "iVBORw==" })) } };
-      }),
-    );
-    const found = await createChatApi().pictures!("s_1", [...ids, "big", "text", "gone"]);
-    expect(seen[0]).toEqual(["chat", "pictures", "--", "s_1"]);
-    expect(seen.slice(1).map((argv) => argv.length - 4)).toEqual([20, 20, 5]);
-    expect(seen.slice(1).flatMap((argv) => argv.slice(4))).toEqual(ids);
-    expect(found).toHaveLength(48);
-    expect(found[0]).toEqual({ id: "p0", src: "data:image/png;base64,iVBORw==", width: 640, height: 360 });
-    expect(found.slice(45).map((picture) => [picture.id, picture.src, picture.preview])).toEqual([["big", "", "failed"], ["text", "", "failed"], ["gone", "", "failed"]]);
-  });
-
-  it("have failed when the PC refuses or sends something else than a picture; a lost connection is told apart", async () => {
-    setTransport(fake(() => ({ ok: false, schema: "vt.error.v1", error: { code: "SCOPE_FORBIDDEN", message: "no" } })));
-    expect(await createChatApi().pictures!("s_1", ["p"])).toEqual([expect.objectContaining({ id: "p", src: "", preview: "failed" })]);
-    setTransport(fake(() => ({ ok: true, schema: "vt.chat.pictures.v1", data: { session_id: "s_1", pictures: [{ ...ready("p"), mime: "image/svg+xml", base64: "PHN2Zz4=" }] } })));
-    expect(await createChatApi().pictures!("s_1", ["p"])).toEqual([expect.objectContaining({ id: "p", src: "", preview: "failed" })]);
-    setTransport({ ...fake(() => ({ ok: true, schema: "vt.ok.v1", data: {} })), run: () => Promise.reject(new Error("connection lost")) });
-    await expect(createChatApi().pictures!("s_1", ["p"])).rejects.toBeDefined();
   });
 });
 

@@ -123,33 +123,6 @@ describe("the rows of a turn", () => {
     expect(rows[2]).not.toHaveProperty("files");
   });
 
-  it("shows the files the PC stored with a question, and says which one is gone", () => {
-    const asked = (attachments: ItemMessage["attachments"]): ItemMessage => ({ ...question("m1", "look"), attachments });
-    const filesOf = (message: ItemMessage, sent: Parameters<typeof transcriptOf>[0]["sent"] = []) => {
-      const row = transcriptOf({ messages: [message, answer("m2", "b")], stored: [], sent, author: AUTHOR, bots: BOTS })[0];
-      return row && "files" in row ? row.files : undefined;
-    };
-    const stored = [
-      { name: "chart.png", kind: "image", bytes: 2_048, present: true },
-      { name: "notes.txt", kind: "text", bytes: 10, present: false },
-      { name: "odd.bin", kind: "new-kind", bytes: 10, present: true },
-    ];
-    expect(filesOf(asked(stored))).toEqual([
-      { id: "chart.png", name: "chart.png", kind: "image", size: "2 KB" },
-      { id: "notes.txt", name: "notes.txt", kind: "text", size: "The file is gone" },
-      { id: "odd.bin", name: "odd.bin", kind: "text", size: "10 B" },
-    ]);
-    // The window that sent it also knows the run that went along, which is no file; the files are those of the PC.
-    const run = { id: "/research/runs/r_1", name: "r_1", kind: "run" as const, size: "Run of this app" };
-    const chart = { id: "chart.png", name: "my chart.png", kind: "image" as const, size: "2 KB" };
-    const sent = [{ at: 0, text: "look", files: [run, chart] }];
-    expect(filesOf(asked(stored.slice(0, 1)), sent)).toEqual([run, { ...chart, name: "chart.png" }]);
-    // A message from before, and an older server: what this window knows of it.
-    expect(filesOf(asked(null), sent)).toEqual([run, chart]);
-    expect(filesOf(question("m1", "look"))).toBeUndefined();
-    expect(filesOf(asked([]))).toBeUndefined();
-  });
-
   it("the line under a reply: the time, the harness, the model's name, the level and the tokens", () => {
     const told = { ...answer("m2", "b"), usage: { input_tokens: 1_300, output_tokens: 100 } };
     expect(replyLine(told, { usage: null, level: "high" }, () => "Sonnet 5.5")).toBe("07:00 · claude · Sonnet 5.5 · high · 1.4k\u00a0tokens");
