@@ -1,52 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The URL tree on a real `vth serve` (UX-08c): every address of the tree opens its page inside the layout, every old
- * address lands on its new one with its query and fragment, and the left bar holds Home, Research, Live, Schedules and Agents with
- * the section's views as tabs. The ids in the detail addresses need not exist: such a page says so itself, never the
- * catch-all "Page not found".
+ * The URL tree on a real `vth serve` (UX-08c): an address with an id that nothing has opens a page that says so itself, never
+ * the catch-all "Page not found", every old address lands on its new one with its query and fragment, and the left bar holds
+ * Home, Research, Live, Schedules and Agents with the section's views as tabs. The pages themselves are in screens.json, which
+ * screens.spec.ts opens.
  */
 
-const TREE = [
-  "/",
-  "/examples",
-  "/examples/generate",
-  "/research/summary",
-  "/research/alphas",
-  "/research/alphas/new",
+// One address for each kind of page that shows one thing, with an id that nothing in the e2e home has.
+const UNKNOWN = [
   "/research/alphas/ema_cross",
-  "/research/runs",
-  "/research/runs/book",
-  "/research/runs/compare",
   "/research/runs/r_1",
-  "/research/optimize",
   "/research/optimize/job_1",
-  "/research/strategies",
-  "/research/strategies/new",
   "/research/strategies/crypto_core",
-  "/research/datasets",
-  "/research/datasets/download",
-  "/research/datasets/lists/binance_spot",
   "/research/datasets/btc_1d",
-  "/research/profiles",
-  "/live",
-  "/live/accounts",
-  "/live/connectors",
-  "/trading/orders",
-  "/trading/positions",
-  "/trading/logs",
-  "/alerts",
-  "/schedules",
-  "/schedules/runs",
-  "/agents",
   "/agents/ada",
-  "/chat",
-  "/plugins",
   "/plugins/acme/nothing",
-  "/settings",
-  "/tutorial",
-  "/devices",
-  "/setup",
 ];
 
 // Every old address and where it is served now.
@@ -108,8 +77,8 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("every address of the tree opens its page and keeps its address", async ({ page }) => {
-  for (const address of TREE) {
+test("an address with an id that nothing has opens its page and keeps its address", async ({ page }) => {
+  for (const address of UNKNOWN) {
     await test.step(address, async () => {
       await page.goto(address);
       await expectAPage(page);
