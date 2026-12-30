@@ -238,7 +238,7 @@ def rest_of(rng: Drawn) -> Rest:
             what = "no answer"
         plan[(port, rng.randint(1, CALLS[port]))] = what
     if not rng.randint(0, 3):  # one story in four is in doubt
-        plan.update({("submit", n): "bare" for n in range(1, rng.choice((1, 3)) + 1)})
+        plan.update({("submit", n): "extra" for n in range(1, rng.choice((1, 3)) + 1)})
         plan[("open", rng.choice((1, 1, 2)))] = "in doubt"
     if rng.randint(0, 2):
         story = story._replace(away=(), out=())
@@ -337,7 +337,7 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 ONE = Story(orders=1, bars=3)
-DOUBT = ONE._replace(plan={("submit", 1): "bare", ("open", 1): "in doubt"})
+DOUBT = ONE._replace(plan={("submit", 1): "extra", ("open", 1): "in doubt"})
 
 
 @every(
@@ -420,16 +420,20 @@ def test_what_is_a_doubt() -> None:
     now, day = BAR + timedelta(hours=30), timedelta(hours=24)
     old, new = now - day - timedelta(seconds=1), now - day
 
-    def doubt(number: str | None, at: datetime, numbers: dict[str, list[str]], *bare: str) -> bool:
+    def doubt(number: str | None, at: datetime, numbers: dict[str, list[str]], *extra: str) -> bool:
         listed = [{"client_order_id": "other", "venue_order_id": number, "status": "NEW"}]
-        return live_orders.resting(listed, {"ours": at}, numbers, bare, now).doubt
+        return live_orders.resting(listed, {"ours": at}, numbers, extra, now).doubt
 
     assert doubt("7", new, {"7": ["ours"]})
     assert not doubt("7", new, {"8": ["ours"]})
     assert doubt("7", new, {}, "ours")
     assert doubt(None, new, {"8": ["ours"]})
-    for number, numbers, bare in (("7", {"7": ["ours"]}, ()), ("7", {}, ("ours",)), (None, {}, ())):
-        assert not doubt(number, old, numbers, *bare)
+    for number, numbers, extra in (
+        ("7", {"7": ["ours"]}, ()),
+        ("7", {}, ("ours",)),
+        (None, {}, ()),
+    ):
+        assert not doubt(number, old, numbers, *extra)
 
 
 def test_a_process_that_dies_at_any_step_leaves_no_order_under_a_new_bar() -> None:

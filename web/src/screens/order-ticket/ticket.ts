@@ -41,6 +41,8 @@ export interface DryState {
   error: ErrorView | null;
 }
 
+/** `refused` and `cancel-refused` came back without an acknowledgement: `isRefusal` of their code says whether that is a
+ * refusal or an answer nobody knows. */
 export type Outcome =
   | { kind: "sent"; answer: SubmitAnswer; fields: Fields; clientOrderId: string }
   | { kind: "refused"; error: ErrorView }
@@ -143,8 +145,13 @@ export function fieldError(field: "qty" | "limit_price", text: string): string |
   return field === "qty" ? "Use digits and a point, like 0.00050" : "Use digits and a point, like 96000.00";
 }
 
-/** The codes that say the order is not at the venue. After any other one, such as a lost connection or `ORDER_UNKNOWN`, it
- * may be there. */
+/** The codes of a definite refusal of a send or a cancel, the same two as in the service (`NOT_PLACED`, rule SEND-R9 of
+ * Spec 43). Any other code can also come after the request has left, or is not known here, and the page says that the result
+ * is unknown. */
+const DEFINITE: ReadonlySet<string> = new Set(["ORDER_REJECTED", "ORDER_CONSTRAINT"]);
+export const isRefusal = (code: string): boolean => DEFINITE.has(code);
+
+/** For the id only: after these codes the order sent under it is not taken for lost. What the card says is `isRefusal`. */
 const REFUSED = /^ORDER_(REJECTED|CONSTRAINT|DUPLICATE|NOT_SENT)$/;
 
 /** The service says that the id on the screen was used for another order: one refused or lost here, one that was taken, or
@@ -229,7 +236,7 @@ export function dryIsCurrent(ui: TicketUi): boolean {
 
 /** Where the ticket is, in one word: `idle` (nothing to send: no dry run for these values, or a value changed), `dry_run_passed`
  * (the dry run passed for exactly the values on the screen: Send exists), `confirming` (the question before Send is open), `sent`
- * (the last send was answered) and `refused` (the guard refused it, with its code and `problems[0].field`). */
+ * (the last send was answered) and `refused` (it ended with an error code: refused, or its result is unknown). */
 export type TicketState = "idle" | "dry_run_passed" | "confirming" | "sent" | "refused";
 
 export function ticketState(ui: TicketUi): TicketState {

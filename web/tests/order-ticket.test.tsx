@@ -1,4 +1,6 @@
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ordersApi } from "../src/api/connectors";
@@ -7,6 +9,7 @@ import type { ErrorView } from "../src/design/contract/common";
 import type { OpenOrder } from "../src/design/contract/connectors";
 import type { AuditLine, DryRunAnswer, OrderDraft } from "../src/design/contract/orders";
 import { UpdatingMark } from "../src/design/primitives";
+import { translate } from "../src/i18n/translate";
 import { firstOrderId } from "../src/pages/Connectors";
 import { OrderTicket } from "../src/screens/order-ticket/OrderTicket";
 import { createOpenOrders } from "../src/screens/order-ticket/openOrders";
@@ -480,5 +483,117 @@ describe("the id of the next order", () => {
     await dryRun();
     expect(screen.queryByRole("button", { name: "New order" })).toBeNull();
     expect(theId()).toBe(ID);
+  });
+});
+
+// -- a lost answer is not a refusal (FINAL-7409) -----------------------------------------------------------------------
+
+/** Every code that ends a send or a cancel, and whether it is a definite refusal (`NOT_PLACED`, rule SEND-R9). */
+const CODES: [code: string, refused: boolean][] = [
+  ...["ORDER_REJECTED", "ORDER_CONSTRAINT"].map((code): [string, boolean] => [code, true]),
+  ...[
+    // A connector can raise each of these after its request has left (tests/logic/test_before_send_rules.py, SEND-R5).
+    "CONNECTOR_ERROR", "CONNECTOR_NOT_FOUND", "CONNECTOR_ENVIRONMENT_UNAVAILABLE", "CONNECTOR_CONFIG", "CONNECTOR_AUTH_REQUIRED", "CONNECTOR_AUTH_FAILED",
+    "CONNECTOR_CHALLENGE_EXPIRED", "CONNECTOR_RATE_LIMITED", "CONNECTOR_HALTED", "ORDER_DUPLICATE", "ORDER_UNKNOWN", "VENUE_UNAVAILABLE", "CANCELLED",
+    // Not proved to come only before the send; then those of the command line and of the page; then ones that nobody knows.
+    "CONNECTOR_SEND_JOURNAL_MISSING", "LIVE_SESSION_DEMO_ONLY", "CONFIG_ERROR", "INTERNAL", "TIMEOUT", "NETWORK", "ERROR", "ORDER_REJECTED_LATER", "order_rejected", "",
+  ].map((code): [string, boolean] => [code, false]),
+];
+const UNKNOWN_SEND = ["Result unknown", "The order may be at the venue. Look at Orders before you send again."] as const;
+const UNKNOWN_CANCEL = ["The result of the cancel is not known", "The order may still be open at the venue."] as const;
+
+describe("only a definite answer is called a refusal", () => {
+  /** The notice with this title, and that it is a warning and not an error. */
+  const warning = (title: string) => {
+    const notice = screen.getByText(title).closest("[data-tone]") as HTMLElement;
+    expect(notice.dataset.tone).toBe("warning");
+    expect(notice).toHaveAttribute("role", "status");
+    return within(notice);
+  };
+
+  it("a send whose connection ends shows Result unknown and not refused", async () => {
+    await open({ send: () => Promise.reject(new Error("made up")) });
+    await submit();
+    expect(warning("Result unknown").getByText("The order may be at the venue. Look at Orders before you send again.")).toBeInTheDocument();
+    expect(screen.queryByText(/refused/i)).toBeNull();
+  });
+
+  it("the table has every code of the service, and the definite ones are its own", () => {
+    const connectors = join(__dirname, "../../vector_trading/connectors");
+    const source = ["errors.py", "send_journal.py"].map((file) => readFileSync(join(connectors, file), "utf-8")).join("\n");
+    const codes = [...source.matchAll(/^ {4}code(?:: ClassVar\[str\])? = "(\w+)"/gm)].map((match) => match[1]);
+    expect(codes).toHaveLength(16);
+    expect(codes.filter((code) => !CODES.some(([known]) => known === code))).toEqual([]);
+    const definite = /^NOT_PLACED: Final = frozenset\(\{(.*)\}\)/m.exec(source)?.[1] ?? "";
+    expect(definite.match(/\w+/g)?.sort()).toEqual(CODES.filter(([, refused]) => refused).map(([code]) => code).sort());
+  });
+
+  /** The card of a code: an error that says refused, or a warning that never does. Nothing goes out a second time. */
+  const judge = (refusedTitle: string, [title, text]: readonly [string, string], refused: boolean) => {
+    if (refused) {
+      expect(screen.getByText(refusedTitle).closest("[role=alert]")).not.toBeNull();
+      expect(screen.queryByText(title)).toBeNull();
+    } else {
+      expect(warning(title).getByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(/refused|not cancelled/i)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+    expect(sends()).toHaveLength(1);
+  };
+
+  it.each(CODES)("a send that ends with '%s': refused is %s, and the id stays", async (code, refused) => {
+    await open({ send: () => fail(code, "made up words") });
+    await submit();
+    judge(`The order was refused: ${code}`, UNKNOWN_SEND, refused);
+    expect(theId()).toBe(ID);
+    const link = screen.queryByRole("link", { name: "Open it in Orders" });
+    expect(link?.getAttribute("href")).toBe(refused ? undefined : `/trading/orders?account=${encodeURIComponent(KEY)}&symbol=${ID}`);
+    expect(screen.queryByText("made up words") !== null).toBe(code !== "NETWORK");
+  });
+
+  it.each(CODES)("a cancel that ends with '%s': refused is %s", async (code, refused) => {
+    await open({ cancel: () => fail(code, "made up words") });
+    await cancel();
+    judge(`The order was not cancelled: ${code}`, UNKNOWN_CANCEL, refused);
+  });
+
+  it.each<[string, () => Envelope | Promise<Envelope>]>([
+    ["nothing", () => ({ ok: true, schema: "vt.ok.v1" })],
+    ["no acknowledgement", () => ok(result(true, { ack: null }))],
+    ["another document", () => ok({ made: "up" })],
+    ["an error without a code", () => ({ ok: false, schema: "vt.error.v1" })],
+    ["no document at all", () => Promise.reject(new SyntaxError("Unexpected token '<'"))],
+  ])("an answer to a send that holds %s cannot be read: Result unknown", async (_what, send) => {
+    await open({ send });
+    await submit();
+    judge("", UNKNOWN_SEND, false);
+  });
+
+  it("after a lost cancel the state of the order is the one read after it, and nothing is cancelled again", async () => {
+    await open({ cancel: () => fail("VENUE_UNAVAILABLE", "made up") });
+    await cancel();
+    const card = () => warning(UNKNOWN_CANCEL[0]);
+    expect(card().queryByText("Status")).toBeNull();
+    await run(2_000);
+    expect(card().getByText("Open")).toBeInTheDocument();
+    expect(card().getByText("0 of 100")).toBeInTheDocument();
+    pc.orders = lists();
+    await run(3_000);
+    expect(card().getByText("No longer open.")).toBeInTheDocument();
+    expect(card().getByRole("link", { name: "See Orders for the result." })).toHaveAttribute("href", `/trading/orders?account=${encodeURIComponent(KEY)}&symbol=o-1`);
+    await run(600_000);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("a failed dry run is not a send: it never says Result unknown", async () => {
+    await open({ dry: () => fail("VENUE_UNAVAILABLE", "made up") });
+    await dryRun();
+    expect(screen.queryByText(UNKNOWN_SEND[0])).toBeNull();
+    expect(sends()).toEqual([]);
+  });
+
+  it.each([...UNKNOWN_SEND, ...UNKNOWN_CANCEL])("'%s' has its Vietnamese", (words) => {
+    expect(translate(words, "vi")).not.toBe(words);
+    expect(translate(words, "vi")).not.toMatch(/từ chối/);
   });
 });

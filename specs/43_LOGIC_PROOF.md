@@ -359,6 +359,7 @@ Not covered: a real venue, and what a connector does with a time.
 |---|---|
 | `REC-R1` | Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked |
 | `REC-R2` | An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0 |
+| `REC-R3` | A held symbol without a usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) gets exactly one `NO_PRICE` record, wanted −position and allowed 0, and no order. Without a position it gets neither, and a symbol with a usable price never gets `NO_PRICE` |
 | `ACC-R1` | equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p |
 | `ACC-R2` | After a buy, gross ≤ equity × L, with the fee counted at max(1, L) |
 | `WGT-R1` | After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0 |
@@ -389,8 +390,12 @@ What the rules mean here:
 - In balanced mode "every enabled limit" includes a net weight of 0. The steps of the pipeline are compared
   by switching on one limit after the other.
 
-Not covered: a missing price, or one that is NaN or 0; the pause after a daily loss, which also sets every
-weight to 0; fills at another price than that of the decision; infinite weights and weights above a million.
+- REC-R3 plays the same stories, but a decision may get no price of a symbol, or one that is NaN, infinite,
+  zero or negative. It says what is recorded and that the symbol itself is not traded.
+
+Not covered: the orders of the other symbols in a decision where the price of a held one is missing or
+unusable; the pause after a daily loss, which also sets every weight to 0; fills at another price than that
+of the decision; infinite weights and weights above a million.
 
 ### 3.11 A live session that waits
 
@@ -643,9 +648,9 @@ caps of the account are those of section 3.12, checked by the service for every 
 **The open orders.** `tests/logic/resting_world.py` is the world of section 3.11 with a venue where an order rests
 until it is filled or cancelled. A cancel can be refused, get no answer or change nothing, an order can fill between
 two reads, and the process can die at every step. LIV-R22 is judged by what the venue saw: when a bar is decided no
-order of the session is open there, and no order got two cancels of the session. One story in four is in doubt: no
-cancel is sent then and the bar is skipped. The log of the gate shows how many cases of each kind the tests of
-LIV-R21 and LIV-R22 ran, in the lines that begin with `DRAWN`.
+order of the session is open there, and no order got two cancels of the session. One story in four plans a doubt, and
+about 12 of 100 meet one: no cancel is sent then and the bar is skipped. The log of the gate shows how many cases of
+each kind the tests of LIV-R21 and LIV-R22 ran, in the lines that begin with `DRAWN`.
 
 **The model.** `proofs/tla/LiveLimit.tla` adds the open orders to `LiveSession.tla`: 2 bars of 1 order and 3 bad
 things, then 2 orders. The gate turns off the look before a claim and the mark before a cancel, one at a time, and
@@ -694,7 +699,7 @@ reference, which needs Java.
 6. A rule, a generator, a time limit or an outcome count is never weakened to get a pass. A rule that
    the code breaks is a bug: fix it, or mark it `known_broken` with the link of an open issue.
 7. Each pytest suite of a manifest has the option `-o faulthandler_timeout=0`. Every other pytest run
-   prints all stacks when a test takes over 120 s; with Python 3.11 to 3.13 that print can crash the
+   prints all stacks when a test takes over 300 s; with Python 3.11 to 3.13 that print can crash the
    worker, and the gate would call the rule broken. The time limits of the gate stay as they are.
 8. The gate runs up to six suites at once, and a suite ends with its slowest worker. A pytest-xdist worker
    holds the test it runs and the next one, and no other worker takes that one over. So the suites of
@@ -705,6 +710,11 @@ reference, which needs Java.
    the disk at every commit, and on a shared computer the disk is busy. A suite whose tests ask only for a
    temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
    Where there is no `/dev/shm`, Python takes its usual temporary folder.
+   Each file of `tests/logic` runs in exactly one suite of `logic.json`: `tests/test_logic_changed.py` checks it. The
+   first suite names the folder and leaves out every file that another suite names, so a new file runs there until it
+   gets a place. The first three suites have `--maxschedchunk=1`, too. None of them takes more than half of its time
+   limit alone on the build computer, so that a busy one still ends with a result. One that grows beyond that is split
+   again, and its limit stays.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
    LIV-R14, LIV-R15, LIV-R17 to LIV-R19 and LIV-R22 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that

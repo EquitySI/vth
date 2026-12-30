@@ -6,6 +6,7 @@ does, and talk to it over its pipes; no test opens a socket. Every subprocess ru
 environment of the test minus every ``VT_`` variable.
 """
 
+import ctypes
 import io
 import json
 import os
@@ -1063,6 +1064,52 @@ def test_a_signal_cancels_the_calls_and_ends_the_worker_with_exit_4(
             with sqlite3.connect(path) as conn:
                 assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert not [p for p in db.rglob("*") if p.suffix in (".tmp", ".part") or ".tmp" in p.name]
+
+
+def signal_another_thread(pid: int, signum: int) -> None:
+    """Send ``signum`` to a thread of ``pid`` that is not its main one, as the system may do with
+    any signal of the process. A thread that blocks the signal is no choice of the system."""
+    for task in sorted(Path(f"/proc/{pid}/task").iterdir(), key=lambda t: int(t.name)):
+        if int(task.name) == pid:
+            continue
+        fields = dict(t.split(":", 1) for t in (task / "status").read_text().splitlines())
+        if not int(fields["SigBlk"], 16) >> (signum - 1) & 1:
+            assert ctypes.CDLL(None).tgkill(pid, int(task.name), signum) == 0
+            return
+    raise AssertionError("the process has no other thread that takes the signal")
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_signal_that_another_thread_gets_ends_the_worker_with_exit_4(
+    start: Callable[..., Worker], name: str
+) -> None:
+    """Python runs a handler only in the main thread, and only when that thread wakes up."""
+    w = start()
+    w.call("slow", SLOW, stream=True)
+    w.until(lambda i: i["id"] == "slow" and i["event"]["event"] == "progress")
+    signal_another_thread(w.pid, getattr(signal, name))
+    assert w.proc.wait(5) == runner.EXIT_CANCELLED
+    w._thread.join(10)
+    last = json.loads(w.raw[-1])
+    assert last["id"] == "slow" and last["event"]["error"]["code"] == "CANCELLED"
+
+
+def test_an_idle_worker_hears_the_signal_and_uses_no_measurable_processor_time(
+    start: Callable[..., Worker],
+) -> None:
+    w = start()
+    w.ok("ready", VERSION)
+    time.sleep(1)  # what the start left to do is over
+
+    def used() -> int:
+        fields = Path(f"/proc/{w.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[11]) + int(fields[12])  # user and system time in ticks
+
+    before = used()
+    time.sleep(3)
+    assert (used() - before) / os.sysconf("SC_CLK_TCK") <= 0.03
+    signal_another_thread(w.pid, signal.SIGTERM)
+    assert w.proc.wait(5) == runner.EXIT_CANCELLED
 
 
 def test_a_closed_output_cancels_the_calls_and_ends_the_worker(

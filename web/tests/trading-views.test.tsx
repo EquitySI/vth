@@ -548,14 +548,33 @@ describe("Orders", () => {
     await waitFor(() => expect(rowOfId("open-1").getByText("Canceled")).toBeInTheDocument());
   });
 
-  it("a failed cancel keeps the row and says The order was not cancelled", async () => {
-    open("/trading/orders", { cancel: () => fail("CONNECTOR_REJECTED", "the venue refused the cancel") });
+  it("a refused cancel keeps the row and says The order was not cancelled", async () => {
+    open("/trading/orders", { cancel: () => fail("ORDER_REJECTED", "the venue refused the cancel") });
     await screen.findByText("open-1");
     await askCancel();
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel order" }));
     expect(await screen.findByText("The order was not cancelled")).toBeInTheDocument();
     expect(screen.getByText("the venue refused the cancel")).toBeInTheDocument();
     expect(rowOfId("open-1").getByText("Partly filled")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a lost connection", () => { throw new Error("made up"); }],
+    ["a venue that does not answer", () => fail("VENUE_UNAVAILABLE", "made up")],
+    ["a code nobody knows", () => fail("MADE_UP", "made up")],
+  ])("a cancel that ends with %s is not called a failure: its result is not known, and the account is read again", async (_what, cancel) => {
+    open("/trading/orders", { cancel });
+    await screen.findByText("open-1");
+    const before = count("connectors orders");
+    await askCancel();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel order" }));
+    const notice = (await screen.findByText("The result of the cancel is not known")).closest("[data-tone]") as HTMLElement;
+    expect(notice.dataset.tone).toBe("warning");
+    expect(within(notice).getByText("The order may still be open at the venue.")).toBeInTheDocument();
+    expect(screen.queryByText("The order was not cancelled")).toBeNull();
+    expect(rowOfId("open-1").getByText("Partly filled")).toBeInTheDocument();
+    await waitFor(() => expect(count("connectors orders")).toBe(before + 1));
+    expect(count("connectors cancel")).toBe(1);
   });
 
   it("a second read keeps the rows and says Updating", async () => {
