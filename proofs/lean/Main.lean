@@ -1,8 +1,9 @@
 import Caps.Model
 import Exec.Model
+import Limit.Model
 import Lean.Data.Json
-/-! Answers shared cases with the models, in the form of `tests/logic/exec_adapter.py` and `caps_cases.py`: one JSON
-object per line. -/
+/-! Answers shared cases with the models, in the form of `tests/logic/exec_adapter.py`, `caps_cases.py` and
+`limit_cases.py`: one JSON object per line. -/
 open Lean Exec
 
 abbrev Read := Except String
@@ -126,6 +127,17 @@ def capsText : Caps.Why → String
   | .noValue => "no value"
   | .notionalPerDay => "max_notional_per_day"
 
+def readLimit (j : Json) : Read Limit.Case := do
+  let side ← match ← readSide j with
+    | .buy => pure Limit.Side.buy
+    | .sell => pure Limit.Side.sell
+  return ⟨side, ← int j "qty", ← int j "close", ← int j "tick", ← int j "lot", ← int j "most"⟩
+
+def limitText : Limit.Why → String
+  | .qty => "qty"
+  | .limitPrice => "limit_price"
+  | .maxOrderValue => "max_order_value"
+
 def answer (j : Json) : Read Json := do
   match ← text j "kind" with
   | "child" => return match checkChild (← readDesk j) (← readChild (← j.getObjVal? "child")) with
@@ -159,6 +171,9 @@ def answer (j : Json) : Read Json := do
     | .sent value => said "sent" [("value", toJson value)]
     | .held => said "held"
     | .refused why => said (capsText why)
+  | "limit" => return match Limit.atTheClose (← readLimit j) with
+    | .sent price => said "at the close" [("price", toJson price)]
+    | .rejected why => said (limitText why)
   | other => throw s!"no kind {other}"
 
 partial def answerAll (input output : IO.FS.Stream) : IO Unit := do
