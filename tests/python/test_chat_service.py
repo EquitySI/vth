@@ -529,6 +529,23 @@ def test_an_old_database_gets_the_work_column_and_its_chats_have_no_work(tmp_pat
     assert [(s.id, s.to_dict()["work"]) for s in listed] == [("s_old", None)]
 
 
+def test_an_old_database_gets_the_columns_of_a_question_and_its_messages_have_none(
+    tmp_path: Path,
+) -> None:
+    store, sid = _work_store(tmp_path)
+    store.add_message(sid, "user", "before")
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn, conn:
+        conn.execute("ALTER TABLE messages DROP COLUMN files_json;")
+        conn.execute("ALTER TABLE messages DROP COLUMN by_agent;")
+
+    again = ChatStore(store.db_path)
+    again.add_message(sid, "user", "after", files=[], by_agent=True)
+
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+        rows = conn.execute("SELECT content, files_json, by_agent FROM messages ORDER BY rowid;")
+        assert rows.fetchall() == [("before", None, None), ("after", "[]", 1)]
+
+
 def test_a_turn_is_working_then_done_and_updated_at_stays(tmp_path: Path) -> None:
     store, sid = _work_store(tmp_path)
     before = store.get_session(sid)

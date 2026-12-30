@@ -474,7 +474,9 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT,
     context_json TEXT,
     items_json TEXT,
-    thread_usage TEXT
+    thread_usage TEXT,
+    files_json TEXT,
+    by_agent INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
@@ -496,6 +498,12 @@ Every read names its columns, so an older vth ignores the added ones.
 
 - A user message stores its text as typed. `context_json` is `NULL` unless page context was sent with it.
 - An assistant message stores the `harness` and `model` that answered it.
+- A question stores in `files_json` the files sent with it, the list of the `start` event (section 6.4), `[]` for none,
+  and in `by_agent` 1 when an agent sent it, else 0. Both are `NULL` for an answer and for a message from before.
+  `by_agent` is in no message; the row of a question reads it ([Spec 31](31_BOT_MODE.md) section 7.1).
+- `chat sessions show` has on each message `attachments`: `null` where `files_json` is, else
+  `[{name, kind, mime, bytes, sha256, present}]`. `present` is false when the session's folder no longer has a plain
+  file of that name with that size. No content and no path of a file is stored or sent.
 - `Message.to_dict` carries `harness`, `model` and `context` (`null` when absent); `Session.to_dict` carries
   `home` (boolean) and `home_until` (`YYYY-MM-DDTHH:MM:SSZ` or `null`), and `work` (section 5.4).
 
@@ -747,7 +755,8 @@ Only `claude` and `codex` take files; any other harness is refused with `CHAT_FI
 prompt gets, after the typed text, one line per file with its name, type, size and absolute path; `claude` gets
 `--add-dir` for the folder so its Read tool opens them, and `codex` gets each picture as `--image=<path>` (a path with a
 comma is refused, since codex splits the value at commas) and reads the other files by their path. The stored
-message stays as typed; the `start` event and the result carry `attachments` (`{name, kind, mime, bytes, sha256}`).
+message stays as typed; the `start` event and the result carry `attachments` (`{name, kind, mime, bytes, sha256}`), and
+the question keeps that list (section 5.1).
 
 **Outbound data.** The content of the attached files goes to the harness, which sends it to its model provider. That is
 the only data this adds; vth itself sends nothing. No file's content is logged or put in an error, a stored message,

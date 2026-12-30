@@ -432,13 +432,16 @@ class ChatStore:
         model: str | None = None,
         context: dict[str, Any] | None = None,
         thread_usage: tuple[str | None, dict[str, Any] | None] = (None, None),
+        files: list[dict[str, Any]] | None = None,
+        by_agent: bool | None = None,
     ) -> Message:
         """Add a message to a session.
 
         An answer records the ``harness`` and ``model`` that gave it; a prompt that went out with
         page context records that ``context`` beside the text, which stays as typed.
         ``thread_usage`` is the harness conversation and its token total after this answer; it is
-        for ``thread_usage()`` only and in no message.
+        for ``thread_usage()`` only and in no message. A question keeps the ``files`` sent with it
+        (``attachments.py``) and whether an agent sent it.
         """
         msg_id = f"m_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
@@ -456,8 +459,8 @@ class ChatStore:
                 """
                 INSERT INTO messages
                     (id, session_id, role, content, created_at, usage, harness, model,
-                     context_json, thread_usage)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                     context_json, thread_usage, files_json, by_agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     msg_id,
@@ -470,12 +473,11 @@ class ChatStore:
                     model,
                     context_json,
                     total_json,
+                    json.dumps(files) if files is not None else None,
+                    by_agent,
                 ),
             )
-            conn.execute(
-                "UPDATE sessions SET updated_at = ? WHERE id = ?;",
-                (now, session_id),
-            )
+            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?;", (now, session_id))
             if self._fts_available:
                 with contextlib.suppress(sqlite3.OperationalError):
                     conn.execute(
