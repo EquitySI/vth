@@ -482,3 +482,15 @@ describe("the id of the next order", () => {
     expect(theId()).toBe(ID);
   });
 });
+
+// -- a lost answer is not a refusal (FINAL-7409) -----------------------------------------------------------------------
+
+describe("only a definite answer is called a refusal", () => {
+  it("a send whose connection ends shows Result unknown and not refused", async () => {
+    await open({ send: () => Promise.reject(new Error("made up")) });
+    await submit();
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(screen.getByText("The order may be at the venue. Look at Orders before you send again.")).toBeInTheDocument();
+    expect(screen.queryByText(/refused/i)).toBeNull();
+  });
+});
