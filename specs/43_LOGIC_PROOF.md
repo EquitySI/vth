@@ -425,7 +425,9 @@ says at which call of a port the process dies, before or after it or in the midd
 gets no answer, is refused, hangs, or is lost; when the venue is away and when the sign-in ends and returns; and how
 late the PC wakes from a sleep. A process that died comes back with `comeback=True`. The rules are judged by what
 the venue saw and what was on disk, never by what the session says of itself, and after the trouble each later bar
-must be decided with every order known: a session that does nothing breaks no "never". Besides the drawn stories,
+must be decided with every order known: a session that does nothing breaks no "never". An answer can also come
+6 s after the session gave its question up: a refusal of the sign-in then counts for LIV-R19, and any other one
+settles nothing and shows nothing. Besides the drawn stories,
 five of them die at every single step, once and twice.
 
 **The model.** `proofs/tla/LiveSession.tla` holds LIV-R10 and LIV-R14: one action is one write of a file or one

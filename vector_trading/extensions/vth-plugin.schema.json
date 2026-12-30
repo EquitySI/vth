@@ -2098,12 +2098,21 @@
             "properties": {
               "kind": {
                 "enum": [
+                  "account",
+                  "alpha",
+                  "bot",
                   "connector",
                   "dataset",
+                  "download",
                   "execution",
+                  "follow",
                   "market",
+                  "profile",
+                  "schedule",
                   "source",
-                  "tab"
+                  "strategy",
+                  "tab",
+                  "unread"
                 ]
               },
               "name": {
@@ -2113,7 +2122,7 @@
               }
             }
           },
-          "description": "CCR-41-35: only of a remove: what stops working, by name, sorted by kind, then name; empty when nothing is found."
+          "description": "CCR-41-35: only of a remove: what stops working, by name, sorted by kind, then name; empty when nothing is found. CCR-41-36: also what this home uses of it; unread names what could not be checked."
         },
         "compared": {
           "type": "boolean"

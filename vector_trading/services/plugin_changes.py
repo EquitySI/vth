@@ -61,7 +61,7 @@ from vector_trading.services.plugin_change_rules import (
     stamp,
     widened,
 )
-from vector_trading.services.plugin_sources import lookup, registry
+from vector_trading.services.plugin_sources import lookup, registry, removal
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
     Listing,
@@ -216,7 +216,7 @@ class ChangeService:
 
     def _keep(self, plan: Plan, settings: Settings) -> dict[str, Any]:
         if plan.action == "remove":
-            plan.review["stops"] = facts.stops_of_removal(settings, plan.kind, plan.plugin_id)
+            plan.review["stops"] = removal.stops_of_removal(settings, plan.kind, plan.plugin_id)
         with self._lock:
             self._purge()
             self._plans[plan.confirm_id] = plan

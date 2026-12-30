@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
-from vector_trading.services import js_plugins
+from vector_trading.services import js_plugins, plugin_packages
 from vector_trading.services import plugin_manager as pm
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.raw_http import Reply
@@ -170,7 +170,9 @@ def _table(command: str) -> dict[str, list[str]]:
     return {row[0]: row for row in rows}
 
 
-def test_the_tables_show_the_short_name_of_equitysi_and_the_owner_of_any_other(shop: Shop) -> None:
+def test_the_tables_show_the_short_name_of_equitysi_and_the_owner_of_any_other(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
     shop.publish(OURS, THEIRS)
     rows = _table("catalog")
     assert rows["Name"][:4] == ["Name", "Id", "Kind", "Tier"]
@@ -178,6 +180,8 @@ def test_the_tables_show_the_short_name_of_equitysi_and_the_owner_of_any_other(s
     assert rows[THEIRS][:4] == [THEIRS, THEIRS, "page", "community"]
     for plugin_id in (OURS, THEIRS):
         assert _vth("install", plugin_id)[0] == 0
+    # A source that holds the packages too: ``list`` has no row for one that none holds.
+    monkeypatch.setattr(plugin_packages, "offered", lambda _name: True)
     rows = _table("list")
     assert rows["Name"][:5] == ["Name", "Id", "Kind", "Tier", "Status"]
     rows = _table("js-list")

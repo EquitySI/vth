@@ -9,6 +9,7 @@ import type { ShellFailures, ShellView, SidebarBot } from "../../design/contract
 import { useThemePref } from "../../lib/theme";
 import { useI18n } from "../../lib/i18n";
 import { SLOW_AFTER_MS, emptyState, errorState, fullState, loadingState } from "../../screens/shared/state";
+import { pictureOf } from "../../screens/bots/agentsClient";
 import { useUpdateCheck } from "../../screens/settings/updateCheck";
 
 // What the shell shows of the PC (Spec 16 section 18.1), each source on its own: a source that fails is `-` in the top
@@ -17,6 +18,8 @@ import { useUpdateCheck } from "../../screens/settings/updateCheck";
 
 const FAST = 15_000;
 const SLOW = 30_000;
+
+const NO_BOTS: readonly SidebarBot[] = [];
 
 const quiet = { retry: false, refetchOnWindowFocus: false, staleTime: 5_000 } as const;
 
@@ -35,6 +38,25 @@ function useSlow(waiting: boolean): boolean {
     return () => clearTimeout(timer);
   }, [waiting]);
   return slow;
+}
+
+/** The pictures that were read, by their digest. */
+const picturesRead = (results: UseQueryResult<readonly [sha256: string, src: string]>[]): Record<string, string> => Object.fromEntries(results.flatMap(({ data }) => (data ? [data] : [])));
+
+/** The agents' own pictures by their digest, each read once: the mark stands until it is there. One that could not be read
+ * is asked for again at the pace of the bar. */
+function usePictures(bots: readonly SidebarBot[]): Record<string, string> {
+  const wanted = new Map(bots.flatMap((bot) => (bot.avatar?.picture ? [[bot.avatar.picture.sha256, bot.id] as const] : [])));
+  return useQueries({
+    queries: [...wanted].map(([sha256, id]) => ({
+      queryKey: ["agent-picture", sha256],
+      queryFn: async () => [sha256, await pictureOf(id, sha256)] as const,
+      ...quiet,
+      staleTime: Infinity,
+      refetchInterval: (query: { state: { status: string } }) => (query.state.status === "error" ? SLOW : (false as const)),
+    })),
+    combine: picturesRead,
+  });
 }
 
 export interface Shell {
@@ -63,6 +85,8 @@ export function useShell(): Shell {
     ],
   });
   const tree = useQuery({ queryKey: ["bots", "sidebar"], queryFn: readSidebarBots, refetchInterval: SLOW, ...quiet });
+
+  const pictures = usePictures(tree.data ?? NO_BOTS);
 
   // A chat made or renamed from this window changes the tree: it is read again (Spec 16 section 18.1).
   useEffect(
@@ -117,10 +141,11 @@ export function useShell(): Shell {
   const bots = useMemo<ScreenState<SidebarBot[]>>(() => {
     const at = new Date().toISOString();
     if (tree.data) {
-      return tree.isError ? { ...fullState(tree.data, at), error: viewOf(tree.error), stale: true } : tree.data.length === 0 ? emptyState(tree.data, at) : fullState(tree.data, at);
+      const rows = tree.data.map((bot) => (bot.avatar?.picture ? { ...bot, picture: pictures[bot.avatar.picture.sha256] } : bot));
+      return tree.isError ? { ...fullState(rows, at), error: viewOf(tree.error), stale: true } : rows.length === 0 ? emptyState(rows, at) : fullState(rows, at);
     }
     return tree.isError ? errorState(viewOf(tree.error)) : loadingState(botsSlow);
-  }, [tree.data, tree.isError, tree.error, botsSlow]);
+  }, [tree.data, tree.isError, tree.error, botsSlow, pictures]);
 
   return {
     shell,

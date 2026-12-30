@@ -69,9 +69,6 @@ def test_plugins_list_answers_through_the_gateway(
     assert {row["group"] for row in data["starter"]} == {
         "crypto", "vietnam", "global", "execution",
     }  # fmt: skip
-    assert [item["name"] for item in data["items"]] == [
-        "vector-trading-connectors",
-        "vector-trading-exec",
-    ]
+    assert [item["name"] for item in data["items"]] == ["vector-trading-connectors"]
     assert {item["status"] for item in data["items"]} == {"not_installed"}
     assert no_process == []

@@ -12,7 +12,7 @@ import typer
 
 from vector_trading.cli import metrics_line, render
 from vector_trading.cli.commands import common as c
-from vector_trading.cli.commands import runs_text
+from vector_trading.cli.commands import plugins_cancel, runs_text
 from vector_trading.cli.runner import Env, Result, cmd, dumps
 from vector_trading.errors import AlphaNotFoundError, CancelledError, ConfigError, StoreError
 
@@ -440,8 +440,10 @@ def add(app: typer.Typer) -> None:
         if not yes:
             if not _can_prompt(env):
                 raise ConfigError(f"pass --yes to delete run '{found}' without a prompt.")
-            if not typer.confirm(f"Delete run {found} ({run['kind']})?", err=True):
-                raise CancelledError("nothing was deleted.")
+            with plugins_cancel.asking(env):
+                agreed = typer.confirm(f"Delete run {found} ({run['kind']})?", err=True)
+            if not agreed:
+                raise CancelledError(plugins_cancel.CANCELLED)
         if not env.store.delete_run(found):
             raise StoreError(f"run '{run_id}' was not found.")
         return Result("vt.runs.delete.v1", {"deleted": found}, f"Deleted {found}")

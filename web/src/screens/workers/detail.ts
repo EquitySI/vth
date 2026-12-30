@@ -3,6 +3,7 @@ import { MAIN_TARGET } from "../../design/contract/workers";
 import type { StatusTone } from "../../design/primitives";
 import { formatBytes } from "../datasets/format";
 import { formatDuration } from "../shared/format";
+import { UNCHECKED, UNVERIFIABLE } from "./workers";
 
 // The page of one worker (UX-10), pure: what it holds, what the main last read of its readiness and which of its jobs run.
 // The main has a page too: this machine, with no readiness to compare (it is the source of truth) and no Revoke.
@@ -44,6 +45,16 @@ export function datasetNote(match: DatasetMatch, sizeBytes: number): string | nu
     return `Another content than the main's: the main sends its copy (${formatBytes(sizeBytes)}) before a job reads it.`;
   }
   return null;
+}
+
+/** Whether a worker takes command schedules, by the report it gave now: Yes, No, unchecked while it is checked, and
+ * unverifiable when it did not answer or did not say. */
+export function acceptsText(worker: Worker, ready: WorkerReady | null): string {
+  if (worker.state === "checking") {
+    return UNCHECKED;
+  }
+  const accepts = ready?.current ? (ready.accepts_commands ?? null) : null;
+  return accepts === null ? UNVERIFIABLE : accepts ? "Yes" : "No";
 }
 
 /** The install commands to run at the worker's own console: remote install is refused. */

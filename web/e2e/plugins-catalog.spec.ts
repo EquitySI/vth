@@ -318,6 +318,7 @@ test("a phone (390 px) has no install control, on the list or on a detail", asyn
 // ---- FINAL-7402: a plugin whose only version its author withdrew ----
 
 const SHOTS = "test-results/plugins-7402";
+const KINDS = "test-results/plugins-7412";
 
 test("a withdrawn plugin is marked on its card and its page, and its command is one the CLI accepts", async ({ browser }) => {
   test.setTimeout(120_000);
@@ -358,6 +359,70 @@ test("a withdrawn plugin is marked on its card and its page, and its command is 
     expect(answer.data, answer.stderr).toMatchObject({ status: "dry_run", name: "kimnt93.old-split" });
     // Without the option of the page's command the terminal refuses it.
     expect(runIn(folder, releases, line.replace(" --allow-yanked", ""), "--dry-run").data).toEqual({});
+    await page.close();
+  } finally {
+    await stop(own.child);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the kind chips filter what is installed: the address keeps them over a reload, and Back takes a press back", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const folder = mkdtempSync(join(tmpdir(), "vth-plugins-kinds-"));
+  for (const id of ["equitysi/yahoo-chart", "kimnt93/tight-spot"]) {
+    const answer = runIn(folder, {}, `vth plugins install ${id}`);
+    expect(answer.data, answer.stderr).toMatchObject({ name: id });
+  }
+  const own = await start(folder);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    await page.goto(`${own.at}/plugins`);
+    const table = page.getByRole("table", { name: "Plugins" });
+    const chips = page.getByRole("group", { name: "Kind" });
+    const chip = (word: string) => chips.getByRole("button", { name: new RegExp(`^${word}`) });
+    const profile = table.getByRole("row").filter({ hasText: "Tight spot" });
+    const chart = table.getByRole("row").filter({ hasText: "Yahoo chart" });
+    await expect(profile).toBeVisible({ timeout: 30_000 });
+    await expect(chart).toBeVisible();
+    await expect(chips.getByRole("button")).toHaveCount(5);
+    await expect(chip("Profile")).toHaveText(/1$/);
+    await expect(chip("Connector")).toHaveText(/0$/);
+    // The line of each kind.
+    await expect(chart).toContainText("Its own tab in the left bar");
+    await expect(chart).toContainText("market.read");
+    await expect(profile).toContainText("Market");
+    await page.screenshot({ path: `${KINDS}/list-en.png` });
+
+    await chip("Profile").click();
+    await expect(page).toHaveURL(`${own.at}/plugins?kind=profile`);
+    await expect(page.getByRole("heading", { level: 2, name: "Profiles", exact: true })).toBeVisible();
+    await expect(chart).toHaveCount(0);
+    await page.reload();
+    await expect(profile).toBeVisible({ timeout: 30_000 });
+    await expect(chip("Profile")).toHaveAttribute("aria-pressed", "true");
+    await expect(chart).toHaveCount(0);
+    await expect(chip("Profile")).toHaveText(/1$/);
+    await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBe(1);
+    await page.screenshot({ path: `${KINDS}/profiles-en.png` });
+    await page.goBack();
+    await expect(page).toHaveURL(`${own.at}/plugins`);
+    await expect(chart).toBeVisible();
+
+    // A pasted link of a kind that this PC has none of: the Marketplace opens at the same kind.
+    await page.goto(`${own.at}/plugins?kind=dataset`);
+    await expect(page.getByRole("heading", { level: 2, name: "No dataset is installed", exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.screenshot({ path: `${KINDS}/no-dataset-en.png` });
+    await page.getByRole("button", { name: "Open the Marketplace" }).click();
+    await expect(page).toHaveURL(`${own.at}/plugins/marketplace?kind=dataset`);
+
+    await page.goto(`${own.at}/plugins?create=1&kind=connector`);
+    await expect(page.getByRole("radio", { name: /^Connector/ })).toBeChecked();
+    await page.screenshot({ path: `${KINDS}/create-connector-en.png` });
+
+    await page.evaluate(() => localStorage.setItem("vt-locale", "vi"));
+    await page.goto(`${own.at}/plugins?kind=page`);
+    await expect(page.getByRole("heading", { level: 2, name: "Trang", exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.screenshot({ path: `${KINDS}/pages-vi.png` });
     await page.close();
   } finally {
     await stop(own.child);

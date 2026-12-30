@@ -35,6 +35,7 @@ import {
 } from "../../design/primitives";
 import { layout } from "../../design/tokens/tokens";
 import { SEVERITY_ICON, SEVERITY_WORD } from "../alerts/format";
+import { artOf } from "../bots/agentsData";
 import { useNow } from "../shared/clock";
 import { JobsList } from "./JobsList";
 import { linkBackToast, linkBanner, linkBlocked, linkChip, type ShellLink, type ShellNode } from "./mainLink";
@@ -385,6 +386,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
                   line={botLine(bot)}
                   meta={botMeta(bot, now)}
                   status={botState(bot)}
+                  art={bot.avatar ? artOf(bot.name, bot.avatar) : undefined}
+                  src={bot.picture}
                   current={markedId === bot.id}
                 />
               );

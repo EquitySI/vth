@@ -61,6 +61,10 @@ export interface SidebarBot {
   paused?: boolean | undefined;
   /** The time of its newest answer in the chat (`last_spoke_at` of `bots list`). */
   last_spoke_at?: string | null | undefined;
+  /** Its mark (`avatar` of `bots list`): the style, the tint and the digest of its own picture when it has one. */
+  avatar?: { style: number; tint: number | null; picture: { sha256: string } | null } | null | undefined;
+  /** Its picture as a data address once it was read; until then, and when it cannot be read, the mark is drawn. */
+  picture?: string | undefined;
 }
 
 /** `localStorage` "vt-workspace", version 3: ids only, never data (Spec 16 sections 14.7 and 18.1). */
