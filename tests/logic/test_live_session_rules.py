@@ -33,7 +33,7 @@ from logic.every import AT_ONCE, Drawn, drawn, every, parts_of
 from logic.live_world import HOUR, MOMENTS, START, Event, Story, World, played
 from logic.saved import ADVICE
 from tests.cli import test_live_session as real
-from vector_trading.connectors.errors import ConnectorError
+from vector_trading.connectors.errors import AuthRequired, ConnectorError
 from vector_trading.services.live_wait import meaning, open_orders
 
 Order = tuple[int, int]
@@ -335,6 +335,28 @@ def test_the_sign_in_ends_for_fifteen_minutes() -> None:
                 if event.what == "state" and event.at > waits[0] and event.said[2] is None]  # fmt: skip
         assert since <= waits[0] <= since + 120 and until <= back[0] <= until + 120
         assert [event.bar for event in world.book.events if event.what == "decide"] == [1, 2, 3]
+
+
+def test_a_refusal_counts_also_when_its_thread_gets_no_processor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LIV-R19: order 1 has no answer, and the venue refuses the sign-in when it is asked for it. The
+    wait before that question took the clock of the story over the deadline of the call. The thread
+    then stands still for 200 ms, as on a busy computer: the refusal still counts."""
+    ask = World.ask
+
+    async def slow(world: World, name: str, what: str) -> None:
+        try:
+            await ask(world, name, what)
+        except AuthRequired:
+            time.sleep(0.2)
+            raise
+
+    monkeypatch.setattr(World, "ask", slow)
+    plan = {("submit", 1): "lost", ("find", 1): "signed out"}
+    with played(Story(plan, bars=6, out=((3 * HOUR, 4 * HOUR),))) as world:
+        every_rule(world)
+        assert "refused" in {event.what for event in world.book.events}
 
 
 # -- more cases with their numbers -------------------------------------------------------------------
