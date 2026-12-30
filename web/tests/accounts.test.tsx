@@ -201,6 +201,7 @@ const transport: Transport = {
   },
   stream(argv, onEvent) {
     pc.calls.push(argv);
+    pc.stdin.push(undefined);
     // The health check streams `check` events, one per check done, then ends with its document.
     if (words(argv) === "connectors doctor") {
       const checks = pc.checks;
