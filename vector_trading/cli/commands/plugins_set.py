@@ -1,5 +1,5 @@
 """``vth plugins install --starter [group]`` and ``--missing``, the plugins ``vth examples setup``
-offers (Spec 37 section 16), and the question of ``vth plugins remove``.
+offers (Spec 37 section 16).
 
 A set is shown with the version, the hosts and what each plugin sends; one question is asked, then
 the plugins are installed one after the other through the install of one plugin. A caller has
@@ -9,18 +9,20 @@ checked before that a person typed the command on their own terminal
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import typer
 
 from vector_trading.cli import render, runner
+from vector_trading.cli.commands import plugins_cancel
 from vector_trading.cli.commands.plugins_text import _set_items_text, _set_text
 from vector_trading.cli.runner import EXIT_USER, Env, Result
-from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.services import plugin_starter
 
-__all__ = ["SCHEMA", "alone", "confirm_accounts", "for_accounts", "offer", "run"]
+__all__ = ["SCHEMA", "alone", "for_accounts", "offer", "run"]
 
 SCHEMA = "vt.plugins.install.set.v1"
 
@@ -35,11 +37,35 @@ def alone(starter: bool, missing: bool, others: Mapping[str, object]) -> None:
         raise ConfigError(f"{chosen} chooses the plugins itself: leave out {', '.join(given)}")
 
 
+def _review(env: Env, wanted: Sequence[plugin_starter.Row]) -> list[plugin_starter.Reviewed]:
+    """``plugin_starter.review`` of each plugin, at most six at a time, in the order of ``wanted``.
+    The first asks for the catalog and the others wait for it: every read is one that the review of
+    all of them made before, from the same source, and nothing new is asked for."""
+    from vector_trading.services.plugin_sources import side_by_side
+
+    def read(row: plugin_starter.Row) -> plugin_starter.Reviewed:
+        return plugin_starter.review(
+            (row,), settings=env.settings, progress=lambda *_a, **_k: None
+        )[0]
+
+    def done(ended: int) -> None:
+        env.progress("resolve", 100.0 * ended / len(wanted), f"read {ended} of {len(wanted)}")
+
+    cancel = env.cancel
+    try:
+        return side_by_side.in_order(wanted, read, done=done, cancelled=lambda: cancel.cancelled)
+    except (CancelledError, ConfigError, DataError):
+        if cancel.cancelled:  # a git that died of the Ctrl-C is not a failed read
+            raise CancelledError(plugins_cancel.CANCELLED) from None
+        raise
+
+
 def offer(
     env: Env, items: Sequence[dict[str, Any]], found: Sequence[plugin_starter.Reviewed], yes: bool
 ) -> bool:
     """Show ``items``, ask once unless ``yes``, and install the ones that are ready, in order. Each
-    item gets its own result. ``False`` when the answer was no: nothing was installed."""
+    item gets its own result. ``False`` when the answer was no: nothing was installed. A Ctrl-C
+    ends the set: what was installed before it is named."""
     from vector_trading.cli.commands import connectors
 
     ready = [(item, one) for item, one in zip(items, found, strict=True) if one.status == "ready"]
@@ -51,20 +77,37 @@ def offer(
         if not connectors._can_prompt(env):
             raise ConfigError("pass --yes to install these plugins without a question")
         many = "this plugin" if len(ready) == 1 else f"these {len(ready)} plugins"
-        if not typer.confirm(f"Install {many}?", err=True):
+        with plugins_cancel.asking(env):
+            agreed = typer.confirm(f"Install {many}?", err=True)
+        if not agreed:
             return False
+    here: list[str] = []
     for item, one in ready:
         env.notice(f"{one.row.plugin} {one.version}: installing")
-        done = plugin_starter.install(
-            one, settings=env.settings, notice=env.notice, progress=env.progress
-        )
+        try:
+            done = plugins_cancel.change(env, functools.partial(_install, env, one))
+        except CancelledError as stopped:
+            if not here:
+                raise
+            begun = f" {plugins_cancel.BEGUN}" if str(stopped) == plugins_cancel.BEGUN else ""
+            raise CancelledError(
+                f"Cancelled. Installed before that: {', '.join(here)}.{begun}"
+            ) from None
         ended = done["status"] in ("changed", "unchanged")
         item["status"] = done["status"] if ended else "failed"
         item["error"] = None if ended else done.get("error") or "it was not installed"
         item["restart_required"] = bool(done.get("restart_required"))
-        if not ended:
+        if ended:
+            here.append(one.row.plugin)
+        else:
             env.notice(f"{one.row.plugin}: failed: {item['error']}")
     return True
+
+
+def _install(
+    env: Env, one: plugin_starter.Reviewed, progress: plugins_cancel.Progress
+) -> dict[str, Any]:
+    return plugin_starter.install(one, settings=env.settings, notice=env.notice, progress=progress)
 
 
 def run(env: Env, group: str | None, *, missing: bool, dry_run: bool, yes: bool) -> Result:
@@ -85,10 +128,10 @@ def run(env: Env, group: str | None, *, missing: bool, dry_run: bool, yes: bool)
                 places += [place for place in need.places if place not in places]
     else:
         wanted = plugin_starter.in_group(group)
-    found = plugin_starter.review(wanted, settings=env.settings, progress=env.progress)
+    found = _review(env, wanted)
     items = [one.document(used.get(one.row.plugin, ())) for one in found]
     if not dry_run and not offer(env, items, found, yes):
-        raise CancelledError("nothing was installed.")
+        raise CancelledError(plugins_cancel.CANCELLED)
     data = {
         "set": "missing" if missing else "starter",
         "group": group,
@@ -112,7 +155,6 @@ def for_accounts(env: Env, yes: bool) -> None:
     import importlib
 
     from vector_trading.cli.commands import connectors
-    from vector_trading.errors import DataError
     from vector_trading.services import examples_manifest
     from vector_trading.services.plugin_manager import RESTART
 
@@ -126,7 +168,7 @@ def for_accounts(env: Env, yes: bool) -> None:
     env.notice("The accounts of the example need these plugins:")
     try:
         rows = tuple(wanted.values())
-        found = plugin_starter.review(rows, settings=env.settings, progress=env.progress)
+        found = _review(env, rows)
         items = [one.document() for one in found]
         if not offer(env, items, found, yes):
             env.notice("nothing was installed; the setup goes on without these accounts.")
@@ -137,42 +179,3 @@ def for_accounts(env: Env, yes: bool) -> None:
     if any(item["restart_required"] for item in items):
         importlib.invalidate_caches()
         env.notice(RESTART)
-
-
-def confirm_accounts(env: Env, name: str, yes: bool) -> None:
-    """Name the connector accounts that removing ``name`` makes unavailable, then ask.
-
-    A name that ships no connector, or that no account uses, is not asked about. A connector
-    package that does not load cannot say which accounts it serves: that is said, and the removal
-    goes on, because it is the way out.
-    """
-    from importlib import metadata
-
-    from vector_trading.cli.commands import connectors
-    from vector_trading.connectors.errors import ConnectorError
-    from vector_trading.connectors.registry import ENTRY_POINT_GROUP
-    from vector_trading.extensions.ids import pip_key
-    from vector_trading.services.plugin_packages import dist_name
-
-    wanted = pip_key(dist_name(name))
-    installed = {e.dist.name for e in metadata.entry_points(group=ENTRY_POINT_GROUP) if e.dist}
-    plugin = next((found for found in sorted(installed) if pip_key(found) == wanted), None)
-    if plugin is None:
-        return
-    try:
-        accounts = connectors._service(env).accounts_of_plugin(plugin)
-    except ConnectorError as error:
-        env.notice(f"vth cannot tell which accounts use {plugin} ({error.code}): {error}")
-        return
-    if not accounts:
-        return
-    env.notice(
-        f"removing {plugin} makes {len(accounts)} account(s) unavailable: {', '.join(accounts)}. "
-        "Their stored credentials stay until 'vth connectors remove <account>'."
-    )
-    if yes:
-        return
-    if not connectors._can_prompt(env):
-        raise ConfigError(f"pass --yes to remove {plugin} without a prompt")
-    if not typer.confirm(f"Remove {plugin}, used by {', '.join(accounts)}?", err=True):
-        raise CancelledError("nothing was removed.")

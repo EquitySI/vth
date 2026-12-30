@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). CCR-37-24 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5505): the starter list, the plugins a home misses and the plugins that come with a program (section 16). CCR-37-25 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6703): the read of the manifest of a version for its page (section 12). CCR-37-26 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6702): the read of the times of the releases with the catalog (section 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). CCR-37-24 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5505): the starter list, the plugins a home misses and the plugins that come with a program (section 16). CCR-37-25 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6703): the read of the manifest of a version for its page (section 12). CCR-37-26 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6702): the read of the times of the releases with the catalog (section 12). CCR-37-27 (FINAL-7403): `remove` names what uses the plugin and asks, the words of a cancel, a lost network said as one, and six plugins read at a time (sections 4, 6, 10 and 16.4). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules, the releases of an address and the inspect), `vector_trading/services/plugin_address.py` (section 4.1), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -341,7 +341,8 @@ Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `res
 **`unchanged`**, with no clone and no pip run:
 
 * `install` or `update` names the git URL and commit already installed, and the item is `ok`;
-* `remove` names a package that is not installed.
+* `remove` names a package that is not installed. CCR-37-27: so does `remove` of a plugin of any kind
+  when the text is a full plugin id; any other text that nothing installed has stays a refusal.
 * A folder is always rebuilt.
 
 ### 4.1 An address or a local folder, for every kind (CCR-37-22)
@@ -561,6 +562,24 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 9. **Remove.** After the lock, `[sys.executable, "-m", "pip", "uninstall", "-y", "--disable-pip-version-check", <name>]`
    runs (120 s). The check child must then report `not_installed`.
 
+> **CCR-37-27 (FINAL-7403): what a change says before and when it stops.**
+>
+> * **`remove` names what uses the plugin, of every kind, then asks once.** The uses are those of
+>   `plugin_review_facts.uses_of_removal`: accounts (`<connector>:<account>`), market profiles that
+>   extend a profile, datasets of a data source, followed datasets, alphas, saved strategies (the newest
+>   version and each version an account runs), commands of bots and schedules. The readers are those of
+>   section 16.3. The package is not imported: what it serves is read from its entry points, the list of
+>   section 16.1 and the names kept when an account was added. A store or a file that cannot be read is
+>   named as `could not be checked`, without its path. What the core serves itself is no use. A plugin
+>   without uses is removed without a question. `--yes` shows the list and goes on; without a terminal
+>   and without `--yes` it is `CONFIG_ERROR` and nothing changes.
+> * **A cancel says one thing.** After a no or a Ctrl-C: `Cancelled. Nothing was changed.`,
+>   `CANCELLED`, exit code 4, also when the git or pip that ran died of the same Ctrl-C. Once stage
+>   `install` has begun it is `Cancelled while the change was made. See what is installed now: vth
+>   plugins list`. `runs delete` and `bots secrets set` use the first sentence too.
+> * **`list` leaves out a catalog package** that is not installed and that no source holds (by the local
+>   copy of the catalog; the list of section 16.1 while there is none).
+
 | Call | Timeout |
 |---|---|
 | `git --version`, `git ls-remote --get-url` | 30 s |
@@ -753,7 +772,7 @@ the notice of step 3 is a `notice` event with `--ndjson`.
 
 ## 10. Refusals
 
-Every row is a `ConfigError` (exit 1) except the last six, which are `DataError` (exit 1).
+Every row is a `ConfigError` (exit 1) except the last seven, which are `DataError` (exit 1).
 `<source>` is the folder, or `<url> at <commit>`:
 
 | When | Message |
@@ -790,6 +809,7 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
 | update, editable | `<name> is installed in editable mode from <path>; its changes apply after a restart, so there is nothing to update` |
 | update, `other` or `null` source | `<name> was installed by hand or from a package index; install it again with --url or --path` |
+| git, pip or a read of the catalog cannot reach its host (CCR-37-27, checked before the rows below) | `no network connection to <host>. Check the network of this computer, then run the command again.` |
 | git cannot read the URL | `git could not read <url>: <git's last stderr line>. Check the URL and your git sign-in for that host.` |
 | git's error names an HTTP 3xx (checked before the row above) | `<url> redirects; vth plugins does not follow redirects, so type the URL it redirects to` |
 | commit on no branch and no tag of the repository, also when the host serves it (CCR-37-18) | `<url> has no commit <commit> on a branch or tag` |
@@ -1215,7 +1235,8 @@ id no row of the list serves is printed too, under `unknown`, and a place that c
 `--starter` takes one group, or all four; `--missing` takes what section 16.3 finds. Both show every
 plugin with its version, its hosts, what it sends and the credentials it asks for, ask **once**, then
 install one after the other through the install of one plugin (section 6), at the version and the catalog
-line that were shown. `--yes` skips the question, `--dry-run` shows the list and installs nothing. An
+line that were shown. The manifests are read at most six plugins at a time (CCR-37-27); the rows keep the
+order of the list, and the reads, their time limits and their tries are those of one plugin. `--yes` skips the question, `--dry-run` shows the list and installs nothing. An
 installed plugin is left as it is. Each plugin has its own result: one failure stops no other, and the
 command then exits with 1. After a no, nothing is installed and nothing more is sent.
 
@@ -1269,7 +1290,8 @@ The Docker image and the desktop app include plugins at fixed commits.
 
 ### 16.7 Outbound data
 
-Nothing new. `--starter`, `--missing` and `vth examples setup` read the catalog, and the manifest and the
+Nothing new. Reading six plugins at a time (CCR-37-27) makes the same reads of the same hosts as reading
+one after the other. `--starter`, `--missing` and `vth examples setup` read the catalog, and the manifest and the
 files of each plugin at its release, as section 12 says for the install of one plugin. Nothing about the
 home, its accounts or what it misses is sent. The message of section 16.2, `vth doctor` and
 `vth plugins list` read the catalog copy on this machine only.

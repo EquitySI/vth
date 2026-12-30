@@ -193,7 +193,7 @@ def test_missing_asks_once_and_installs_only_what_the_home_uses(
 def test_a_no_installs_nothing(shelf: packages.World, vth: Vth) -> None:
     code, document, _shown = vth("plugins", "install", "--starter", "execution", input="n\n")
     assert code != 0 and document["error"]["code"] == "CANCELLED"
-    assert document["error"]["message"] == "nothing was installed."
+    assert document["error"]["message"] == "Cancelled. Nothing was changed."
     assert list(shelf.site.iterdir()) == [] and "install" not in shelf.pip.calls
 
 

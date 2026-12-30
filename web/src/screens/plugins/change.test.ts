@@ -72,6 +72,34 @@ describe("the review", () => {
     }
     expect(stops("connector")).toEqual(["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"]);
   });
+  it("names what uses the plugin, and what could not be checked", () => {
+    const stops = (named: unknown, accounts?: string[]) => stopsOf(review({ kind: "connector", stops: named as never, accounts }, "remove"));
+    expect(
+      stops([
+        { kind: "account", name: "okx:desk" },
+        { kind: "alpha", name: "pair" },
+        { kind: "bot", name: "ana/pos" },
+        { kind: "download", name: "bars" },
+        { kind: "follow", name: "bars" },
+        { kind: "profile", name: "tight" },
+        { kind: "schedule", name: "ana/daily" },
+        { kind: "strategy", name: "blend version 2" },
+        { kind: "unread", name: "the accounts" },
+      ]),
+    ).toEqual([
+      "The account okx:desk: it becomes unavailable",
+      "The alpha pair, which names it",
+      "The bot command ana/pos, which uses it",
+      "New bars of the dataset bars, which was downloaded from it",
+      "The updates of the followed dataset bars",
+      "The market profile tight, which extends it",
+      "The schedule ana/daily, which uses it",
+      "The saved strategy blend version 2, which names it",
+      "Could not be checked: the accounts",
+    ]);
+    // The notice of the accounts names them already.
+    expect(stops([{ kind: "account", name: "okx:desk" }, { kind: "connector", name: "okx" }], ["okx:desk"])).toEqual(["The connector okx"]);
+  });
   it("names the plugin by its tier in the title, the main button and the result", () => {
     const { name: id, version } = INSTALL;
     for (const [tier, name] of [["official", "yahoo-chart"], ["community", "equitysi/yahoo-chart"], [null, "equitysi/yahoo-chart"]] as const) {
