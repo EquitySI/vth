@@ -34,6 +34,8 @@ interface Pc {
   equity: string;
   orders: unknown[];
   fills: ReturnType<typeof fill>[];
+  /** What `live drift` answers, when it is not the usual report. */
+  drift?: Envelope | undefined;
   /** Commands that fail, by their first two words. */
   broken: Set<string>;
   /** Held before the answer of a command, by its first two words. */
@@ -95,7 +97,7 @@ function answerOf(argv: string[]): Envelope {
       pc.account = { ...pc.account, halted: true };
       return ok({ action: "halt", key: KEY, account: pc.account });
     case "live drift":
-      return ok({ audit_found: true, alert: { state: "ok" }, summary: { orders: 4, sent: 4, arrival_slippage_bps: { weighted_bps: 3.2 } }, fills: { fill_rate: 1 } });
+      return pc.drift ?? ok({ audit_found: true, alert: { state: "ok" }, summary: { orders: 4, sent: 4, arrival_slippage_bps: { weighted_bps: 3.2 } }, fills: { fill_rate: 1 } });
     case "strategies history":
     case "strategies list":
       return ok({ items: [] });
@@ -530,5 +532,52 @@ describe("what a person is doing", () => {
     const notices = screen.getAllByText(/^Buy order on BTCUSDT filled at /).map((notice) => notice.textContent);
     expect(notices).toEqual(["Buy order on BTCUSDT filled at 97,006.00", "Buy order on BTCUSDT filled at 97,005.00", "Buy order on BTCUSDT filled at 97,004.00"]);
     expect(within(screen.getByRole("table", { name: "Fills" })).getAllByText("New")).toHaveLength(5);
+  });
+});
+
+describe("what a new fill says of its order (FINAL-7303)", () => {
+  const LEFT = "0.001 BTCUSDT filled. The order left the open orders, and the balances and the drift were updated.";
+  const book = (filled: string) => ({ ...order("c-2"), symbol: "BTCUSDT", qty: "0.05", filled_qty: filled, status: filled === "0" ? "NEW" : "PARTIALLY_FILLED" });
+
+  it("a part: how much is filled, and not that the order left", async () => {
+    await open({ orders: [book("0")] });
+    pc.orders = [book("0.001")];
+    pc.fills = [fill(2), ...pc.fills];
+    await run(ROUND);
+    expect(screen.getByText("Buy order on BTCUSDT partly filled at 97,002.00")).toBeInTheDocument();
+    expect(screen.getByText("0.001 BTCUSDT filled. The order is still open: 0.001 of 0.05 filled.")).toBeInTheDocument();
+    expect(screen.queryByText(LEFT)).toBeNull();
+    pc.orders = [];
+    await run(ROUND);
+    expect(screen.getByText("Buy order on BTCUSDT filled at 97,002.00")).toBeInTheDocument();
+    expect(screen.getByText(LEFT)).toBeInTheDocument();
+  });
+
+  it("an order that was never among the open orders did not leave them", async () => {
+    await open();
+    pc.fills = [fill(2), ...pc.fills];
+    await run(ROUND);
+    expect(screen.getByText("0.001 BTCUSDT filled. The balances and the drift were updated.")).toBeInTheDocument();
+    expect(screen.queryByText(LEFT)).toBeNull();
+  });
+
+  it("open orders that could not be read again say nothing of the order", async () => {
+    await open({ orders: [book("0")] });
+    pc.broken = new Set(["connectors orders"]);
+    pc.fills = [fill(2), ...pc.fills];
+    await run(ROUND);
+    expect(screen.getByText("0.001 BTCUSDT filled. The balances and the drift were updated.")).toBeInTheDocument();
+    expect(screen.queryByText(LEFT)).toBeNull();
+  });
+
+  it.each(["0.001 BTCUSDT filled. The order is still open: 0.001 of 0.05 filled.", "0.001 BTCUSDT filled. The balances and the drift were updated.", "Buy order on BTCUSDT partly filled at 97,002.00"])("has a Vietnamese entry for %s", (text) => {
+    expect(translate(text, "vi")).not.toBe(text);
+  });
+
+  it("an account without a drift report says so and does not load for ever", async () => {
+    await open({ drift: ok({ audit_found: false }) });
+    expect(screen.getByText("No drift report yet for this account. It appears once the account has sent orders.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the drift")).toBeNull();
+    expect(screen.queryByText("Loading the drift")).toBeNull();
   });
 });
