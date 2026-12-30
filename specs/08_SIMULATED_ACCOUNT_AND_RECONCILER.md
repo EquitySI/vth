@@ -199,7 +199,8 @@ equity   = account.equity(prices)
 
 for each symbol in universe (sorted by name):
     w  = targets.get(symbol, 0.0)
-    if symbol has no price:                       # no bar on the decision bar
+    if symbol has no usable price:                # no bar on the decision bar, or a price that is
+                                                  # NaN, infinite, zero or negative
         if position != 0: record Rejection(NO_PRICE)
         continue
     r          = rules.get(symbol)
@@ -323,8 +324,9 @@ no intent.
 price 10 (value 3), target 0 -> `SELL 0.3` is emitted although the value is below both the
 tolerance and `min_notional`. A position under one lot cannot be ordered (E12).
 
-**E9. Held symbol without a price.** A symbol with a position has no bar on the decision bar ->
-`Rejection(NO_PRICE)`, no exception, no order.
+**E9. Held symbol without a usable price.** A symbol with a position has no bar on the decision bar,
+or its price there is NaN, infinite, zero or negative -> `Rejection(NO_PRICE, wanted -position,
+allowed 0)`, no exception, no order. Without a position there is no record either.
 
 **E10. Average cost and PnL.** Buy 2 at 100, buy 2 at 110 (average 105), sell 3 at 120, fee 0:
 realized `3 * (120 - 105) = 45`; remaining 1 at average 105. Then sell 3 at 100 (flip): the closed
@@ -368,7 +370,7 @@ account is flat. With `min_notional` 0 and `rebalance_tolerance_pct` 0, target 0
 - [ ] Mirror test: flipping all signs of positions and mirroring prices around the entry mirrors the PnL.
 - [ ] `reconcile` is deterministic: same inputs, same output order.
 - [ ] A symbol that is held but absent from `targets` is sold.
-- [ ] A symbol with no price on the decision bar is skipped with `NO_PRICE` and does not raise.
+- [ ] A held symbol with no usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) is skipped with `NO_PRICE` and does not raise.
 - [ ] Rounding a quantity to the lot exists in exactly one function, `round_toward_zero_of`.
 - [ ] Per-symbol `lot_size`, `min_qty`, `min_notional` from the instruments table override the profile defaults.
 - [ ] Examples E11 to E16 are unit tests.
