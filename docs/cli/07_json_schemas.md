@@ -666,7 +666,7 @@ Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_d
 | `state` | `event`, `state: str`; `retry_in: num` with `waiting` (`connectors watch`, section 4.55) |
 | `changed` | `event`, `parts: list[str]` (`connectors watch`, section 4.55) |
 | `result` | `event`, `ok: true`, `schema: str`, `data: obj` |
-| `cancelled` | `event`, `message: str`, `partial_output: bool` |
+| `cancelled` | `event`, `message: str` |
 | `error` | `event`, `ok: false`, `schema: "vt.error.v1"`, `error: obj` |
 
 ## 7. Checklist for adding or changing a schema

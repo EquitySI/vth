@@ -27,7 +27,7 @@ has today.
 | Run, check or sweep an alpha | [02_run_commands.md](02_run_commands.md) (`backtest`, `check`, `optimize`) |
 | Browse, export or delete stored runs | [03_runs.md](03_runs.md) |
 | List, create or lint alphas; inspect or write market profiles | [04_alphas_profiles.md](04_alphas_profiles.md) |
-| Inspect, validate, convert, download and refresh data | [05_data.md](05_data.md) |
+| Inspect, validate, import, download and refresh data | [05_data.md](05_data.md) |
 | `ta list`, `metrics list`, `version`, and the later `ui`, `signal`, `paper` | [06_misc_and_later.md](06_misc_and_later.md) |
 | Slice one parent order and send it through the connector service | [13_exec.md](13_exec.md) |
 | List, install, update or remove the plugin packages for connectors and execution | [14_plugins.md](14_plugins.md) |
@@ -55,7 +55,7 @@ shape of an output, not expected performance.
 
 ## 3. Command tree
 
-Milestones: M1 `backtest alphas profiles data(basic)`, M2 `check`, `data fetch/list/show/preview/refresh`,
+Milestones: M1 `backtest alphas profiles data(basic)`, M2 `check`, `data download/list/show/preview/refresh`,
 `backtest --compare`, M3 `optimize runs`, M4 `ui`, M5 `signal paper`.
 
 ```
@@ -84,11 +84,11 @@ vth
 │   ├── validate <file>             Full panel validation with a problem report   M1   -> 05
 │   ├── import <file>               Add a CSV or Parquet file to the datasets     M1   -> 05
 │   ├── sample                      Generate the synthetic sample panel           M1   -> 05
-│   ├── fetch binance               Download public Binance klines and filters    M2   -> 05
+│   ├── download                    Download history from a data source           M2   -> 05
 │   ├── list                        Datasets in data/ with metadata               M2   -> 05
 │   ├── show <name>                 One dataset                                   M2   -> 05
 │   ├── preview <name>              First rows of a dataset                       M2   -> 05
-│   └── refresh <name>              Download the dataset's snapshot again         M2   -> 05
+│   └── refresh <id>                Bring a downloaded dataset up to date         M2   -> 05
 ├── ta list                         Operator catalog with metadata                M2   -> 06
 ├── metrics list                    Metric names and descriptions                 M2   -> 06
 ├── version                                                                       M1   -> 06

@@ -42,11 +42,10 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 8. `--instruments` is never auto-detected, even though `data/sample_instruments.csv` ships next to the
    sample panel.
 9. `--curve-points` downsamples evenly and keeps the first and last point.
-10. Flags missing from the specs: `--data-dir` (dataset commands), `--state` (paper), `--base-url`
-    (`data fetch`), `--overwrite` (`data sample`), `--force` (`alphas new`,
-    `profiles init`), `--instruments-out` (`data sample`), `--profile` on `data inspect`, risk flags on
-    `signal` and `paper start`.
-11. `data fetch` requires `-o`; with `--append`, `--from` is ignored and `--symbols`/`--interval` must match.
+10. Flags missing from the specs: `--data-dir` (dataset commands), `--state` (paper),
+    `--overwrite` (`data sample`), `--force` (`alphas new`, `profiles init`), `--instruments-out`
+    (`data sample`), `--profile` on `data inspect`, risk flags on `signal` and `paper start`.
+11. (Resolved.) `data download` takes `--id` for its output, and `--mode merge` adds to a dataset.
 12. `runs export` defaults: `--what equity`, variant `main` else `train`, format from `-o` else `csv`;
     CSV to stdout is raw data (not Markdown); parquet needs `-o`.
 13. `data sample` default bars for `5m` (8640) and the instruments file location.

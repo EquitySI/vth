@@ -85,16 +85,16 @@ the **file**, so the same bars with a different compression give a different val
 | `data validate FILE` | M1 | no | no |
 | `data import FILE --id ID` | M1 | no | no |
 | `data sample` | M1 | no | no |
-| `data fetch binance` | M2 | **yes**, public data only | yes |
+| `data download --id ID` | M2 | **yes**, public data only | yes |
 | `data list` | M2 | no | no |
 | `data show NAME` | M2 | no | no |
 | `data preview NAME` | M2 | no | no |
-| `data refresh NAME` | M2 | **yes** | yes |
+| `data refresh ID` | M2 | **yes** | yes |
 | `data anomalies NAME --a A --b B` | CDATA-04 | no | no |
 | `data follow ID`, `data follow --list`, `data unfollow ID` | FINAL-06 | no; `vth serve` then fetches | no |
 
 Extra flag for the dataset commands (not a global option) **[proposed]**: `--data-dir DIR` (default
-`./data`) on `list`, `show`, `preview`, `refresh`.
+`./data`) on `list`, `show`, `preview`.
 
 ### 1.5 Vietnam market data hosts
 
@@ -342,117 +342,71 @@ short momentum lookback failing. See [Spec 27](../../specs/27_DATA_SOURCES_AND_D
 
 ---
 
-## 6. `vth data fetch binance`
+## 6. `vth data download --id ID`
 
-**Purpose.** Download **public** Binance klines and symbol filters into a Parquet panel with progress
-and cancel. Only public market-data endpoints are used: no API key, no account endpoint, nothing
-signed. Built into the wheel (cargo feature `binance`; a build without it gives `CONFIG_ERROR` with that
-install hint **[proposed]**).
+**Purpose.** Download the history of one or more symbols from a data source into a dataset.
+
+`vth sources list` shows the sources of this installation. A venue such as Binance is a plugin (section
+1.2.1); the source `synthetic` is in the core and uses no network.
 
 ### 6.1 Flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--symbols A,B,C` | required | Comma-separated symbols (`BTCUSDT,ETHUSDT`). Each is checked against the exchange's symbol list first; an unknown or non-trading symbol is `DATA_ERROR` naming it with the closest match. |
-| `--interval I` | required | One of `1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d`. |
-| `--from DATE` | required (not with `--append`) | Start of the range. |
-| `--to DATE` | latest closed bar | End of the range. Omit it to keep "up to the latest closed bar" in the recipe (`end: null`). |
-| `-o, --output FILE` | required **[proposed]** | Parquet file to write (the dataset name is the file stem). |
-| `--instruments-out FILE` | none | Also write the instruments table (`symbol, lot_size, min_qty, min_notional, tick_size`) from the exchange filters. |
-| `--append` | off | Fetch only closed bars newer than the last bar of the existing output; `--symbols` and `--interval` must match it; `--from` is ignored **[proposed]**. |
-| `--overwrite` | off | Replace an existing output. |
-| `--base-url URL` | `https://api.binance.com` | `https://data-api.binance.vision` is an accepted value **[proposed flag, from Spec 15 §5]**. |
-| (global) `--ndjson` | off | Progress events. |
+| `--id ID` | required | Dataset id to write. The id of a broker market's dataset, such as `binance_spot_1d`, needs no source, market or symbols: the symbol list of the market says what to download. |
+| `-s, --source ID` | required | The data source, such as `binance`. |
+| `-m, --market ID` | required | A market of the source, such as `spot-usdt`. |
+| `--symbols A,B,C` | required | Comma-separated symbols. |
+| `--interval I` | `1d` | The bar size. |
+| `--start DATE`, `--end DATE` | the last 365 days, up to now | The period. |
+| `--mode replace\|merge` | `replace` | `merge` adds the bars to those that the dataset holds. |
+| `--legs JSON` | none | Several sources in one dataset, instead of `--source`, `--market` and `--symbols`. |
+| `--check` | off | Only say what the download would do. Writes nothing and sends nothing. |
+| `--missing-only` | off | Download only the symbols that the dataset does not hold, and merge them into it. |
 
-An existing output without `--append` or `--overwrite` is refused (`CONFIG_ERROR`); `--append` with
-`--overwrite` is `CONFIG_ERROR` **[proposed]**.
+`vth data download --help` lists the others: `--scale`, `--symbol-map`, `--symbol-template` and `--on`.
 
-### 6.2 Behaviour ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §8)
+### 6.2 Behaviour ([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §4)
 
-1. Validate flags and load the exchange symbol list (`BinanceClient.exchange_info`).
-2. For each symbol **in sorted order**, page through `klines` (at most 1,000 rows per request;
-   advance the start time past the last row; remove duplicates at page borders).
-3. Output follows the panel schema; `datetime` is the bar **end** (open time plus the interval) in UTC;
-   columns `open high low close volume` plus `quote_volume` and `trades`. A bar whose end is later than
-   the current time is **dropped**: a file never contains an unfinished bar. No adjustment.
-4. Rate limiting (`429`, `418`): wait for `Retry-After`, then back off exponentially with a cap, and
-   print a notice. A network failure after the retry budget is `DATA_ERROR` carrying the last HTTP status.
-5. Write to a **temporary file in the target directory**, rename on success, then write the sidecar
-   (`source: binance`, with the recipe). Write the instruments table the same way.
-6. Validate the file (rules in section 3.1); gaps are reported, **not filled**; print the summary.
+- `datetime` is the **end** of a bar in UTC. A bar that is not closed yet is dropped.
+- A symbol without data for the period is skipped with a notice. When no symbol has data, the command ends
+  with `DATA_ERROR`.
+- `429` and server errors are tried again after a wait, with `Retry-After` respected.
+- The dataset is checked and written only after all requests ended. After a cancel (`Ctrl-C`, `SIGTERM`) or
+  an error during them an existing dataset is as it was; a cancel is `CANCELLED`, exit code 4.
+- Without the plugin of the source the command stops before any request and names the plugin.
 
-Cancel (`Ctrl-C`, `SIGTERM`, the web cancel button) is checked before each page request and while
-waiting; a request in flight is abandoned; cancelling completes **within 2 seconds**; temporary files are
-deleted; **an existing dataset is exactly as it was** (a cancelled `--append` adds nothing); exit
-code 4 with `CANCELLED`.
+### 6.3 Progress
 
-### 6.3 Progress ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §8.1)
-
-- Expected bars of a symbol: `ceil((end - start) / interval)`, `end` clamped to the latest closed bar.
-  If a symbol's first page shows it started trading later, its total shrinks and `percent` is clamped
-  so it never decreases.
-- Overall `percent` weights: instruments **0 to 2**, downloading bars **2 to 95** (in proportion to
-  bars received), writing the file **95 to 99**, validating and writing the sidecar **99 to 100**.
-  `100.0` is reported only with the final result.
-- Events are emitted at most 10 times per second and at least once per received page.
-
-### 6.4 Markdown output
-
-stderr shows the bar (terminal only): `[#####---------------]  26.4%  BTCUSDT`. stdout, at the end:
-
-```markdown
-## Fetched binance data
-
-| Field | Value |
-|---|---|
-| Source | binance |
-| Symbols | BTCUSDT, ETHUSDT |
-| Interval | 1h |
-| First bar | 2025-01-01T01:00:00Z |
-| Last bar | 2025-07-01T00:00:00Z |
-| Rows | 8688 |
-| Output | data/binance_1h.parquet |
-| Instruments | data/binance_instruments.parquet |
-| Appended | false |
-| Validation problems | 0 |
-
-Refresh later with: vth data refresh binance_1h
-```
-
-### 6.5 JSON and NDJSON
-
-JSON (`vt.data.fetch.v1`):
+`--ndjson` sends an event before each request: `chunks_done` and `chunks_total` count the requests, `rows`
+the bars received so far. `percent` goes from 0 to 95 over the requests and is 96 while the file is written.
 
 ```json
-{"ok": true, "schema": "vt.data.fetch.v1",
- "data": {"source": "binance", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1h",
-          "start": "2025-01-01T01:00:00Z", "end": "2025-07-01T00:00:00Z", "rows": 8688,
-          "output": "data/binance_1h.parquet", "instruments_output": "data/binance_instruments.parquet",
-          "appended": false, "problem_count": 0}}
+{"event": "start", "command": "data download"}
+{"event": "progress", "chunks_done": 1, "chunks_total": 2, "rows": 90, "symbol": "BRAVO", "stage": "download", "label": "BRAVO 2024-01-01", "percent": 47.5}
+{"event": "result", "ok": true, "schema": "vt.data.download.v1", "data": {}}
 ```
 
-`start` and `end` are the first and last bar of the output **[proposed meaning]**;
-`instruments_output` is `null` without `--instruments-out`.
+### 6.4 Output
 
-NDJSON (`--ndjson`):
+Text: the fields below, without the lists. JSON (`vt.data.download.v1`):
 
 ```json
-{"event": "start", "command": "data.fetch", "total": 8640}
-{"event": "progress", "stage": "instruments", "label": null, "done": 1, "total": 1, "percent": 2.0}
-{"event": "progress", "stage": "download", "label": "BTCUSDT", "done": 2400, "total": 4320, "percent": 28.3}
-{"event": "progress", "stage": "write", "label": null, "done": 1, "total": 1, "percent": 95.0}
-{"event": "result", "ok": true, "schema": "vt.data.fetch.v1", "data": {}}
+{"ok": true, "schema": "vt.data.download.v1",
+ "data": {"dataset_id": "example_sim", "rows": 180, "downloaded_rows": 180, "symbols": ["ALPHA", "BRAVO"],
+          "start": "2024-01-02T00:00:00Z", "end": "2024-03-31T00:00:00Z", "skipped": [],
+          "size_bytes": 10061, "live": false, "duration_ms": 45}}
 ```
 
-### 6.6 Examples
+`rows`, `start` and `end` are those of the dataset, `downloaded_rows` the bars of this download and
+`skipped` the symbols without data.
 
-The source `binance` is a plugin: `vth plugins install equitysi/binance-market-data` (section 1.2.1).
+### 6.5 Examples
 
 ```bash
-vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h \
-    --from 2025-01-01 --to 2025-07-01 -o data/binance_1h.parquet \
-    --instruments-out data/binance_instruments.parquet --ndjson
-vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h -o data/binance_1h.parquet --append
+vth data download --id example_sim -s synthetic -m factor-sim --symbols ALPHA,BRAVO --start 2024-01-01 --check
+vth data download --id binance_1h -s binance -m spot-usdt --symbols BTCUSDT,ETHUSDT --interval 1h \
+    --start 2025-01-01 --end 2025-07-01
 ```
 
 ---
@@ -497,8 +451,7 @@ JSON (`vt.data.list.v1`):
 **Purpose.** One dataset: metadata, columns, how it was downloaded.
 
 Markdown: the list row as a `| Field | Value |` table, `### Columns` (`Column | Type`), `### Recipe` (the
-exact command that recreates it, in a `text` code block such as
-`vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 -o data/binance_1h.parquet`)
+request that downloaded it: its start, its end and its symbols)
 and `### Symbols`. A dataset without a recipe prints `Recipe: none (source: sample)`.
 
 JSON (`vt.data.show.v1`): the `vt.data.list.v1` item plus `columns [{name, dtype}]`, `recipe` (the sidecar's
@@ -528,23 +481,17 @@ JSON (`vt.data.preview.v1`): rows are arrays in column order; datetimes are ISO 
           "limit": 20, "offset": 0, "total": 8688}}
 ```
 
-## 10. `vth data refresh NAME`
+## 10. `vth data refresh ID`
 
-**Purpose.** **Download the dataset's snapshot again** using the recipe in its sidecar (`end: null`
-means the new latest closed bar) and replace the dataset atomically on success.
+**Purpose.** Bring a downloaded dataset up to date with the request that made it: from two days before its
+last bar up to the latest closed bar, merged into what it holds. The dataset of a broker market follows the
+symbol list of the market.
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--append` | off | Fetch only newer bars instead of the whole recipe. |
-| `--data-dir DIR` | `./data` | **[proposed flag]** |
-| (global) `--ndjson` | off | Progress events as in section 6. |
+It has no flags of its own. A dataset that was not downloaded from a source (a sample, an import, a merge)
+is refused with `CONFIG_ERROR`. Progress, cancel and errors are those of section 6. The result document is
+`vt.data.refresh.v1`, with the fields of section 6.4.
 
-A dataset without a recipe (`sample`, `import`, `unknown`) is refused with `DATA_ERROR` whose message
-says how to create one: `vth data fetch binance ... -o data/NAME.parquet`. Progress, cancel and
-atomic replacement behave exactly as in sections 6.2 and 6.3: after a cancel or failure the existing
-dataset is untouched. The result document is `vt.data.refresh.v1`.
-
-Examples: `vth data refresh binance_1h`, `vth data refresh binance_1h --append --ndjson`.
+Examples: `vth data refresh binance_1h`, `vth data refresh binance_1h --ndjson`.
 
 ## 11. `vth data anomalies NAME --a A --b B`
 
@@ -684,19 +631,19 @@ at set times, do not follow it: schedule `vth data refresh ID` instead.
 
 | Situation | `error.code` | Exit |
 |---|---|---|
-| File missing, schema violation, empty panel, unknown dataset, dataset without a recipe, unknown exchange symbol, network failure after retries | `DATA_ERROR` | 1 |
-| Existing output without `--append`/`--overwrite`, bad flag combination, `--limit` over 1,000, build without the `binance` feature | `CONFIG_ERROR` | 1 |
+| File missing, schema violation, empty panel, unknown dataset, no data for any symbol, network failure after retries | `DATA_ERROR` | 1 |
+| Bad flag combination, `--limit` over 1,000, a source whose plugin is not installed, a refresh of a dataset that was not downloaded | `CONFIG_ERROR` | 1 |
 | Bad profile for `--profile` | `PROFILE_INVALID` | 1 |
 | Cancelled | `CANCELLED` | 4 |
 
 ## 13. Tests
 
 Recorded responses only; **no network in CI** (`tests/fixtures/binance/`; a `network`-marked test may
-call the real service by hand). Required: pagination, closed-bar filter, bar-end stamping, filters to
-instruments table, retry after a rate-limit response; `--append` equals a single full fetch; percent
+call the real service by hand). Required: pagination, closed-bar filter, bar-end stamping, retry
+after a rate-limit response; a refresh equals a single full download; percent
 never decreases and stays below 100 until the result; cancel completes within 2 s, leaves no temporary
 file and leaves an existing dataset byte for byte unchanged (exit 4); `data list` shows files with and
-without a sidecar and marks a mismatching one; `refresh` replaces atomically and fails on a dataset
-without a recipe naming `data fetch`; names with a separator or `..` are rejected; a grep test proves
+without a sidecar and marks a mismatching one; `refresh` replaces atomically and refuses a
+dataset that was not downloaded; names with a separator or `..` are rejected; a grep test proves
 no order or account endpoint path appears anywhere under `vector_trading/`. Every command has a
 Markdown golden test and a `--json` test validated against its schema.

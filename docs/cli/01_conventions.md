@@ -225,18 +225,18 @@ would read `data` of a passing run.
 
 ## 8. NDJSON events
 
-`--ndjson` is supported by the long commands: `backtest`, `check`, `optimize`, `data fetch`,
+`--ndjson` is supported by the long commands: `backtest`, `check`, `optimize`, `data download`,
 `data refresh` (and `paper start`, [06](06_misc_and_later.md)). It exists so a UI can show progress.
 
 ### 8.1 Event types
 
 | `event` | When | Fields |
 |---|---|---|
-| `start` | First line | `command` (`backtest`, `check`, `optimize`, `data.fetch`, `data.refresh`), `total` (number of units or `null`) |
+| `start` | First line | `command` (`backtest`, `check`, `optimize`, `data download`, `data refresh`), `total` (number of units or `null`) |
 | `progress` | Repeatedly | `done`, `total`, `percent`; optional `stage`, `label`, `message`, `best` |
 | `notice` | A thing the user should know (same text as the stderr notice) | `message` |
 | `result` | Success, last line | `ok: true`, `schema`, `data` (the same payload `--json` prints) |
-| `cancelled` | After a cancel | `message`, `partial_output` (`false` when nothing was left behind) |
+| `cancelled` | After a cancel | `message` |
 | `error` | Failure, last line | `ok: false`, `schema: "vt.error.v1"`, `error` (the same payload `--json` prints) |
 
 ### 8.2 Rules
@@ -263,13 +263,13 @@ Optimize:
 {"event": "result",   "ok": true, "schema": "vt.optimize.v1", "data": {}}
 ```
 
-Data download (`ProgressEvent` fields of [Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §5.1):
+Data download, cancelled after its first request:
 
 ```json
-{"event": "start",     "command": "data.fetch", "total": 8640}
-{"event": "progress",  "stage": "download", "label": "BTCUSDT", "done": 2400, "total": 4320, "percent": 26.4}
-{"event": "cancelled", "message": "cancelled by user", "partial_output": false}
-{"event": "error",     "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "cancelled by user", "details": {}}}
+{"event": "start",     "command": "data download"}
+{"event": "progress",  "stage": "download", "label": "BTCUSDT 2025-01-01", "symbol": "BTCUSDT", "chunks_done": 1, "chunks_total": 4, "rows": 1000, "percent": 23.8}
+{"event": "cancelled", "message": "the operation was cancelled by the user. Run the command again to restart it."}
+{"event": "error",     "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "the operation was cancelled by the user. Run the command again to restart it.", "details": {}}}
 ```
 
 `best` in an optimize `progress` event holds the best eligible combination so far:
@@ -282,7 +282,7 @@ Data download (`ProgressEvent` fields of [Spec 03](../../specs/03_DATA_MODEL_AND
 | `optimize` | (none) | combinations finished / combinations |
 | `backtest` **[proposed]** | `check`, `signal`, `ledger` | pre-check evaluations / 1 + samples; then bar times processed / bar times |
 | `check` **[proposed]** | `prefix`, `lookback` | alpha evaluations done / planned (upper bound) |
-| `data fetch`, `data refresh` | `instruments`, `download`, `write`, `validate` | bars received / expected bars of the stage; overall `percent` uses the weights of [Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §8.1 |
+| `data download`, `data refresh` | `download` | they send `chunks_done` / `chunks_total` instead: requests finished / requests, with `rows`, the bars received so far |
 
 ## 9. Progress bar and cancellation in a terminal
 
