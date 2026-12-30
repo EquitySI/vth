@@ -224,7 +224,28 @@ vth paper stop [--flatten]      # end the session; with --flatten, close all pos
 ```
 
 `stop` is also triggered by creating a file named `STOP` next to the state database, so it works
-even if the command line tooling is broken.
+even if the command line tooling is broken. The file belongs to the folder: it stops every session
+whose state file is there.
+
+**A stop does not depend on the database.** `vth paper stop` writes the `STOP` file first, in one
+step, then the `control` row. The file has one line: `stop now`, or `stop flatten` for `--flatten`,
+and that line decides. For a file with other content, or none, `flatten_on_stop` of the row decides.
+The command waits up to 5 s for the row. If it cannot be written, the command still exits 0 and its
+answer has a warning that says so: the file ends the session without the row. When the file cannot be
+written, the row does it, also with a warning; when neither can be written the command fails.
+
+**When a stop takes effect.** The loop reads the control before the alpha runs, and again under the
+write lock before the bar is traded; while it waits for that lock it keeps looking. So a stop that
+comes while the alpha runs, or while another program holds the database, trades nothing more. The bar
+at which a session stops is not stored: after `resume` and a new start it is the next bar traded.
+`resume` and `pause` write the row and remove the `STOP` file in one transaction; when that fails the
+stop stays. A session that has read a stop ends: a later `resume` is for the next start.
+
+**The write lock is short.** One bar is one transaction, so the file always holds whole bars, and the
+session does not hold the lock while the alpha runs or between bars. The bars of the history are
+stored 200 at a time. While a session runs, the file is in SQLite's WAL mode, so `status`, `table` and
+other readers never wait for it. When the session ends the state is one file again, without `-wal` and
+`-shm` beside it. A session that cannot get the lock for 30 s ends with an error.
 
 ### 8.1 Restart
 
@@ -233,6 +254,13 @@ On start with an existing state file: load `risk_state` and `account`, seed the 
 breaker stays halted until `vth paper resume --clear-breaker`. Starting with a different alpha,
 profile or feed than the stored session is refused unless `--new-session` is given, which archives
 the old file.
+
+`--new-session` starts clean. It renames the state file to `<name>.<time>.old` and then the `STOP`
+file, if there is one, to `<name>.<time>.STOP`, so the stop of the old session does not stop the new
+one. If it is interrupted between the two, the `STOP` file still stops, and the next `--new-session`
+takes it away. A `STOP` file that comes after the start began is meant for the new session and stays.
+While another program still has the state file open, such as a session that has not ended, it waits
+up to 10 s and is then refused; nothing is archived.
 
 The account is rebuilt by stepping a fresh simulator through the stored bars and decisions, so the
 rebuilt account is the session's state. Fill ids are positional (`F000001`, `F000002`, ...): a build
@@ -314,7 +342,9 @@ Paper results are only worth trusting if the following are true.
 - [ ] Replay parity: fills from `vth paper start --feed replay:...` equal the backtest's fills in symbol, side, quantity and price for the playbook alphas on the sample data.
 - [ ] Killing the process and restarting it mid-replay produces no duplicate order ids and ends with the same final positions and cash.
 - [ ] A restart whose replay makes other fills than the file holds ends with the stored `fills` equal to the fills of the replay and adding up to the stored position, with one `HISTORY_RECONCILED` event; a restart that makes the same fills changes no row.
-- [ ] `vth paper stop` ends order submission within one loop iteration; the `STOP` file works too.
+- [ ] `vth paper stop` ends order submission within one loop iteration; the `STOP` file works too. Both hold while another program has the database locked.
+- [ ] `status` and `table` do not wait for the running session, and the write lock is free while the alpha runs.
+- [ ] After `vth paper stop`, `vth paper start --new-session` trades every bar, and the old state and `STOP` files are kept.
 - [ ] A feed gap longer than `2 x interval` produces `STALE_BAR` and no orders.
 - [ ] Three consecutive alpha errors pause the session.
 - [ ] The Binance feed, driven by recorded fixtures, emits only closed bars, handles a dropped connection with backfill and no duplicate or missing bar, and never calls a non-public endpoint.
