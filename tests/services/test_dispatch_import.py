@@ -139,6 +139,45 @@ def _tar(path: Path, members: dict[str, bytes]) -> None:
             tar.addfile(info, io.BytesIO(data))
 
 
+def _saved_by(store: Store) -> list[tuple[str, str | None]]:
+    with store._tx() as conn:
+        return [tuple(row) for row in conn.execute("SELECT name, saved_by FROM alpha_sources")]
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_a_workers_source_has_no_owner_on_the_main(
+    worker: Path, tmp_path: Path, older: bool
+) -> None:
+    """Who saved a source on a worker is left out of the bundle, and what a bundle says of it is
+    not believed; the bundle of an older worker has no such field (FINAL-47)."""
+    data = ok(cli(worker)("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json"))
+    bundle = tmp_path / "run.tar"
+    store = _store(worker)
+    try:
+        with store._tx() as conn:
+            conn.execute("UPDATE alpha_sources SET saved_by = 'bot:remote'")
+        importer.export_run(store, data["run_id"], bundle)
+    finally:
+        store.close()
+    with tarfile.open(bundle) as tar:
+        members = {name: tar.extractfile(name).read() for name in tar.getnames()}  # type: ignore[union-attr]
+    body = json.loads(members["run.json"])
+    (source,) = body["alpha_sources"]
+    assert "saved_by" not in source
+    if not older:
+        body["alpha_sources"] = [{**source, "saved_by": "user"}]
+        members["run.json"] = json.dumps(body).encode()
+        _tar(bundle, members)
+    main_home = tmp_path / "main"
+    (main_home / "alphas").mkdir(parents=True)
+    main = _store(main_home)
+    try:
+        assert importer.import_run(main, bundle)["imported"] is True
+        assert _saved_by(main) == [("sample_momentum", None)]
+    finally:
+        main.close()
+
+
 def test_a_bundle_holds_only_what_is_expected(tmp_path: Path) -> None:
     manifest = json.dumps({"format": 1, "kind": "run"}).encode()
     bad = tmp_path / "bad.tar"

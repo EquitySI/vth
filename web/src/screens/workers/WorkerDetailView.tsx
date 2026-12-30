@@ -6,8 +6,9 @@ import { JobStateChip, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatDateTime, plural } from "../shared/format";
+import { ACCEPT_COMMANDS } from "../schedules/node";
 import type { WorkerAsk } from "./ask";
-import { DATASET_MATCH, PLUGIN_MATCH, attemptText, datasetNote, installsOf, jobDuration, readyCounts, shortHash, type WorkerDetailData } from "./detail";
+import { DATASET_MATCH, PLUGIN_MATCH, acceptsText, attemptText, datasetNote, installsOf, jobDuration, readyCounts, shortHash, type WorkerDetailData } from "./detail";
 import { PlacedSchedules } from "./PlacedSchedules";
 import { WorkerAskDialog } from "./WorkerAskDialog";
 import {
@@ -98,6 +99,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
   const revoked = worker.state === "revoked";
   const spool = worker.spool ?? data.ready?.spool ?? null;
   const skew = skewText(worker, data.list.main.name);
+  const accepts = acceptsText(worker, data.ready);
   const aside = revoked ? (
     canManage(viewed) ? <Button variant="secondary" label="Add worker" icon="plus" onPress={props.onAdd} /> : null
   ) : (
@@ -164,9 +166,16 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
               { label: "Paired", value: formatDateTime(worker.paired_at) },
               { label: "Last verified", value: worker.last_verified ? formatDateTime(worker.last_verified) : "never" },
               { label: "Scope", value: <Badge label="worker" tone="info" icon="server" /> },
+              { label: "Accepts commands", value: accepts },
               { label: "Fingerprint", value: worker.fingerprint, mono: true },
             ]}
           />
+          {accepts === "No" ? (
+            <Stack gap={2}>
+              <Text size="sm">{`${worker.name} does not run command schedules. To let it, type this at its own console:`}</Text>
+              <CopyCode label={`Command for ${worker.name}'s console`} value={ACCEPT_COMMANDS} copied={props.copied === ACCEPT_COMMANDS} onCopy={() => props.onCopy(ACCEPT_COMMANDS)} />
+            </Stack>
+          ) : null}
           {!worker.facts_current && !revoked && worker.state !== "checking" && worker.state !== "incompatible" ? (
             <Text tone="muted" size="sm">
               {`These facts are ${factsAsOf(worker, now) ?? `as of ${lastVerifiedText(worker.last_verified, now)}`}, its last good check: unverifiable now.`}

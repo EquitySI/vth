@@ -18,7 +18,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, StoreError
 from vector_trading.fence import refuse_alpha_code
 from vector_trading.services import alerts as alerts_service
-from vector_trading.services import alpha_sources, store_recover
+from vector_trading.services import alpha_sources, run_sorts, store_recover
 from vector_trading.services import series as series_forms
 from vector_trading.services.store_columns import STEP_COLUMNS as STEP_COLUMNS
 from vector_trading.services.store_columns import STEP_METRICS as STEP_METRICS
@@ -31,7 +31,6 @@ from vector_trading.services.store_migrate import migrate as migrate
 
 MIN_PREFIX = 4
 
-SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
 #: The columns ``runs list --query`` looks in.
 QUERIED = ("id", "alpha", "dataset", "profile")
 
@@ -265,7 +264,9 @@ class Store:
             )
 
     @staticmethod
-    def _row(row: sqlite3.Row) -> dict[str, Any]:
+    def _row(row: sqlite3.Row, tolerant: bool = False) -> dict[str, Any]:
+        """A row of ``runs``. ``tolerant``: metrics that are not JSON are None, as the list's
+        sorts read them (``run_sorts``), so one bad row never breaks the list."""
         out = {
             k: row[k]
             for k in (
@@ -287,7 +288,12 @@ class Store:
         out["request"] = json.loads(row["request_json"])
         for key in ("metrics", "diagnostics", "events"):
             raw = row[f"{key}_json"]
-            out[key] = json.loads(raw) if raw else None
+            try:
+                out[key] = json.loads(raw) if raw else None
+            except ValueError:
+                if not tolerant or key != "metrics":
+                    raise
+                out[key] = None
         return out
 
     def _resolve(self, c: sqlite3.Connection, run_id: str) -> str | None:
@@ -351,6 +357,7 @@ class Store:
         created at or after ``since`` and at or before ``until`` match. Runs of a kind in
         ``exclude`` are in neither the page nor the count. ``query`` is text found, ignoring
         case, in the run's id, alpha, dataset or profile (``%`` and ``_`` are plain text).
+        ``sort`` is a key of ``run_sorts.KEYS``; any other is ``created``.
         """
         _check_page(page, page_size)
         where, args = [], []
@@ -378,18 +385,17 @@ class Store:
             where.append("(" + " OR ".join(f"lower({c}) LIKE ? ESCAPE '\\'" for c in QUERIED) + ")")
             args.extend([found] * len(QUERIED))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
-        order = sort if sort in SORTABLE else "created"
-        direction = "DESC" if descending else "ASC"
+        order = run_sorts.order_by(sort, descending)  # a fixed text, never the caller's
         with self._tx() as c:
             total = c.execute(
                 f"SELECT COUNT(*) FROM runs{clause}",  # noqa: S608 - columns are a fixed whitelist
                 args,
             ).fetchone()[0]
             rows = c.execute(
-                f"SELECT * FROM runs{clause} ORDER BY {order} {direction} LIMIT ? OFFSET ?",  # noqa: S608
+                f"SELECT * FROM runs{clause} ORDER BY {order} LIMIT ? OFFSET ?",  # noqa: S608
                 [*args, page_size, (page - 1) * page_size],
             ).fetchall()
-        return total, [self._row(r) for r in rows]
+        return total, [self._row(r, tolerant=True) for r in rows]
 
     def backtest_summaries(self) -> list[dict[str, Any]]:
         """Every backtest of a registered alpha, newest first, without the heavy payloads."""

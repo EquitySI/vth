@@ -128,6 +128,9 @@ export function RunsToolbar(props: RunsViewProps & { data: RunsContent | null; c
   );
 }
 
+/** The figures of the metrics line that `runs list --sort` takes; Trades is a column of its own. */
+const FIGURE_SORTS = ["total_return", "sharpe_ratio", "max_drawdown"] as const;
+
 const STATE_ICON = { running: "play", succeeded: "check", failed: "alert", cancelled: "stop" } as const;
 
 function runColumns(props: RunsViewProps, now: Date): DataColumn<Run>[] {
@@ -194,14 +197,22 @@ function runColumns(props: RunsViewProps, now: Date): DataColumn<Run>[] {
         </CellLine>
       ),
     },
-    ...listMetricColumns<Run>(lineOf),
-    { id: "trades", label: "Trades", align: "end", priority: 3, width: 64, render: (run) => <CellText number>{run.book ? EMPTY : formatCount(metricOf(run, "trades"))}</CellText> },
+    ...listMetricColumns<Run>(lineOf, { sortable: FIGURE_SORTS }),
+    { id: "trades", label: "Trades", align: "end", priority: 3, width: 72, sortable: true, render: (run) => <CellText number>{run.book ? EMPTY : formatCount(metricOf(run, "trades"))}</CellText> },
     { id: "created", label: "Created", align: "end", priority: 2, width: 100, sortable: true, title: (run) => formatDateTime(run.created), render: (run) => <CellText tone="muted">{formatAgo(run.created, now)}</CellText> },
   ];
 }
 
 /** The sort keys of `runs list --sort` by the id of their column. */
-const SORT_KEY: Readonly<Record<string, string>> = { alpha: "alpha", data: "dataset", created: "created" };
+const SORT_KEY: Readonly<Record<string, string>> = {
+  alpha: "alpha",
+  data: "dataset",
+  created: "created",
+  total_return: "total_return",
+  sharpe_ratio: "sharpe_ratio",
+  max_drawdown: "max_drawdown",
+  trades: "trades",
+};
 
 export function RunsTable(props: RunsViewProps & { data: RunsContent | null; columns: RunColumns; loading: boolean; banner: ReactNode; empty: ReactNode }) {
   const { data, columns, fresh = {}, selected = [] } = props;

@@ -3,8 +3,10 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 
 // The addresses of the Plugins pages: the URL and its query are the view, so a reload or a pasted link brings it back.
 //
-//   /plugins                                    the JS plugins of this PC (UX-07e): one list, no tabs
-//   /plugins?create=1                           the same with the Create a plugin section open
+//   /plugins                                    every plugin installed on this PC, of all five kinds: one list, no tabs
+//   /plugins?kind=dataset,page                  the same with these kinds only
+//   /plugins?create=1                           the same with the Create a plugin section open, at a page
+//   /plugins?create=1&kind=connector            the section at another kind, over the list of that kind
 //   /plugins?show=yanked                        the version menus list the withdrawn versions as well
 //   /plugins?change=install:equitysi/yahoo-chart@1.0.0   the change modal: <action>:<id>@<version>
 //   /plugins?change=remove:kimnt93/demo         a remove has no version
@@ -16,7 +18,8 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 // `kind=` takes the five kinds (profile, connector, dataset, execution, page); a link of before them that names a
 // catalog kind (`js`, `source`) reads as the kind it is. The old tabs of one Plugins page
 // (`?tab=js|python|profile|dataset|all`) replace themselves: the JS tab is the list, the others are the marketplace with
-// the filters they had.
+// the filters they had. So does `/plugins` with another filter of the marketplace, or with a `kind=` that is not only the
+// five names.
 
 export const PLUGINS_PATH = "/plugins";
 export const MARKETPLACE_PATH = "/plugins/marketplace";
@@ -27,7 +30,7 @@ export type TierFilter = "all" | "official" | "community";
 
 export const TIER_FILTERS: readonly TierFilter[] = ["all", "official", "community"];
 
-/** The filters of the marketplace. An empty `kinds` is every kind. */
+/** The filters of the marketplace; the list has the kinds alone. An empty `kinds` is every kind. */
 export interface ListFilters {
   kinds: PluginKind[];
   tier: TierFilter;
@@ -47,11 +50,11 @@ export const MARKET_SORTS: readonly MarketSort[] = ["newest", "name", "installed
 
 export interface PluginsAddress {
   page: PluginsPage;
-  /** The Create a plugin section is open (the list only). */
+  /** The Create a plugin section is open (the list only), at the one kind of `filters`, else at a page. */
   create: boolean;
   yanked: boolean;
   change: ChangeAddress | null;
-  /** The marketplace's filters, order and page (from 1); the list has none. */
+  /** The filters, and the marketplace's order and page (from 1): the list has its kinds and no other filter. */
   filters: ListFilters;
   sort: MarketSort;
   pageNo: number;
@@ -79,6 +82,18 @@ function kindsOf(text: string): PluginKind[] {
   return PLUGIN_KINDS.filter((kind) => named.has(kind));
 }
 
+/** The kinds of the list: `kind=` with only the five names. Null for anything else: that address was the marketplace's. */
+function listKinds(query: URLSearchParams): PluginKind[] | null {
+  const words = (query.get("kind") ?? "").split(",");
+  return words.every((word) => PLUGIN_KINDS.some((kind) => kind === word)) ? kindsOf(words.join(",")) : null;
+}
+
+/** The kinds after a press on one of them, in chip order. All five are every kind, so none is on then. */
+export function toggledKinds(kinds: readonly PluginKind[], kind: PluginKind): PluginKind[] {
+  const next = PLUGIN_KINDS.filter((candidate) => (candidate === kind) !== kinds.includes(candidate));
+  return next.length === PLUGIN_KINDS.length ? [] : next;
+}
+
 function filtersOf(query: URLSearchParams): ListFilters {
   const tier = query.get("source") ?? query.get("tier");
   return {
@@ -100,7 +115,7 @@ export function readPluginsAddress(query: URLSearchParams, pathname: string = PL
     create: !market && query.get("create") === "1",
     yanked: query.get("show") === "yanked",
     change: parseChange(query.get("change")),
-    filters: market ? filtersOf(query) : NO_FILTERS,
+    filters: market ? filtersOf(query) : { ...NO_FILTERS, kinds: listKinds(query) ?? [] },
     sort: market ? (MARKET_SORTS.find((candidate) => candidate === query.get("sort")) ?? "name") : "name",
     pageNo: market && Number.isInteger(pageNo) && pageNo > 1 ? pageNo : 1,
     item: query.get("item") || null,
@@ -115,7 +130,7 @@ const idPart = (id: string): string => encodeURIComponent(id).replaceAll("%2F", 
 export function pluginsAddress(view: Partial<PluginsAddress> = {}): string {
   const { page, create, yanked, change, filters, sort, pageNo, item, version } = { ...NO_ADDRESS, ...view };
   const market = page === "market";
-  const shown = market ? filters : NO_FILTERS;
+  const shown = market ? filters : { ...NO_FILTERS, kinds: filters.kinds };
   const text = shown.q.trim();
   const query = [
     item ? `item=${idPart(item)}` : null,
@@ -137,15 +152,17 @@ export function pluginsAddress(view: Partial<PluginsAddress> = {}): string {
 export const marketAddress = (view: Partial<PluginsAddress> = {}): string => pluginsAddress({ ...view, page: "market" });
 
 /** Where an old address of the one Plugins page with tabs lands now, or null when it is not one. The JS tab is the
- * list; the other tabs, and the filters of the All tab, are the marketplace. */
+ * list; the other tabs, and the filters of the All tab, are the marketplace. A `kind=` with only the five names is the
+ * list of today. */
 export function movedPluginsAddress(pathname: string, search: string): string | null {
   if (pageOfPath(pathname) !== "list" || pathname.replace(/\/+$/, "") !== PLUGINS_PATH) {
     return null;
   }
   const query = new URLSearchParams(search);
   const tab = query.get("tab");
-  const oldFilters = query.has("kind") || query.has("tier") || query.has("installed") || query.has("q");
-  if (tab === null && !oldFilters) {
+  const oldFilters = query.has("kind") || query.has("tier") || query.has("source") || query.has("installed") || query.has("q");
+  const listed = !["tier", "source", "installed", "q"].some((name) => query.has(name)) && listKinds(query) !== null;
+  if (tab === null && (!oldFilters || listed)) {
     return null;
   }
   const kept = readPluginsAddress(query, MARKETPLACE_PATH);

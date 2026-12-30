@@ -3,13 +3,13 @@ import type { CatalogItem, ChangeAction } from "../../api/plugins";
 import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Menu, ProgressBar, Stack, Table, Text, type Column, type MenuGroup } from "../../design/primitives";
 import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
-import type { InstalledItem } from "./installed";
+import { factsOf, type InstalledItem } from "./installed";
 import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, primaryOf, statusOf, versionChoices, type Offer } from "./model";
 import { KindChip, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 
 // The list of the Plugins page (PLG-15, the PLG-05 and PLG-29 designs; FINAL-7402): one dense table, one row per installed
-// plugin. A row says what it is (title, shown name, the tier badge and the kind chip, the summary), what is installed, the
-// latest, how it stands, and what a click does. A plugin that changes by click has Install or Update, the version menu
+// plugin. A row says what it is (title, shown name, the tier badge and the kind chip, the facts of its kind, the
+// summary), what is installed, the latest, how it stands, and what a click does. A plugin that changes by click has Install or Update, the version menu
 // (an older version is the roll back, Show yanked reveals the withdrawn ones) and Open, Pin and Remove; nothing changes
 // before the review's own button. A kind that does not change by click here shows its command with Copy instead, and only
 // what still works (Open), and so does a plugin that the catalog does not list. A press on the row, not on one of its buttons, opens the detail as its title does.
@@ -40,7 +40,7 @@ const SHOW_YANKED = "show-yanked";
 
 export function PluginList(props: PluginListProps) {
   const columns: Column<InstalledItem>[] = [
-    { key: "plugin", header: "Plugin", primary: true, cell: (item) => <Entry item={item} cover={props.cover} onDetail={props.onDetail} /> },
+    { key: "plugin", header: "Plugin", primary: true, cell: (item) => <Entry item={item} broken={props.broken?.has(item.id) ?? false} cover={props.cover} onDetail={props.onDetail} /> },
     {
       key: "installed",
       header: "Installed",
@@ -83,7 +83,8 @@ export function PluginList(props: PluginListProps) {
   return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense onRowPress={props.onDetail ? (item) => (item.elsewhere ? undefined : props.onDetail?.(item)) : undefined} />;
 }
 
-function Entry({ item, cover, onDetail }: { item: InstalledItem; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
+function Entry({ item, broken, cover, onDetail }: { item: InstalledItem; broken: boolean; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
+  const facts = factsOf(item, broken);
   return (
     <Stack direction="row" gap={3} align="start">
       {cover ? cover(item) : null}
@@ -96,6 +97,20 @@ function Entry({ item, cover, onDetail }: { item: InstalledItem; cover: PluginLi
           <OwnerBadge tier={item.tier} />
           <KindChip kind={item.kind} />
         </Stack>
+        {facts.length > 0 ? (
+          <Stack gap={0}>
+            {facts.map((fact) => (
+              <Stack key={fact.label} direction="row" gap={1} align="baseline" wrap>
+                <Text size="sm" tone="muted">
+                  {fact.label}
+                </Text>
+                <Text size="sm" variant={fact.code ? "mono" : undefined} verbatim={fact.code}>
+                  {fact.value}
+                </Text>
+              </Stack>
+            ))}
+          </Stack>
+        ) : null}
         {item.summary ? (
           <Text size="sm" tone="muted">
             {item.summary}

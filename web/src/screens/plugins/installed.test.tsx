@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CatalogItem, ChangePrepared, JsPluginItem, PluginsApi } from "../../api/plugins";
 import { LanguageProvider } from "../../i18n";
-import { readPluginsAddress } from "./address";
+import { movedPluginsAddress, readPluginsAddress } from "./address";
 import { cliLine, type InstalledRow } from "./model";
 import { Detail } from "./Detail";
 import { Plugins } from "./Plugins";
@@ -24,12 +24,21 @@ const page = (id: string, over: Partial<JsPluginItem> = {}): JsPluginItem => ({
   id, name: id.split("/")[1]!, title: `Page ${id}`, version: "1.0.0", commit: null, entry: "index.html", icon: "chart", host_api: 1, permissions: [], connect: [], sends: "", status: "ok", error: null, ...over,
 });
 
+function Back() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>back in the browser</button>;
+}
+
 function Page({ api, installed }: { api: PluginsApi; installed: () => Promise<InstalledRow[]> }) {
   const location = useLocation();
   const navigate = useNavigate();
   const address = readPluginsAddress(new URLSearchParams(location.search), location.pathname);
   const go = (to: string, options?: { replace?: boolean }) => void navigate(to, options);
   const now = () => "2026-12-30T09:00:00Z";
+  const moved = movedPluginsAddress(location.pathname, location.search);
+  if (moved) {
+    return <Navigate to={moved} replace />;
+  }
   return (
     <>
       <Plugins
@@ -61,6 +70,7 @@ function view(api: PluginsApi, at = "/plugins", rows: InstalledRow[] = [], lang:
     <LanguageProvider initial={lang}>
       <MemoryRouter initialEntries={[at]}>
         <Page api={api} installed={async () => rows} />
+        <Back />
       </MemoryRouter>
     </LanguageProvider>,
   );
@@ -159,6 +169,180 @@ describe("the Plugins page", () => {
     expect(await line("Yahoo chart")).toBeInTheDocument();
     expect(await screen.findByText("Some installed plugins could not be read")).toBeInTheDocument();
     expect(screen.queryByText(/^\d+ installed$/)).toBeNull();
+  });
+});
+
+// ---- the kinds of the list ----
+
+const titles = async () => within(await table()).getAllByRole("row").slice(1).map((row) => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
+const chips = () => within(screen.getByRole("group", { name: "Kind" })).getAllByRole("button");
+const chip = (word: string) => chips().find((one) => one.textContent?.startsWith(word))!;
+
+describe("the kinds of the Plugins page", () => {
+  const open = (at: string, lang: "en" | "vi" = "en") => {
+    const api = fakeApi({ catalog: FOURTEEN.catalog, offers: PAIRED });
+    api.installedJs.mockResolvedValue(FOURTEEN.pages);
+    view(api, at, FOURTEEN.rows, lang);
+  };
+  const FEW = { rows: [rowOf(held(TIGHT))], catalog: listing([held(TIGHT), DNSE]) };
+
+  it("stays on the list with ?kind=dataset and shows only the datasets", async () => {
+    open("/plugins?kind=dataset");
+    await screen.findByText("14 installed");
+    expect(where()).toBe("/plugins?kind=dataset");
+    expect(await titles()).toEqual(["dataset", "dataset", "dataset"]);
+    expect(screen.getByRole("heading", { level: 2, name: "Datasets" })).toBeInTheDocument();
+  });
+
+  it("has a chip for each of the five kinds with its number, 0 as well, once the numbers are known", async () => {
+    open("/plugins");
+    await screen.findByText("14 installed");
+    expect(chips().map((one) => one.textContent)).toEqual(["Profile2", "Connector5", "Dataset3", "Execution2", "Page2"]);
+    expect(chips().every((one) => one.getAttribute("aria-pressed") === "false")).toBe(true);
+    cleanup();
+    view(fakeApi({ catalog: FEW.catalog }), "/plugins", FEW.rows);
+    await screen.findByText("1 installed");
+    expect(chips().map((one) => one.textContent)).toEqual(["Profile1", "Connector0", "Dataset0", "Execution0", "Page0"]);
+  });
+
+  it("turns kinds on and off in the address, with every number kept, and Back takes the last press back", async () => {
+    open("/plugins");
+    await screen.findByText("14 installed");
+    fireEvent.click(chip("Page"));
+    expect(where()).toBe("/plugins?kind=page");
+    expect(screen.getByRole("heading", { level: 2, name: "Pages" })).toBeInTheDocument();
+    fireEvent.click(chip("Dataset"));
+    expect(where()).toBe("/plugins?kind=dataset,page");
+    expect(await titles()).toEqual(["dataset", "dataset", "dataset", "page", "page"]);
+    expect(chip("Connector")).toHaveTextContent("5");
+    // Several kinds have no one name.
+    expect(screen.queryByRole("heading", { level: 2, name: "Pages" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "back in the browser" }));
+    expect(where()).toBe("/plugins?kind=page");
+    fireEvent.click(chip("Page"));
+    expect(where()).toBe("/plugins");
+    expect(await titles()).toHaveLength(14);
+  });
+
+  it("takes the fifth kind as every kind", async () => {
+    open("/plugins?kind=profile,connector,dataset,execution");
+    await screen.findByText("14 installed");
+    fireEvent.click(chip("Page"));
+    expect(where()).toBe("/plugins");
+  });
+
+  it.each([
+    ["profile", "Profiles", "Hồ sơ"],
+    ["connector", "Connectors", "Connector"],
+    ["dataset", "Datasets", "Dataset"],
+    ["execution", "Execution algorithms", "Thuật toán khớp lệnh"],
+    ["page", "Pages", "Trang"],
+  ])("names a list of one kind: %s", async (kind, en, vietnamese) => {
+    open(`/plugins?kind=${kind}`);
+    expect(await screen.findByRole("heading", { level: 2, name: en })).toBeInTheDocument();
+    cleanup();
+    open(`/plugins?kind=${kind}`, "vi");
+    expect(await screen.findByRole("heading", { level: 2, name: vietnamese })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["connector", "No connector is installed", "Chưa cài connector nào"],
+    ["dataset", "No dataset is installed", "Chưa cài dataset nào"],
+    ["execution", "No execution algorithm is installed", "Chưa cài thuật toán khớp lệnh nào"],
+    ["page", "No page is installed", "Chưa cài trang nào"],
+    ["dataset,page", "Nothing of these kinds is installed", "Chưa cài plugin nào thuộc các loại này"],
+  ])("says that nothing of %s is installed, and the Marketplace opens with the same kinds", async (kinds, en, vietnamese) => {
+    view(fakeApi({ catalog: FEW.catalog }), `/plugins?kind=${kinds}`, FEW.rows);
+    expect(await screen.findByRole("heading", { level: 2, name: en })).toBeInTheDocument();
+    expect(screen.getByText("The Marketplace lists what you can install.")).toBeInTheDocument();
+    expect(chip("Profile")).toHaveTextContent("1");
+    fireEvent.click(screen.getByRole("button", { name: "Open the Marketplace" }));
+    expect(where()).toBe(`/plugins/marketplace?kind=${kinds}`);
+    cleanup();
+    view(fakeApi({ catalog: FEW.catalog }), `/plugins?kind=${kinds}`, FEW.rows, "vi");
+    expect(await screen.findByRole("heading", { level: 2, name: vietnamese })).toBeInTheDocument();
+    expect(screen.getByText("Marketplace liệt kê những gì bạn có thể cài.")).toBeInTheDocument();
+  });
+
+  it("stays on the list that asks for a kind with nothing installed at all, and opens the marketplace without one", async () => {
+    view(fakeApi({ catalog: listing([DNSE]) }), "/plugins?kind=profile");
+    expect(await screen.findByRole("heading", { level: 2, name: "No profile is installed" })).toBeInTheDocument();
+    expect(where()).toBe("/plugins?kind=profile");
+    fireEvent.click(chip("Profile"));
+    await waitFor(() => expect(where()).toBe("/plugins/marketplace"));
+  });
+
+  it("calls no kind empty and gives no number while a part of the list could not be read", async () => {
+    const api = fakeApi({ catalog: listing([held(TIGHT)]) });
+    api.installedJs.mockRejectedValue(new Error("no answer"));
+    view(api, "/plugins?kind=page", FEW.rows);
+    expect(await screen.findByText("Some installed plugins could not be read")).toBeInTheDocument();
+    expect(screen.queryByText("No page is installed")).toBeNull();
+    expect(chips().map((one) => one.textContent)).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+  });
+
+  it("keeps the kinds under a detail and a change", async () => {
+    open("/plugins?kind=connector");
+    const behind = await line("Venue 1");
+    fireEvent.click(within(behind).getByRole("button", { name: "Update to 0.2.0 venue-1" }));
+    expect(where()).toBe("/plugins?kind=connector&change=update:equitysi.venue-1@0.2.0");
+  });
+});
+
+describe("the line of each kind", () => {
+  const MARK = page("equitysi/yahoo-chart", { title: "Yahoo chart", permissions: ["market.read", "account.read"] });
+  const open = async (rows: InstalledRow[], pages: JsPluginItem[] = [], entries: CatalogItem[] = []) => {
+    const api = fakeApi({ catalog: listing(entries), offers: PAIRED });
+    api.installedJs.mockResolvedValue(pages);
+    view(api, "/plugins", rows);
+    await screen.findByText(/^\d+ installed$/);
+  };
+  /** The facts of a row, "Label value". */
+  const facts = async (title: string) => {
+    const row = within(await line(title));
+    return ["Market", "Kind", "Feeds", "Venues", "Algorithms", "Permissions", "Opens in"].flatMap((label) => {
+      const word = row.queryByText(label);
+      return word ? [`${label} ${word.nextElementSibling?.textContent}`] : [];
+    });
+  };
+
+  it("says the market of a profile, the venues of a connector and the algorithms of an execution package", async () => {
+    const venue = held(connector(1));
+    await open(
+      [
+        { ...rowOf(held(TIGHT)), provides: ["vn_tight"] },
+        // The package has a second group of entry points: what that one provides is no venue.
+        { ...rowOf(venue), kind: "dataset", group: "vector_trading.sources", provides: ["fake_source"] },
+        { ...rowOf(venue), provides: ["fake_a:live", "fake_a:testnet", "fake_b:live"] },
+        { ...ELSEWHERE[0]!, provides: ["iceberg", "twap"] },
+      ],
+      [],
+      [held(TIGHT), venue],
+    );
+    expect(await facts("VN tight")).toEqual(["Market vn_tight"]);
+    expect(await facts("Venue 1")).toEqual(["Venues fake_a, fake_b"]);
+    expect(await facts("lab")).toEqual(["Algorithms iceberg, twap"]);
+  });
+
+  it("says what a page may read, None when it asks for nothing, and where it opens", async () => {
+    await open([], [MARK, page("someone/board")], [held(YAHOO)]);
+    expect(await facts("Yahoo chart")).toEqual(["Permissions market.read, account.read", "Opens in Its own tab in the left bar"]);
+    expect(await facts("Page someone/board")).toEqual(["Permissions None", "Opens in Its own tab in the left bar"]);
+  });
+
+  it("has no line where nothing is reported: a dataset, a package that names nothing and a page that does not load", async () => {
+    await open([{ ...rowOf(held(VN30)), provides: ["vn30-1d"] }, rowOf(held(EXEC)), { ...rowOf(held(connector(2))), provides: [] }], [page("someone/board", { status: "broken", error: "no manifest" })], [held(VN30), held(EXEC), held(connector(2))]);
+    for (const title of ["VN30 daily", "Execution algorithms", "Venue 2", "Page someone/board"]) {
+      expect(await facts(title)).toEqual([]);
+    }
+  });
+
+  it("does not say None of a page the host did not read", async () => {
+    const api = fakeApi({ catalog: listing([held(YAHOO, { permissions: [] }), held(DNSE)]) });
+    api.installedJs.mockRejectedValue(new Error("no answer"));
+    view(api);
+    expect(await facts("Yahoo chart")).toEqual(["Opens in Its own tab in the left bar"]);
+    expect(await facts("DNSE data")).toEqual(["Permissions market.read", "Opens in Its own tab in the left bar"]);
   });
 });
 

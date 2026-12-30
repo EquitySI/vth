@@ -1434,6 +1434,17 @@ interface AlphaDetailView {
            "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
 ```
 
+The subtitle is the latest run, the file and the owner (`owner` of `alphas show`, [Spec 40](40_STRATEGIES.md)
+section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
+deleted, and nothing when the owner is not known.
+
+Setup tab: Run and Run grid ask `alphas setup NAME ... --lookahead` first ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2), as a streamed command that Stop cancels. The run bar says "Checking for look-ahead". `passed` and
+`skipped` start the run and Checks shows the text. `refused` adds a refused row to Checks, starts no run and keeps Run
+off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
+for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
+is said in the run bar and nothing starts.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 
@@ -1560,6 +1571,13 @@ interface RunsView {
  "filters": {"alpha": null, "dataset": null, "profile": null, "kind": null, "state": null},
  "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
 ```
+
+The headings Alpha, Dataset, Created, Return, Sharpe, MDD and Trades sort the table with `--sort` and
+`--asc`; the first press starts at the end a person looks for (A, the newest, the highest figure, the
+deepest drawdown) and the second turns it. The Sort menu and the app's sheet have "Newest first", "Oldest
+first", "Best total return", "Worst total return", "Best Sharpe", "Deepest drawdown", "Alpha A to Z" and
+"Alpha Z to A". The server sorts all the runs that match, not the page shown; a run without the figure
+shows "-" and is last in both directions. The address keeps the sort (13.2).
 
 Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
 A `running` row shows a progress bar and refreshes every 10 s.
@@ -2836,26 +2854,51 @@ Empty: "No jobs." Cancel is shown on `queued` and `running` rows, and Open on a 
 
 ### 18.26 Plugins (S-27, PC)
 
-As built ([Spec 37](37_PLUGIN_PACKAGES.md)). Source: `["plugins", "list"]` (`vt.plugins.list.v1`).
+As built ([Spec 37](37_PLUGIN_PACKAGES.md), [Spec 41](41_EXTENSION_INTERFACES.md) sections 15 to 17). `/plugins` lists every plugin
+this PC has, of the five kinds (profile, connector, dataset, execution, page), each once; `/plugins/marketplace` has every
+entry of the catalog as a card.
 
-```ts
-interface PluginsView {
-  install_mode: string; changes: "terminal" | "by_hand" | "none"; cli: string;
-  items: { name: string; kind: "connectors" | "execution"; package: string; installed: boolean;
-           version: string | null; status: "ok" | "broken" | "not_installed"; error: string | null;
-           provides: string[] }[];
-}
-```
+Source of the list: the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
+(`GET /api/v1/plugins/changes`), `["plugins", "list"]` (`vt.plugins.list.v1`: the packages, the profiles and the datasets) and
+`["plugins", "js-list"]` (the pages; in the browser `GET /api/v1/plugins-js`). The number of installed plugins, and the numbers
+of the chips, show once all of them were read; a part that could not be read is said above the list.
 
-```json
-{"install_mode": "pip_wheel", "changes": "terminal", "cli": "vth",
- "items": [{"name": "connectors", "kind": "connectors", "package": "vector-trading-connectors", "installed": true,
-            "version": "0.4.0", "status": "ok", "error": null, "provides": ["binance", "bybit", "dnse", "okx", "ssi"]},
-           {"name": "execution", "kind": "execution", "package": "vector-trading-exec", "installed": false,
-            "version": null, "status": "not_installed", "error": null, "provides": []}]}
-```
+**Kinds.** Above the list stand five chips, Profile, Connector, Dataset, Execution and Page, each with its number, 0 as well.
+Several may be on; none on is every kind, and so are all five. A press is a step of the browser's history. With one kind on, its
+name is the heading of the list: Profiles, Connectors, Datasets, Execution algorithms, Pages.
 
-States: a row never has an Install button; it shows the terminal command to run (D-101).
+**Address.** The address is the view: a reload, Back and a pasted link bring it back.
+
+| Address | Page |
+|---|---|
+| `/plugins?kind=dataset,page`, with only the five names | the list of these kinds |
+| `/plugins` with `tab=`, `tier=`, `source=`, `installed=` or `q=`, or with a `kind=` that holds any other word (`js` and `source` of before) | replaced by `/plugins/marketplace` with these filters; `tab=js` alone by `/plugins` |
+| `/plugins?create=1&kind=connector` | the list with "Create a plugin" open at Connector; at Page when `kind=` names no kind or several |
+
+**A row** has the title, the id, the owner's badge, the chip of its kind, the summary, the installed and the latest version, how it
+stands and what a click does. Under the id stands what matters of its kind, only as far as an answer reports it:
+
+| Kind | Line | From |
+|---|---|---|
+| profile | Market | `provides` of `plugins list`, else `adds` of the catalog |
+| connector | Venues, each once | `provides` (`venue:environment`) |
+| execution | Algorithms | `provides` |
+| page | Permissions ("None" when the installed page asks for none), and Opens in: its own tab in the left bar | `permissions` of `plugins js-list`, else of the catalog |
+| dataset | none: no answer reports its feeds | - |
+
+No answer reports whether a profile is of spot, stock or future either, so its row does not say it. A page that does not load has
+no line.
+
+**Create a plugin** (New plugin, `?create=1`) asks "What will you create?" with the five kinds in two groups, No Python code
+(Profile, Page) and Python code (Connector, Dataset, Execution), each with what its template holds, and gives two commands to
+copy, `make new TYPE=<kind> OWNER=your-login SLUG=my-<kind>` and `make check TYPE=<kind> ENTRY=<kind>/your-login/my-<kind>`, for a
+copy of the community repository. For a page it also shows how to write one with Vite: the layout, the commands and the rules.
+The page runs none of these commands. A kind chosen here is the `kind=` of the address, so the list below shows that kind.
+
+States: nothing of the chosen kinds is installed ("No dataset is installed", or "Nothing of these kinds is installed" for
+several), with "Open the Marketplace", which keeps the kinds. With nothing installed at all, `/plugins` alone opens the
+marketplace. A change by click opens its review first; a kind that does not change by click here shows the terminal command to
+run (D-101).
 
 ### 18.27 Connections (S-28, PC)
 
@@ -3373,7 +3416,31 @@ What each step shows:
   member's weight over time; each member's cumulative contribution and the line "Netting, costs and
   limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
   contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
-  a note.
+  a note. After a look the card "Holdout result" draws the equity of the look above its table, 110 px
+  high, with the equal-weight line and the start value of the fit's backtest as its baseline. It reads
+  `["runs", "series", RUN, "--what", W]` of the look's own run (`W`: `equity`, `equal_weight`). A failed
+  read says so with **Try again**, and the table stays; a look without the series says "This look has no
+  equity series."; without equal weight the holdout line stands alone.
+
+**A Returns view** (`mode=returns` with `target` in the address) is the other product of the same steps,
+for research only (Spec 40 section 18). It starts no job, it is never saved, and it cannot run on an
+account. Source: `["strategies", "returns", "--target", SYMBOL, "--candidates", "a,b"]`, and the same
+with `"--method", M, "--cap", C, "--floor", F, "--max-change", X` to combine; one candidate holds weight 1
+and sends the method alone.
+- **Candidates**: the target instead of the dataset and the profile, then the returns with each
+  candidate's own figures and their correlation. The Correlation step says "Shown with the returns" and
+  cannot be opened.
+- **Combine**: the three built-in methods with cap, floor and change cap, and **Combine the returns**. A
+  method written as code stays check only. A refusal stands in this step with its message and what to do,
+  and the view of before stays.
+- **Results**: the figures in the three blocks (out of sample, in sample, equal weight), with "-" for a
+  figure a mix of returns does not have; the growth of 10,000 with equal weight; the drawdown; each fold
+  with its weights and what it dropped; the weights for the next days. It says "Net of the fees and
+  slippage of each candidate's own backtest." Below it: "A Returns view is not saved and cannot run on an
+  account. A strategy needs a profile for its fees, slippage and gates." with **Make a strategy from
+  this**, which opens Candidates of a strategy with the same candidates. Before there is a combination:
+  "Combine the returns first".
+- A change of the target, the candidates, the method or a limit takes the old result away.
 
 | State | Shows |
 |---|---|

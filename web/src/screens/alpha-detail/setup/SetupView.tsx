@@ -1,4 +1,4 @@
-import type { SetupAnswer } from "../../../api/alphas";
+import type { SetupAnswer, SetupLookahead } from "../../../api/alphas";
 import type { ScreenState } from "../../../design/contract/common";
 import { ActionBar, Badge, Button, Card, Code, Dialog, EmptyState, Notice, ProgressBar, Skeleton, Spinner, Stack, Text } from "../../../design/primitives";
 import { ErrorNotice } from "../../overview/ErrorNotice";
@@ -30,6 +30,8 @@ export interface SetupViewProps {
   checking: boolean;
   /** The last change could not be checked: what the engine said. */
   checkError: string | null;
+  /** What the look-ahead check said of the setup and the code as they are now; null when it was not asked. */
+  lookahead?: SetupLookahead | null | undefined;
   model: Model | null;
   on: SetupHandlers | null;
   onRetry: () => void;
@@ -46,6 +48,7 @@ export interface SectionProps {
   on: SetupHandlers;
   onOpen: (address: string) => void;
   checkError?: string | null | undefined;
+  lookahead?: SetupLookahead | null | undefined;
   placement?: PlacementHook | null | undefined;
 }
 
@@ -80,7 +83,7 @@ export function SetupView(props: SetupViewProps) {
       />
     );
   }
-  const section: SectionProps = { opened, answer, model, on, onOpen: props.onOpen, checkError: props.checkError, placement: props.placement };
+  const section: SectionProps = { opened, answer, model, on, onOpen: props.onOpen, checkError: props.checkError, lookahead: props.lookahead, placement: props.placement };
   return (
     <Stack gap={3}>
       {!opened.answer.declared ? <Undeclared name={name} onOpen={props.onOpen} /> : null}
@@ -97,7 +100,7 @@ export function SetupView(props: SetupViewProps) {
       {opened.answer.spec.legs.length > 0 ? <LegsCard {...section} /> : null}
       <ProfilesCard {...section} />
       {hasMatrix(opened.answer.spec, model.draft) ? <MatrixCard {...section} /> : null}
-      <ChecksCard answer={answer} checking={props.checking} />
+      <ChecksCard answer={answer} checking={props.checking} lookahead={props.lookahead ?? null} />
       <RunBar {...section} />
       <CapDialog {...section} />
     </Stack>
@@ -118,12 +121,18 @@ function Undeclared({ name, onOpen }: { name: string; onOpen: (address: string) 
   );
 }
 
-function ChecksCard({ answer, checking }: { answer: SetupAnswer; checking: boolean }) {
+const LOOKAHEAD_BADGE = {
+  passed: { label: "Passed", tone: "success", icon: "check" },
+  refused: { label: "Refused", tone: "danger", icon: "alert" },
+  skipped: { label: "Not tested", tone: "warning", icon: "alert" },
+} as const;
+
+function ChecksCard({ answer, checking, lookahead }: { answer: SetupAnswer; checking: boolean; lookahead: SetupLookahead | null }) {
   const { checks, plan } = answer;
   return (
     <Card title="Checks" actions={checking ? <Spinner label="Checking the setup" /> : undefined}>
       <Stack gap={2}>
-        {checks.length === 0 ? (
+        {checks.length === 0 && lookahead?.status !== "refused" ? (
           <Stack direction="row" gap={2} align="center">
             <Badge label="Passed" tone="success" icon="check" />
             <Text size="sm">Nothing is refused: every check on the setup passes.</Text>
@@ -136,6 +145,12 @@ function ChecksCard({ answer, checking }: { answer: SetupAnswer; checking: boole
             </Stack>
           ))
         )}
+        {lookahead ? (
+          <Stack direction="row" gap={2} align="start">
+            <Badge {...LOOKAHEAD_BADGE[lookahead.status]} />
+            <Text size="sm">{lookahead.text}</Text>
+          </Stack>
+        ) : null}
         <Text size="sm" tone="muted">
           {`A run is refused while a check stands above. A grid asks first above ${formatCount(plan.soft_cap)} trials and is refused above ${formatCount(plan.hard_cap)}. Every backtest checks for look-ahead before it runs.`}
         </Text>
@@ -144,15 +159,16 @@ function ChecksCard({ answer, checking }: { answer: SetupAnswer; checking: boole
   );
 }
 
-function RunBar({ opened, answer, model, on, onOpen, checkError, placement }: SectionProps) {
+function RunBar({ opened, answer, model, on, onOpen, checkError, lookahead, placement }: SectionProps) {
   const { run, draft } = model;
   const { spec } = opened.answer;
   const grid = hasGrid(spec, draft);
   const mode: RunMode = grid ? "grid" : "one";
   const placed = placement?.view.blocked ?? null;
-  const blockOne = runBlock(refusedFor(answer, "one"), Boolean(checkError)) ?? placed;
-  const blockGrid = runBlock(refusedFor(answer, "grid"), Boolean(checkError)) ?? placed;
-  const busy = run.phase === "starting" || run.phase === "running";
+  const blockOne = runBlock(refusedFor(answer, "one", lookahead), Boolean(checkError)) ?? placed;
+  const blockGrid = runBlock(refusedFor(answer, "grid", lookahead), Boolean(checkError)) ?? placed;
+  const looking = run.phase === "checking";
+  const busy = looking || run.phase === "starting" || run.phase === "running";
   const cells = cellsOf(spec, draft);
   // One cell draws no matrix: how it went is said here.
   const single = cells.length === 1 ? run.cells[cells[0]?.key ?? ""] : undefined;
@@ -166,12 +182,13 @@ function RunBar({ opened, answer, model, on, onOpen, checkError, placement }: Se
           <Button label="Run" icon="play" variant={grid ? "secondary" : "primary"} disabled={blockOne !== null || busy} busy={busy && run.mode === "one"} onPress={() => on.onRun("one")} />
           <Button label="Run grid" icon="play" variant={grid ? "primary" : "secondary"} disabled={!grid || blockGrid !== null || busy} busy={busy && run.mode === "grid"} onPress={() => on.onRun("grid")} />
           {busy ? <Button label="Stop" icon="stop" variant="ghost" onPress={on.onStop} /> : null}
-          <Text size="sm" variant="number" tone={block ? "danger" : "muted"} announce>
-            {block ?? planText(answer.plans[mode])}
+          {looking ? <Spinner size="sm" /> : null}
+          <Text size="sm" variant="number" tone={block && !looking ? "danger" : "muted"} announce>
+            {looking ? "Checking for look-ahead" : (block ?? planText(answer.plans[mode]))}
           </Text>
         </Stack>
         {!grid ? <Text size="sm" tone="muted">Run grid is off: no parameter has Grid ticked. Tick Grid on a parameter to search a range of values.</Text> : null}
-        {placement && run.phase !== "idle" ? <PlacedLine model={placement.model} on={placement.on} ended={!busy} /> : null}
+        {placement && run.phase !== "idle" && !looking ? <PlacedLine model={placement.model} on={placement.on} ended={!busy} /> : null}
         {single?.status === "running" ? <ProgressBar label="Trials done" value={single.total === 0 ? 0 : single.done / single.total} /> : null}
         {single?.status === "done" ? (
           <Stack direction="row" gap={2} align="center" wrap>

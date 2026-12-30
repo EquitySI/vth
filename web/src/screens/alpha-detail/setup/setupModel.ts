@@ -1,4 +1,4 @@
-import type { SetupAnswer, SetupAsk, SetupParamRow, SetupPlan, SetupSpec } from "../../../api/alphas";
+import type { SetupAnswer, SetupAsk, SetupLookahead, SetupParamRow, SetupPlan, SetupSpec } from "../../../api/alphas";
 import { formatCount } from "../../shared/format";
 import { periodRange, type PeriodKey } from "./setupTime";
 
@@ -38,7 +38,8 @@ export type CellStatus =
 export type RunMode = "one" | "grid";
 
 export interface RunView {
-  phase: "idle" | "starting" | "running" | "done" | "failed";
+  /** `checking`: the look-ahead check that comes before the run. */
+  phase: "idle" | "checking" | "starting" | "running" | "done" | "failed";
   mode: RunMode;
   cells: Record<string, CellStatus>;
   /** The message of a run that did not start or stopped. */
@@ -52,6 +53,8 @@ export interface Model {
   /** The run above the cap waits for this answer: how many trials it is. */
   confirm: { mode: RunMode; trials: number } | null;
   run: RunView;
+  /** What the look-ahead check said, by the setup and the code it was asked for (`lookaheadKey`). */
+  lookahead: Record<string, SetupLookahead>;
 }
 
 export const fmt = (value: number): string => String(Number(value.toFixed(6)));
@@ -89,7 +92,7 @@ export function initialDraft(answer: SetupAnswer): Draft {
 export const initialRun: RunView = { phase: "idle", mode: "one", cells: {}, failure: null, runs: [] };
 
 export function initialModel(answer: SetupAnswer): Model {
-  return { draft: initialDraft(answer), confirm: null, run: initialRun };
+  return { draft: initialDraft(answer), confirm: null, run: initialRun, lookahead: {} };
 }
 
 /** A typed number, or NaN when the text is empty or not a number. */
@@ -165,6 +168,12 @@ export function askOf(spec: SetupSpec, draft: Draft, mode: RunMode): SetupAsk {
     mode: searching ? "grid" : "one",
   };
 }
+
+/** The setup the look-ahead check is asked about: the values as they are, so a grid does not ask again. */
+export const lookaheadAskOf = (spec: SetupSpec, draft: Draft): SetupAsk => askOf(spec, draft, "one");
+
+/** Names one setup of one version of the code: an answer of the look-ahead check holds for that and nothing else. */
+export const lookaheadKey = (spec: SetupSpec, draft: Draft, code: string): string => JSON.stringify([code, lookaheadAskOf(spec, draft)]);
 
 /** Whether Run grid has a grid to run: at least one parameter ticked. */
 export const hasGrid = (spec: SetupSpec, draft: Draft) => Object.keys(gridOf(spec, draft)).length > 0;
@@ -246,6 +255,8 @@ export type Action =
   | { type: "profileRemove"; name: string }
   | { type: "ask"; mode: RunMode; trials: number }
   | { type: "cancelAsk" }
+  | { type: "checking"; mode: RunMode }
+  | { type: "checked"; key: string; found: SetupLookahead }
   | { type: "starting"; mode: RunMode; cells: readonly Cell[] }
   | { type: "started" }
   | { type: "cell"; key: string; cell: CellStatus }
@@ -287,6 +298,10 @@ export function reducer(model: Model, action: Action): Model {
       return { ...model, confirm: { mode: action.mode, trials: action.trials } };
     case "cancelAsk":
       return { ...model, confirm: null };
+    case "checking":
+      return { ...model, confirm: null, run: { ...initialRun, phase: "checking", mode: action.mode } };
+    case "checked":
+      return { ...model, run: initialRun, lookahead: { ...model.lookahead, [action.key]: action.found } };
     case "starting":
       return {
         ...model,
@@ -304,9 +319,11 @@ export function reducer(model: Model, action: Action): Model {
   }
 }
 
-/** Run is off while a check refuses the setup; the cap of a grid is the grid's own check. */
-export function refusedFor(answer: SetupAnswer, mode: RunMode): string[] {
-  return answer.checks.filter((check) => check.severity === "refused" && (mode === "grid" || check.kind !== "cap")).map((check) => check.text);
+/** Run is off while a check refuses the setup, the look-ahead check of this setup too; the cap of a grid is the grid's
+ * own check. */
+export function refusedFor(answer: SetupAnswer, mode: RunMode, lookahead?: SetupLookahead | null): string[] {
+  const refused = answer.checks.filter((check) => check.severity === "refused" && (mode === "grid" || check.kind !== "cap")).map((check) => check.text);
+  return lookahead?.status === "refused" ? [...refused, lookahead.text] : refused;
 }
 
 /** Why a run is off, in one line beside the buttons; null when it can run. A setup the engine could not check is not

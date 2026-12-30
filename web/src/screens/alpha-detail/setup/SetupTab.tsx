@@ -4,16 +4,19 @@ import { useResource } from "../../shared/resource";
 import { usePlacement, type PlacementWiring } from "../../workers/placement/usePlacement";
 import { runIdsOf, type SetupRunHandle } from "../client";
 import type { SetupApi, SetupOpened } from "./setupClient";
-import { askOf, cellOf, cellsOf, initialModel, reducer, type Action, type RunMode } from "./setupModel";
+import { askOf, cellOf, cellsOf, initialModel, lookaheadAskOf, lookaheadKey, reducer, type Action, type RunMode } from "./setupModel";
 import { SetupView } from "./SetupView";
 
 // The Setup tab as a container: reads what the code declares, keeps what the person changes, asks `alphas setup` again a
-// moment after each change (the checks and the size of the run are the engine's answer), asks first above the cap, and
-// runs the matrix, cell by cell, where "Run on" says (`--on`): the job's page opens from the line under the buttons. The
-// looks are in SetupView.
+// moment after each change (the checks and the size of the run are the engine's answer), asks first above the cap, then
+// asks the look-ahead check (`--lookahead`), and runs the matrix, cell by cell, where "Run on" says (`--on`): the job's
+// page opens from the line under the buttons. A setup the look-ahead check passed is not asked again while the setup and
+// the code stay as they are; one it refused keeps Run off until one of them changes. The looks are in SetupView.
 
 /** How long the tab waits after the last change before it asks the engine. */
 export const CHECK_DELAY_MS = 400;
+/** How often a setup the look-ahead check refused is read again, to see that the code was changed. */
+export const CODE_CHECK_MS = 5000;
 
 export interface SetupTabProps {
   api: SetupApi;
@@ -50,14 +53,33 @@ function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProp
   const [answer, setAnswer] = useState<SetupAnswer>(opened.answer);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const handle = useRef<SetupRunHandle | null>(null);
+  const handle = useRef<Pick<SetupRunHandle, "cancel"> | null>(null);
+  /** Stop was pressed, or the tab closed, while the look-ahead check ran: the run it was for does not start. */
+  const stopped = useRef(false);
   const first = useRef(true);
   const { spec } = opened.answer;
   const { draft } = model;
   const datasets = draft.dataset ?? spec.datasets.map((dataset) => dataset.name).join(",");
   const ask = useMemo(() => ({ kind: "backtest" as const, datasets: datasets === "" ? [] : datasets.split(","), source: null }), [datasets]);
   const place = usePlacement(placement, ask);
-  useEffect(() => () => handle.current?.cancel(), []);
+  const code = answer.spec.source_hash;
+  const key = lookaheadKey(spec, draft, code);
+  const looked = model.lookahead[key] ?? null;
+  const stop = () => {
+    stopped.current = true;
+    handle.current?.cancel();
+  };
+  useEffect(
+    () => () => {
+      stopped.current = true;
+      handle.current?.cancel();
+    },
+    [],
+  );
+  const shownKey = useRef(key);
+  useEffect(() => {
+    shownKey.current = key;
+  }, [key]);
 
   // A change is asked again a moment later: the engine answers the checks and the plan for the setup as it is now.
   useEffect(() => {
@@ -90,7 +112,77 @@ function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProp
     };
   }, [api, name, spec, draft]);
 
+  // A look-ahead refusal goes when the code changes, and nobody tells this tab that it did.
+  const refused = looked?.status === "refused";
+  useEffect(() => {
+    if (!refused) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      api.check(name, askOf(spec, draft, "grid"), controller.signal).then(
+        (next) => {
+          if (!controller.signal.aborted && next.spec.source_hash !== code) {
+            setAnswer(next);
+          }
+        },
+        () => undefined, // the refusal stands, and the next read asks again
+      );
+    }, CODE_CHECK_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [refused, api, name, spec, draft, code]);
+
+  /** The look-ahead check, then the run; a setup that passed it before goes straight to the run. */
   const start = (mode: RunMode, confirm: boolean) => {
+    if (looked?.status === "passed") {
+      launch(mode, confirm);
+      return;
+    }
+    stopped.current = false;
+    dispatch({ type: "checking", mode });
+    place?.on.onClear();
+    api
+      .lookahead(name, lookaheadAskOf(spec, draft))
+      .then(
+        (started) => {
+          handle.current = started;
+          if (stopped.current) {
+            started.cancel();
+          }
+          return started.done;
+        },
+        (error: unknown) => ({ ok: false as const, message: error instanceof Error ? error.message : "Cannot reach the PC." }),
+      )
+      .then((end) => {
+        handle.current = null;
+        if (stopped.current) {
+          dispatch({ type: "failed", message: "The look-ahead check was stopped." });
+          return;
+        }
+        if (!end.ok || !end.answer.lookahead) {
+          dispatch({ type: "failed", message: end.ok ? "The look-ahead check gave no answer." : end.message });
+          return;
+        }
+        const found = end.answer.lookahead;
+        const now = end.answer.spec.source_hash;
+        const asked = lookaheadKey(spec, draft, now);
+        if (now !== code) {
+          setAnswer((last) => ({ ...last, spec: end.answer.spec }));
+        }
+        dispatch({ type: "checked", key: asked, found });
+        if (found.status !== "refused") {
+          launch(mode, confirm);
+        } else if (shownKey.current !== key) {
+          // The setup was changed while it was checked: Checks speaks of the new one, so the bar says it.
+          dispatch({ type: "failed", message: found.text });
+        }
+      });
+  };
+
+  const launch = (mode: RunMode, confirm: boolean) => {
     dispatch({ type: "starting", mode, cells: cellsOf(spec, draft) });
     place?.on.onClear();
     api
@@ -141,7 +233,7 @@ function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProp
         start(asked.mode, true);
       }
     },
-    onStop: () => handle.current?.cancel(),
+    onStop: stop,
   };
 
   return (
@@ -152,6 +244,7 @@ function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProp
       answer={answer}
       checking={checking}
       checkError={checkError}
+      lookahead={looked}
       model={model}
       on={on}
       onRetry={() => undefined}

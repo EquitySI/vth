@@ -33,7 +33,7 @@ export const CURVE_POINTS = 600;
 export const TRADES_PAGE = 25;
 export const STEPS_PAGE = 25;
 /** The columns `runs list` can sort by; any other key sorts by `created`. */
-export const SERVER_SORTS: readonly string[] = ["created", "alpha", "dataset", "profile", "duration_ms"];
+export const SERVER_SORTS: readonly string[] = ["created", "alpha", "dataset", "profile", "duration_ms", "total_return", "sharpe_ratio", "max_drawdown", "trades"];
 
 const STATES: readonly string[] = ["running", "succeeded", "failed", "cancelled"];
 

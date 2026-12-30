@@ -7,12 +7,16 @@ import type { NodeRow, ReadyReport } from "../src/api/nodes-types";
 import type { BoardRun, RunInfo, ScheduleInfo } from "../src/api/schedules-types";
 import { type Envelope, setTransport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
+import { BotRuns } from "../src/screens/schedules/BotRuns";
+import { createSchedulesApi } from "../src/screens/schedules/client";
+import { limitReached } from "../src/screens/schedules/format";
 import { pickValue, selectControl } from "../src/design/primitives/testing";
 import { ScheduleRuns } from "../src/pages/ScheduleRuns";
 import { Schedules } from "../src/pages/Schedules";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 import { FIXTURE_RUN, FIXTURE_SCHEDULE_DETAIL, FIXTURE_SCHEDULE_PREVIEW, FIXTURE_SCHEDULE_REPEAT, FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
 import { GONE, GPU, GPU_REPORT, LAPTOP, MAIN_ID, MAIN_REPORT } from "./fixtures/workers";
+import { translate } from "../src/i18n/translate";
 import { missing, textsOf } from "./i18n-words";
 
 // Where a command schedule runs: Runs on in its form, the Node column and the two states of a worker on its runs, and
@@ -69,6 +73,8 @@ function install({ item = SCHEDULE, runs = [], remote, nodesFail }: Main) {
         return ok({ items: [item], total: 1, scheduler: { enabled: true, running: true } });
       case "runs":
         return ok({ bot_id: "analyst", schedule_id: "daily-login", items: runs, total: runs.length });
+      case "log":
+        return ok({ bot_id: "analyst", run_id: argv.at(-1), lines: ["started", "done"] });
       case "preview":
         return ok(FIXTURE_SCHEDULE_PREVIEW);
       case "board":
@@ -249,6 +255,80 @@ describe("the node of a run", () => {
   it("names a worker by its id on a device that may not list the workers", async () => {
     open("/schedules/runs", { runs: [RUN], remote: true });
     expect(await screen.findByRole("button", { name: `${GPU.id} worker page` })).toBeInTheDocument();
+  });
+});
+
+describe("the log of a command run", () => {
+  const BY_HAND: RunInfo = { ...HERE, log: "logs/analyst/daily-login.4.log", trigger: "manual", actor: "user", due_at: null };
+  const openLog = async (run: RunInfo, main: Main = {}) => {
+    open("/schedules/runs", { runs: [run], ...main });
+    fireEvent.click(await screen.findByRole("button", { name: /^Log of Daily login/ }));
+    return screen.findByRole("dialog", { name: "Log of Daily login" });
+  };
+  const fact = (dialog: HTMLElement, label: string) => within(dialog).getByText(label, { exact: true }).closest("div")?.textContent;
+
+  it("says By hand for a run a person started, and names the main it ran on", async () => {
+    const dialog = await openLog(BY_HAND);
+    expect(fact(dialog, "Due")).toBe("DueBy hand");
+    // The board named no worker, so it read no names: the log reads them when it opens.
+    await waitFor(() => expect(fact(dialog, "Node")).toBe("Nodeworkstation"));
+    expect(within(dialog).queryByRole("button", { name: /worker page$/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Timed out/)).not.toBeInTheDocument();
+    expect(untranslated(dialog)).toEqual([]);
+  });
+
+  it("says By hand, not the time, for a run a person started that has a due time", async () => {
+    const dialog = await openLog({ ...BY_HAND, due_at: "2026-11-23T02:00:00Z" });
+    expect(fact(dialog, "Due")).toBe("DueBy hand");
+  });
+
+  it("says when a run of the schedule was due, in UTC, and opens the page of the worker it ran on", async () => {
+    const dialog = await openLog({ ...RUN, due_at: "2026-11-23T02:00:00Z" });
+    expect(fact(dialog, "Due")).toBe("Due2026-11-23 02:00 UTC");
+    const worker = await within(dialog).findByRole("button", { name: "gpu-box worker page" });
+    expect(fact(dialog, "Node")).toContain("gpu-box");
+    fireEvent.click(worker);
+    expect(where()).toBe(`/workers/${GPU.id}`);
+  });
+
+  it("has the notice of a run its time limit stopped", async () => {
+    const dialog = await openLog({ ...BY_HAND, status: "timeout", exit_code: null, duration_ms: 299_600, error: { code: "TIMEOUT", message: "the command ran longer than 300 s" } });
+    expect(within(dialog).getByText("Timed out after 5 min.")).toBeInTheDocument();
+    expect(within(dialog).getByText("The script and its child processes were stopped.")).toBeInTheDocument();
+    expect(untranslated(dialog)).toEqual([]);
+  });
+
+  it.each([
+    [20_400, "Timed out after 20 s."],
+    [1_000, "Timed out after 1 s."],
+    [400, "Timed out after 1 s."],
+    [59_999, "Timed out after 59 s."],
+    [60_000, "Timed out after 1 min."],
+    [14_400_000, "Timed out after 240 min."],
+  ])("counts %i ms as '%s'", (ms, text) => {
+    expect(limitReached(ms)).toBe(text);
+    expect(translate(text, "vi")).not.toBe(text);
+  });
+
+  it("names the worker by its id, and the main without a name, when the names cannot be read", async () => {
+    const dialog = await openLog(RUN, { nodesFail: true });
+    expect(await within(dialog).findByRole("button", { name: `${GPU.id} worker page` })).toBeInTheDocument();
+    cleanup();
+    const here = await openLog(BY_HAND, { nodesFail: true });
+    expect(fact(here, "Node")).toBe("NodeThis main");
+  });
+
+  it("is the same on the agent's page, whose list has no Node column", async () => {
+    install({ runs: [RUN] });
+    render(
+      <MemoryRouter initialEntries={["/agents/analyst"]}>
+        <BotRuns api={createSchedulesApi()} now={() => "2026-12-19T10:00:00Z"} bot="analyst" onOpenSession={() => undefined} onAllRuns={() => undefined} />
+        <Probe />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Log of Daily login/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "gpu-box worker page" }));
+    expect(where()).toBe(`/workers/${GPU.id}`);
   });
 });
 
