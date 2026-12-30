@@ -98,6 +98,8 @@ export interface AccountDetailViewProps {
   dialog?: ReactNode | undefined;
   /** The Run section (what the account runs, `live slot`): given, it takes the Strategy block's place. */
   run?: ReactNode | undefined;
+  /** The card of the live session, under the account card; only a demo account has one. */
+  session?: ReactNode | undefined;
 }
 
 function Positions({ snapshot }: { snapshot: AccountSnapshot }) {
@@ -460,6 +462,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
       ) : null}
       <FillNotes notes={live.notes} orders={blocks.orders} />
       {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} onRemove={props.onRemove} /> : <HeadSkeleton slow={head.slow} />}
+      {account ? props.session : null}
       {props.run}
       {account && props.versions && (props.run || unavailable) ? (
         // The Run section says what runs and changes it: the Strategy block would say the same twice. An account that no

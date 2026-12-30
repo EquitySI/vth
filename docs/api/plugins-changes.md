@@ -75,6 +75,14 @@ The review of a `remove` also has `stops`, what stops working on this machine, b
 profile) or `dataset`. A package is not imported for it, so one that does not load is named too. The
 list is empty when nothing is found, and the removal goes on. Any other review has no `stops`.
 
+`stops` also names what uses the plugin, the list that `vth plugins remove` shows. `kind` is then
+`account` (`<connector>:<account>`), `profile` (a market profile that extends it), `download` (a
+dataset downloaded from it), `follow` (a followed dataset), `alpha` or `strategy` (one that names it),
+`bot` (a bot command) or `schedule`. `unread` names a place that could not be read, such as a locked
+store: what is in it may use the plugin too. The names hold no account number, key or path. A client
+skips a kind that it does not know. For a package that does not load, the accounts are found by the
+names that vth keeps, so `stops` can name an account that `accounts` cannot.
+
 The review of a package's `remove` also has `accounts`: the connector accounts (`<connector>:<account>`)
 that become unavailable, the ones `vth plugins remove` names. Their stored credentials stay until
 `vth connectors remove <account>`. A connector package that does not load cannot say which accounts it

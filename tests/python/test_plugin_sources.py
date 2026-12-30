@@ -540,7 +540,7 @@ def test_a_body_over_the_cap_is_refused_with_or_without_a_length(server: _Server
 
 def test_a_host_that_cannot_be_reached_is_a_data_error() -> None:
     gone = RawHttp(host="127.0.0.1", port=1, secure=False)
-    with pytest.raises(DataError, match="cannot read"):
+    with pytest.raises(DataError, match=r"^no network connection to raw\.githubusercontent\.com"):
         gone.get("/a/b/main/index.json", etag=None, limit=100, timeout=2.0)
 
 

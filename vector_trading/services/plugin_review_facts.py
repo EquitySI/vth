@@ -4,7 +4,6 @@
 name), ``imports_as`` (the module the package loads as) and ``contract_revision`` (of its
 ``[tool.vth]`` manifest); all three are null for a JS plugin, a profile and a dataset.
 ``accounts_of_removal`` names the connector accounts a removal makes unavailable (CCR-41-28).
-``stops_of_removal`` names what stops working when a plugin is removed (CCR-41-35).
 ``restart_pending`` says whether a package changed on disk after the process that answers started,
 so that process loads the change only after a restart (Spec 37: a package loads at start).
 
@@ -22,10 +21,8 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
-from vector_trading.services.settings import Settings
 
 __all__ = [
-    "MAX_STOPS",
     "PACKAGE_KINDS",
     "accounts_of_removal",
     "distribution_of",
@@ -33,21 +30,10 @@ __all__ = [
     "process_started",
     "restart_pending",
     "review_facts",
-    "stops_of_removal",
 ]
 
 #: The catalog kinds that are Python packages.
 PACKAGE_KINDS = frozenset({"source", "execution", "connector"})
-
-#: What a package adds, by its entry point group: the ``kind`` of ``stops_of_removal``.
-_STOPS = {
-    "vector_trading.connectors": "connector",
-    "vector_trading.sources": "source",
-    "vector_trading.execution": "execution",
-}
-#: The most items a review of a removal names, and the longest name it shows.
-MAX_STOPS = 50
-_NAME_CHARS = 200
 
 #: The two legacy packages whose module is not their distribution name with ``_`` for ``-``.
 _LEGACY_MODULES = {
@@ -117,46 +103,6 @@ def accounts_of_removal(home: Path, plugin_id: str) -> dict[str, Any]:
     except ConnectorError as error:
         return {"accounts": [], "accounts_error": _clean(str(error), 300)}
     return {"accounts": found, "accounts_error": None}
-
-
-def stops_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict[str, str]]:
-    """What stops working when the installed ``plugin_id`` is removed: ``[{"kind", "name"}]``,
-    sorted by kind, then name, at most ``MAX_STOPS``. For the review of the page and for a command:
-    plain data in and out.
-
-    ``kind`` is the kind of the change: ``js`` or ``page`` (its ``tab``, by the title of the
-    installed manifest), ``python``, ``connector``, ``source`` or ``execution`` (each entry point of
-    the package ``<owner>.<slug>``, which is **not** imported), ``profile`` (its ``market``) or
-    ``dataset`` (its ``dataset``). ``settings`` are those of the call, as for ``remove``. Empty when
-    nothing is found or it cannot be read: a removal goes on then, because it is the way out."""
-    from vector_trading.services.plugin_sources import _clean
-
-    try:
-        found = _stops(kind, plugin_id)
-    except (ConfigError, OSError, ValueError):
-        return []
-    named = {(what, _clean(str(name), _NAME_CHARS)) for what, name in found if name}
-    return [{"kind": what, "name": name} for what, name in sorted(named)[:MAX_STOPS]]
-
-
-def _stops(kind: str, plugin_id: str) -> list[tuple[str, Any]]:
-    if kind in PACKAGE_KINDS or kind == "python":
-        dist = _installed(distribution_of(plugin_id))
-        entries = () if dist is None else dist.entry_points
-        return [(_STOPS[e.group], e.name) for e in entries if e.group in _STOPS]
-    if kind in ("js", "page"):
-        from vector_trading.services import plugin_change_rules as pages
-
-        layout = pages.installed(plugin_id)
-        manifest = layout and pages.manifest_at(plugin_id, str(layout.current))
-        return [("tab", (manifest or {}).get("title"))]
-    from vector_trading.services import plugin_datasets, plugin_profiles
-
-    if kind == "profile":
-        return [("market", (plugin_profiles.record_of(plugin_id) or {}).get("market_id"))]
-    if kind == "dataset":
-        return [("dataset", (plugin_datasets.record_of(plugin_id) or {}).get("dataset_id"))]
-    return []
 
 
 def process_started() -> float:

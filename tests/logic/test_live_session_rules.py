@@ -144,6 +144,11 @@ def r15(world: World) -> None:
             assert reads == 1, f"LIV-R15: {event} is a second read\n{told(world)}"
 
 
+def refused_at(event: Event) -> float:
+    """The time of the sign-in that the venue refused: of one that comes late, when it was asked."""
+    return event.at if event.said is None else float(event.said)
+
+
 def r19(world: World) -> None:
     """Without a live sign-in no order leaves and the waiting session asks nothing. A bar that closed
     meanwhile is never decided, and no session ends for it."""
@@ -160,7 +165,7 @@ def r19(world: World) -> None:
             close = event.bar * HOUR
             assert not any(since <= close < until for since, until in world.story.out), why
         elif event.what == "refused":
-            refused = event.at
+            refused = refused_at(event)
         elif event.what == "start":  # a new process knows the file, and asks once with it
             refused = None
     assert world.stop is not None and world.stop["code"] != "LIVE_SESSION_SIGN_IN", told(world)
@@ -175,7 +180,7 @@ def goes_on(world: World) -> None:
                    for event in world.book.events if event.what == "trouble") >= 3  # fmt: skip
         return
     assert world.stop["code"] == "LIVE_SESSION_STOPPED", told(world)
-    refused = [event.at for event in world.book.events if event.what == "refused"]
+    refused = [refused_at(event) for event in world.book.events if event.what == "refused"]
     if refused and not any(until > refused[-1] for _, until in world.story.out):
         return  # nobody signed in again
     trouble = [event.at for event in world.book.events if event.what in ("trouble", "start")]
@@ -206,6 +211,15 @@ def every_rule(world: World) -> None:
 STORIES = drawn(story_of, size=48)
 SETTLE = {("submit", 2): "lost"}  # order 2 of the first bar has no answer
 KILLED = {("submit", 3): "dies after"}
+#: The process dies after order 1 and is back at 6,080. It asks for the order and has no answer at 6,500.
+LATE_REFUSAL = Story(
+    {("submit", 1): "dies after", ("find", 1): "refused late"},
+    orders=1,
+    bars=3,
+    out=((7000, 9000),),
+    step=20,
+    down=2397,
+)
 TWO = ("BTCUSDT", "ETHUSDT")
 
 
@@ -315,6 +329,7 @@ def test_the_venue_is_back_in_time_and_too_late() -> None:
     Story(out=((HOUR + 5, 3 * HOUR),)),
     Story(out=((2 * HOUR - 300, 2 * HOUR + 900),), bars=3, step=300),  # bar 2 closes meanwhile
     Story({("submit", 1): "signed out"}, out=((2 * HOUR, 3 * HOUR),)),
+    LATE_REFUSAL,
     parts=2,
 )
 @soon
@@ -358,6 +373,50 @@ def test_a_refusal_counts_also_when_its_thread_gets_no_processor(
     with played(Story(plan, bars=6, out=((3 * HOUR, 4 * HOUR),))) as world:
         every_rule(world)
         assert "refused" in {event.what for event in world.book.events}
+
+
+def test_a_refusal_that_comes_after_the_deadline_counts() -> None:
+    """LIV-R19: the session gives its question about order 1 up at 6,500, and the venue refuses the
+    sign-in at 6,506. The next question would come at 6,520. It is not asked: the session waits for the
+    sign-in of 9,000 and then goes on."""
+    with played(LATE_REFUSAL) as world:
+        events = world.book.events
+        assert [event.at for event in events if event.what == "refused"] == [6506]
+        every_rule(world)
+        asked = [event.at for event in events if event.what in ("find", "read", "submit")]
+        assert not any(6500 <= at < 9000 for at in asked), told(world)
+        (wait,) = [event.at for event in events
+                   if event.what == "state" and event.said[2] == "SIGN_IN"]  # fmt: skip
+        assert 6506 <= wait <= 6520
+        assert orders(world, "settled") == [(1, 1)]
+        assert [event.bar for event in events if event.what == "decide"] == [1, 3]
+
+
+def test_a_late_refusal_counts_for_its_own_sign_in_only() -> None:
+    """LIV-R19: the same story, but the person signed in anew at 6,503. The refusal of 6,506 is one of
+    the sign-in before it: the session goes on with the new one, and the next question is asked."""
+    with played(LATE_REFUSAL._replace(out=((6100, 6503),))) as world:
+        every_rule(world)
+        assert [event.at for event in world.book.events if event.what == "refused"] == [6506]
+        assert [event.at for event in world.book.events if event.what == "find"] == [6080, 6520]
+        assert [event.bar for event in world.book.events if event.what == "decide"] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("port", ["account", "find"])
+def test_every_other_late_answer_is_dropped(port: str) -> None:
+    """A good answer that comes 6 s after the deadline settles nothing and shows nothing: the session
+    asks again, as after no answer."""
+    plan = {("submit", 1): "dies after", (port, 1 if port == "find" else 3): "answers late"}
+    with played(LATE_REFUSAL._replace(plan=plan, out=())) as world:
+        every_rule(world)
+        events = world.book.events
+        (late,) = [event.at for event in events if event.what == "trouble" and "late" in event.said]
+        what = "settled" if port == "find" else "decide"
+        first = next(event.at for event in events if event.what == what and event.at > late)
+        asked = [event.at for event in events
+                 if event.what in ("find", "read") and late <= event.at <= first]  # fmt: skip
+        assert len(asked) >= 2 and "refused" not in {event.what for event in events}
+        assert orders(world, "settled") == [(1, 1)]
 
 
 @pytest.mark.parametrize("port", ["account", "find", "submit"])

@@ -326,7 +326,7 @@ def test_no_pytest_suite_of_the_gate_prints_stacks() -> None:
     for command in suites:
         assert ("-o", "faulthandler_timeout=0") in pairwise(command), command
     options = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert options["tool"]["pytest"]["ini_options"]["faulthandler_timeout"] == 120
+    assert options["tool"]["pytest"]["ini_options"]["faulthandler_timeout"] == 300
 
 
 LOGIC_TESTS = "tests/logic"
