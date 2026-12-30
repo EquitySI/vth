@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -24,6 +26,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.cli.test_worker import signal_another_thread, wait_until
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
 from vector_trading.services.bots._lock import FileLock, bots_lock
@@ -717,6 +720,33 @@ def test_daemon_refuses_when_another_scheduler_holds_the_lock(
     assert error_data["code"] == "SCHEDULE_BUSY"
     assert error_data["details"]["reason"] == "scheduler"
     assert error_data["message"] == "another scheduler runs for this home (pid 4242, serve)"
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_signal_that_another_thread_gets_stops_the_daemon(
+    pbt: Callable[..., Out], home: Path, tmp_path: Path, name: str
+) -> None:
+    """A finished run leaves its thread behind. Python runs the handler only when the main thread
+    wakes up, and that one waits up to 30 seconds for the next tick."""
+    _setup(pbt, tmp_path)
+    _add(pbt, "daily", "--every", "2h")
+    _state(home, "daily", next_run_at=_stamp(-timedelta(seconds=1)))
+    command = ["bots", "schedules", "daemon", "--json", "--home", str(home)]
+    with (tmp_path / "daemon.out").open("w") as out, (tmp_path / "daemon.err").open("w") as err:
+        daemon = subprocess.Popen(
+            [sys.executable, "-m", "vector_trading.cli.main", *command], stdout=out, stderr=err
+        )
+        try:
+            assert wait_until(lambda: any(line["status"] == "ok" for line in _lines(home)), 60)
+            signal_another_thread(daemon.pid, getattr(signal, name))
+            assert daemon.wait(5) == 0
+        finally:
+            if daemon.poll() is None:
+                daemon.kill()
+            daemon.wait(10)
+    answer = json.loads((tmp_path / "daemon.out").read_text())
+    assert answer["data"] == {"stopped": True, "ticks": 1}
+    assert not scheduler_file(bots_root(home)).exists()
 
 
 def test_the_new_commands_are_classified_for_the_gateway() -> None:
