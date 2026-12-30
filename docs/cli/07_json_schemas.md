@@ -330,19 +330,9 @@ a failing validation is a `PROFILE_INVALID` error whose `details` has the same t
 `{valid: bool, problem_count: int, problems: list[{rule: str, severity: enum(error,warning), symbol: str?, datetime: dt?, message: str}] (first 100)}`.
 `severity` is an additive field **[proposed]**. `valid` is false only inside the `DATA_ERROR` details.
 
-### 4.21 `vt.data.convert.v1` **[proposed]**
-
-`{input: str, output: str, rows: int, symbols: int, interval: str, start: dt, end: dt, fingerprint: str}`.
-
 ### 4.22 `vt.data.sample.v1` **[proposed]**
 
 The facts of the new sample dataset ([05_data.md](05_data.md) §5): `{id: str, file: str, size_bytes: int, modified: dt, fingerprint: str, rows: int, valid: bool, problems: list[str], symbols: list[str], interval: str, start: dt, end: dt}` plus the dataset's provenance fields.
-
-### 4.23 `vt.data.fetch.v1`
-
-Also the result of `data refresh`.
-
-`{source: str, symbols: list[str], interval: str, start: dt, end: dt, rows: int, output: str, instruments_output: str?, appended: bool, problem_count: int}`.
 
 ### 4.24 `vt.data.list.v1`
 

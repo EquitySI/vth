@@ -83,7 +83,7 @@ the **file**, so the same bars with a different compression give a different val
 |---|---|---|---|
 | `data inspect FILE` | M1 | no | no |
 | `data validate FILE` | M1 | no | no |
-| `data convert FILE` | M1 | no | no |
+| `data import FILE --id ID` | M1 | no | no |
 | `data sample` | M1 | no | no |
 | `data fetch binance` | M2 | **yes**, public data only | yes |
 | `data list` | M2 | no | no |
@@ -256,34 +256,31 @@ The table lists at most the first **100** problems; when there are more, the lin
 
 ---
 
-## 4. `vth data convert FILE`
+## 4. `vth data import FILE --id ID`
 
-**Purpose.** Normalize a CSV or Parquet file to the panel format and save it as Parquet.
+**Purpose.** Add your own CSV or Parquet file to the datasets, after a check of every bar.
 
 | Argument / flag | Default | Meaning |
 |---|---|---|
-| `FILE` | required | Input file or directory. |
-| `-o, --output FILE` | required | Parquet file to write. |
-| `--profile ID\|PATH` | `binance_spot` | Needed for date-only input and session checks. |
-| `--overwrite` | off | Replace an existing output file **[proposed]**. |
+| `FILE` | required | A `.parquet` or `.csv` file, on your own terminal; `-` reads standard input. |
+| `--id ID` | required | Dataset id to write. A dataset with the same id and file type is replaced. |
+| `--filename NAME` | the name of `FILE` | Required with `-`: its ending says whether the input is CSV or Parquet. |
+| `--base64` | off | Standard input is base64 text; use it for Parquet with `-`. |
+| `--source ID`, `--market ID` | none | The venue of the bars, such as `binance` and `spot-usdt`. |
 
-Behaviour: `load_data(FILE, profile=...)` (aliases renamed, datetimes converted to UTC, types cast,
-sorted by `(symbol, datetime)`, interval inferred, validated), then write the Parquet file atomically
-(temporary file in the target directory, rename) and its sidecar with `source: import`. An existing
-output without `--overwrite` is `CONFIG_ERROR`. Validation warnings are summarized once on stderr;
-validation errors are `DATA_ERROR`.
+The file needs the columns `datetime`, `symbol`, `open`, `high`, `low`, `close` and `volume`
+(section 1.1). It is checked as `vth data validate` does (section 3): an error is `DATA_ERROR` and a
+dataset of the same id stays as it was; warnings are printed on stderr. The dataset keeps the type of
+the file: a CSV file is stored as `<ID>.csv`. Its sidecar says `kind: import`. A bad id is
+`CONFIG_ERROR`.
 
-Markdown: a `## Converted data/panel.parquet` record table (`Input`, `Output`, `Rows`, `Symbols`,
-`Interval`, `First bar`, `Last bar`, `Fingerprint`). JSON (`vt.data.convert.v1`, **[proposed schema]**):
+Text: `Imported <ID>: <rows> rows`. JSON (`vt.data.import.v1`): the facts of the dataset, the same
+fields as those of `vth data sample` (section 5).
 
-```json
-{"ok": true, "schema": "vt.data.convert.v1",
- "data": {"input": "input.csv", "output": "data/panel.parquet", "rows": 17280, "symbols": 2,
-          "interval": "1h", "start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z",
-          "fingerprint": "vt1:..."}}
+```bash
+vth data import input.csv --id my_bars
+vth data import - --filename input.csv --id my_bars --json < input.csv
 ```
-
-Example: `vth data convert input.csv -o data/panel.parquet --profile binance_spot`.
 
 ---
 
@@ -545,8 +542,7 @@ means the new latest closed bar) and replace the dataset atomically on success.
 A dataset without a recipe (`sample`, `import`, `unknown`) is refused with `DATA_ERROR` whose message
 says how to create one: `vth data fetch binance ... -o data/NAME.parquet`. Progress, cancel and
 atomic replacement behave exactly as in sections 6.2 and 6.3: after a cancel or failure the existing
-dataset is untouched. The result document is `vt.data.fetch.v1` with `appended` reflecting `--append`
-and the output path of the dataset.
+dataset is untouched. The result document is `vt.data.refresh.v1`.
 
 Examples: `vth data refresh binance_1h`, `vth data refresh binance_1h --append --ndjson`.
 

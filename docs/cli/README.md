@@ -82,7 +82,7 @@ vth
 ├── data
 │   ├── inspect <file>              Schema, rows, symbols, range, interval        M1   -> 05
 │   ├── validate <file>             Full panel validation with a problem report   M1   -> 05
-│   ├── convert <file>              Normalize CSV/Parquet to the panel format     M1   -> 05
+│   ├── import <file>               Add a CSV or Parquet file to the datasets     M1   -> 05
 │   ├── sample                      Generate the synthetic sample panel           M1   -> 05
 │   ├── fetch binance               Download public Binance klines and filters    M2   -> 05
 │   ├── list                        Datasets in data/ with metadata               M2   -> 05
