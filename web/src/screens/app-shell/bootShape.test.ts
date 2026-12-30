@@ -20,7 +20,9 @@ describe("the boot placeholder", () => {
 
   it("draws the app's rail and tab bar, each shown at its own width", () => {
     expect(boot()?.querySelectorAll(".rail > i")).toHaveLength(4);
-    expect(boot()?.querySelectorAll(".tabs > i")).toHaveLength(5);
+    expect(boot()?.querySelectorAll(".tabs > i")).toHaveLength(4);
+    // Arrange stands at the foot of the rail.
+    expect(style).toMatch(/@media \(max-width: 1023px\)[^@]*\.rail i\.foot \{ margin-top: auto; \}/);
     expect(style).toMatch(/@media \(max-width: 1023px\)[^@]*\.rail/);
     expect(style).toMatch(/@media \(max-width: 699px\)[^@]*\.tabs/);
   });
