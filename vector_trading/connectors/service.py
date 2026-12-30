@@ -1284,7 +1284,9 @@ class ConnectorService:
         )
         return connector, document
 
-    def _remember_orders(self, connector: Connector, ref: AccountRef) -> None:
+    def _remember_orders(
+        self, connector: Connector, ref: AccountRef, *, settled: bool = True
+    ) -> None:
         """Tell a connector that asks for them the orders this home sent (``RemembersOrders``).
 
         For a venue that keeps no client id the source is the order audit: a real submit with the
@@ -1295,6 +1297,7 @@ class ConnectorService:
 
         An order that was settled as ``at_venue`` is told too, with the time of its send journal
         line; an acknowledgement goes first (SEND-R12). Only a demo account has such lines.
+        ``find_order`` runs without ``settled``: it asks what the venue has.
         """
 
         def time_of(ack: Mapping[str, Any]) -> datetime | None:
@@ -1307,7 +1310,7 @@ class ConnectorService:
         if not isinstance(connector, RemembersOrders):
             return
         if getattr(connector, "names_by_client_id", False):
-            connector.remember_orders(self._handed_over_orders(ref))
+            connector.remember_orders(self._handed_over_orders(ref, settled=settled))
             return
         owner: dict[str, tuple[str, OrderRequest]] = {}
         sent_at: dict[str, datetime | None] = {}
@@ -1328,8 +1331,8 @@ class ConnectorService:
             owner[str(venue_id)] = (order.client_order_id, order)
             sent_at[order.client_order_id] = time_of(ack)
         demo = connector.environment is Environment.SANDBOX
-        settled = self._settled_orders(ref, rows) if demo else {}
-        for order_id, (venue_id, line) in settled.items():
+        found = self._settled_orders(ref, rows) if settled and demo else {}
+        for order_id, (venue_id, line) in found.items():
             with contextlib.suppress(ConnectorConfigError):
                 order = _order_request(line.request or {})
                 if order.client_order_id == order_id and order_id not in sent_at:
@@ -1379,7 +1382,9 @@ class ConnectorService:
             if order_id in sends
         }
 
-    def _handed_over_orders(self, ref: AccountRef) -> dict[str, tuple[str, OrderRequest]]:
+    def _handed_over_orders(
+        self, ref: AccountRef, *, settled: bool
+    ) -> dict[str, tuple[str, OrderRequest]]:
         """Every order this home handed over: client id -> (the venue's id or ``""``, the order).
 
         The send journal has an order before it is sent, so a fill that another process reads
@@ -1395,7 +1400,8 @@ class ConnectorService:
             for row in rows
             if row.get("action") == "submit" and isinstance(row.get("result"), dict)
         }
-        for order_id, (venue_id, _) in self._settled_orders(ref, rows).items():
+        found = self._settled_orders(ref, rows) if settled else {}
+        for order_id, (venue_id, _) in found.items():
             acks[order_id] = acks.get(order_id) or venue_id
         orders: dict[str, tuple[str, OrderRequest]] = {}
         for order_id, sent in reservations(journal, rows).items():
@@ -1852,7 +1858,7 @@ class ConnectorService:
             )
         order, sent_at = await self._handed_over(ref, client_order_id)
         connector, _ = await self._authenticated(ref)
-        self._remember_orders(connector, ref)
+        self._remember_orders(connector, ref, settled=False)
         state = await self._venue(cast("FindsOrders", connector).find_order(order, sent_at))
         if state is None:
             return None

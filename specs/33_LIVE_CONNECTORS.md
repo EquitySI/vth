@@ -718,6 +718,7 @@ holds:
 - `_remember_orders` also takes the orders that were settled as `at_venue`, with the time of their send journal
   line, so the fills, the open orders and `cancel` use vth's own id from the next command on. A venue id that
   an acknowledgement has stays with that one. A file that cannot be read is logged and changes nothing.
+  `find_order` is not told them, so `settle` (14.9) gets the answers it always got.
 
 ### 5.8 A sandbox without market data (CCR-33-9)
 
