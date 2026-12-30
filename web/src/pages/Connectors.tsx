@@ -11,7 +11,7 @@ import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 import { createSwitchClient } from "../screens/switch-version/client";
 import { createRunSlotClient } from "../screens/switch-version/runClient";
 import { OrderTicket } from "../screens/order-ticket/OrderTicket";
-import { clientOrderId, dayOf } from "../screens/order-ticket/ticket";
+import { dayOf } from "../screens/order-ticket/ticket";
 import { NowProvider } from "../screens/shared/clock";
 
 const now = () => new Date().toISOString();
@@ -26,17 +26,17 @@ function useMinute(): Date {
   return minute;
 }
 
-/** The first order id of a ticket: its day and the second of that day, so a ticket opened later does not reuse an id the
- * service has already seen (one id, one order, ever: Spec 33 D9). The ticket counts up from it for the next orders. */
+/** The first order id of a ticket: its UTC day, 48 random bits and the number 1, so no two tickets share an id, also when
+ * they open in the same moment (one id, one order, ever: Spec 33 D9). The ticket counts up from it for the next orders. */
 export function firstOrderId(at: string): string {
-  const time = new Date(at);
-  const seconds = time.getUTCHours() * 3600 + time.getUTCMinutes() * 60 + time.getUTCSeconds();
-  return clientOrderId(dayOf(at), seconds + 1);
+  const bits = Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, "0"));
+  return `ui-${dayOf(at)}-${bits.join("")}-1`;
 }
 
 function OrderTicketRoute({ accountKey }: { accountKey: string }) {
-  const initial = useMemo(() => ({ symbol: "", side: "BUY" as const, type: "LIMIT" as const, qty: "", limit_price: null, client_order_id: firstOrderId(now()) }), []);
-  return <OrderTicket key={accountKey} api={ordersApi} accountKey={accountKey} now={now} initial={initial} />;
+  // Drawn once: the ticket keeps its id until its order was taken.
+  const [initial] = useState(() => ({ symbol: "", side: "BUY" as const, type: "LIMIT" as const, qty: "", limit_price: null, client_order_id: firstOrderId(now()) }));
+  return <OrderTicket api={ordersApi} accountKey={accountKey} now={now} initial={initial} />;
 }
 
 /** Accounts (S-18), an account's detail with Halt (S-19), the order ticket (S-20) and the switch dialog (S-42). They are one
@@ -94,7 +94,7 @@ export function Connectors() {
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
       {account ? (
-        <SideBySide main={ticket ? "second" : "first"} first={detail(account)} second={ticket ? <OrderTicketRoute accountKey={account} /> : undefined} />
+        <SideBySide main={ticket ? "second" : "first"} first={detail(account)} second={ticket ? <OrderTicketRoute key={account} accountKey={account} /> : undefined} />
       ) : (
         <CenterScreen api={connectorsApi} now={now} navigate={go} adding={query.get("add")} venuesApi={connectorVenuesApi} installs={pluginInstallApi} onChanged={accountChanged} />
       )}

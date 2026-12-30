@@ -20,6 +20,8 @@ import { Chat } from "../src/pages/Chat";
 import { Connectors } from "../src/pages/Connectors";
 import { Paper } from "../src/pages/Paper";
 import { Schedules } from "../src/pages/Schedules";
+import { checkLabel } from "../src/screens/order-ticket/format";
+import { reasonParts } from "../src/screens/order-ticket/reason";
 import { FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST, FIXTURE_MEMORY_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULE_HOURLY, FIXTURE_SCHEDULE_MORNING } from "./fixtures/schedules";
 
@@ -499,5 +501,85 @@ describe("operations pages", () => {
         }
       });
     }
+  });
+});
+
+// -- the checks of an order (FINAL-7303) -------------------------------------------------------------------------------
+
+/** Every name the service gives a check of an order. */
+const CHECKS = [
+  "order_right", "agent_demo_account", "demo_endpoint", "halt", "live_enabled", "max_order_value", "caps_currency", "authenticated", "price_band", "valuation",
+  "constraints", "order_value", "min_notional", "max_orders_per_day", "max_notional_per_day", "venue_rules", "order_id", "order_audit", "send_journal",
+];
+const RECONCILE = "Reconcile at the venue first with open_orders and fills_since. Only once the venue shows no order for this id, send the intent again under a new client_order_id.";
+/** What the service writes beside a check or as the message of a problem, and its Vietnamese. */
+const REASONS: [text: string, vietnamese: string][] = [
+  ["qty 0.123 is not a multiple of step_size 0.01.", "Khối lượng 0.123 không phải bội số của bước 0.01."],
+  ["limit_price 10.005 is not a multiple of tick_size 0.01.", "Giá giới hạn 10.005 không phải bội số của bước giá 0.01."],
+  ["qty 1 is below min_qty 100.", "Khối lượng 1 thấp hơn mức nhỏ nhất 100."],
+  ["qty 9001 is above max_qty 9000.", "Khối lượng 9001 cao hơn mức lớn nhất 9000."],
+  ["notional 4.8 is below min_notional 5.", "Giá trị 4.8 thấp hơn mức nhỏ nhất 5."],
+  ["order value 48.00 against cap 50", "giá trị lệnh 48.00, hạn mức 50"],
+  ["order value 48.00 is above the new cap 40", "giá trị lệnh 48.00 cao hơn hạn mức mới 40"],
+  ["order ui-1 is worth 60, above max_order_value 50 by 10", "lệnh ui-1 có giá trị 60, cao hơn hạn mức mỗi lệnh 50 là 10"],
+  ["3 of 20 orders today", "3 trên 20 lệnh hôm nay"],
+  ["21 orders today, above max_orders_per_day 20 by 1", "21 lệnh hôm nay, cao hơn hạn mức 20 lệnh mỗi ngày là 1"],
+  ["48.00 of 500 today", "48.00 trên 500 hôm nay"],
+  ["today's notional would be 520, above max_notional_per_day 500 by 20", "tổng giá trị hôm nay sẽ là 520, cao hơn hạn mức 500 mỗi ngày là 20"],
+  ["price band not checked: the sandbox has no market data", "chưa kiểm tra biên độ giá: sandbox không có dữ liệu thị trường"],
+];
+/** Every other sentence of the checks: each part of it is in the catalog. */
+const MORE_REASONS = [
+  "fake may order (in memory)", "fake may order (demo)", "fake may order (after enable)",
+  "The connector 'abc' reads the live account only. Nothing was sent. Use the broker's own app to place or cancel an order.",
+  "The connector 'abc' reads the test account only. Nothing was sent. Use the broker's own app to place or cancel an order.",
+  "an agent trades demo accounts, and this is one", "demo only: fake sends to https://demo.invalid", "no halt file", "the halt file is present", "the halt file appeared before the send",
+  "live_enabled is set", "live_enabled is not set", "not required for a SANDBOX account", "live_enabled was cleared before the send", "cap 50", "no max_order_value is set",
+  "max_order_value was removed before the send", "no caps_currency is set", "no caps_currency is set (AAA is quoted in VND)", "BTCUSDT is quoted in USDT", "AAA is quoted in VND; the caps are in USDT",
+  "caps_currency was removed before the send", "caps_currency changed to USD before the send", "authentication is required", "the session is authenticated", "the order session lapsed before the send",
+  "valued at 96000.00 (limit)", "valued at 96000.00 (bid)", "valued at 96000.00 (ask)", "valued at 96000.00 (reference_price)",
+  ...["missing", "symbol", "inverted", "stale", "unsupported", "no_market_data", "inexact", "inexact (a cap sum would need rounding)", "a LIMIT order has no limit_price", "the sandbox has no market data"].map((why) => `no trusted price: ${why}`),
+  "the request meets the instrument constraints", "the request meets the instrument constraints at price 96000.00",
+  "the request meets the instrument constraints (not applicable: min_notional; the order has no trusted price to value it)",
+  "qty 0.123 is not a multiple of step_size 0.01; limit_price 10.005 is not a multiple of tick_size 0.01 at price 10.005.",
+  "the order is for 'AAA', not 'BBB'.", "qty 0 must be > 0.", "a LIMIT order needs a limit_price.", "limit_price 0 must be > 0.", "limit_price must be null for a MARKET order.",
+  "2 damaged audit line(s)", "an order handed to the venue today has no recorded value", "the connector would send the order", "fake-main.sends.jsonl cannot be written",
+  "the id was sent at 2026-12-30T10:00:05.000Z: a real submit gets the first acknowledgement again (duplicate) and sends nothing",
+  `ORDER_UNKNOWN: order 'ui-1' was handed to the venue at 2026-12-30T10:00:05.000Z and its outcome is not recorded, so it is never sent again. Nothing was sent. ${RECONCILE}`,
+  `ORDER_DUPLICATE: client_order_id 'ui-1' was handed to the venue at 2026-12-30T10:00:05.000Z for a different order. Nothing was sent. ${RECONCILE}`,
+  "before the send: no caps_currency is set",
+];
+
+describe("the checks of an order in English and Vietnamese", () => {
+  const vietnamese = (text: string) => reasonParts(text).map((part) => translateWords(part, "vi")).join("");
+  const held = (part: string) => {
+    const seen = new Set<string>();
+    traceTranslations(seen);
+    translateWords(part, "vi");
+    traceTranslations(null);
+    return seen.size > 0;
+  };
+
+  it.each(CHECKS)("the check %s has words in both languages", (name) => {
+    expect(checkLabel(name)).toMatch(/^[A-Z][a-z]/);
+    expect(translateWords(checkLabel(name), "vi")).not.toBe(checkLabel(name));
+  });
+
+  it.each(REASONS)("%s", (text, words) => {
+    expect(reasonParts(text).join("")).toBe(text);
+    expect(vietnamese(text)).toBe(words);
+  });
+
+  it.each(MORE_REASONS)("%s", (text) => {
+    expect(reasonParts(text).join("")).toBe(text);
+    // A code of the service and a mark between two parts are no words.
+    expect(reasonParts(text).filter((part) => /[a-z]/.test(part) && !held(part))).toEqual([]);
+  });
+
+  it("a name or a sentence it does not know shows as the service wrote it", () => {
+    expect(checkLabel("lunar_phase")).toBe("lunar_phase");
+    const text = "Kho lệnh: moon 3 of 4 is not full; ask 'x' again. Or not.";
+    expect(reasonParts(text).join("")).toBe(text);
+    expect(vietnamese(text)).toBe(text);
   });
 });

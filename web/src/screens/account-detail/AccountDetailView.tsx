@@ -33,6 +33,7 @@ import { ModeBadge, StatusBadge, modeWords } from "../connectors/badges";
 import { limitLines } from "../connectors/format";
 import { unavailableText } from "../connectors/RemoveAccount";
 import { Block } from "./Block";
+import { FillNotes } from "./FillNotes";
 import { ConnectDialog } from "./ConnectDialog";
 import { HealthBlock } from "./HealthBlock";
 import { SignInOnPc } from "./SignInOnPc";
@@ -396,11 +397,6 @@ function TimeLine({ time }: { time: ReadTime }) {
   );
 }
 
-/** The notices of the newest fills, the newest first. The page follows the account all day: older ones make room, and their
- * rows stay marked New in the table. */
-const NOTICES = 3;
-const newestNotes = (notes: Live["notes"]): Live["notes"] => [...notes].sort((a, b) => Date.parse(b.fill.at) - Date.parse(a.fill.at)).slice(0, NOTICES);
-
 export function AccountDetailView(props: AccountDetailViewProps) {
   const { accountKey, blocks, time, ui, live, onBack, onRetry, onMoreFills, onAsk, onCancel, onConfirm, onNewOrder } = props;
   const { head } = blocks;
@@ -462,11 +458,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           Its balances, open orders and fills are read again now.
         </Notice>
       ) : null}
-      {newestNotes(live.notes).map((note) => (
-        <Notice key={note.fill.fill_id} tone="info" title={`${sideWord(note.fill.side)} order on ${note.fill.symbol} filled${note.fill.price === null ? "" : ` at ${amount(note.fill.price)}`}`}>
-          {`${amount(note.fill.qty)} ${note.fill.symbol} filled. The order left the open orders, and the balances and the drift were updated.`}
-        </Notice>
-      ))}
+      <FillNotes notes={live.notes} orders={blocks.orders} />
       {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} onRemove={props.onRemove} /> : <HeadSkeleton slow={head.slow} />}
       {props.run}
       {account && props.versions && (props.run || unavailable) ? (
@@ -543,7 +535,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           <HealthBlock account={account} state={blocks.doctor} ui={ui.health} onRun={props.onRunHealth} onRetry={() => onRetry("doctor")} />
           {needsAuth ? null : (
             <Block title="Drift" noun="the drift" state={blocks.drift} shape="rows" rows={3} onRetry={() => onRetry("drift")}>
-              {(drift) => <Drift drift={drift} />}
+              {({ report }) => <Drift drift={report} />}
             </Block>
           )}
         </Grid>

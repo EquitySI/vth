@@ -1,7 +1,11 @@
 import type { TradingOrder } from "../../design/contract/trading";
+import { orderStatusWords } from "../account-detail/format";
 
 // The Orders list: what its filters keep and how its columns sort. The address holds both. Pure, so the list is tested
 // without a screen.
+
+/** The status of an order that was sent and whose answer never arrived. */
+export const RESULT_UNKNOWN = "RESULT_UNKNOWN";
 
 export type OrderStateFilter = "all" | "open" | "partial" | "filled" | "cancelled";
 
@@ -80,6 +84,21 @@ export function sortOrders(orders: readonly TradingOrder[], sort: string): Tradi
     return (x - y) * sign;
   });
 }
+
+/** The order's state in words. The venue's statuses read as on the account page; the others are the service's own, for an
+ * order that was sent and has no result (Spec 33 section 5.7). */
+const STATE_WORDS: Readonly<Record<string, string>> = {
+  [RESULT_UNKNOWN]: "Result unknown",
+  AT_VENUE: "At the venue",
+  NOT_AT_VENUE: "Not at the venue",
+  DAY_OVER: "Its day is over",
+  BY_PERSON: "Settled by a person",
+};
+export const stateWords = (status: string): string => STATE_WORDS[status] ?? orderStatusWords(status);
+
+/** How much of an order is filled, or null when nobody knows: its result is unknown and no fill names it. */
+export const knownFill = (order: Pick<TradingOrder, "status" | "filled_qty">): string | null =>
+  order.status === RESULT_UNKNOWN && Number(order.filled_qty) === 0 ? null : order.filled_qty;
 
 /** How far an order has filled, 0 to 1. */
 export function filledShare(order: Pick<TradingOrder, "filled_qty" | "qty">): number {

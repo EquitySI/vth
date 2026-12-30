@@ -11,7 +11,7 @@ import {
   tradingApi,
   type AuditRow,
 } from "../src/api/trading";
-import type { Fill, OrderState } from "../src/api/connectors";
+import type { Fill, OrderState, UnknownOrder } from "../src/api/connectors";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import type { AccountHead } from "../src/design/contract/connectors";
 
@@ -224,6 +224,55 @@ describe("the orders of an account", () => {
     expect(two?.price).toBeNull();
   });
 
+  describe("the orders without a result (`unknown`)", () => {
+    const entry = (state: UnknownOrder["state"], over: Partial<UnknownOrder> = {}): UnknownOrder => ({ at: T1, client_order_id: "u", state, symbol: "BTCUSDT", side: "SELL", type: "LIMIT", qty: "0.3", limit_price: "100", ...over });
+    const silent = submit("u", T1, { result: null, error: { code: "ORDER_UNKNOWN", message: "made up" } });
+    const states: [UnknownOrder["state"], string][] = [
+      ["result unknown", "RESULT_UNKNOWN"],
+      ["at_venue", "AT_VENUE"],
+      ["not_at_venue", "NOT_AT_VENUE"],
+      ["day_over", "DAY_OVER"],
+      ["by_person", "BY_PERSON"],
+    ];
+
+    it.each(states)("%s is the state of its one row, with and without a row of the audit", (state, status) => {
+      for (const history of [[], [silent]]) {
+        const rows = ordersOf(KEY, [], history, [], [entry(state)]);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ client_order_id: "u", status, open: false, symbol: "BTCUSDT", qty: "0.3" });
+      }
+    });
+
+    it.each(states)("%s: the open order wins, with how much is filled", (state) => {
+      const rows = ordersOf(KEY, [venueOrder("u")], [silent], [fill("u", "0.5", T2)], [entry(state)]);
+      expect(rows.map((row) => [row.client_order_id, row.open, row.status, row.filled_qty])).toEqual([["u", true, "PARTIALLY_FILLED", "0.5"]]);
+    });
+
+    it.each(states)("%s: fills that add up to the quantity are FILLED", (state) => {
+      expect(ordersOf(KEY, [], [], [fill("u", "0.3", T2)], [entry(state)])[0]).toMatchObject({ status: "FILLED", filled_qty: "0.3", updated_at: T2 });
+    });
+
+    it("a part of the fills makes an order at the venue partly filled, and leaves an unknown one unknown", () => {
+      const part = [fill("u", "0.1", T2)];
+      expect(ordersOf(KEY, [], [], part, [entry("at_venue")])[0]).toMatchObject({ status: "PARTIALLY_FILLED", filled_qty: "0.1" });
+      expect(ordersOf(KEY, [], [], part, [entry("result unknown")])[0]).toMatchObject({ status: "RESULT_UNKNOWN", filled_qty: "0.1" });
+    });
+
+    it("an order that was settled moves to the time it was settled", () => {
+      expect(ordersOf(KEY, [], [silent], [], [entry("at_venue", { settled_at: T3 })])[0]?.updated_at).toBe(T3);
+    });
+
+    it("a line that holds only the id is a row that says so and guesses nothing", () => {
+      const bare = entry("result unknown", { symbol: null, side: null, type: null, qty: null, limit_price: null });
+      expect(ordersOf(KEY, [], [], [], [bare])[0]).toMatchObject({ client_order_id: "u", status: "RESULT_UNKNOWN", bare: true, price: null });
+      expect(ordersOf(KEY, [], [], [], [entry("result unknown")])[0]?.bare).toBeUndefined();
+    });
+
+    it("a state this page does not know yet is not guessed", () => {
+      expect(ordersOf(KEY, [], [], [], [entry("new_word" as UnknownOrder["state"])])[0]?.status).toBe("UNKNOWN");
+    });
+  });
+
   it("the last order is the newest sent submit row", () => {
     expect(lastOrderOf([])).toBeNull();
     const dry = submit("z", "2026-12-08T09:00:00Z", { dry_run: true, sent: false });
@@ -277,7 +326,7 @@ describe("accountReads", () => {
 
   it("never reads an account in status needs_auth: no command goes out", async () => {
     const reads = await accountReads(KEY, undefined, "needs_auth");
-    expect(reads).toEqual({ key: KEY, status: "needs_auth", snapshot: null, open_orders: null, history: null, fills: null });
+    expect(reads).toEqual({ key: KEY, status: "needs_auth", snapshot: null, open_orders: null, history: null, unknown: [], fills: null });
     expect(calls).toEqual([]);
   });
 
