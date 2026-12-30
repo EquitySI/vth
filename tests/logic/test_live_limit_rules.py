@@ -201,7 +201,7 @@ def test_saved_limit_answers() -> None:
 # -- LIV-R22: no order rests under a new decision ----------------------------------------------------
 
 #: How often a session calls each new port within a story, about.
-CALLS = {"open": 6, "cancel": 3}
+CALLS = {"open": 6, "cancel": 3, "submit": 6}
 
 
 def rest_of(rng: Drawn) -> Rest:
@@ -284,6 +284,7 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 ONE = Story(orders=1, bars=3)
+DOUBT = ONE._replace(plan={("submit", 1): "bare", ("open", 1): "in doubt"})
 
 
 @every(
@@ -294,6 +295,17 @@ ONE = Story(orders=1, bars=3)
     Rest(ONE._replace(plan={("cancel", 1): "not sent"})),
     Rest(ONE._replace(plan={("cancel", 1): "dies after"})),
     Rest(ONE._replace(plan={("open", 1): "in doubt"})),
+    Rest(DOUBT),
+    Rest(
+        Story(
+            {("audit", 1): "dies after", ("submit", 4): "dies before", ("open", 1): "in doubt"},
+            orders=2,
+            bars=3,
+            step=900,
+            down=200,
+        ),
+        (-1, 5100),
+    ),
     parts=4,
 )
 def test_liv_r22_no_order_rests_under_a_new_decision(case: Rest) -> None:
@@ -341,6 +353,29 @@ def test_in_doubt_no_cancel_is_sent_and_the_bar_is_skipped() -> None:
         assert (seen(world, "submit"), seen(world, "cancel")) == ([(1, 1)], [])
         bar = (Files(world.home, live.AccountRef.parse(KEY)).read() or {})["bar"]
         assert (bar["state"], bar["reason"]) == ("skipped", "an earlier order is still open")
+
+
+def test_in_doubt_no_cancel_is_sent_and_no_bar_is_decided() -> None:
+    """LIV-R22: in doubt no cancel is sent and the bar is skipped."""
+    with played(Rest(DOUBT)) as world:
+        assert (seen(world, "submit"), seen(world, "cancel")) == ([(1, 1), (3, 1)], [(1, 1)])
+        assert seen(world, "decide") == [(1, -1), (3, -1)], told(world)
+
+
+def test_what_is_a_doubt() -> None:
+    now, day = BAR + timedelta(hours=30), timedelta(hours=24)
+    old, new = now - day - timedelta(seconds=1), now - day
+
+    def doubt(number: str | None, at: datetime, numbers: dict[str, list[str]], *bare: str) -> bool:
+        listed = [{"client_order_id": "other", "venue_order_id": number, "status": "NEW"}]
+        return live_orders.resting(listed, {"ours": at}, numbers, bare, now).doubt
+
+    assert doubt("7", new, {"7": ["ours"]})
+    assert not doubt("7", new, {"8": ["ours"]})
+    assert doubt("7", new, {}, "ours")
+    assert doubt(None, new, {"8": ["ours"]})
+    for number, numbers, bare in (("7", {"7": ["ours"]}, ()), ("7", {}, ("ours",)), (None, {}, ())):
+        assert not doubt(number, old, numbers, *bare)
 
 
 def test_a_process_that_dies_at_any_step_leaves_no_order_under_a_new_bar() -> None:

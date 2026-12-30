@@ -40,6 +40,7 @@ MOMENTS: dict[str, tuple[str, ...]] = {
         *DEATHS, "not sent", "no answer", "lost", "refused", "stays", "hangs", "lost and hangs",
         "signed out",
     ),
+    "submit": (*live_world.MOMENTS["submit"], "bare"),
 }  # fmt: skip
 
 
@@ -94,7 +95,7 @@ class RestingWorld(World):
 
     def write_row(self, order_id: str, ack: str | None, code: str | None) -> None:
         super().write_row(order_id, ack and "NEW", code)
-        if ack:
+        if ack and self.story.plan.get(("submit", self.book.calls["submit"])) != "bare":
             self.book.audit[-1]["result"]["venue_order_id"] = order_id[-12:]
 
     def write_cancel(self, order_id: str, sent: bool, code: str | None) -> None:
