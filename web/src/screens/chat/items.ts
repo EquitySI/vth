@@ -92,6 +92,7 @@ export function storedOf(raw: unknown): StoredItem | null {
     output: text(item.output),
     reply: text(item.reply),
     state: text(item.state),
+    ms: typeof item.ms === "number" && Number.isFinite(item.ms) && item.ms >= 0 ? item.ms : undefined,
   };
 }
 
@@ -117,6 +118,9 @@ export function withItem(items: readonly StoredItem[], item: StoredItem): Stored
   const at = items.findIndex((entry) => entry.id === item.id);
   return at < 0 ? [...items, item] : items.map((entry, index) => (index === at ? item : entry));
 }
+
+/** The key of a stored row in its chat: the row ids start again with every turn. */
+export const rowKey = (item: Pick<StoredItem, "id" | "message_id">): string => `${item.message_id ?? ""}:${item.id}`;
 
 const TOOL_KINDS: readonly (readonly [RegExp, ToolKind])[] = [
   [/^mcp__|^[\w-]+\.[\w-]+$/i, "mcp"],

@@ -2763,6 +2763,13 @@ not see the earlier messages of this chat." when there are any, and offers "Use 
 `/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
+**A turn another window sent** (the web). The PC pushes no events. While `work.state` of the open chat is `working` and
+this window did not send the turn, the page reads `["chat", "sessions", "show", ID]` every 2 s and draws each new or changed row of
+its `items`, then the answer once it is stored: the words of an answer come when the turn ends. It learns that such a
+turn began at its read of the chats, every 15 s. A row is known by its `message_id` and its `id`, so it is there once,
+also after a lost connection, a reload or a double read. A read that fails keeps the rows and is done again after 2 s.
+A tool call shows its `ms`; one without it shows no time.
+
 **A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
 started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being
 asked, one line for each such account stands above the message box: "binance-demo:main waits: the venue does not

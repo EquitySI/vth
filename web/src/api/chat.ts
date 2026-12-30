@@ -46,7 +46,7 @@ export const chatSessionsList = async (limit = 100, bot?: string) =>
   (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)])).items;
 
 export const chatSessionShow = (sessionId: string) =>
-  run<{ session: ChatSession; messages: ChatMessage[] }>(["chat", "sessions", "show", sessionId]);
+  run<{ session: ChatSession; messages: ChatMessage[]; items?: unknown }>(["chat", "sessions", "show", sessionId]);
 
 export const chatSessionNew = (b?: {
   harness?: string;

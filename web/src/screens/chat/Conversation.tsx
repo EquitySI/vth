@@ -100,7 +100,7 @@ export function Messages(props: ConversationProps) {
   // `/clear` hides the rows that were there; the history is kept and a reload shows it again.
   const hidden = Math.min(ui.cleared[active.session.id] ?? 0, active.messages.length);
   const kept = hidden > 0 ? active.messages.slice(hidden) : active.messages;
-  // A reply another device asked for streams in as text only.
+  // A turn another window sent: its rows come as they are stored, its answer when it ends.
   const elsewhere: TurnOverlay | null = !local && isRunning(turn) ? { items: [], text: turn.text, state: "streaming", error: null, at: active.session.updated_at } : null;
   const items = transcriptOf({
     messages: kept,

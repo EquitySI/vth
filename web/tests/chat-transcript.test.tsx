@@ -179,6 +179,8 @@ describe("events and stored rows", () => {
     expect(itemOfEvent({ event: "tool", item: { kind: "tool" } }, 1, AT)).toBeNull();
     expect(storedItems([{ id: "1", kind: "reasoning", at: AT, text: "t", message_id: "m1" }, { id: "2", kind: "image" }, "x"])).toHaveLength(1);
     expect(storedItems(undefined)).toEqual([]);
+    const times = storedItems([4200, null, undefined, "4", -1].map((ms, at) => ({ id: String(at), kind: "tool", at: AT, name: "Read", ms, message_id: "m1" })));
+    expect(times.map((entry) => entry.ms)).toEqual([4200, undefined, undefined, undefined, undefined]);
     const running = [item("1", "reasoning"), item("2", "tool", { state: "running" })];
     const done = withItem(running, item("2", "tool", { state: "done", output: "ok" }));
     expect(done.map((entry) => entry.state)).toEqual([undefined, "done"]);

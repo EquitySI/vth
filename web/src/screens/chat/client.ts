@@ -23,6 +23,7 @@ import type {
   ChatApi,
   ChatBotChoice,
   ChatContext,
+  ChatEvent,
   ChatMessageRow,
   ChatSearchHit,
   ChatSession,
@@ -32,6 +33,7 @@ import type {
   NewChatInput,
   PageContextChoice,
   SendResult,
+  ChatTurn,
   StoredItem,
   TurnUsage,
 } from "../../design/contract/chat";
@@ -40,18 +42,20 @@ import { apiError } from "../../design/contract/common";
 import { facesOf } from "../bots/agentsClient";
 import { artOf, type AgentFace } from "../bots/agentsData";
 import { NBSP } from "./format";
-import { itemOfEvent, storedItems } from "./items";
+import { itemOfEvent, rowKey, storedItems } from "./items";
 
 // The design's `ChatApi` over the commands of Chat (Spec 16 section 18.24, Spec 29): `chat sessions list|show|new|
 // rename|delete|renew`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send` with the rows of
 // its turn (UX11-22). Nothing here is mock
-// data. The PC pushes no events, so `subscribe` never calls back: a message another client writes arrives with the next
-// read of the page.
+// data. The PC pushes no events: `subscribe` reads the open chat every 2 s while a turn another window sent runs in it,
+// and sends what is new. That such a turn began, and a message of another client, arrive with the next read of the page.
 
 /** The newest rows of `runs list` and `data list` that Attach offers. */
 export const ATTACH_ROWS = 5;
 /** The sessions the list shows (Spec 16 section 18.24). */
 export const SESSION_LIMIT = 100;
+/** How often a chat is read while a turn another window sent runs in it. */
+export const LIVE_READ_MS = 2_000;
 
 /** Three questions an empty chat offers; one fills the composer. No command lists any. */
 export const SUGGESTIONS: readonly string[] = ["How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?"];
@@ -139,6 +143,10 @@ export function usageOf(value: unknown): TurnUsage | null {
   const usage: TurnUsage = { input_tokens: number(raw.input_tokens), output_tokens: number(raw.output_tokens), total_cost_usd: number(raw.total_cost_usd) };
   return usage.input_tokens === undefined && usage.output_tokens === undefined && usage.total_cost_usd === undefined ? null : usage;
 }
+
+/** The turn of a chat that works for another window: its words come when it ends. */
+const WORKING_TURN: ChatTurn = { state: "streaming", text: "", error: null };
+const isWorking = (session: CliSession): boolean => session.work?.state === "working";
 
 const isReady = (harness: HarnessInfo): boolean => harness.status === "ready";
 
@@ -286,7 +294,7 @@ async function view(asked: string | null, known: Known, only?: string): Promise<
   }
   // `items` are the rows of the turns (reasoning, tool calls, messages to other agents, notices), each with its question.
   const active: ChatView["active"] = shown
-    ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf), items: storedItems((shown as { items?: unknown }).items) }
+    ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf), items: storedItems(shown.items) }
     : null;
   const own = active ? harnesses.find((harness) => harness.name === active.session.harness) : undefined;
   const sessionsShown = active && !sessions.some((item) => item.id === active.session.id) ? [active.session, ...sessions] : sessions;
@@ -294,7 +302,7 @@ async function view(asked: string | null, known: Known, only?: string): Promise<
     ...(read !== null && !mine ? { instead_of: asked } : {}),
     sessions: sessionsShown,
     active,
-    turn: IDLE_TURN,
+    turn: shown && isWorking(shown.session) ? WORKING_TURN : IDLE_TURN,
     harness_ready: harnesses.length === 0 || own?.ready === true,
     harness: { name: active?.session.harness ?? harnesses.find((harness) => harness.ready)?.name ?? "", login_hint: own?.login_hint ?? null },
     bots,
@@ -355,7 +363,7 @@ export function sendMessage(
   return new Promise<SendResult>((resolve, reject) => {
     let soFar = "";
     let notices = 0;
-    // How long a call took: from the event that started it to the one that ended it. The PC tells neither.
+    // How long a call took: the PC says it. For an older server, from the event that started it to the one that ended it.
     const started = new Map<string, number>();
     stream(argv, (event) => {
       if (event.event === "delta" && typeof event.text === "string") {
@@ -370,7 +378,7 @@ export function sendMessage(
           started.set(item.id, started.get(item.id) ?? performance.now());
         }
         const since = item.kind === "tool" && item.state !== "running" ? started.get(item.id) : undefined;
-        onItem?.(since === undefined ? item : { ...item, ms: performance.now() - since });
+        onItem?.(since === undefined || item.ms !== undefined ? item : { ...item, ms: performance.now() - since });
       }
     }).then((handle) => {
       const stop = () => handle.cancel();
@@ -432,22 +440,117 @@ export interface ChatPageApi extends ChatApi {
   useAsDefault?: ((bot: string, harness: string, model: string) => Promise<void>) | undefined;
 }
 
+/** The rows of a turn that another window sent, while it runs in the open chat. What the page has is known from its own
+ * reads, so an event is sent for a new or a changed row and for a new message only. A read that fails is done again. */
+class LiveTurn {
+  private readonly listeners = new Set<(event: ChatEvent) => void>();
+  private readonly mine = new Map<string, number>();
+  private open: { session: string; working: boolean; rows: Map<string, string>; messages: Set<string> } | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The page read a chat: the reads that are on their way are older than that, and are left out. */
+  shown(found: ChatView): void {
+    const { active, turn } = found;
+    this.open = active && {
+      session: active.session.id,
+      working: turn.state === "streaming",
+      rows: new Map((active.items ?? []).map((item) => [rowKey(item), JSON.stringify(item)])),
+      messages: new Set(active.messages.map((message) => message.id)),
+    };
+    this.next();
+  }
+
+  /** This window sends a turn: its rows come with the stream. */
+  async sending<T>(session: string, turn: Promise<T>): Promise<T> {
+    this.mine.set(session, (this.mine.get(session) ?? 0) + 1);
+    try {
+      return await turn;
+    } finally {
+      this.mine.set(session, (this.mine.get(session) ?? 1) - 1);
+    }
+  }
+
+  sends(session: string): boolean {
+    return (this.mine.get(session) ?? 0) > 0;
+  }
+
+  subscribe(listener: (event: ChatEvent) => void): () => void {
+    this.listeners.add(listener);
+    this.next();
+    return () => {
+      this.listeners.delete(listener);
+      this.next();
+    };
+  }
+
+  private next(): void {
+    clearTimeout(this.timer);
+    if (this.open?.working && this.listeners.size > 0) {
+      this.timer = setTimeout(() => void this.read(), LIVE_READ_MS);
+    }
+  }
+
+  private async read(): Promise<void> {
+    const open = this.open;
+    if (!open) {
+      return;
+    }
+    const found = this.sends(open.session) ? null : await chatSessionShow(open.session).catch(() => null);
+    if (this.open !== open) {
+      return;
+    }
+    if (found && !this.sends(open.session)) {
+      this.tell(open, found);
+    }
+    this.next();
+  }
+
+  private tell(open: NonNullable<LiveTurn["open"]>, found: Awaited<ReturnType<typeof chatSessionShow>>): void {
+    const session_id = open.session;
+    const emit = (event: ChatEvent) => this.listeners.forEach((listener) => listener(event));
+    for (const item of storedItems(found.items)) {
+      const text = JSON.stringify(item);
+      if (open.rows.get(rowKey(item)) !== text) {
+        open.rows.set(rowKey(item), text);
+        emit({ type: "item", session_id, item });
+      }
+    }
+    for (const message of found.messages.filter((entry) => !open.messages.has(entry.id))) {
+      open.messages.add(message.id);
+      emit({ type: "message", session_id, message: messageOf(message) });
+    }
+    if (!isWorking(found.session)) {
+      open.working = false;
+      emit({ type: "turn", session_id, turn: IDLE_TURN });
+    }
+  }
+}
+
 /** The chats of the PC, or with `only` those of one agent. */
 export function createChatApi(only?: string): ChatPageApi {
   const known = nothingKnown();
+  const live = new LiveTurn();
   return {
-    view: (sessionId) => guard(() => view(sessionId, known, only)),
+    view: (sessionId, signal) =>
+      guard(async () => {
+        const found = await view(sessionId, known, only);
+        const shown = found.active && live.sends(found.active.session.id) ? { ...found, turn: IDLE_TURN } : found;
+        if (!signal?.aborted) {
+          live.shown(shown);
+        }
+        return shown;
+      }),
     search: (query) => guard(async () => hitsOf(await chatSearch(query), known.owners).filter((hit) => only === undefined || hit.bot_id === only)),
     harnesses: () => guard(harnessChoices),
     newSession: (input: NewChatInput) =>
       guard(async () => sessionOf(await chatSessionNew({ ...(input.bot_id ? { bot: input.bot_id } : {}), ...(input.harness ? { harness: input.harness } : {}) }))),
     rename: (id, title) => guard(async () => sessionOf(await chatSessionRename(id, title))),
     remove: (id) => guard(async () => ({ id: (await chatSessionDelete(id)).id, deleted: true as const })),
-    send: sendMessage,
+    send: (sessionId, ...rest) => live.sending(sessionId, sendMessage(sessionId, ...rest)),
     addFile: (sessionId, name, base64) => guard(() => addChatFile(sessionId, name, base64)),
     renew: (bot, home) => guard(async () => sessionOf((await sessionRenew(bot, home)).home)),
     useAsDefault: (bot, harness, model) =>
       guard(() => useAsDefault(bot, harness, model)),
-    subscribe: () => () => undefined,
+    subscribe: (onEvent) => live.subscribe(onEvent),
   };
 }

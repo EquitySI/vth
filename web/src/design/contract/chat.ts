@@ -60,7 +60,7 @@ export interface StoredItem {
   output?: string | undefined;
   reply?: string | undefined;
   state?: string | undefined;
-  /** How long a tool call took, for a turn this window streamed. GAP: the PC stores no time of its end. */
+  /** How long a tool call took, in milliseconds; absent while it runs and for a call stored without its time. */
   ms?: number | undefined;
 }
 
@@ -170,7 +170,7 @@ export interface NewChatInput {
 export type ChatEvent =
   | { type: "turn"; session_id: string; turn: ChatTurn }
   | { type: "message"; session_id: string; message: ChatMessageRow }
-  /** A row of a turn another client runs. GAP: the PC pushes no events, so a page reads the chat again instead. */
+  /** A new or changed row of a turn another client runs, which the client reads while the chat works (Spec 16 section 18.24). */
   | { type: "item"; session_id: string; item: StoredItem }
   | { type: "session"; session: ChatSession };
 

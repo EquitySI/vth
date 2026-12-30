@@ -49,6 +49,8 @@ export interface ChatSession {
   message_count: number;
   bot_id: string | null;
   schedule_id: string | null;
+  /** What the chat is doing; null before its first turn, absent from an older server. */
+  work?: { state: "working" | "waiting" | "done" | "failed"; activity: string | null; since: string; needs: unknown } | null;
 }
 
 export interface ChatMessage {
