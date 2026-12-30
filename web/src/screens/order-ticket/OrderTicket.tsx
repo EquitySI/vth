@@ -1,10 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import type { Instrument, OrderDraft, OrdersApi } from "../../design/contract/orders";
+import type { OrderDraft, OrdersApi } from "../../design/contract/orders";
 import { toErrorView, useResource } from "../shared/resource";
+import { useOpenOrders } from "./openOrders";
 import { OrderTicketView } from "./OrderTicketView";
 import {
   NO_LIVE,
-  dayOf,
   exactMatch,
   initialTicket,
   liveAfter,
@@ -18,8 +18,9 @@ import {
   blockOf,
   dryIsCurrent,
 } from "./ticket";
+import { useSymbols } from "./useSymbols";
 
-// The container of S-20: loads the account and its open orders, each on its own, searches the instruments as the
+// The container of S-20: loads the account, follows its open orders, searches the instruments as the
 // symbol is typed, runs the dry run, the send and the cancel, and applies what the PC reports while the ticket is
 // open. It gets the API and the clock as props, so it never imports a mock.
 
@@ -32,17 +33,16 @@ export interface OrderTicketProps {
 }
 
 export function OrderTicket({ api, accountKey, now, initial }: OrderTicketProps) {
-  const [ui, dispatch] = useReducer(ticketReducer, undefined, () => initialTicket(initial, dayOf(now())));
+  const [ui, dispatch] = useReducer(ticketReducer, undefined, () => initialTicket(initial));
   const [live, setLive] = useState(NO_LIVE);
-  const [found, setFound] = useState<{ query: string; items: Instrument[] }>({ query: "", items: [] });
   // A send or a cancel is taken once. Two presses in the same moment reach the same render's handler, which still holds the
   // dialog open, so the first one marks the call here and the second finds it marked.
   const busy = useRef(false);
 
   const account = useResource((signal) => api.account(accountKey, signal), { now });
-  const orders = useResource((signal) => api.openOrders(accountKey, signal), { now, isEmpty: (list) => list.length === 0 });
+  const orders = useOpenOrders({ load: (signal) => api.openOrders(accountKey, signal), now }, account.state.data?.session.present !== false);
   const { patch: patchAccount, refresh: refreshAccount } = account;
-  const { patch: patchOrders } = orders;
+  const { answered, changed } = orders;
 
   useEffect(
     () =>
@@ -50,28 +50,15 @@ export function OrderTicket({ api, accountKey, now, initial }: OrderTicketProps)
         if (event.type === "status") {
           patchAccount(() => event.head);
         } else {
-          patchOrders((list) => ordersAfterEvent(list, event));
+          changed((list) => ordersAfterEvent(list, event));
         }
         setLive((earlier) => liveAfter(earlier, event));
       }),
-    [api, accountKey, patchAccount, patchOrders],
+    [api, accountKey, patchAccount, changed],
   );
 
-  const query = ui.fields.symbol.trim();
-  useEffect(() => {
-    if (query === "") {
-      return undefined;
-    }
-    const controller = new AbortController();
-    api.instruments(accountKey, query, controller.signal).then(
-      (items) => setFound({ query, items }),
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [api, accountKey, query]);
-
-  const suggestions = query !== "" && found.query === query ? found.items : [];
-  const instrument = exactMatch(suggestions, ui.fields.symbol);
+  const { search, retry: searchAgain } = useSymbols(api, accountKey, ui.fields.symbol.trim());
+  const instrument = search.phase === "found" ? exactMatch(search.items, ui.fields.symbol) : null;
   const block = blockOf(account.state.data);
 
   const dryRun = () => {
@@ -106,11 +93,13 @@ export function OrderTicket({ api, accountKey, now, initial }: OrderTicketProps)
       api.submit(accountKey, draft).then(
         (answer) => {
           busy.current = false;
-          patchOrders((list) => ordersAfterSend(list, openOrderOf(checked, draft.client_order_id, answer)));
+          answered((list) => ordersAfterSend(list, openOrderOf(checked, draft.client_order_id, answer)));
           dispatch({ type: "sent", answer });
         },
         (error: unknown) => {
           busy.current = false;
+          // Refused or lost: a read from before says nothing about this order either.
+          answered((list) => list);
           const view = toErrorView(error);
           dispatch({ type: "refused", error: view });
           if (view.code === "CONNECTOR_HALTED" || view.code === "CONNECTOR_AUTH_REQUIRED") {
@@ -122,15 +111,17 @@ export function OrderTicket({ api, accountKey, now, initial }: OrderTicketProps)
     }
     busy.current = true;
     dispatch({ type: "send" });
-    api.cancel(accountKey, pending.id).then(
+    const { client_order_id: id } = pending.order;
+    api.cancel(accountKey, id).then(
       (answer) => {
         busy.current = false;
-        patchOrders((list) => ordersAfterCancel(list, pending.id));
+        answered((list) => ordersAfterCancel(list, id));
         dispatch({ type: "cancelled", answer });
       },
       (error: unknown) => {
         busy.current = false;
-        dispatch({ type: "cancelFailed", id: pending.id, error: toErrorView(error) });
+        answered((list) => list);
+        dispatch({ type: "cancelFailed", id, error: toErrorView(error) });
       },
     );
   };
@@ -139,17 +130,17 @@ export function OrderTicket({ api, accountKey, now, initial }: OrderTicketProps)
     <OrderTicketView
       accountKey={accountKey}
       account={account.state}
-      orders={orders.state}
+      orders={orders}
       ui={ui}
-      suggestions={suggestions}
-      searching={query !== "" && found.query !== query}
+      search={search}
       instrument={instrument}
       live={live}
       onEdit={(field, value) => dispatch({ type: "edit", field, value })}
       onPick={(symbol) => dispatch({ type: "edit", field: "symbol", value: symbol })}
+      onSearchAgain={searchAgain}
       onDryRun={dryRun}
       onAskSubmit={() => dispatch({ type: "ask" })}
-      onAskCancel={(id) => dispatch({ type: "askCancel", id })}
+      onAskCancel={(order) => dispatch({ type: "askCancel", order })}
       onDismiss={() => dispatch({ type: "dismiss" })}
       onConfirm={confirm}
       onAnother={() => dispatch({ type: "another" })}

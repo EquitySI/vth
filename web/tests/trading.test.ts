@@ -326,7 +326,7 @@ describe("accountReads", () => {
 
   it("never reads an account in status needs_auth: no command goes out", async () => {
     const reads = await accountReads(KEY, undefined, "needs_auth");
-    expect(reads).toEqual({ key: KEY, status: "needs_auth", snapshot: null, open_orders: null, history: null, fills: null });
+    expect(reads).toEqual({ key: KEY, status: "needs_auth", snapshot: null, open_orders: null, history: null, unknown: [], fills: null });
     expect(calls).toEqual([]);
   });
 

@@ -26,7 +26,8 @@ export interface Fields {
 
 export type FieldName = keyof Fields;
 
-export type Pending = { kind: "submit" } | { kind: "cancel"; id: string };
+/** A cancel holds the order it was asked for: the rows may change while the question is open. */
+export type Pending = { kind: "submit" } | { kind: "cancel"; order: OpenOrder };
 
 export type DryPhase = "idle" | "running" | "done" | "failed";
 
@@ -48,10 +49,11 @@ export type Outcome =
 
 export interface TicketUi {
   fields: Fields;
-  /** The day of the client order ids ("20261206") and the number of the next one. */
-  day: string;
-  sequence: number;
   clientOrderId: string;
+  /** The order of this id was taken: the next change of the form is another order, with the next id. */
+  spent: boolean;
+  /** The last send under this id that was refused, or has no answer (`lost`: the order may be at the venue). */
+  tried: { fields: Fields; lost: boolean } | null;
   dry: DryState;
   confirming: Pending | null;
   sending: Pending | null;
@@ -62,9 +64,9 @@ export interface TicketUi {
 
 export const ORDER_ROWS = 50;
 
-/** "ui-20261206-0001": the caller chooses the id (Spec 33 D9), and a new order gets a new one. */
-export function clientOrderId(day: string, sequence: number): string {
-  return `ui-${day}-${String(sequence).padStart(4, "0")}`;
+/** The id of the ticket's next order: "ui-20261206-9f2c41d07ab3-1" gives "ui-20261206-9f2c41d07ab3-2". */
+export function nextOrderId(id: string): string {
+  return id.replace(/\d+$/, (number) => String(Number(number) + 1));
 }
 
 /** "2026-12-06T10:00:00Z" is "20261206". */
@@ -90,12 +92,12 @@ export function toDraft(ui: Pick<TicketUi, "fields" | "clientOrderId">): OrderDr
 
 const IDLE: DryState = { phase: "idle", request: 0, fields: null, answer: null, error: null };
 
-export function initialTicket(draft: OrderDraft, day: string, sequence = 1): TicketUi {
+export function initialTicket(draft: OrderDraft): TicketUi {
   return {
     fields: fieldsOf(draft),
-    day,
-    sequence,
     clientOrderId: draft.client_order_id,
+    spent: false,
+    tried: null,
     dry: IDLE,
     confirming: null,
     sending: null,
@@ -110,7 +112,7 @@ export type TicketAction =
   | { type: "dryRunDone"; request: number; answer: DryRunAnswer }
   | { type: "dryRunFailed"; request: number; error: ErrorView }
   | { type: "ask" }
-  | { type: "askCancel"; id: string }
+  | { type: "askCancel"; order: OpenOrder }
   | { type: "dismiss" }
   | { type: "send" }
   | { type: "sent"; answer: SubmitAnswer }
@@ -141,15 +143,36 @@ export function fieldError(field: "qty" | "limit_price", text: string): string |
   return field === "qty" ? "Use digits and a point, like 0.00050" : "Use digits and a point, like 96000.00";
 }
 
+/** The codes that settle a send: the service or the venue refused the order. After any other one, such as a lost
+ * connection or `ORDER_UNKNOWN`, the order may be at the venue. */
+const REFUSED = /^(CONNECTOR_\w+|ORDER_(REJECTED|CONSTRAINT|DUPLICATE|NOT_SENT)|CANCELLED)$/;
+
+/** The service says that the id on the screen was used for another order: one refused or lost here, one that was taken, or
+ * one of somebody else. Null when it does not, and for the same order after a lost answer, which never gets a new id.
+ * Only a person takes the next id then (`another`). */
+export function usedId(ui: TicketUi): { lost: boolean } | null {
+  const check = dryIsCurrent(ui) ? ui.dry.answer?.dry_run.risk.checks.find((item) => item.name === "order_id" && !item.ok)?.detail : undefined;
+  const said = check ?? (ui.outcome?.kind === "refused" ? ui.outcome.error.code : ui.dry.error?.code) ?? "";
+  const other = said.startsWith("ORDER_DUPLICATE");
+  const unknown = said.startsWith("ORDER_UNKNOWN");
+  const changed = ui.tried !== null && !sameFields(ui.tried.fields, ui.fields);
+  const used = other || (unknown && changed) || (check !== undefined && ui.spent);
+  return used ? { lost: unknown || ui.tried?.lost === true } : null;
+}
+
+/** The ticket under the next id, with nothing of the order before it. */
+const renewed = (ui: TicketUi): TicketUi => ({ ...ui, clientOrderId: nextOrderId(ui.clientOrderId), spent: false, tried: null, outcome: null, dry: { ...IDLE, request: ui.dry.request } });
+
 export function ticketReducer(ui: TicketUi, action: TicketAction): TicketUi {
   switch (action.type) {
     case "edit": {
-      if (ui.sending) {
+      const value = action.field === "symbol" ? action.value.toUpperCase() : action.value;
+      if (ui.sending || value === ui.fields[action.field]) {
         return ui;
       }
-      const value = action.field === "symbol" ? action.value.toUpperCase() : action.value;
       // Any change clears the dry run, and what the last send said about the old values.
-      return { ...ui, fields: { ...ui.fields, [action.field]: value }, dry: { ...IDLE, request: ui.dry.request }, confirming: null, outcome: null };
+      const next = ui.spent ? renewed(ui) : ui;
+      return { ...next, fields: { ...ui.fields, [action.field]: value }, dry: { ...IDLE, request: ui.dry.request }, confirming: null, outcome: null };
     }
     case "dryRun":
       return canDryRun(ui.fields) && ui.dry.phase !== "running" && !ui.sending
@@ -166,28 +189,32 @@ export function ticketReducer(ui: TicketUi, action: TicketAction): TicketUi {
     case "ask":
       return dryIsCurrent(ui) && ui.dry.answer?.dry_run.would_submit && !ui.sending ? { ...ui, confirming: { kind: "submit" }, outcome: null } : ui;
     case "askCancel":
-      return ui.sending ? ui : { ...ui, confirming: { kind: "cancel", id: action.id } };
+      return ui.sending ? ui : { ...ui, confirming: { kind: "cancel", order: action.order } };
     case "dismiss":
       return { ...ui, confirming: null };
     case "send":
       return ui.confirming ? { ...ui, confirming: null, sending: ui.confirming, outcome: null } : ui;
     case "sent":
-      // The dry run is used up: the next order is a new one, with a new id.
+      // The dry run and the id are used up: the next order is a new one, with a new id.
       return ui.sending?.kind === "submit"
-        ? { ...ui, sending: null, dry: { ...IDLE, request: ui.dry.request }, outcome: { kind: "sent", answer: action.answer, fields: ui.fields, clientOrderId: ui.clientOrderId } }
+        ? { ...ui, sending: null, spent: true, tried: null, dry: { ...IDLE, request: ui.dry.request }, outcome: { kind: "sent", answer: action.answer, fields: ui.fields, clientOrderId: ui.clientOrderId } }
         : ui;
     case "refused":
       return ui.sending?.kind === "submit"
-        ? { ...ui, sending: null, dry: { ...IDLE, request: ui.dry.request }, outcome: { kind: "refused", error: action.error } }
+        ? {
+            ...ui,
+            sending: null,
+            tried: { fields: ui.fields, lost: ui.tried?.lost === true || !REFUSED.test(action.error.code) },
+            dry: { ...IDLE, request: ui.dry.request },
+            outcome: { kind: "refused", error: action.error },
+          }
         : ui;
     case "cancelled":
       return ui.sending?.kind === "cancel" ? { ...ui, sending: null, outcome: { kind: "cancelled", answer: action.answer } } : ui;
     case "cancelFailed":
       return ui.sending?.kind === "cancel" ? { ...ui, sending: null, outcome: { kind: "cancel-refused", id: action.id, error: action.error } } : ui;
-    case "another": {
-      const sequence = ui.sequence + 1;
-      return { ...ui, sequence, clientOrderId: clientOrderId(ui.day, sequence), outcome: null, dry: { ...IDLE, request: ui.dry.request } };
-    }
+    case "another":
+      return ui.spent || usedId(ui) !== null ? renewed(ui) : ui;
     case "closeOutcome":
       return { ...ui, outcome: null };
     case "moreRows":
@@ -274,9 +301,10 @@ export function exactMatch(found: readonly Instrument[], symbol: string): Instru
   return found.find((instrument) => instrument.symbol === text) ?? null;
 }
 
-/** The open order a LIMIT order becomes once the venue has it; a MARKET order or a repeat adds nothing to the book. */
+/** The open order a LIMIT order becomes once the venue has it; a MARKET order or a repeat adds nothing to the book, and
+ * nor does one the venue already gave another state: the next read of the open orders says how it stands. */
 export function openOrderOf(fields: Fields, clientOrderId: string, answer: SubmitAnswer): OpenOrder | null {
-  if (fields.type !== "LIMIT" || answer.result.duplicate) {
+  if (fields.type !== "LIMIT" || answer.result.duplicate || !["NEW", "PENDING"].includes(answer.result.status)) {
     return null;
   }
   return {
@@ -318,9 +346,4 @@ export function liveAfter(live: TicketLive, event: OrdersEvent): TicketLive {
 
 export function ordersAfterEvent(orders: readonly OpenOrder[], event: OrdersEvent): OpenOrder[] {
   return event.type === "order_filled" ? ordersAfterCancel(orders, event.client_order_id) : [...orders];
-}
-
-/** The open order to cancel, for the confirmation that names it. */
-export function orderById(orders: readonly OpenOrder[] | null, id: string): OpenOrder | null {
-  return orders?.find((order) => order.client_order_id === id) ?? null;
 }

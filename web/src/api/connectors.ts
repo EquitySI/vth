@@ -223,7 +223,21 @@ export const resumeAccount = (key: string) => run<ChangeResult>([C, "resume", ke
 
 export const accountSnapshot = (key: string) => run<Snapshot>([C, "account", key, "--json"]);
 export const listInstruments = async (key: string) => (await run<{ instruments: Instrument[] }>([C, "instruments", key, "--json"])).instruments;
-export const accountOrders = (key: string) => run<{ open_orders: OrderState[]; history: unknown[] }>([C, "orders", key, "--json"]);
+/** An order the service handed to the venue and has no result for (Spec 33 section 5.7). A line of the send journal that a
+ * person wrote may hold the id alone. */
+export interface UnknownOrder {
+  at: string;
+  client_order_id: string;
+  state: "result unknown" | "at_venue" | "not_at_venue" | "day_over" | "by_person";
+  symbol?: string | null;
+  side?: "BUY" | "SELL" | null;
+  type?: "MARKET" | "LIMIT" | null;
+  qty?: string | null;
+  limit_price?: string | null;
+  settled_at?: string | null;
+}
+/** `unknown` is left out by an older vth. */
+export const accountOrders = (key: string) => run<{ open_orders: OrderState[]; history: unknown[]; unknown?: UnknownOrder[] }>([C, "orders", key, "--json"]);
 export const accountFills = (key: string) => run<{ fills: Fill[]; cursor?: string | null }>([C, "fills", key, "--json"]);
 
 /** `doctor` exits 3 with a document when a check fails; that document is still the answer. */

@@ -1,22 +1,22 @@
-import type { ScreenState } from "../../design/contract/common";
 import type { OpenOrder } from "../../design/contract/connectors";
-import { Badge, Button, Card, Stack, Table, Text } from "../../design/primitives";
+import { Badge, Button, Card, Icon, Stack, Table, Text } from "../../design/primitives";
 import { Block } from "../account-detail/Block";
 import { filledOf, orderStatusWords } from "../account-detail/format";
 import { formatClock, plural } from "../shared/format";
 import { ORDER_ROWS, type Block as GateBlock, type Pending } from "./ticket";
 import { sideWord, typeWord, withUnit } from "./format";
+import type { OpenOrdersView } from "./openOrders";
 
 // The open orders of the account, each with its own Cancel. A halted account still cancels (it only lowers risk);
 // an account with no session cannot be read at all.
 
 export interface OpenOrdersCardProps {
-  orders: ScreenState<OpenOrder[]>;
+  orders: OpenOrdersView;
   block: GateBlock | null;
   rows: number;
   sending: Pending | null;
   quote: string | null;
-  onAskCancel: (id: string) => void;
+  onAskCancel: (order: OpenOrder) => void;
   onMore: () => void;
   onRetry: () => void;
 }
@@ -63,7 +63,7 @@ function OrdersTable({ orders, rows, sending, quote, onAskCancel, onMore }: Omit
             key: "cancel",
             header: "Action",
             cell: (order) => {
-              const cancelling = sending?.kind === "cancel" && sending.id === order.client_order_id;
+              const cancelling = sending?.kind === "cancel" && sending.order.client_order_id === order.client_order_id;
               return (
                 <Stack direction="row">
                   <Button
@@ -74,7 +74,7 @@ function OrdersTable({ orders, rows, sending, quote, onAskCancel, onMore }: Omit
                     busy={cancelling}
                     disabled={sending !== null}
                     popup="dialog"
-                    onPress={() => onAskCancel(order.client_order_id)}
+                    onPress={() => onAskCancel(order)}
                   />
                 </Stack>
               );
@@ -87,6 +87,17 @@ function OrdersTable({ orders, rows, sending, quote, onAskCancel, onMore }: Omit
           <Button variant="secondary" label={`Show ${ORDER_ROWS} more`} onPress={onMore} />
         </Stack>
       ) : null}
+    </Stack>
+  );
+}
+
+/** The rows are from an older read: other words, a mark and the warning tone, read out once. A read that went well says
+ * nothing. */
+function Missed({ at }: { at: string }) {
+  return (
+    <Stack direction="row" gap={1} align="center">
+      <Text size="sm" tone="warning"><Icon name="alert" size={16} /></Text>
+      <Text size="sm" tone="warning" announce>{`Could not update. Showing ${formatClock(at)} UTC`}</Text>
     </Stack>
   );
 }
@@ -104,7 +115,7 @@ export function OpenOrdersCard(props: OpenOrdersCardProps) {
     <Block
       title="Open orders"
       noun="the open orders"
-      state={orders}
+      state={orders.state}
       shape="table"
       rows={3}
       onRetry={onRetry}
@@ -112,6 +123,7 @@ export function OpenOrdersCard(props: OpenOrdersCardProps) {
     >
       {(list) => (
         <Stack gap={3}>
+          {orders.missed && orders.state.fetched_at !== null ? <Missed at={orders.state.fetched_at} /> : null}
           {block === "halted" ? <Text size="sm" tone="muted">The account is halted. Cancelling an open order still works: it only lowers risk.</Text> : null}
           <OrdersTable {...props} orders={list} />
         </Stack>

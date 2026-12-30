@@ -8,10 +8,13 @@ import { formatClock } from "../shared/format";
 import { CancelDialog, SubmitDialog } from "./Confirm";
 import { DryRunCard } from "./DryRunCard";
 import { modeLine } from "./format";
+import { IdUsed } from "./IdUsed";
+import type { OpenOrdersView } from "./openOrders";
 import { OpenOrdersCard } from "./OpenOrdersCard";
 import { OrderForm } from "./OrderForm";
 import { OutcomeCard } from "./OutcomeCard";
-import { blockOf, orderById, submitGate, tradingOff, type FieldName, type TicketLive, type TicketUi } from "./ticket";
+import { blockOf, submitGate, tradingOff, usedId, type FieldName, type TicketLive, type TicketUi } from "./ticket";
+import type { SymbolSearch } from "./useSymbols";
 
 // S-20: the Order ticket (Spec 16 section 18.20), a pane of /connectors?account=<key> on the PC. A pure view of
 // the account, its open orders and what the person has written. It is a money path: the account's mode is in the
@@ -20,18 +23,18 @@ import { blockOf, orderById, submitGate, tradingOff, type FieldName, type Ticket
 export interface OrderTicketViewProps {
   accountKey: string;
   account: ScreenState<AccountHead>;
-  orders: ScreenState<OpenOrder[]>;
+  orders: OpenOrdersView;
   ui: TicketUi;
   /** The instruments that match what is typed in Symbol, and the one it names exactly. */
-  suggestions: Instrument[];
-  searching?: boolean | undefined;
+  search: SymbolSearch;
   instrument: Instrument | null;
   live: TicketLive;
   onEdit: (field: FieldName, value: string) => void;
   onPick: (symbol: string) => void;
+  onSearchAgain: () => void;
   onDryRun: () => void;
   onAskSubmit: () => void;
-  onAskCancel: (id: string) => void;
+  onAskCancel: (order: OpenOrder) => void;
   onDismiss: () => void;
   onConfirm: () => void;
   onAnother: () => void;
@@ -108,7 +111,7 @@ export function OrderTicketView(props: OrderTicketViewProps) {
   const gate = submitGate(ui, account);
   const quote = props.instrument?.quote ?? ui.dry.answer?.dry_run.risk.currency ?? account?.caps_currency ?? null;
   const asked = ui.confirming;
-  const toCancel = asked?.kind === "cancel" ? orderById(orders.data, asked.id) : null;
+  const used = usedId(ui);
   return (
     <Screen
       title="Order ticket"
@@ -144,26 +147,27 @@ export function OrderTicketView(props: OrderTicketViewProps) {
               <OrderForm
                 account={account}
                 ui={ui}
-                suggestions={props.suggestions}
-                searching={props.searching}
+                search={props.search}
                 instrument={props.instrument}
                 blocked={block !== null}
                 gate={gate}
                 onEdit={props.onEdit}
                 onPick={props.onPick}
+                onSearchAgain={props.onSearchAgain}
                 onDryRun={props.onDryRun}
                 onAskSubmit={props.onAskSubmit}
               />
             }
             side={
               <>
-                {ui.outcome ? <OutcomeCard outcome={ui.outcome} account={account} onAnother={props.onAnother} onClose={props.onCloseOutcome} /> : null}
+                {ui.outcome ? <OutcomeCard outcome={ui.outcome} account={account} orders={orders} onAnother={props.onAnother} onClose={props.onCloseOutcome} /> : null}
                 {ui.sending?.kind === "submit" ? (
                   <Card title={account.environment === "LIVE" ? "Sending the real order..." : "Sending the test order..."}>
                     <Skeleton label="Sending the order" shape="rows" rows={2} />
                     <Text size="sm" tone="muted">The service checks every limit again, writes its audit row and then sends. Do not send it twice: the same id never sends two orders.</Text>
                   </Card>
                 ) : null}
+                {used ? <IdUsed lost={used.lost} account={accountKey} clientOrderId={ui.clientOrderId} onAnother={props.onAnother} /> : null}
                 <DryRunCard ui={ui} block={block} onRetry={props.onDryRun} />
               </>
             }
@@ -189,7 +193,7 @@ export function OrderTicketView(props: OrderTicketViewProps) {
               onConfirm={props.onConfirm}
             />
           ) : null}
-          {toCancel ? <CancelDialog account={account} order={toCancel} quote={quote} onDismiss={props.onDismiss} onConfirm={props.onConfirm} /> : null}
+          {asked?.kind === "cancel" ? <CancelDialog account={account} order={asked.order} quote={quote} onDismiss={props.onDismiss} onConfirm={props.onConfirm} /> : null}
         </>
       )}
       {account !== null && account.status !== "needs_auth" && head.fetched_at ? (

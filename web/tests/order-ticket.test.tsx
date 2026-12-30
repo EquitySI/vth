@@ -358,7 +358,7 @@ describe("the open orders are read again", () => {
 
 describe("the card of a sent order follows the open orders", () => {
   const link = () => screen.getByRole("link", { name: "See Orders for the result." });
-  const status = () => within(screen.getByText("Test order sent").closest("section") ?? document.body);
+  const status = () => within(screen.getByText("Test order sent").parentElement?.parentElement as HTMLElement);
 
   it("shows how much is filled while the order is open, and then only that it is not", async () => {
     await open();

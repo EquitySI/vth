@@ -1,7 +1,6 @@
 import type { ErrorView, ScreenState } from "../../design/contract/common";
 import type { TradingOrder, TradingRows } from "../../design/contract/trading";
 import { CellFill, CellLink, CellText, DataTable, EmptyState, ListToolbar, Menu, Notice, SideChip, Skeleton, Stack, StatusChip, Text, TypeChip, useColumnChoice, type DataColumn, type StatusTone } from "../../design/primitives";
-import { orderStatusWords } from "../account-detail/format";
 import { CancelDialog } from "../order-ticket/Confirm";
 import { formatDateTime, plural } from "../shared/format";
 import type { FillNote } from "../trading-shared/changes";
@@ -9,7 +8,7 @@ import { FillNotices } from "../trading-shared/FillNotices";
 import { TradingPage } from "../trading-shared/Page";
 import { NothingRead, Unread, coverage, waitingFor } from "../trading-shared/Unread";
 import { amount } from "../trading-shared/words";
-import { NO_ORDER_FILTERS, ORDER_TYPES, filterOrders, filledShare, nextSort, orderKey, sortAsc, sortKey, sortOrders, type OrderFilters, type OrderStateFilter } from "./model";
+import { NO_ORDER_FILTERS, ORDER_TYPES, RESULT_UNKNOWN, filterOrders, filledShare, knownFill, nextSort, orderKey, stateWords, sortAsc, sortKey, sortOrders, type OrderFilters, type OrderStateFilter } from "./model";
 
 // Open and past orders of every account, one dense table. Filled and Target are two columns of figures, as the venue
 // sends them, and Type is its own column. Cancel as the account's order ticket does: an open order, after the question,
@@ -86,8 +85,36 @@ function toneOf(order: TradingOrder): StatusTone {
   if (order.status === "REJECTED") {
     return "danger";
   }
+  if (order.status === RESULT_UNKNOWN) {
+    return "warning";
+  }
   return order.open ? "info" : "muted";
 }
+
+/** The orders the notice names; the others are counted, and each has its row. */
+const NAMED = 3;
+
+/** An order that was sent and whose answer never arrived must not be sent again: a second one could be a second order. */
+function ResultUnknown({ orders }: { orders: readonly TradingOrder[] }) {
+  if (orders.length === 0) {
+    return null;
+  }
+  const more = orders.length - NAMED;
+  return (
+    <Notice tone="warning" title="Result unknown">
+      <Stack gap={1}>
+        <Text>vth asks the venue. Do not send it again.</Text>
+        {orders.slice(0, NAMED).map((order) => (
+          <Text key={orderKey(order)} size="sm" variant="mono" verbatim>{`${order.account} ${order.client_order_id}`}</Text>
+        ))}
+        {more > 0 ? <Text size="sm">{`and ${plural(more, "more order")}`}</Text> : null}
+      </Stack>
+    </Notice>
+  );
+}
+
+/** A cell of an order whose id is all the PC knows. */
+const EMPTY_CELL = <CellText tone="muted">-</CellText>;
 
 function orderColumns(open: (account: string) => void): DataColumn<TradingOrder>[] {
   return [
@@ -101,17 +128,17 @@ function orderColumns(open: (account: string) => void): DataColumn<TradingOrder>
       primary: true,
       title: (o) => o.symbol,
       render: (o, cell) => (
-        <CellLink tab={cell.tab} label={`${o.symbol} of ${o.account}, open account`} onPress={() => open(o.account)}>
-          {o.symbol}
+        <CellLink tab={cell.tab} label={`${o.symbol || o.client_order_id} of ${o.account}, open account`} onPress={() => open(o.account)}>
+          {o.symbol || "-"}
         </CellLink>
       ),
     },
-    { id: "side", label: "Side", priority: 1, width: 76, render: (o) => <SideChip side={o.side} /> },
-    { id: "type", label: "Type", priority: 2, width: 96, render: (o) => <TypeChip label={TYPE_WORD[o.type] ?? o.type} title={TYPE_TITLE[o.type]} /> },
+    { id: "side", label: "Side", priority: 1, width: 76, render: (o) => (o.bare ? EMPTY_CELL : <SideChip side={o.side} />) },
+    { id: "type", label: "Type", priority: 2, width: 96, render: (o) => (o.bare ? EMPTY_CELL : <TypeChip label={TYPE_WORD[o.type] ?? o.type} title={TYPE_TITLE[o.type]} />) },
     { id: "price", label: "Price", hint: "The limit price, or the average price of a filled order", align: "end", priority: 1, width: 104, sortable: true, render: (o) => <CellText number>{amount(o.price)}</CellText> },
-    { id: "filled", label: "Filled", hint: "How much of the target has filled", align: "end", priority: 1, width: 112, sortable: true, render: (o) => <CellFill ratio={filledShare(o)}>{amount(o.filled_qty)}</CellFill> },
-    { id: "target", label: "Target", hint: "The quantity asked for, in the venue's unit", align: "end", priority: 1, width: 104, sortable: true, render: (o) => <CellText number>{amount(o.qty)}</CellText> },
-    { id: "status", label: "Status", priority: 1, width: 124, render: (o) => <StatusChip label={orderStatusWords(o.status)} tone={toneOf(o)} /> },
+    { id: "filled", label: "Filled", hint: "How much of the target has filled", align: "end", priority: 1, width: 112, sortable: true, render: (o) => (knownFill(o) === null ? EMPTY_CELL : <CellFill ratio={filledShare(o)}>{amount(o.filled_qty)}</CellFill>) },
+    { id: "target", label: "Target", hint: "The quantity asked for, in the venue's unit", align: "end", priority: 1, width: 104, sortable: true, render: (o) => <CellText number>{o.bare ? "-" : amount(o.qty)}</CellText> },
+    { id: "status", label: "Status", priority: 1, width: 124, render: (o) => <StatusChip label={stateWords(o.status)} tone={toneOf(o)} /> },
     { id: "id", label: "Client order id", priority: 3, width: 220, title: (o) => o.client_order_id, render: (o) => <CellText mono tone="muted">{o.client_order_id}</CellText> },
   ];
 }
@@ -163,6 +190,7 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
         return (
           <Stack gap={2}>
             {props.failure ? <Notice tone="danger" title="The order was not cancelled">{props.failure.message}</Notice> : null}
+            <ResultUnknown orders={book.orders.filter((order) => order.status === RESULT_UNKNOWN)} />
             <FillNotices fills={props.fills ?? []} />
             <Unread accounts={book.accounts} part="orders" onRetryAccount={props.onRetryAccount} />
             <ListToolbar

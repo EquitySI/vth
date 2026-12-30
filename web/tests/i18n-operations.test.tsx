@@ -530,7 +530,7 @@ const REASONS: [text: string, vietnamese: string][] = [
 ];
 /** Every other sentence of the checks: each part of it is in the catalog. */
 const MORE_REASONS = [
-  "fake may order in memory", "fake may order demo", "fake may order after enable",
+  "fake may order (in memory)", "fake may order (demo)", "fake may order (after enable)",
   "The connector 'abc' reads the live account only. Nothing was sent. Use the broker's own app to place or cancel an order.",
   "The connector 'abc' reads the test account only. Nothing was sent. Use the broker's own app to place or cancel an order.",
   "an agent trades demo accounts, and this is one", "demo only: fake sends to https://demo.invalid", "no halt file", "the halt file is present", "the halt file appeared before the send",
