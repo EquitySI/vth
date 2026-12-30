@@ -4,7 +4,12 @@
 10.3 for the target with their evidence, the orders the switch would send and the decision bar
 it would take effect at. It changes nothing. ``confirm`` reads the account again and records the
 change (a row of ``account_assignments``) only when every gate passes and the preview still
-holds: the same versions on both sides, the same positions and the same next decision bar.
+holds: the same versions, modes and symbols on both sides, the same positions and the same next
+decision bar.
+
+A change may choose a mode and symbols (section 10.6, ``strategies.choice``). A slot on ``paper``
+sends no order, so it asks for ``reproducible``, ``results_shown`` and ``trade_diff`` only. Every
+other change asks for the gates of section 10.3, and ``live`` also for a proved demo account.
 
 Nothing here sends an order. The switch's orders go at the first decision bar after the confirm,
 through ``live run`` and under every guard of ``ConnectorService`` (Spec 33 section 14.4).
@@ -25,7 +30,7 @@ from vector_trading.connectors.models import Side
 from vector_trading.errors import ConfigError
 from vector_trading.services import strategy_run
 from vector_trading.services.settings import Settings
-from vector_trading.services.strategies import db, decide, evidence, versions
+from vector_trading.services.strategies import choice, db, decide, evidence, versions
 from vector_trading.services.strategies.errors import StrategyGate, invalid
 
 ASSIGN, ROLLBACK, UNASSIGN = "assign", "rollback", "unassign"
@@ -44,14 +49,18 @@ class Service(Protocol):
     def supports_quote(self, target: str) -> bool: ...
     async def quote(self, target: str, symbol: str, *, at: datetime | None = None) -> Any: ...
     def fill_journal(self, target: str) -> Any: ...
+    async def instrument(self, target: str, symbol: str) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
 class Target:
-    """What a person asks for: ``assign`` a ``NAME@V``, ``rollback`` or ``unassign``."""
+    """What a person asks for: ``assign`` a ``NAME@V``, ``rollback`` or ``unassign``. ``run_mode``
+    and ``symbols`` are chosen with an ``assign`` only."""
 
     action: str
     ref: str | None = None
+    run_mode: str | None = None
+    symbols: tuple[str, ...] | None = None
 
 
 def next_bar(now: datetime, interval: str) -> datetime:
@@ -63,11 +72,19 @@ def next_bar(now: datetime, interval: str) -> datetime:
 def _ref(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if row is None or row["strategy"] is None:
         return None
-    return {"strategy": row["strategy"], "version": row["version"]}
+    chosen = choice.Choice.of(row).document()
+    return {"strategy": row["strategy"], "version": row["version"], **chosen}
 
 
-def _name(ref: Mapping[str, Any] | None) -> str:
-    return "no version" if ref is None else f"{ref['strategy']}@{ref['version']}"
+def _name(ref: Mapping[str, Any]) -> str:
+    return f"{ref['strategy']}@{ref['version']}"
+
+
+def same(one: Mapping[str, Any], other: Mapping[str, Any] | None) -> bool:
+    """Whether two assignments run alike: the version, the mode and the symbols."""
+    if other is None or (one["strategy"], one["version"]) != (other["strategy"], other["version"]):
+        return False
+    return choice.Choice.of(one).same(choice.Choice.of(other))
 
 
 def _gate(name: str, ok: bool, detail: str) -> dict[str, Any]:
@@ -91,7 +108,12 @@ def _plain(value: Decimal) -> str:
 
 
 async def _switch(
-    settings: Settings, service: Service, key: str, view: Mapping[str, Any], ref: str
+    settings: Settings,
+    service: Service,
+    key: str,
+    view: Mapping[str, Any],
+    ref: str,
+    symbols: tuple[str, ...] | None,
 ) -> dict[str, Any]:
     """The orders that take the account's positions to ``ref``'s target at the latest bar, at
     the latest prices, and the account's limits on them. Reads only."""
@@ -108,7 +130,9 @@ async def _switch(
     cap = view.get("max_order_value")
     # No order limit goes to the simulator: it would trim an order to the cap and hide that the
     # switch exceeds it. The account's own limits are checked below, on the whole switch.
-    decided = decide.signal_version(settings, run, cash=float(cash), holdings=holdings)
+    decided = decide.signal_version(
+        settings, run, cash=float(cash), holdings=holdings, symbols=symbols
+    )
     taker = float(run.profile.taker_fee_bps)
     slip = float(run.config.get("slippage_bps", 0.0) or 0.0)
     touch = service.supports_quote(key)
@@ -180,10 +204,21 @@ async def _switch(
 
 
 def _preview_id(parts: Mapping[str, Any]) -> str:
-    """``ap_`` and 16 hex of what makes a preview hold: the account, the two versions, the
-    positions and the decision bar. Prices are left out, so a tick never stales a preview."""
+    """``ap_`` and 16 hex of what makes a preview hold: the account, the two versions with their
+    modes and symbols, the positions and the decision bar. Prices are left out, so a tick never
+    stales a preview. A version without a mode and symbols is hashed as before there were any
+    (LIV-R28)."""
+    parts = {**parts, "from": _hashed(parts["from"]), "to": _hashed(parts["to"])}
     text = json.dumps(parts, sort_keys=True, separators=(",", ":"))
     return "ap_" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _hashed(ref: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if ref is None:
+        return None
+    if ref["run_mode"] is None and ref["symbols"] is None:
+        return {"strategy": ref["strategy"], "version": ref["version"]}
+    return dict(ref)
 
 
 def _results(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -200,6 +235,9 @@ async def _build(
     key = AccountRef.parse(account).key
     view = service.get_account(key)
     live = view["environment"] == "LIVE"
+    chosen = choice.asked(target.run_mode, target.symbols)
+    if target.action != ASSIGN and chosen != choice.Choice():
+        raise invalid([("--mode", f"--mode and --symbol do not go with --{target.action}.")])
     at = db.stamp(now)
     with db.connect(settings) as conn:
         state = db.assigned(conn, key, at)
@@ -208,7 +246,7 @@ async def _build(
         if target.action == ASSIGN:
             name, number = versions.parse_ref(str(target.ref))
             db.version(conn, name, number)  # an unknown version is STRATEGY_NOT_FOUND
-            to = {"strategy": name, "version": number}
+            to = {"strategy": name, "version": number, **chosen.document()}
         elif target.action == ROLLBACK:
             to = _ref(state["previous"])
             if state["current"] is None or to is None:
@@ -217,8 +255,9 @@ async def _build(
             to = None
             if current is None:
                 raise invalid([("account", f"{key} runs no version: nothing to unassign.")])
-        if to is not None and to == current:
-            raise invalid([("version", f"{key} already runs {_name(to)}.")])
+        chosen = choice.Choice.of(to)  # a roll back gives the mode and the symbols of its row too
+        if to is not None and same(to, current):
+            raise invalid([("version", f"{key} already runs {_name(to)}{chosen.words()}.")])
         row = db.version(conn, to["strategy"], to["version"]) if to else None
         base = db.version(conn, current["strategy"], current["version"]) if current else None
         ctx = evidence.Context(
@@ -230,9 +269,12 @@ async def _build(
         switch: dict[str, Any] | None = None
         if row is not None and to is not None:
             ref = _name(to)
+            if chosen.run_mode == choice.LIVE:
+                choice.require_demo(service, key)
+            await choice.require_symbols(settings, conn, service, key, ref, row["pins"], chosen)
             gates.append(_gate("reproducible", *evidence.reproducible(conn, ref)))
             gates.append(_gate("results_shown", *_shown(row)))
-            if target.action == ASSIGN:
+            if target.action == ASSIGN and not chosen.paper:
                 gates.append(
                     _gate(
                         "paper_stage",
@@ -244,7 +286,12 @@ async def _build(
                         _gate(
                             "sandbox_stage",
                             *evidence.sandbox_stage(
-                                ctx, conn, to["strategy"], to["version"], str(view["connector"])
+                                ctx,
+                                conn,
+                                to["strategy"],
+                                to["version"],
+                                str(view["connector"]),
+                                chosen.symbols,
                             ),
                         )
                     )
@@ -252,7 +299,9 @@ async def _build(
                     gates.append(
                         _gate(
                             "shadow_stage",
-                            *evidence.shadow_stage(ctx, conn, key, to["strategy"], to["version"]),
+                            *evidence.shadow_stage(
+                                ctx, conn, key, to["strategy"], to["version"], chosen.symbols
+                            ),
                         )
                     )
                 if live:
@@ -262,11 +311,12 @@ async def _build(
                             *evidence.holdout_looked_at(conn, to["strategy"], to["version"]),
                         )
                     )
-            switch = await _switch(settings, service, key, view, ref)
-            gates.append(_gate("trade_diff", *_diff(switch)))
-            gates.append(_gate("limits", not switch["problems"], _limits(switch)))
-            open_orders = await service.open_orders(key)
-            gates.append(_gate("no_open_orders", not open_orders, _open(open_orders, key)))
+            switch = await _switch(settings, service, key, view, ref, chosen.symbols)
+            gates.append(_gate("trade_diff", *_diff(switch, chosen.paper)))
+            if target.action == ROLLBACK or not chosen.paper:
+                gates.append(_gate("limits", not switch["problems"], _limits(switch)))
+                open_orders = await service.open_orders(key)
+                gates.append(_gate("no_open_orders", not open_orders, _open(open_orders, key)))
             interval = switch["interval"]
         else:
             assert base is not None  # noqa: S101 - an unassign has a version to leave
@@ -320,10 +370,12 @@ def _shown(row: Mapping[str, Any]) -> tuple[bool, str]:
     )
 
 
-def _diff(switch: Mapping[str, Any]) -> tuple[bool, str]:
+def _diff(switch: Mapping[str, Any], paper: bool) -> tuple[bool, str]:
     total = sum((Decimal(t["est_cost"]) for t in switch["trades"]), Decimal(0))
+    would = " it would send, on paper none is sent" if paper else ""
     return True, (
-        f"{switch['orders']} orders, estimated cost {_plain(total.quantize(Decimal('0.01')))} "
+        f"{switch['orders']} orders{would}, estimated cost "
+        f"{_plain(total.quantize(Decimal('0.01')))} "
         f"{switch['currency']}".rstrip()
     )
 
@@ -367,12 +419,14 @@ async def confirm(
 ) -> dict[str, Any]:
     """Record the change when every gate passes and the preview still holds. The gates and the
     account are read again: a refused confirm changes nothing and asks for a new preview."""
-    now = (clock or db.now)()
+    clock = clock or db.now
+    now = clock()
     found = await _build(settings, service, account, target, now)
     if found["preview_id"] != preview_id:
         raise StrategyGate(
             f"{found['account']} has changed since the preview "
-            "(the versions, the positions or the decision bar). Preview again."
+            "(the versions, the mode, the symbols, the positions or the decision bar). "
+            "Preview again."
         )
     failed = [g for g in found["gates"] if not g["ok"]]
     if failed:
@@ -387,6 +441,13 @@ async def confirm(
             raise StrategyGate(
                 f"{found['account']} has changed since the preview (the versions). Preview again."
             )
+        # The reads above may take until its bar closes. A row is never stored for a bar that may be
+        # decided already: that decision was made, and its orders sent, by the row before.
+        if db.stamp(clock()) >= found["effective_from"]:
+            raise StrategyGate(
+                f"{found['account']} has changed since the preview (the decision bar). "
+                "Preview again."
+            )
         db.add_assignment(
             conn,
             found["account"],
@@ -397,6 +458,8 @@ async def confirm(
             found["gates"],
             by,
             db.stamp(now),
+            run_mode=None if to is None else to["run_mode"],
+            symbols=None if to is None else to["symbols"],
         )
     found["confirmed"] = {"by": by, "at": db.stamp(now)}
     return found

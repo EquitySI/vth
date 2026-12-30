@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -22,7 +22,7 @@ import vector_trading
 from vector_trading.connectors.venues.split import SANDBOX_SUFFIX, SECOND_SANDBOX
 from vector_trading.services import alpha_sources, paper, strategy_run
 from vector_trading.services.settings import Settings
-from vector_trading.services.strategies import db, decide, versions
+from vector_trading.services.strategies import choice, db, decide, versions
 from vector_trading.services.strategies.errors import StrategyGate
 
 #: The gate numbers of section 12. A home may raise them, never lower them.
@@ -201,19 +201,27 @@ def _paper_sessions(settings: Settings, name: str, number: int) -> list[dict[str
 
 
 def _compare(
-    ctx: Context, ref: str, seen: Mapping[datetime, Mapping[str, float]]
+    ctx: Context,
+    ref: str,
+    seen: Mapping[datetime, Mapping[str, float]],
+    symbols: Iterable[str] | None = None,
 ) -> tuple[int, int]:
     """``(checked, matched)``: a decision is checked once the dataset holds its bar, and
     matches when every instrument's target is within ``match_tolerance`` of the version's
-    backtest on that bar."""
+    backtest on that bar. With chosen ``symbols`` only their targets are compared."""
     held = ctx.backtest(ref)
+    chosen = None if symbols is None else set(symbols)
+
+    def of(targets: Mapping[str, float]) -> Mapping[str, float]:
+        return targets if chosen is None else {s: w for s, w in targets.items() if s in chosen}
+
     tolerance = float(ctx.gates["match_tolerance"])
     checked = matched = 0
     for bar in sorted(seen):
         if bar not in held:
             continue
         checked += 1
-        matched += decide.within(seen[bar], held[bar], tolerance)
+        matched += decide.within(of(seen[bar]), of(held[bar]), tolerance)
     return checked, matched
 
 
@@ -310,12 +318,18 @@ def paper_stage(
 
 
 def _windows(
-    rows: list[dict[str, Any]], versions: set[tuple[str, int]], now: datetime
+    rows: list[dict[str, Any]],
+    versions: set[tuple[str, int]],
+    now: datetime,
+    symbols: Iterable[str] | None = None,
 ) -> list[tuple[datetime, datetime]]:
-    """When one of ``versions`` was active on an account, up to ``now``."""
+    """When one of ``versions`` was active on an account and sent its orders, up to ``now``: no time
+    on paper, and none of a row that did not run all of ``symbols`` (LIV-R31)."""
     out = []
     for index, row in enumerate(rows):
         if (row["strategy"], row["version"]) not in versions:
+            continue
+        if not choice.covers(choice.Choice.of(row), symbols):
             continue
         start = _time(row["effective_from"])
         end = _time(rows[index + 1]["effective_from"]) if index + 1 < len(rows) else now
@@ -331,13 +345,18 @@ def _venue(connector: str) -> str:
 
 
 def sandbox_progress(
-    ctx: Context, conn: sqlite3.Connection, name: str, number: int, connector: str
+    ctx: Context,
+    conn: sqlite3.Connection,
+    name: str,
+    number: int,
+    connector: str,
+    symbols: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """The sandbox stage on the line of ``name@number`` as numbers: the version active on a
     sandbox account of the venue of ``connector`` for ``sandbox_days`` days, with
     ``sandbox_fills`` filled orders and no decision that ended in an error. The best account
     counts: ``ok``, ``words``, ``days`` of ``need_days``, ``fills`` of ``need_fills``,
-    ``errors`` and the ``account``."""
+    ``errors`` and the ``account``. Only the time that ran all of the chosen ``symbols`` counts."""
     need_days, need_fills = int(ctx.gates["sandbox_days"]), int(ctx.gates["sandbox_fills"])
     members = {(name, version) for version in line(conn, name, number)}
     sandbox = [
@@ -349,7 +368,7 @@ def sandbox_progress(
     for view in sorted(sandbox, key=lambda v: v["key"]):
         key = view["key"]
         rows = db.assigned(conn, key, _stamp(ctx.now))["rows"]
-        windows = _windows(rows, members, ctx.now)
+        windows = _windows(rows, members, ctx.now, symbols)
         if not windows:
             continue
         days = sum(int((end - start).total_seconds() // 86_400) for start, end in windows)
@@ -400,23 +419,33 @@ def sandbox_progress(
 
 
 def sandbox_stage(
-    ctx: Context, conn: sqlite3.Connection, name: str, number: int, connector: str
+    ctx: Context,
+    conn: sqlite3.Connection,
+    name: str,
+    number: int,
+    connector: str,
+    symbols: Iterable[str] | None = None,
 ) -> tuple[bool, str]:
     """The sandbox stage on the line of ``name@number`` (:func:`sandbox_progress`) as the gate
     reads it: ``(ok, words)``."""
-    found = sandbox_progress(ctx, conn, name, number, connector)
+    found = sandbox_progress(ctx, conn, name, number, connector, symbols)
     return bool(found["ok"]), str(found["words"])
 
 
 def shadow_stage(
-    ctx: Context, conn: sqlite3.Connection, account: str, name: str, number: int
+    ctx: Context,
+    conn: sqlite3.Connection,
+    account: str,
+    name: str,
+    number: int,
+    symbols: Iterable[str] | None = None,
 ) -> tuple[bool, str]:
     """The shadow stage of a refit: ``shadow_decisions`` dry-run decisions of the refit on the
-    account, every one matching its backtest."""
+    account, every one matching its backtest, on the chosen ``symbols`` where there are some."""
     need = int(ctx.gates["shadow_decisions"])
     found = db.decisions_of(conn, account, (name, number), dry_run=True)
     seen = {_time(row["bar"]): row["targets"] for row in found}
-    checked, matched = _compare(ctx, f"{name}@{number}", seen) if seen else (0, 0)
+    checked, matched = _compare(ctx, f"{name}@{number}", seen, symbols) if seen else (0, 0)
     ok = len(seen) >= need and checked == len(seen) and matched == checked
     if ok:
         return True, f"{matched} of {need} dry-run decisions matched on {account}"

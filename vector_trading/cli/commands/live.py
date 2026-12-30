@@ -61,6 +61,9 @@ def _bar(text: str | None, label: str = "--bar") -> datetime | None:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+_MODE = {"paper": "paper: no order is sent"}
+
+
 def _text(data: dict[str, Any]) -> str:
     from vector_trading.cli import render
 
@@ -70,7 +73,7 @@ def _text(data: dict[str, Any]) -> str:
             ("bar", data["bar"]),
             ("strategy" if data["strategy"] else "alpha", data["alpha"]),
             ("account", data["account"]),
-            ("mode", "dry run" if data["dry_run"] else "LIVE"),
+            ("mode", _MODE.get(data["run_mode"], "dry run") if data["dry_run"] else "LIVE"),
             ("max order value", limits["max_order_value"]),
             ("max orders/bar", limits["max_orders_per_bar"]),
             ("environment", limits["environment"]),

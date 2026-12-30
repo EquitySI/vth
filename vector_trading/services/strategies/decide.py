@@ -10,7 +10,7 @@ on the bars up to it: that is what ``targets_by_bar`` gives the stages to compar
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -30,6 +30,7 @@ from vector_trading.services.paper import (
     undecided,
 )
 from vector_trading.services.settings import Settings
+from vector_trading.services.strategies import choice
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ class VersionSignal:
     signal: SignalBar
     #: Each member's weighted target of each symbol at the bar.
     members: dict[str, dict[str, float]]
-    #: The net target of each symbol: the members' targets added up.
+    #: The net target of each symbol: the members' targets added up, 0 for one that is not chosen.
     net: dict[str, float]
 
 
@@ -53,6 +54,7 @@ def signal_version(
     max_order_value: float | None = None,
     max_orders_per_bar: int | None = None,
     leave_out_bad: bool = False,
+    symbols: Iterable[str] | None = None,
 ) -> VersionSignal:
     """The targets and order intents of ``run`` at the closed bar ``bar`` (the newest by
     default) of its own dataset, against an account that holds ``holdings`` and ``cash``.
@@ -60,7 +62,9 @@ def signal_version(
     The profile, the backtest settings and the risk settings are the ones the version pins.
     ``holdings`` maps a symbol to ``(signed qty, average price or None)``; a missing price is
     the bar's close. ``leave_out_bad`` is that of :func:`~vector_trading.services.paper.signal_bar`:
-    a bar with a bad price counts as missing, and without a good one nothing is decided."""
+    a bar with a bad price counts as missing, and without a good one nothing is decided.
+    ``symbols`` are the ones a person chose (section 10.6): the version decides on its whole
+    dataset, then every other symbol has the target 0."""
     bad: dict[str, list[BadBar]] = {}
     if leave_out_bad:
         panel, bad = load_priced(settings, run.dataset, run.profile)
@@ -90,12 +94,12 @@ def signal_version(
     if last is None:
         raise ConfigError(f"bar {_iso(bar) if bar else 'the newest bar'} is before the first bar.")
     members = run.targets(panel, last)
-    net = run.net(members)
-    times, symbols = panel["datetime"].to_list(), panel["symbol"].to_list()
+    net = choice.only(run.net(members), symbols)
+    times, names = panel["datetime"].to_list(), panel["symbol"].to_list()
     bars: dict[str, tuple[float, float, float, float, float]] = {}
     for when, symbol, open_, high, low, close, volume in zip(
         times,
-        symbols,
+        names,
         panel["open"].to_list(),
         panel["high"].to_list(),
         panel["low"].to_list(),

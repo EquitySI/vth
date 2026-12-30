@@ -4,7 +4,10 @@ gate of Spec 40 section 10.3 has come, as numbers.
 An account runs one strategy version at a time (``account_assignments``). An alpha runs as a
 strategy of one member: the slot calls a version of one member an ``alpha`` slot, and an
 alpha's choice is the newest saved version whose only member it is. A portfolio has no route
-in the engine: it is listed as a source for ``later`` and cannot be chosen.
+in the engine: it is listed as a source for ``later``, with its reason, and gives no choice.
+
+A person also chooses Paper or Live, and the symbol where the version leaves it open (section 10.6,
+``strategies.choice``). ``run_mode`` is that mode; ``mode`` is the kind of the account, as before.
 
 Nothing here writes or sends. The change itself is ``strategies assign`` (preview, then
 ``--confirm``) and the stop is ``strategies unassign``: the same gates, the same records. There
@@ -25,10 +28,11 @@ from datetime import datetime
 from typing import Any
 
 from vector_trading.services.settings import Settings
+from vector_trading.services.strategies import choice as chosen_by
 from vector_trading.services.strategies import db, evidence
-from vector_trading.services.strategies.assign import Service
+from vector_trading.services.strategies.assign import Service, same
 
-SOURCES = ("alpha", "strategy")
+SOURCES = ("alpha", "strategy", "portfolio")
 PORTFOLIO_LATER = "A portfolio has no route in the engine yet: it is drawn for later."
 #: The commands that change the slot: the only path, with every gate.
 CHANGE = {"assign": "strategies assign", "stop": "strategies unassign", "no_gates": False}
@@ -58,8 +62,10 @@ def gates(
     name: str,
     number: int,
     view: Mapping[str, Any],
+    symbols: tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
-    """The run slot's gates of ``name@number`` on the account ``view``, with their counts."""
+    """The run slot's gates of ``name@number`` on the account ``view``, with their counts. With
+    chosen ``symbols`` only the sandbox time that ran them counts."""
     live = view["environment"] == "LIVE"
     ok, words = evidence.reproducible(conn, f"{name}@{number}")
     out = [_gate("reproduce", ok, [], words)]
@@ -85,7 +91,7 @@ def gates(
             paper["bars_on"],
         )
     )
-    sandbox = evidence.sandbox_progress(ctx, conn, name, number, str(view["connector"]))
+    sandbox = evidence.sandbox_progress(ctx, conn, name, number, str(view["connector"]), symbols)
     out.append(
         _gate(
             "sandbox",
@@ -155,21 +161,23 @@ def _alone(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
 
 
 def _targets(
-    ctx: evidence.Context, pins: Mapping[str, Any], seen: dict[str, list[str]]
+    ctx: evidence.Context,
+    conn: sqlite3.Connection,
+    pins: Mapping[str, Any],
+    seen: dict[str, list[str]],
 ) -> dict[str, Any]:
     """Where a version trades: the symbols of the dataset it pins, as this machine holds it
-    (``[]`` when the dataset is not here). ``seen`` keeps each dataset's symbols for one call."""
-    from vector_trading.errors import ConfigError, DataError
-    from vector_trading.services import data as data_service
-
+    (``[]`` when the dataset is not here), and whether the person picks one of them (``pick``) or
+    it runs on all (``fixed``). ``seen`` keeps each dataset's symbols for one call."""
     dataset = str((pins.get("data") or {}).get("dataset") or "")
-    if dataset and dataset not in seen:
-        try:
-            found = data_service.dataset_info(ctx.settings, dataset).get("symbols") or []
-        except (ConfigError, DataError, OSError):
-            found = []
-        seen[dataset] = [str(symbol) for symbol in found]
-    return {"mode": "fixed", "symbols": list(seen.get(dataset, [])), "futures": False}
+    if dataset not in seen:
+        seen[dataset] = chosen_by.dataset_symbols(ctx.settings, pins)
+    symbols = seen[dataset]
+    return {
+        "mode": "pick" if chosen_by.leaves_open(conn, pins, symbols) else "fixed",
+        "symbols": list(symbols),
+        "futures": chosen_by.futures(pins),
+    }
 
 
 def _choice(
@@ -207,7 +215,7 @@ def _choice(
         "description": row.get("note") or "",
         "members": len(pins["members"]),
         "metrics": _metrics(pins["metrics"]["out_of_sample"]),
-        "targets": _targets(ctx, pins, {} if seen is None else seen),
+        "targets": _targets(ctx, conn, pins, {} if seen is None else seen),
         "research_only": False,
         "gates": gates(ctx, conn, row["strategy"], row["version"], view),
     }
@@ -228,6 +236,8 @@ def choices(
     backtest's metrics."""
     words = query.strip().lower()
     seen: dict[str, list[str]] = {}
+    if source == "portfolio":  # the row of ``sources`` says why there is none
+        return []
     if source == "strategy":
         rows = [r for r in _newest(conn) if words in r["strategy"].lower()]
         return [_choice(ctx, conn, view, "strategy", r["strategy"], r, seen=seen) for r in rows]
@@ -242,8 +252,7 @@ def choices(
 
 def _record(conn: sqlite3.Connection, key: str, active: Mapping[str, Any]) -> dict[str, Any] | None:
     for row in db.assignments(conn, key, 1_000):
-        same = (row["strategy"], row["version"]) == (active["strategy"], active["version"])
-        if same and row["effective_from"] == active["effective_from"]:
+        if same(active, row) and row["effective_from"] == active["effective_from"]:
             passed = sum(1 for g in row["gates"] if g.get("ok"))
             return {
                 "preview_id": row["preview_id"],
@@ -279,13 +288,14 @@ def _slot(
     row = db.version(conn, name, number)
     members = [m["alpha"] for m in row["pins"]["members"]]
     alone = len(members) == 1
-    signal, symbols = _signal(db.decisions_of(conn, key, (name, number), dry_run=False))
+    chosen = chosen_by.Choice.of(active)
+    signal, symbols = _signal(db.decisions_of(conn, key, (name, number), dry_run=chosen.paper))
     current, previous = state["current"], state["previous"]
     back = (
         current is not None
         and previous is not None
         and previous["strategy"] is not None
-        and (previous["strategy"], previous["version"]) != (current["strategy"], current["version"])
+        and not same(previous, current)
     )
     return {
         "account": key,
@@ -297,10 +307,12 @@ def _slot(
         "member_names": members[:MAX_MEMBER_NAMES],
         "symbols": symbols,
         "mode": "live" if view["environment"] == "LIVE" else "paper",
+        "run_mode": chosen.mode,
+        "picked": chosen.document()["symbols"],
         "since": active["effective_from"],
         "last_signal": signal,
         "record": _record(conn, key, active),
-        "gates": gates(ctx, conn, name, number, view),
+        "gates": gates(ctx, conn, name, number, view, chosen.symbols),
         "can_roll_back": back,
         "later": False,
     }
@@ -314,6 +326,8 @@ def _pending(state: Mapping[str, Any]) -> dict[str, Any] | None:
         "strategy": found["strategy"],
         "version": found["version"],
         "effective_from": found["effective_from"],
+        "run_mode": None if found["strategy"] is None else chosen_by.Choice.of(found).mode,
+        "picked": chosen_by.Choice.of(found).document()["symbols"],
     }
 
 
@@ -359,5 +373,6 @@ async def read(
         ],
         "source": source,
         "choices": found,
+        "modes": chosen_by.modes(service, key),
         "change": dict(CHANGE),
     }

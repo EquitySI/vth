@@ -503,7 +503,7 @@ def run_ended(
         "info" if done else "warning",
         name,
         run_id,
-        f"/runs/{run_id}",
+        f"/research/runs/{run_id}",
         lambda count: (
             f"{title} of {name} {word}" if count == 1 else f"{count} runs of {name} {word}"
         ),
@@ -558,7 +558,7 @@ def paper_stopped(
         _STOP_SEVERITY[reason],
         session,
         session,
-        "/paper",
+        "/research/runs?kind=paper",
         f"Paper session {session} stopped{ending}",
         message,
         {
@@ -583,7 +583,7 @@ def paper_paused(
         "warning",
         session,
         session,
-        "/paper",
+        "/research/runs?kind=paper",
         f"Paper session {session} paused itself",
         f"{errors} alpha errors in a row; the last: {why}. The session waits, paused.",
         {"session": session, "alpha": alpha, "errors": errors, "last_error": last_error},

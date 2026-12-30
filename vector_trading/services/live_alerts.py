@@ -209,5 +209,5 @@ class LiveAlerts:
             **why,
             "bar": (state.get("bar") or {}).get("at"),
         }
-        link = f"/connectors?account={key}"
+        link = f"/live/accounts?account={key}"
         self._alerts.record(kind, severity, key, key, link, f"{key} {did}", message, details)
