@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -216,18 +216,30 @@ three reruns.
   a rerun.
 - Not covered: a MARKET child on a venue that has MARKET but not its DAY. It goes out as before.
 
-### 3.3 The market data append
+### 3.3 The market data append and the period of a read
 
 | ID | Rule |
 |---|---|
 | `DATA-R1` | `append_bars` upserts on (symbol, datetime), so the same batch twice writes once. It writes only bars with end ≤ now, and never before that symbol's first bar. It returns the number of rows that are new or changed; a row identical to the stored one is not counted |
+| `DATA-R2` | A start or an end without an offset is UTC. The time zone of the computer never changes which bars are read |
+| `DATA-R3` | An end that is only a date keeps every bar stamped up to and including 00:00:00 UTC of the next day, and no later one |
+| `DATA-R4` | A bound with an offset is that instant; the bar stamped exactly there is kept |
+| `DATA-R5` | A stored run is given back only for a request whose end is the same instant, and no stored row changes |
 
-The test writes real datasets and works out each bar on its own: the last update that may be written,
+The test of DATA-R1 writes real datasets and works out each bar on its own: the last update that may be written,
 else the stored bar. It sends a batch, the same batch again, another batch, and the first one
 backwards, with `now` exactly at a bar's end and one second beside it. A symbol that is new in the
 dataset starts at the first bar of the dataset. The number `append_bars` returns is compared with the
 rows that differ from the stored ones. Not covered: what a source sends, a price of 0 or less, and two
 writers at a time.
+
+The tests of DATA-R2 to DATA-R4 (`tests/logic/test_period_rules.py`) set the time zone of the process to
+UTC, Asia/Ho_Chi_Minh or America/New_York and read one dataset, with bars at midnight, at 07:45 UTC, on each hour
+and a second around each midnight, through `load_panel`, `read_frame` and the cut of `data query`. They
+work out in whole nanoseconds which bars are due. The test of DATA-R5 stores a run for each of many ends,
+under the text an earlier version put into the key, and asks with a drawn end for a stored run: only one
+whose end was written `...Z` at the same instant is given back. Not covered: a system without
+`time.tzset` (Windows), where these tests skip, and a fraction of a second finer than a microsecond.
 
 ### 3.4 An agent's orders
 
