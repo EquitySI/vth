@@ -723,7 +723,7 @@ def test_an_unquoted_date_is_the_text_of_its_flag(
     if key == "test_start":
         assert stored["split"]["test_start"] == text
     elif key == "end":
-        assert stored["to"] == text
+        assert stored["to"] == "2024-01-17T00:00:00Z"  # the whole day, as an instant
     else:
         assert stored["config"]["start"] is not None
     quoted_file = _experiment(home, BASE + f'{key}: "{text}"')
