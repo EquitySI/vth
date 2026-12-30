@@ -282,3 +282,43 @@ def test_the_symbol_lookup_reads_only_succeeded_backtests_of_the_alpha(store: St
         ("baba000000000001", ["BTCUSDT"]),
     ]
     assert set(found[0]) == {"id", "dataset", "profile", "created", "symbols"}
+
+
+# ------------------------------------------------------------------ a combination of the candidates
+
+
+#: Five candidates whose daily returns do not move together.
+FIVE = {"aa": 1.0, "bb": 2.3, "cc": 0.7, "dd": 1.7, "ee": 2.9}
+
+
+def _five(store: Store, days: int = 400, **over: Any) -> list[str]:
+    for k, (name, seed) in enumerate(FIVE.items()):
+        _run(store, f"caca00000000000{k}", name, ["BTCUSDT"], days=days, seed=seed, **over)
+    return list(FIVE)
+
+
+def _daily(seed: float, days: int) -> list[float]:
+    """The daily returns of ``_equity``."""
+    levels = [CASH, *_equity(seed, days)]
+    return [b / a - 1 for a, b in zip(levels, levels[1:], strict=False)]
+
+
+def test_equal_weights_of_five_uncorrelated_candidates(
+    store: Store, pbt: Callable[..., Any]
+) -> None:
+    names = _five(store)
+
+    combined = _ok(returns(pbt, *names, extra=("--method", "equal")))["combined"]
+
+    assert [f["fold"] for f in combined["folds"]] == [0, 1]
+    for fold in combined["folds"]:
+        assert fold["train"]["days"] == 252 and fold["test"]["days"] == 63
+        assert [m["candidate"] for m in fold["members"]] == names
+        assert all(m["weight"] == pytest.approx(0.2) for m in fold["members"])
+    # the 126 test days are the last of the 400, and a day's return is the mean of the five
+    daily = [_daily(seed, 400)[-126:] for seed in FIVE.values()]
+    level, expected = 10_000.0, []
+    for row in zip(*daily, strict=True):
+        level *= 1 + sum(row) / 5
+        expected.append(level)
+    assert combined["series"]["equity"] == pytest.approx(expected)
