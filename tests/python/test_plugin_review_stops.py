@@ -109,6 +109,19 @@ def test_a_page_names_its_tab_by_its_title(
     assert asked == [("equitysi/yahoo-chart", "1.1.0")]
 
 
+def test_a_name_is_cut_and_holds_no_control_character(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name is the author's text: it is made safe to show, as every other text of a plugin."""
+    title = "Bell\x07\x1b[31m " + "x" * 300
+    layout = type("Layout", (), {"current": "1.0.0"})()
+    monkeypatch.setattr(plugin_change_rules, "installed", lambda _id: layout)
+    monkeypatch.setattr(plugin_change_rules, "manifest_at", lambda *_: {"title": title})
+    [stop] = stops_of_removal(settings, "js", "kimnt93/bell")
+    assert stop["name"].startswith("Bell") and stop["name"].isprintable(), stop
+    assert len(stop["name"]) == 200
+
+
 @pytest.mark.parametrize(
     ("kind", "plugin_id"),
     [
