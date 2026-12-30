@@ -108,6 +108,9 @@ SPINS = 20_000
 PATIENCE = 60.0
 #: An answer that comes late comes this many seconds after the session gave its call up.
 LATE = 6
+#: While the venue holds an answer, the clock moves by this many seconds between two looks of the session:
+#: each deadline is a multiple of it, so a question that is asked at once is given up exactly in time.
+TICK = 20
 
 
 class Died(BaseException):
@@ -165,6 +168,7 @@ class Held:
     loop: asyncio.AbstractEventLoop
     answer: asyncio.Event
     refuses: bool  # it refuses the sign-in
+    since: float  # when the question was asked
     at: float  # when the answer comes: it moves with the clock for as long as the session waits
 
 
@@ -213,7 +217,7 @@ class World:
             if self.held is not None and self.held.at <= until:
                 self.book.now = self.held.at
                 if self.held.refuses:
-                    self.note("refused", said="late")
+                    self.note("refused", said=self.held.since)
                 self.release()
             self.book.now = until
 
@@ -280,7 +284,8 @@ class World:
 
         def wait(timeout: float | None = None) -> bool:
             if self.held is not None:
-                self.book.now += 1  # second by second, so the session meets its deadline exactly
+                waited = self.book.now - self.held.since
+                self.book.now += TICK - waited % TICK
                 self.held.at = self.book.now + LATE
                 return ended(0)
             until = time.monotonic() + PATIENCE
@@ -309,7 +314,8 @@ class World:
             await asyncio.Event().wait()
         if what in LATES:
             answer, refuses = asyncio.Event(), what == "refused late"
-            self.held = Held(asyncio.get_running_loop(), answer, refuses, self.book.now + LATE)
+            now = self.book.now
+            self.held = Held(asyncio.get_running_loop(), answer, refuses, now - 1, now + LATE)
             self.hangs.set()
             await answer.wait()
             if refuses:
