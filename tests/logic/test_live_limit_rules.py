@@ -10,6 +10,10 @@ holds, never by what the session says of itself. ``LIV-R23``: who may use this p
 from __future__ import annotations
 
 import inspect
+import json
+import os
+import subprocess
+import sys
 from collections import Counter
 from collections.abc import Coroutine, Iterator
 from datetime import UTC, datetime, timedelta
@@ -21,10 +25,11 @@ from typing import Any, NamedTuple
 import pytest
 from python import venue_double
 
+from logic import limit_cases, resting_world, saved
 from logic.every import Drawn, drawn, every
 from logic.live_world import HOUR, Story, named
 from logic.resting_world import MOMENTS, Rest, RestingWorld, played
-from logic.test_live_session_rules import r10, r14, r15, r19, story_of
+from logic.test_live_session_rules import difference, r10, r14, r15, r19, story_of
 from vector_trading.connectors import registry
 from vector_trading.connectors.models import OrderRequest, OrderType, Side, TimeInForce
 from vector_trading.errors import ConfigError
@@ -186,6 +191,13 @@ def test_a_scaled_close_is_the_price_it_stands_for() -> None:
             assert live_orders.limit_price(side, clean, Decimal("0.01")) == clean
 
 
+def test_saved_limit_answers() -> None:
+    """The real code answers as the proved model of ``proofs/lean/Limit`` did."""
+    for case, expected in saved.answers("limit"):
+        got = limit_cases.answer(case)
+        assert got == expected, f"{case}, expected {expected}, got {got}. {saved.ADVICE}"
+
+
 # -- LIV-R22: no order rests under a new decision ----------------------------------------------------
 
 #: How often a session calls each new port within a story, about.
@@ -282,7 +294,7 @@ ONE = Story(orders=1, bars=3)
     Rest(ONE._replace(plan={("cancel", 1): "not sent"})),
     Rest(ONE._replace(plan={("cancel", 1): "dies after"})),
     Rest(ONE._replace(plan={("open", 1): "in doubt"})),
-    parts=2,
+    parts=4,
 )
 def test_liv_r22_no_order_rests_under_a_new_decision(case: Rest) -> None:
     with played(case) as world:
@@ -345,6 +357,39 @@ def test_a_process_that_dies_at_any_step_leaves_no_order_under_a_new_bar() -> No
                 with played(base._replace(story=base.story._replace(plan=plan))) as world:
                     for check in (r22, goes_on, r10, r14):
                         check(world)
+
+
+# -- the recorded runs of LIV-R22 --------------------------------------------------------------------
+
+TESTS = Path(__file__).resolve().parents[1]
+SAVED = Path(__file__).parent / "saved" / "live_limit"
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[dict[str, Any]]]:
+    """What the recorder writes for the gate. It runs on its own, because it forks."""
+    folder = tmp_path_factory.mktemp("runs")
+    path = os.pathsep.join([str(TESTS), str(TESTS.parent)])
+    command = [sys.executable, "-m", "logic.resting_world", str(folder)]
+    subprocess.run(
+        command, cwd=TESTS.parent, env={**os.environ, "PYTHONPATH": path}, check=True, timeout=100
+    )
+    return {
+        file.stem: [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+        for file in folder.glob("*.ndjson")
+    }
+
+
+def test_saved_live_limit_runs(recorded: dict[str, list[dict[str, Any]]]) -> None:
+    """The runs that ``proofs/tla/LiveLimit.tla`` accepted are still what the session does, and a death
+    that the tests above raise tells the same story as a killed process."""
+    kept = {file.stem: json.loads(file.read_text("utf-8")) for file in SAVED.glob("*.json")}
+    assert sorted(kept) == sorted(recorded) == sorted(resting_world.RUNS), saved.ADVICE
+    for name, lines in recorded.items():
+        wrong = difference(kept[name], lines)
+        assert not wrong, f"the run {name}, {wrong}. {saved.ADVICE}"
+        wrong = difference(lines, resting_world.record(name, killed=False))
+        assert not wrong, f"the run {name}, {wrong}"
 
 
 # -- LIV-R23: who uses this price --------------------------------------------------------------------

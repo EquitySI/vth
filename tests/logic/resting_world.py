@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 from python.venue_double import serve_all
 
 from logic import live_world
-from logic.live_world import DEATHS, HOUR, MEMORY, Book, Event, Service, Story, World, named
+from logic.live_world import DEATHS, HOUR, MEMORY, REF, Book, Event, Service, Story, World, named
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorError,
@@ -30,7 +30,7 @@ from vector_trading.connectors.errors import (
     UnknownOrderState,
     VenueUnavailable,
 )
-from vector_trading.services import live_session_base
+from vector_trading.services import live, live_session_base
 
 #: What can happen at a call of each port, besides that it works.
 MOMENTS: dict[str, tuple[str, ...]] = {
@@ -72,8 +72,16 @@ class RestingWorld(World):
     def service(self, abandoned: Any) -> Service:
         return RestingService(self, abandoned)
 
+    def note(self, what: str, bar: int = -1, number: int = -1, said: Any = None) -> None:
+        """An order is at the venue at the moment of its event, also when the process dies there."""
+        moment = self.story.plan.get((what, self.book.calls[what]))
+        there = what == "submit" and said and moment != "signed out"
+        super().note(what, bar, number, there if what == "submit" else said)
+        if there:
+            self.arrives(live.client_order_id(REF, live_world.moment(bar * HOUR), "HPG", number))
+
     def arrives(self, order_id: str) -> None:
-        """The order is at the venue and rests there."""
+        """The order rests at the venue."""
         book, fills = self.book, self.case.fills
         after = fills[len(book.since) % len(fills)]
         book.since[order_id] = book.now
@@ -127,17 +135,9 @@ class RestingWorld(World):
 
 
 class RestingService(Service):
-    """The connector service with the two calls that a venue without MARKET orders needs."""
+    """The connector service with the list of open orders and the cancel."""
 
     _world: RestingWorld
-
-    async def submit(self, key: str, order_id: str) -> dict[str, Any]:
-        world, before = self._world, self._world.book.venue.get(order_id, 0)
-        try:
-            return await super().submit(key, order_id)
-        finally:
-            if world.book.venue.get(order_id, 0) > before and order_id not in world.book.since:
-                world.arrives(order_id)
 
     async def open_orders(self, key: str) -> list[dict[str, Any]]:
         world = self._world
