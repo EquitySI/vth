@@ -162,6 +162,31 @@ def test_a_manifest_that_cannot_be_read_gives_null_and_the_description_still_com
     assert entry["changes"] == [{"version": "1.0.0", "text": "First release."}]
 
 
+@pytest.mark.parametrize("size", [128_000, 128_001])
+@pytest.mark.parametrize("kind", ["page", "connector", "dataset recipe"])
+def test_a_manifest_is_read_up_to_128_000_bytes(
+    machine: Machine,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    size: int,
+) -> None:
+    """One for each shape that has a manifest, filled up with spaces: only its size is wrong."""
+    fake_vendor.serve(monkeypatch, "binance")
+    entry, package, name, needs = TABLE[kind]
+    more = {} if package is None else {"package": package}
+    machine.publish(_line(entry, {"version": "1.0.1", "commit": NEW}, **more))
+    text = FILES[kind].ljust(size)
+    assert len(text.encode()) == size
+    _put(machine, entry, name, text)
+    answer = machine.entry(package or entry.partition("/")[2])
+    read = size == 128_000
+    assert answer["needs"] == (needs if read else None)
+    assert (answer["recipe"] is not None) == (read and kind == "dataset recipe")
+    # the rest of the page answers all the same
+    assert (answer["readme"]["state"], answer["description"]) == ("ready", "text\n")
+    assert answer["changes"] == [{"version": "1.0.0", "text": "First release."}]
+
+
 REQUEST = {"source": "synthetic", "market": "synthetic", "interval": "1d", "start": "2026-01-01"}
 
 
