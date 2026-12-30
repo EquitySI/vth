@@ -672,6 +672,20 @@ The end of `vth connectors watch <id>:<account>` ([Spec 33](../../specs/33_LIVE_
   `changed` (`parts: list[enum(orders,account)]`, sent after vth has read that part again). They hold no amount,
   symbol, order id or account number.
 
+### 4.56 An assignment: `vt.strategies.assign.v1`, `vt.strategies.history.v1`, `vt.live.slot.v1`, `vt.live.run.v1`
+
+What a person chose with `strategies assign --mode` and `--symbol` ([Spec 40](../../specs/40_STRATEGIES.md) §10.6).
+The whole documents are in Spec 40 §11.5 and §10.6 and in [12_live.md](12_live.md) §2. All of these fields were
+added; a document of an older vth has none of them.
+
+- `vt.strategies.assign.v1`: `from` and `to` are `{strategy: str, version: int, run_mode: enum(paper,live)?, symbols: list[str]?}`
+  or `null`. `run_mode: null` was not chosen and runs live; `symbols: null` runs on every symbol of the version.
+- `vt.strategies.history.v1`: each item has the same `run_mode` and `symbols`.
+- `vt.live.slot.v1`: `slot.run_mode: enum(paper,live)`, `slot.picked: list[str]?`, `pending.run_mode` and
+  `pending.picked` (both `null` when the change takes the version away), `choices[].targets = {mode: enum(pick,fixed),
+  symbols: list[str], futures: bool}` and `modes: list[{mode: enum(paper,live), available: bool, reason: str?}]`.
+- `vt.live.run.v1`: `run_mode: enum(paper,live)?`.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

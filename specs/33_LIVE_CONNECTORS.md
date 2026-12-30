@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); its section 14.9, the session that runs around the clock (CCR-33-12, CCR-33-14), is built but for the orders of a venue without MARKET orders (`LIV-R21` to `LIV-R23`); its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), and its section 14.12, the event stream of an account (CCR-33-17). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7), and so is its section 14.8, the live session runner, for demo accounts only (CCR-33-10); its section 14.9, the session that runs around the clock (CCR-33-12, CCR-33-14), is built but for the orders of a venue without MARKET orders (`LIV-R21` to `LIV-R23`); its section 14.10, agents that trade demo accounts, is built (CCR-33-11), and so are its section 14.11, who may order (CCR-33-13), its section 14.12, the event stream of an account (CCR-33-17), and its section 14.13, a session on paper or live (CCR-33-25). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`, `stream.py`), `vector_trading/connectors/venues/` (the id rule, the host fence and the venue table), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -991,8 +991,9 @@ runner of a live session passes `limit_at_close` (14.9, `LIV-R21` to `LIV-R23`).
 **Strategy versions** (built, [Spec 40](40_STRATEGIES.md) section 10): `--strategy NAME@V`, in
 place of `--alpha`, decides with a saved version. On an account with an assigned version, `live run`
 decides with that version and refuses `--alpha`, and with `--live` it refuses a `--strategy` that is
-not the active one. `vt.live.run.v1` gains `strategy`, `members` (each member's weighted targets)
-and `switch_deferred`, and each decision is a row of `strategy_decisions`. The guard stays in `ConnectorService` (14.4, rule
+not the active one. `vt.live.run.v1` gains `strategy`, `members` (each member's weighted targets),
+`switch_deferred` and `run_mode` (`paper`, `live`, or null without an assignment), and each decision is a row of `strategy_decisions`.
+While the row in force at the bar is on paper, `--live` sends nothing: the report has `dry_run: true` (14.13). The guard stays in `ConnectorService` (14.4, rule
 3).
 
 ### 10.2 `vth live drift` (read only)
@@ -1137,6 +1138,7 @@ output.
 | CCR-33-22 | Sections 10 and 14.12 (#1327): the command `vth connectors watch` (`vt.connectors.watch.v1`, the events `state` and `changed`) runs `ConnectorService.watch` through the existing stream route; an event names a part and holds no figure. A connection without a message for 300 seconds is asked with an empty ping frame and stays when a pong comes within 20 seconds; before, it was closed. The watch ends when the account is removed, and a close waits at most 3 seconds for the venue. `watch`, `WatchUpdate`, the four methods of `StreamsEvents`, the reads, the journals and every plugin do not change; no new route and no contract revision bump. | Spec 33 |
 | CCR-33-23 | Sections 5.6, 5.7 and 14.9 (#1342): an order without an answer is "result unknown", and `vth connectors orders` looks it up on a proved demo account by reading only: from 90 s to 24 hours after its line, 5 orders in one call, 10 s each. `unknown` of `vt.connectors.orders.v1` also lists an order whose audit row has no answer of the venue. What is found is a `settled` line of the session journal, in its present form, and gives the order its name in `remember_orders`. No key, command or code is new. `submit`, `cancel`, `settle`, the send journal, the audit, the caps and the halt file do not change; at most 5 more `GET` look-ups in one call, to the same host, and no contract revision bump. | Spec 33 |
 | CCR-33-24 | Sections 10.1 and 14.9 ([D-154](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1212): a live session on a venue without MARKET orders. `run_live` gets the parameter `order_style`, by default `market`; the session runner passes `limit_at_close` when the connector declares no `MARKET`, and a service that is not in demo-only mode is refused it. The state file gets the key `cancels`; a file without it reads as none. `bar.reason` gets the text `an earlier order is still open`, and `problems[].field` of a rejected intent the value `max_order_value`. `live run`, `submit`, `cancel`, the guard, the caps, the send journal, the demo check and the halt file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-25 | Sections 10.1 and 14.13 (#1308): an assignment on paper or live. `vt.live.run.v1` gains `run_mode`; while the row in force at the bar is on paper `live run` sends nothing, also with `--live`, and `live start` runs as a dry run. The `plan` of the standing request may hold `params.slot`; a request without it reads as before. A session ends at the first bar whose row differs from the one it was started with. `submit`, `cancel`, the guard, the caps, the send journal, the demo check and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1973,6 +1975,27 @@ number, is in a log or an error.
 
 The rules `EVT-R1` to `EVT-R6` are in `logic.json`, with tests in `tests/logic/test_stream_rules.py`. What a
 venue does with two connections of one account from two processes is not covered: each process has its own.
+
+### 14.13 A session on paper or live (built, CCR-33-25)
+
+> Built (FINAL-64, #1308), `services/live_choice.py`. What a person chooses, and its gates, are in
+> [Spec 40](40_STRATEGIES.md) section 10.6. The rules are `LIV-R25`, `LIV-R28` and `LIV-R30`
+> ([Spec 43](43_LOGIC_PROOF.md) section 3.19).
+
+`vth live start` works for a slot on paper too, on the same demo accounts. Such a session needs a version that is
+reproduced and no paper stage. It decides every bar as a dry run and sends no order; its report is taken only
+with `run_mode: "paper"`, and its orders are not counted under `orders`.
+
+- **What it was started with.** The plan of the standing request (14.9) holds the mode and the symbols under
+  `params.slot`. The parameters of a version are pinned, so its plan has no other ones. A version that runs live on
+  all its symbols has no `slot`, as every request of before.
+- **A change** of the version, the mode or the symbols ends the session at the first bar whose row differs,
+  with `LIVE_SESSION_ERROR`. Nothing is sent on that bar, and the person starts the session again. So a session that
+  was started on paper never sends. A row that says `live` in place of nothing is no change.
+- **Where it looks**: before it decides a bar, after a bar it leaves out, right before each order leaves, and at a
+  comeback, which starts nothing when the account runs something else.
+- **An order that an earlier session left open** is still cancelled once at the next bar (`LIV-R22`), also on
+  paper: it is the only write of such a session.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 

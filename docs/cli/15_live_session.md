@@ -66,7 +66,8 @@ vth paper start --alpha steady --feed dataset:btc_1h:follow --max-order-value 10
 
 The live session takes its parameters, market profile and risk settings from the newest such paper
 session. An account that runs a strategy version ([Spec 40](../../specs/40_STRATEGIES.md) section 10.3)
-needs the paper stage of that version instead. When the paper database is locked by another program or
+needs the paper stage of that version instead. A version that was assigned with `--mode paper` needs none: it must
+only be reproduced (`vth strategies reproduce NAME@V`), and its session sends no order. When the paper database is locked by another program or
 damaged, the start says that the paper stage could not be read. No bars are missing then: try again.
 
 ## 2. `vth live start`
@@ -97,6 +98,10 @@ that stops does not end it. After a crash of its process or a restart of the PC 
 When nothing follows the dataset, the command says so: `No feed keeps 'btc_1h' current. Run: vth data
 follow btc_1h`. The session runs and waits for bars.
 
+- **On paper** (`vth strategies assign ACCOUNT NAME@V --mode paper`) the session decides every bar and sends no
+  order; `counts.orders` stays 0. Such a session does not count as paper evidence: `vth paper start` does.
+- **After a change** of the version, the mode or the symbols the session ends at the first bar of the change with
+  `LIVE_SESSION_ERROR`, and sends nothing on it. Start it again: it then runs the new one.
 - The bars that exist at the start are never decided. The first decision comes with the next bar.
 - A bar is decided once. It is skipped when a newer one is there already, when it is older than two
   intervals, or when an order of it was sent before.
