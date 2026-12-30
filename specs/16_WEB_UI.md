@@ -1444,6 +1444,13 @@ off until the setup or the code changes; while it stands the tab reads the setup
 for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
 is said in the run bar and nothing starts.
 
+Run on (the Setup and Optimize tabs, Download data) asks `jobs places` with the command, the alpha and the dataset that
+Start sends (Spec 28 section 3.3), again when one of them changes. A dataset a worker lacks and the main sends is a line,
+"NAME has no dataset ID: the main sends it when the job starts.", and the worker counts as ready. A dataset over the
+limit and a missing plugin (with the command to install it at the worker) are a notice and Start is off. A worker that
+gave no answer is "Unchecked: not asked". When the read fails, or the job cannot travel, the line says why, the job runs
+on this main and Start sends no `--on`. A broker market's dataset never travels, so Download data offers no worker for it.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 

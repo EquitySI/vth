@@ -210,3 +210,31 @@ export interface JobRetryData {
   retry_of: string;
   result: { ok: boolean };
 }
+
+/** One worker of `jobs places`: whether it fits the job, and the first dataset and plugin it lacks. */
+export interface PlacesWorker {
+  id: string;
+  name: string;
+  state: string;
+  reason: string | null;
+  /** False: it gave no answer; `ok` and both lacks are null, never "missing". */
+  checked: boolean;
+  ok: boolean | null;
+  send: string[];
+  reasons: string[];
+  load: { running: number; capacity: number | null } | null;
+  missing_dataset: { id: string; fingerprint: string; size_bytes: number; sent: boolean } | null;
+  missing_plugin: { name: string; version: string; has: string | null } | null;
+}
+
+/** `vt.jobs.places.v1`: what a job needs and which paired worker has it. */
+export interface PlacesData {
+  main: { id: string; name: string };
+  needs: {
+    kind: string;
+    datasets: { id: string; fingerprint: string; size_bytes: number }[];
+    plugins: { name: string; version: string }[];
+    needs_login: boolean;
+  };
+  workers: PlacesWorker[];
+}

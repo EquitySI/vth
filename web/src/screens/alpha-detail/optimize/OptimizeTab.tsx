@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { alphaSetup, type SetupParamRow } from "../../../api/alphas";
 import { apiError } from "../../../design/contract/common";
 import type { GridMode, OptimizeApi, OptimizeOptions, OptimizeRequest } from "../../../design/contract/optimize";
+import type { OptimizeClient } from "../../optimize/client";
 import { draftFromRequest, formReducer, initialModel, requestOf, requestOfView, startState, type DraftField, type ParamField } from "../../optimize/form";
 import { OptimizeRun } from "../../optimize/OptimizeRun";
 import type { OptimizeListApi } from "../../optimize/types";
@@ -22,8 +23,11 @@ export const PREVIEW_DELAY_MS = 400;
 /** How many optimizations the tab lists; the Optimize list has the rest. */
 export const PAST_RUNS = 5;
 
+/** `datasetOf`: the dataset the start names, which "Run on" asks about. */
+type TabApi = OptimizeApi & Partial<Pick<OptimizeClient, "datasetOf">>;
+
 export interface OptimizeTabProps {
-  api: OptimizeApi;
+  api: TabApi;
   list: OptimizeListApi;
   name: string;
   now: () => string;
@@ -69,7 +73,7 @@ export function OptimizeTab({ api, list, name, now, onNavigate, from = null, pla
 }
 
 interface ReadyProps {
-  api: OptimizeApi;
+  api: TabApi;
   name: string;
   now: () => string;
   loaded: OptimizeLoaded;
@@ -87,9 +91,7 @@ function Ready({ api, name, now, loaded, reload, onNavigate, placement }: ReadyP
   const [local, dispatch] = useReducer(tabReducer, undefined, () => initialTabLocal(loaded.past.length === 0 || loaded.prefill !== null));
   const starting = useRef<AbortController | null>(null);
   useEffect(() => () => starting.current?.abort(), []);
-  const { datasets } = loaded.alpha.data;
-  const ask = useMemo(() => ({ kind: "optimize" as const, datasets, source: null }), [datasets]);
-  const place = usePlacement(placement, ask);
+  const place = usePlacement(placement, { kind: "optimize", alpha: name, dataset: api.datasetOf?.(name) ?? null });
 
   // After a change the engine counts the trials the grid and the constraint leave, or refuses them.
   const { draft } = model;

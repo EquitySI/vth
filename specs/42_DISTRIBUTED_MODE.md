@@ -174,8 +174,8 @@ failure handling; this section adds only what spans them.
   `backtest`, `optimize` and `data download` (and on `jobs retry`). Without `--on` nothing is placed
   on a worker.
 - **The web UI.** Workers (`/workers`, `/workers/add`, `/workers/:id`), Jobs (`/jobs`,
-  `/jobs/:id`) and Run on (the `--on` choice) on the Optimize and Download forms, all on the same
-  commands; Devices pairs a laptop, a phone or the desktop app.
+  `/jobs/:id`) and Run on (the `--on` choice, from `jobs places`) on the Setup, Optimize and
+  Download forms, all on the same commands; Devices pairs a laptop, a phone or the desktop app.
 
 ### 4.1 A bot's command on a worker (FINAL-09, D-144)
 

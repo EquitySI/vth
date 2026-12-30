@@ -1,4 +1,4 @@
-import type { JobKind, JobNeeds, PlacementOptions, Target, Worker, WorkerFit, WorkerState } from "../../../design/contract/workers";
+import type { JobKind, JobNeeds, PlaceWorker, PlacementOptions, Target, WorkerFit, WorkerState } from "../../../design/contract/workers";
 import { MAIN_TARGET } from "../../../design/contract/workers";
 
 // Where a job runs (UX-10 W2), pure: the placement rules of the plan as one function, and the words each answer says.
@@ -52,6 +52,8 @@ export interface Decision {
   unchecked: string[];
   /** Workers that answered and lack something, in Auto: said with what they lack. */
   lacking: { name: string; lack: Lack }[];
+  /** Workers the job may go to that lack its dataset: the main sends it when the job starts. */
+  sending: { name: string; dataset: string }[];
 }
 
 /** The kinds the main runs itself when no worker is ready. Every compute kind may; the rule stays a set so a kind
@@ -63,12 +65,14 @@ export function canPlace(viewer: "main" | "operator" | "mobile"): boolean {
   return viewer !== "mobile";
 }
 
+/** What keeps the job off a worker. A dataset the main sends when the job starts does not. */
 function lackOf(fit: WorkerFit | undefined): Lack | null {
   if (!fit) {
     return null;
   }
-  if (fit.missing_dataset) {
-    return { what: "dataset", ...fit.missing_dataset };
+  if (fit.missing_dataset && !fit.missing_dataset.sent) {
+    const { id, hash, size_bytes } = fit.missing_dataset;
+    return { what: "dataset", id, hash, size_bytes };
   }
   if (fit.missing_plugin) {
     return { what: "plugin", ...fit.missing_plugin };
@@ -77,21 +81,28 @@ function lackOf(fit: WorkerFit | undefined): Lack | null {
 }
 
 /** A worker that takes jobs (paired, not revoked). */
-const paired = (worker: Worker) => worker.state !== "revoked";
+const paired = (worker: PlaceWorker) => worker.state !== "revoked";
 /** A worker that answers now and whose readiness was read. */
-const answered = (worker: Worker, fit: WorkerFit | undefined) => worker.state === "connected" && fit?.checked === true;
+const answered = (worker: PlaceWorker, fit: WorkerFit | undefined) => worker.state === "connected" && fit?.checked === true;
 /** A worker that may answer soon: not proof of anything missing. */
-const waiting = (worker: Worker, fit: WorkerFit | undefined) =>
+const waiting = (worker: PlaceWorker, fit: WorkerFit | undefined) =>
   worker.state === "reconnecting" || worker.state === "checking" || (worker.state === "connected" && fit?.checked !== true);
+/** A worker nothing is known of now: not asked, which is never "missing". */
+const unasked = (worker: PlaceWorker, fit: WorkerFit | undefined) => waiting(worker, fit) || (worker.state === "offline" && fit?.checked !== true);
 
 /** The rules of the plan, in their order. `choice` is the worker the person chose when several were ready. */
 export function decide(options: Pick<PlacementOptions, "workers" | "fits">, needs: JobNeeds, asked: Asked, choice: Target | null = null): Decision {
-  const none = { unchecked: [], lacking: [] };
+  const none = { unchecked: [], lacking: [], sending: [] };
   if (needs.needs_login) {
     return { verdict: { kind: "main_only" }, target: MAIN_TARGET, ...none };
   }
   const workers = options.workers.filter(paired);
   const fitOf = (id: string) => options.fits.find((fit) => fit.worker_id === id);
+  const sendingTo = (places: readonly Named[]) =>
+    places.flatMap(({ target, name }) => {
+      const dataset = fitOf(target)?.missing_dataset;
+      return dataset?.sent ? [{ name, dataset: dataset.id }] : [];
+    });
   if (asked === MAIN_TARGET) {
     return { verdict: { kind: "main_named" }, target: MAIN_TARGET, ...none };
   }
@@ -113,20 +124,20 @@ export function decide(options: Pick<PlacementOptions, "workers" | "fits">, need
     if (lack) {
       return { verdict: { kind: "refused", lack, ...named }, target: null, ...none };
     }
-    return { verdict: { kind: "named", ...named }, target: worker.id, ...none };
+    return { verdict: { kind: "named", ...named }, target: worker.id, ...none, sending: sendingTo([named]) };
   }
   if (workers.length === 0) {
     return { verdict: { kind: "no_workers" }, target: MAIN_TARGET, ...none };
   }
-  const unchecked = workers.filter((one) => waiting(one, fitOf(one.id))).map((one) => one.name);
+  const unchecked = workers.filter((one) => unasked(one, fitOf(one.id))).map((one) => one.name);
   const lacking = workers.flatMap((one) => {
     const lack = answered(one, fitOf(one.id)) ? lackOf(fitOf(one.id)) : null;
     return lack ? [{ name: one.name, lack }] : [];
   });
   const ready = workers.filter((one) => answered(one, fitOf(one.id)) && lackOf(fitOf(one.id)) === null).map((one) => ({ target: one.id, name: one.name }));
-  const extra = { unchecked, lacking };
+  const extra = { unchecked, lacking, sending: [] };
   if (ready.length === 1 && ready[0]) {
-    return { verdict: { kind: "only_ready", ...ready[0] }, target: ready[0].target, ...extra };
+    return { verdict: { kind: "only_ready", ...ready[0] }, target: ready[0].target, ...extra, sending: sendingTo(ready) };
   }
   if (ready.length === 0) {
     return RUNS_ON_MAIN.has(needs.kind)
@@ -135,9 +146,9 @@ export function decide(options: Pick<PlacementOptions, "workers" | "fits">, need
   }
   const chosen = ready.find((one) => one.target === choice);
   if (chosen) {
-    return { verdict: { kind: "chosen", of: ready.length, ...chosen }, target: chosen.target, ...extra };
+    return { verdict: { kind: "chosen", of: ready.length, ...chosen }, target: chosen.target, ...extra, sending: sendingTo([chosen]) };
   }
-  return { verdict: { kind: "ask", ready }, target: null, ...extra };
+  return { verdict: { kind: "ask", ready }, target: null, ...extra, sending: sendingTo(ready) };
 }
 
 /** The short form of a content hash: its first 8 characters. */
@@ -190,13 +201,16 @@ export function reasonText(decision: Decision, mainName: string): string {
   }
 }
 
-/** The second line under the reason, in Auto: who was not asked and who lacks what. Null when there is nothing to add. */
+/** The second line under the reason: the dataset the main sends first and, in Auto, who was not asked and who lacks
+ * what. Null when there is nothing to add. */
 export function asideText(decision: Decision): string | null {
   const parts = [
     ...decision.unchecked.map((name) => `${name}: unchecked, not asked`),
     ...decision.lacking.map(({ name, lack }) => `${name}: lacks ${lack.what} ${lack.id}`),
   ];
-  return parts.length === 0 ? null : `${parts.join("; ")}.`;
+  const sending = decision.sending.map(({ name, dataset }) => `${name} has no dataset ${dataset}: the main sends it when the job starts.`);
+  const lines = parts.length === 0 ? sending : [...sending, `${parts.join("; ")}.`];
+  return lines.length === 0 ? null : lines.join(" ");
 }
 
 /** The `--on` words of the form's command. None while no worker is paired, the job stays on the main, or the workers
@@ -235,11 +249,11 @@ export function placeOptions(options: PlacementOptions): PlaceOption[] {
       const fit = fitOf(worker.id);
       const lack = worker.state === "connected" ? lackOf(fit) : null;
       const detail =
-        worker.state === "offline"
+        worker.state === "offline" && fit?.checked === true
           ? `Offline: ${worker.reason}`
           : worker.state === "incompatible"
             ? `Incompatible: ${worker.reason}`
-            : waiting(worker, fit)
+            : unasked(worker, fit)
               ? "Unchecked: not asked"
               : lack
                 ? `Lacks ${lack.what} ${lack.id}`

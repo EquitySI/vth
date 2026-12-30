@@ -2,8 +2,9 @@ import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@te
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../src/api/transport";
 import type { SetupAnswer } from "../src/api/alphas";
+import type { PlacesWorker } from "../src/api/nodes-types";
 import { address, callsOf, fail, flagsOf, ok, openPage, pc, plan, runRow, setupAnswer } from "./fixtures/alphaPage";
-import { GPU } from "./fixtures/workers";
+import { GPU, LACKS_DATASET, placeRow, placesData } from "./fixtures/workers";
 
 // The Setup tab (`?tab=setup`) on a fake PC: what `alphas setup NAME` reads from the code, a change asked again a moment
 // later (the checks and the size of the run are the engine's answer), a refused setup with Run off, the question above
@@ -53,6 +54,11 @@ async function look(envelope = looked(PASSED), at = 0) {
 }
 /** The streamed runs, without the look-ahead checks. */
 const started = () => pc.streamed.filter((argv) => argv.includes("--run"));
+/** A setup on a dataset the form names, and what `jobs places` answers for it (`fails` holds any fixed answer). */
+const placed = (...workers: PlacesWorker[]) => {
+  const answer = setupAnswer();
+  return { setup: () => ok({ ...answer, spec: { ...answer.spec, dataset: "sample_panel" } }), fails: { "jobs places": ok(placesData(workers)) } };
+};
 /** The setup passes its look-ahead check, and its run starts. */
 async function passes() {
   await look();
@@ -257,7 +263,7 @@ describe("the look-ahead check before a run (RA-10)", () => {
   });
 
   it("is asked without --on: it runs on the main, also when the run goes to a worker", async () => {
-    openPage(SETUP, { nodes: [GPU] });
+    openPage(SETUP, placed(placeRow(GPU)));
     await ready();
     await screen.findByText("Auto: only ready worker, gpu-box.");
     press("Run grid");
@@ -579,8 +585,9 @@ describe("time, bar, alignment and legs", () => {
 });
 
 describe("Run on", () => {
+
   it("with no worker it runs here and sends no --on", async () => {
-    openPage(SETUP);
+    openPage(SETUP, placed());
     await ready();
     expect(await screen.findByText("No workers: this runs on the main.")).toBeInTheDocument();
     press("Run grid");
@@ -589,7 +596,7 @@ describe("Run on", () => {
   });
 
   it("with one ready worker the run goes there with --on auto, and Open job opens the job the main placed", async () => {
-    openPage(SETUP, { nodes: [GPU] });
+    openPage(SETUP, placed(placeRow(GPU)));
     await ready();
     expect(await screen.findByText("Auto: only ready worker, gpu-box.")).toBeInTheDocument();
     press("Run grid");
@@ -602,7 +609,7 @@ describe("Run on", () => {
   });
 
   it("a worker named by the person is sent by its id", async () => {
-    openPage(SETUP, { nodes: [GPU] });
+    openPage(SETUP, placed(placeRow(GPU)));
     await ready();
     await screen.findByText("Auto: only ready worker, gpu-box.");
     fireEvent.click(screen.getByRole("combobox", { name: /Run on/ }));
@@ -611,5 +618,26 @@ describe("Run on", () => {
     fireEvent.click(runOne());
     await passes();
     expect(flagsOf(started()[0], "--on")).toEqual([GPU.id]);
+  });
+
+  it("asks where this setup may run on the dataset its start sends, and says which one the main sends first", async () => {
+    openPage(SETUP, placed(placeRow(GPU, LACKS_DATASET)));
+    await ready();
+    expect(await screen.findByText("gpu-box has no dataset vnx-1d: the main sends it when the job starts.")).toBeInTheDocument();
+    expect(callsOf("jobs places")).toEqual([["jobs", "places", "setup", "--alpha", "setup_mom", "--dataset", "sample_panel"]]);
+    press("Run grid");
+    await passes();
+    expect(flagsOf(started()[0], "--dataset")).toEqual(["sample_panel"]);
+    expect(flagsOf(started()[0], "--on")).toEqual(["auto"]);
+  });
+
+  it("the alpha's own data names no dataset: the main says why it cannot travel, and the run stays here", async () => {
+    openPage(SETUP, { fails: { "jobs places": fail("CONFIG_ERROR", "name a dataset with --dataset to run on a worker") } });
+    await ready();
+    expect(await screen.findByText("The workers could not be read: name a dataset with --dataset to run on a worker. It runs on this main.")).toBeInTheDocument();
+    expect(callsOf("jobs places")).toEqual([["jobs", "places", "setup", "--alpha", "setup_mom"]]);
+    press("Run grid");
+    await passes();
+    expect(started()[0]).not.toContain("--on");
   });
 });

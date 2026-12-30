@@ -130,7 +130,8 @@ is `not checked`, which does not mean that something is missing there.
 
 The answer ends with `ran on box (n_...) (named by you: box), job jb_...`, and the run is in the main's
 store as if it ran there. `vth jobs list` and `vth jobs show ID` show every job, where it ran and
-why; in the web UI they are under Jobs, and the Optimize and Download forms have Run on.
+why; in the web UI they are under Jobs. The Setup, Optimize and Download forms have Run on, which says
+what each worker lacks before you start.
 
 ## Pair a laptop or the desktop app
 

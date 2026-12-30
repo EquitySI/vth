@@ -4,7 +4,7 @@ import { toErrorView } from "../../shared/resource";
 import { dispatchedOf, initialPlacement, placementReducer, viewOf, type PlacementModel, type PlacementView } from "./model";
 import { onWords, type Asked } from "./placement";
 
-// "Run on" on a form, as a container: reads the main's workers for the job the form would start and keeps the pick.
+// "Run on" on a form, as a container: asks the main where the job the form would start may run (`jobs places`) and keeps the pick.
 // The form adds `args` to its command (`--on auto | main | ID`): the main places the job by the same rules, sends a
 // dataset the worker lacks, and answers where it went (`dispatch`), which `placed` turns into the line under the form.
 
@@ -36,11 +36,12 @@ export interface PlacementHook {
   placed: (value: unknown) => void;
 }
 
-/** Null when the form has no placement wired (a test of the form alone). */
-export function usePlacement(wiring: PlacementWiring | undefined, ask: JobAsk): PlacementHook | null {
+/** Null when the form has no placement wired (a test of the form alone). With no `ask` the form names no job yet:
+ * nothing is read. */
+export function usePlacement(wiring: PlacementWiring | undefined, ask: JobAsk | null): PlacementHook | null {
   const api = wiring?.api ?? null;
   const [model, dispatch] = useReducer(placementReducer, wiring?.initialAsked, initialPlacement);
-  const key = `${ask.kind}|${ask.datasets.join(",")}|${ask.source ?? ""}`;
+  const key = ask === null ? "" : JSON.stringify([ask.kind, ask.alpha, ask.dataset]);
   // The ask is held until what it asks changes: a form makes a new object every render.
   const [held, setHeld] = useState({ key, ask });
   if (held.key !== key) {
@@ -49,7 +50,7 @@ export function usePlacement(wiring: PlacementWiring | undefined, ask: JobAsk): 
   const current = held.ask;
 
   useEffect(() => {
-    if (!api) {
+    if (!api || current === null) {
       return undefined;
     }
     const controller = new AbortController();

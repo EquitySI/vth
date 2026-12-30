@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/api/cli";
-import { addError, forgetViewer, jobsPagesApi, needsLogin, placementOptions, viewer, workersApi } from "../src/api/nodes";
+import { addError, forgetViewer, jobsPagesApi, placementOptions, viewer, workersApi } from "../src/api/nodes";
 import { NotPairedError, setTransport } from "../src/api/transport";
 import { AddWorkerError } from "../src/design/contract/workers";
-import { FP, GPU, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf } from "./fixtures/workers";
+import { DATASET, FP, GPU, LACKS_DATASET, LACKS_PLUGIN, LAPTOP, NEEDED, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, placeRow, placesData, sentOf } from "./fixtures/workers";
 
 // The workers and jobs calls of the web over `vth nodes` and `vth jobs` (DIST-06), on a fake transport: what each call
 // sends, and how the main's refusals reach the screens.
@@ -205,58 +205,66 @@ describe("the jobs", () => {
 });
 
 describe("Run on", () => {
-  /** A home whose `sources list` answers `items`; `null` fails the call. */
-  const listing = (items: readonly { id: string; needs_login?: boolean }[] | null) => {
-    const sent: string[] = [];
-    setTransport({
-      run: async (argv) => {
-        sent.push(argv.join(" "));
-        if (items === null) {
-          throw new TypeError("Failed to fetch");
-        }
-        return { ok: true, schema: "vt.sources.list.v1", data: { items } } as never;
-      },
-      stream: () => ({ cancel() {}, done: new Promise(() => undefined) }),
-    });
-    return sent;
-  };
-  const download = (source: string | null) => ({ kind: "data_download" as const, datasets: [], source });
+  const OPTIMIZE = { kind: "optimize" as const, alpha: "momentum", dataset: "vnx-1d" };
 
-  it("a download stays on the main unless the main lists every source as free of a login", async () => {
-    const sent = listing([
-      { id: "yahoo", needs_login: false },
-      { id: "okx", needs_login: false },
-      { id: "vietnam", needs_login: true },
-      { id: "older" },
-    ]);
-    expect(await needsLogin(download("yahoo"))).toBe(false);
-    expect(await needsLogin(download("yahoo,okx"))).toBe(false);
-    expect(await needsLogin(download("yahoo,vietnam"))).toBe(true);
-    expect(await needsLogin(download("older"))).toBe(true);
-    expect(await needsLogin(download("unknown"))).toBe(true);
-    expect(new Set(sent)).toEqual(new Set(["sources list"]));
-  });
-
-  it("asks for the sources only for a download that names one, and an unread list needs a login", async () => {
-    const sent = listing([]);
-    expect(await needsLogin({ kind: "backtest", datasets: [], source: null })).toBe(false);
-    expect(await needsLogin(download(null))).toBe(true);
-    expect(sent).toEqual([]);
-    listing(null);
-    expect(await needsLogin(download("yahoo"))).toBe(true);
-  });
-
-  it("asks each worker whether it is ready; one that does not take the kind is incompatible with its reason", async () => {
-    const state = main({ reports: { [GPU.id]: { ...MAIN_REPORT, node_id: GPU.id, accepts: ["backtest"], state: "connected" } } });
+  it("asks the main once, with what the form starts, and no worker by itself", async () => {
+    const state = main();
     installMain(state);
-    const options = await placementOptions({ kind: "optimize", datasets: ["vnx-1d"], source: null });
-    expect(sentOf(state, "nodes ready")).toEqual([
-      ["nodes", "ready", GPU.id],
-      ["nodes", "ready", LAPTOP.id],
+    await placementOptions(OPTIMIZE);
+    await placementOptions({ kind: "setup", alpha: "momentum", dataset: null });
+    await placementOptions({ kind: "download", alpha: null, dataset: "btc-1h" });
+    expect(state.sent).toEqual([
+      ["jobs", "places", "optimize", "--alpha", "momentum", "--dataset", "vnx-1d"],
+      ["jobs", "places", "setup", "--alpha", "momentum"],
+      ["jobs", "places", "download", "--dataset", "btc-1h"],
     ]);
-    const gpu = options.workers.find((one) => one.id === GPU.id);
-    expect(gpu).toMatchObject({ state: "incompatible" });
-    expect(gpu?.reason).toMatch(/does not run optimize jobs/);
-    expect(options.fits.every((fit) => fit.missing_dataset === null && fit.missing_plugin === null)).toBe(true);
+  });
+
+  it("a worker that has everything, and one that gave no answer: not checked, nothing missing", async () => {
+    installMain(main());
+    const options = await placementOptions(OPTIMIZE);
+    expect(options).toMatchObject({ main_name: "workstation", refused: false, needs: { kind: "optimize", needs_login: false } });
+    expect(options.workers).toEqual([
+      { id: GPU.id, name: "gpu-box", state: "connected", reason: "answered at the last check", load: { running: 0, capacity: null } },
+      { id: LAPTOP.id, name: "old-laptop", state: "offline", reason: "the worker gave no answer the main could check", load: null },
+    ]);
+    expect(options.fits).toEqual([
+      { worker_id: GPU.id, checked: true, missing_dataset: null, missing_plugin: null },
+      { worker_id: LAPTOP.id, checked: false, missing_dataset: null, missing_plugin: null },
+    ]);
+  });
+
+  it("names the dataset and the plugin a worker lacks, with the hash, the size and the install command", async () => {
+    const needs = { datasets: [NEEDED], plugins: [{ name: "vth-ta-extra", version: "1.2.0" }] };
+    installMain(main({ places: placesData([placeRow(GPU, LACKS_DATASET), placeRow({ ...GPU, id: "n_two" }, LACKS_PLUGIN)], needs) }));
+    const options = await placementOptions(OPTIMIZE);
+    const dataset = { id: "vnx-1d", hash: DATASET.fingerprint, size_bytes: 2_400_000 };
+    expect(options.needs).toEqual({ kind: "optimize", datasets: [dataset], plugins: [{ id: "vth-ta-extra", version: "1.2.0" }], needs_login: false });
+    expect(options.fits.map((fit) => [fit.missing_dataset, fit.missing_plugin])).toEqual([
+      [{ ...dataset, sent: true }, null],
+      [null, { id: "vth-ta-extra", version: "1.2.0", has: null, install: "vth plugins install vth-ta-extra" }],
+    ]);
+    // What it lacks is said by the fit: the worker itself stays connected.
+    expect(options.workers.map((one) => one.state)).toEqual(["connected", "connected"]);
+  });
+
+  it("a worker refused for another reason is incompatible, with its own reasons", async () => {
+    const reasons = ["holds venue credentials", "it does not run optimize jobs: start it with vth serve --node"];
+    installMain(main({ places: placesData([placeRow(GPU, { ok: false, reasons })]) }));
+    expect((await placementOptions(OPTIMIZE)).workers).toMatchObject([{ state: "incompatible", reason: reasons.join("; ") }]);
+  });
+
+  it("a seat that may not ask has no control; any other failure is a failed read", async () => {
+    installMain(main({ remote: true, forbidden: ["jobs places"] }));
+    expect(await placementOptions(OPTIMIZE)).toMatchObject({ refused: true, workers: [], fits: [] });
+    installMain(main({ refusing: { "jobs places": { code: "FORBIDDEN_COMMAND", message: "not allowed" } } }));
+    expect(await placementOptions(OPTIMIZE)).toMatchObject({ refused: true });
+    installMain(main({ failing: { "jobs places": "dataset 'x' not found" } }));
+    await expect(placementOptions(OPTIMIZE)).rejects.toThrow("dataset 'x' not found");
+  });
+
+  it("a paired laptop that may ask gets the workers as the main's console does", async () => {
+    installMain(main({ remote: true }));
+    expect(await placementOptions(OPTIMIZE)).toMatchObject({ refused: false, workers: [{ id: GPU.id }, { id: LAPTOP.id }] });
   });
 });
