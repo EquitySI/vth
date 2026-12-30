@@ -420,7 +420,10 @@ class Session:
     def serve(self) -> int:
         """Run until the input ends and every call has answered; the exit code."""
         threading.Thread(target=self._read, name="vt-worker-read", daemon=True).start()
-        self._stop.wait()
+        # Python runs a signal handler in the main thread only, and a wait without a limit never
+        # wakes up for a signal that the system gave to another thread.
+        while not self._stop.wait(_POLL_S):
+            pass
         self._left.set()  # a command that sends orders or children sees the app has gone
         cancelled = False
         deadline = 0.0

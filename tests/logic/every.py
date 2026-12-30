@@ -120,7 +120,10 @@ def in_parts(test: Callable[[T], None], runs: dict[str, Callable[[], None]]) -> 
         try:
             runs[part]()
         except Exception as error:
-            error.add_note(f"Repeat it: LOGIC_SEED={SEED} LOGIC_CASES={CASES} pytest '{name}'")
+            error.add_note(
+                f"Repeat it: LOGIC_SEED={SEED} LOGIC_CASES={CASES} "
+                f"pytest -o faulthandler_timeout=0 '{name}'"
+            )
             raise
         there = {item.nodeid for item in request.session.items}
         missing = [other for other in runs if name.replace(f"[{part}]", f"[{other}]") not in there]

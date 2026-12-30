@@ -177,8 +177,10 @@ fn simulate_fill<A: Account>(copy: &mut A, symbol: &str, qty: f64, price: f64, a
 /// Turns target weights into order intents and rejections.
 ///
 /// `targets` holds the allowed weight per symbol (a missing symbol means `0.0`); `prices` holds
-/// the raw decision price of each symbol that has a bar. Returns the intents, reductions first and
-/// each group sorted by symbol, and the rejections in processing order.
+/// the raw decision price of each symbol that has a bar. A symbol without one, or whose price is
+/// NaN, infinite, zero or negative, is not traded; it is recorded `NO_PRICE` when it is held.
+/// Returns the intents, reductions first and each group sorted by symbol, and the rejections in
+/// processing order.
 pub fn reconcile<A: Account + Clone>(
     targets: &BTreeMap<String, f64>,
     prices: &Prices,
@@ -239,15 +241,13 @@ pub(crate) fn reconcile_with<A: Account + Clone>(
     let mut trades: Vec<Trade> = Vec::new();
     for symbol in universe {
         let position = account.position_qty(symbol);
-        let Some(&price) = price_of.get(symbol) else {
+        let given = price_of.get(symbol).copied();
+        let Some(price) = given.filter(|p| p.is_finite() && *p > 0.0) else {
             if position != 0.0 {
                 rejections.push(rejection(at, symbol, -position, 0.0, RejectCode::NoPrice));
             }
             continue;
         };
-        if !(price.is_finite() && price > 0.0) {
-            continue;
-        }
         let r = rules.get(symbol);
         let weight = target_of.get(symbol).copied().filter(|w| w.is_finite());
         let target_qty =

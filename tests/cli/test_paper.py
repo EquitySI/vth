@@ -1,8 +1,16 @@
 """Paper trading (Spec 15): replay parity, restart, control, limits."""
 
+import json
+import os
+import queue
 import shutil
 import sqlite3
+import subprocess
+import sys
+import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 
@@ -209,6 +217,90 @@ def test_a_new_session_after_a_stop_trades_and_archives_both_files(
     kept = sorted(p.suffix for p in (home / "data").glob("paper.*") if p.suffix != ".sqlite3")
     assert kept == [".STOP", ".old"]
     assert "running" in ready("paper", "status").stdout
+
+
+class Follower:
+    """A real ``paper start`` process on a followed dataset that gets no bar. It would look for one
+    after an hour, so whatever it does before that it does in the wait."""
+
+    def __init__(self, home: Path, *more: str) -> None:
+        feed = (*START[:-1], "dataset:sample_panel:follow", "--poll", "3600")
+        command = (sys.executable, "-m", "vector_trading.cli.main", *feed, *LIMIT, *more)
+        self.process = subprocess.Popen(
+            (*command, "--ndjson"), env={**os.environ, "VT_HOME": str(home)},
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )  # fmt: skip
+        self.lines: queue.Queue[dict[str, Any]] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            self.lines.put(json.loads(line))
+
+    def until(self, event: str) -> dict[str, Any]:
+        while True:
+            line = self.lines.get(timeout=60)
+            if line["event"] == event:
+                return line
+
+
+def session_id(db: Path) -> str | None:
+    """The session of ``db`` once its history is stored; it only reads, also while one starts."""
+    with suppress(sqlite3.Error), closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as c:
+        found = c.execute("SELECT id FROM sessions WHERE EXISTS (SELECT 1 FROM bars)").fetchone()
+        return found and found[0]
+    return None
+
+
+def test_a_waiting_session_hears_pause_resume_stop_and_frees_its_files(
+    ready: Callable[..., Any], home: Path
+) -> None:
+    db = home / "data" / "paper.sqlite3"
+    running: list[Follower] = []
+
+    def start(*more: str) -> Follower:
+        """A session that has stored its history, so it waits for a bar."""
+        old = session_id(db)
+        running.append(Follower(home, *more))
+        deadline = time.monotonic() + 60
+        while session_id(db) in (None, old):
+            assert running[-1].process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        return running[-1]
+
+    def control(command: str, *more: str) -> dict[str, Any]:
+        out = ready("paper", command, *more, "--json")
+        assert out.code == 0, out.stdout
+        assert not out.json().get("warnings")
+        return out.json()["data"]
+
+    try:
+        first = start()
+        assert control("pause")["control_state"] == "paused"
+        assert first.until("notice")["message"].startswith("paused")
+        assert control("resume")["control_state"] == "running"
+        assert first.until("notice")["message"].startswith("running")
+        control("stop")
+        assert first.process.wait(30) == 0
+        assert not list(db.parent.glob("*-wal"))
+        second = start("--new-session")  # its files are free
+        control("stop", "--flatten")  # it holds nothing, so there is nothing to wait for
+        assert second.process.wait(30) == 0
+        assert control("status")["counts"]["fills"] == 0
+    finally:
+        for one in running:
+            one.process.kill()
+            one.process.wait()
+
+
+def test_a_flatten_that_needs_the_next_bars_says_so(ready: Callable[..., Any]) -> None:
+    assert ready(*START, *LIMIT).code == 0
+    held = ready("paper", "status", "--json").json()["data"]["positions"]
+    out = ready("paper", "stop", "--flatten")
+    assert held and out.code == 0
+    assert "Warning: The positions close at the open of the next bars" in out.stdout
+    assert "Warning" not in ready("paper", "stop").stdout
 
 
 def test_a_different_alpha_needs_a_new_session(ready: Callable[..., Any], home: Path) -> None:
