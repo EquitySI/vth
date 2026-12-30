@@ -24,7 +24,7 @@ pytest.importorskip(
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError, VectorTradingError
-from vector_trading.services import data, data_bars, data_read, dataset_meta
+from vector_trading.services import data, data_bars, data_read, dataset_meta, dataset_query
 from vector_trading.services.settings import Settings, load_settings
 
 pytestmark = pytest.mark.integration
@@ -120,6 +120,85 @@ def test_a_bound_outside_what_nanoseconds_hold_keeps_every_bar(settings: Setting
     store(settings, rows())
     panel = data.load_panel(settings, "d", None, "1000-01-01T00:00:00Z", "2999-01-01T00:00:00Z")
     assert len(panel) == 36
+
+
+# ---- what a start and an end mean ------------------------------------------------------------------
+
+#: Written as, the instant of a start and the instant of an end.
+BOUNDS = [
+    ("2024-03-31", "2024-03-31T00:00:00Z", "2024-04-01T00:00:00Z"),
+    ("2024-02-28", "2024-02-28T00:00:00Z", "2024-02-29T00:00:00Z"),
+    ("20241231", "2024-12-31T00:00:00Z", "2025-01-01T00:00:00Z"),
+    ("9999-12-31", "9999-12-31T00:00:00Z", "9999-12-31T23:59:59Z"),
+    ("2024-03-31T00:00:00", "2024-03-31T00:00:00Z", "2024-03-31T00:00:00Z"),
+    ("2024-03-31 07:45", "2024-03-31T07:45:00Z", "2024-03-31T07:45:00Z"),
+    ("2024-03-31T00:00:00Z", "2024-03-31T00:00:00Z", "2024-03-31T00:00:00Z"),
+    ("2024-03-31T00:00:00+07:00", "2024-03-30T17:00:00Z", "2024-03-30T17:00:00Z"),
+    ("2024-03-31T00:00:00-05:00", "2024-03-31T05:00:00Z", "2024-03-31T05:00:00Z"),
+]
+
+
+@pytest.mark.parametrize(("text", "first", "last"), BOUNDS)
+def test_what_a_start_and_an_end_mean(text: str, first: str, last: str) -> None:
+    assert data_read._at(text) == datetime.fromisoformat(first)
+    assert data_read._at(text, last=True) == datetime.fromisoformat(last)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1711843200", "never", "2024-13-01", "2024-03-31T25:00", "2024-03-31Z", "2024-03-31+07:00"],
+)
+def test_a_bound_that_is_no_date_and_no_time_is_refused(settings: Settings, text: str) -> None:
+    """The last two are no ISO 8601 time: read on, ``+07:00`` would be seven o'clock."""
+    store(settings, rows())
+    for start, end in ((text, None), (None, text)):
+        for read in (data.load_panel, data.read_frame, dataset_query.query):
+            with pytest.raises(ConfigError, match="is not a date or time"):
+                read(settings, "d", start=start, end=end)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "bars"),
+    [
+        (None, None, 120),
+        (None, "2024-03-31", 91),
+        (None, "2024-03-31T00:00:00", 90),
+        (None, "2024-03-31T00:00:00+07:00", 89),
+        ("2024-03-31", None, 31),
+        ("2024-03-31", "2024-03-31", 2),
+        ("1000-01-01", "9999-12-31", 120),
+    ],
+)
+def test_every_reader_of_a_dataset_keeps_the_same_bars(
+    settings: Settings, start: str | None, end: str | None, bars: int
+) -> None:
+    """120 daily bars, stamped 2024-01-02 to 2024-04-30 at 00:00 UTC."""
+    times = [datetime(2024, 1, 2, tzinfo=UTC) + timedelta(days=i) for i in range(120)]
+    frame = pl.DataFrame({"datetime": times, "symbol": "AAA"} | dict.fromkeys(PRICES, 1.0))
+    store(settings, frame)
+    cut = {"start": start, "end": end}
+    assert len(data.load_panel(settings, "d", **cut)) == bars
+    assert data.read_frame(settings, "d", **cut).height == bars
+    assert len(data_bars.bars(settings, "d", "AAA", start, end)["datetime"]) == bars
+    assert dataset_query.query(settings, "d", **cut)["total"] == bars
+    assert dataset_query.stats(settings, "d", **cut)["rows"] == bars
+
+
+def test_a_read_without_bounds_gives_the_whole_dataset(settings: Settings) -> None:
+    """What a paper and a live session read: they pass no start and no end."""
+    store(settings, rows())
+    whole = snapshot(data.load_panel(settings, "d"))
+    assert whole == snapshot(data.to_panel(rows()))
+
+
+def test_a_bar_exactly_at_a_bound_with_a_fraction_is_kept(settings: Settings) -> None:
+    at = datetime(2024, 3, 31, 0, 0, 0, 100_001, tzinfo=UTC)
+    beside = timedelta(microseconds=1)
+    times = [at - beside, at, at + beside]
+    store(settings, pl.DataFrame({"datetime": times, "symbol": "AAA"} | dict.fromkeys(PRICES, 1.0)))
+    text = at.isoformat()
+    for read in (data.load_panel, data.read_frame):
+        assert read(settings, "d", None, text, text)["datetime"].to_list() == [at]
 
 
 def _times(dtype: pl.DataType) -> Callable[[pl.DataFrame], pl.DataFrame]:
