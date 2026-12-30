@@ -387,7 +387,7 @@ async function toTarget(page: Page) {
   const dialog = page.getByRole("dialog", { name: `Change what runs on ${PICK_ACCOUNT}` });
   await expect(dialog).toBeVisible({ timeout: 60_000 });
   await dialog.getByRole("radio", { name: "Strategy" }).click();
-  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
   const found = page.getByRole("option", { name: new RegExp(`${PICK}@1`) });
   // A list that opens as the dialog draws its rows may close again: open it until the row stays.
   await expect(async () => {
@@ -395,7 +395,7 @@ async function toTarget(page: Page) {
     await expect(found).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
   await found.click();
-  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
   await expect(dialog.getByText("Step 3 of 5")).toBeVisible();
   return dialog;
 }
@@ -423,15 +423,15 @@ test("Live is locked while a gate is open, and on an account that is not a demo 
   for (const step of ["refused", "gates"] as const) {
     allowed = step === "gates";
     const dialog = await toTarget(page);
-    await expect(dialog.getByRole("button", { name: "Next" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
     await pickSymbol(page, dialog, "BTCUSDT");
-    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("button", { name: "Next", exact: true }).click();
     await expect(dialog.getByRole("radio", { name: "Paper" })).toBeChecked();
     await expect(dialog.getByRole("radio", { name: "Live" })).toBeDisabled();
     await expect(dialog.getByText("Live is locked")).toBeVisible();
     await expect(dialog.getByText(step === "gates" ? "Every gate must pass first. Still open:" : /is not proved to be a demo account/)).toBeVisible();
     await expect(dialog.getByText("0 of 14 days").first()).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Next" })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
     await shot(page, `choice-live-locked-${step}`);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -442,9 +442,9 @@ test("a person picks a symbol and Paper, the server records it, the card says th
   const sent = watchCommands(page);
   const dialog = await toTarget(page);
   await pickSymbol(page, dialog, "ETHUSDT");
-  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
   await expect(dialog.getByText(/^It decides on every bar and sends no order\./)).toBeVisible();
-  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
   await expect(dialog.getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("Paper: no order is sent")).toBeVisible();
   await expect(dialog.getByText("These are the orders it would send. On paper none of them is sent.")).toBeVisible();
