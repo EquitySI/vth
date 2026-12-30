@@ -134,6 +134,37 @@ def test_two_dnse_days_replay_to_the_golden_journal(
     assert state["state"]["read_through"] == _last_empty_read_at(pages, state["state"]["cursor"])
 
 
+def _with_another_price(pages: list[str], at: str) -> list[str]:
+    """The same reads when the page read at ``at`` has its first fill, a known one, at one more."""
+    events = [json.loads(line) for line in pages]
+    (event,) = [event for event in events if event["at"] == at]
+    fill = event["page"]["fills"][0]
+    fill["price"] = str(int(fill["price"]) + 1)
+    return [json.dumps(event) for event in events]
+
+
+@pytest.mark.parametrize(
+    ("at", "last_claim"),
+    [
+        # On 28 December: the 29th moves as before, and the end state is the golden one.
+        ("2026-12-28T07:46:00Z", "2026-12-29T07:46:02Z"),
+        # On 29 December: no later empty page of that day moves the claim.
+        ("2026-12-29T03:05:00Z", "2026-12-29T02:17:01Z"),
+    ],
+)
+def test_a_dnse_day_with_other_content_is_not_moved_over_in_the_replay(
+    at: str, last_claim: str, tmp_path: Path
+) -> None:
+    golden = json.loads((FOLDER / "dnse_days.golden.json").read_text(encoding="utf-8"))
+    pages = _with_another_price(_pages("dnse_days"), at)
+    golden["state"]["read_through"] = last_claim
+    assert _replay(pages, *DNSE) == golden
+    # The same with a new process for the pages behind it.
+    behind = 1 + next(n for n, line in enumerate(pages) if json.loads(line)["at"] == at)
+    _replay(pages[:behind], *DNSE, "--home", str(tmp_path))
+    assert _replay(pages[behind:], *DNSE, "--home", str(tmp_path)) == golden
+
+
 def test_the_two_dnse_days_use_the_same_fill_ids() -> None:
     days: dict[str, set[str]] = {}
     for event in map(json.loads, _pages("dnse_days")):

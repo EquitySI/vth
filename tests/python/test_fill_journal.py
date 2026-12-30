@@ -34,6 +34,7 @@ from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.fill_journal import FillJournal, FillState
 from vector_trading.connectors.models import Fill, FillsPage, Side
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.services import drift_fills
 from vector_trading.services.export import journals as export_journals
 
 MARKER = "S3CR3T-MARKER-f111"
@@ -1509,3 +1510,135 @@ def test_a_day_with_other_content_for_a_known_fill_is_not_moved_over(
         j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
     record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=62))
     assert j.state().read_through == MONDAY + timedelta(minutes=1)
+
+
+def in_doubt(root: Path) -> FillJournal:
+    """Claimed until 10:01; at 11:01 the known fill came with another price."""
+    j = FillJournal.for_account(root, "dnse-sandbox", "main")
+    record(j, None, FillsPage((dnse_fill(),), "p1"), MONDAY + timedelta(seconds=30))
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=1))
+    record(j, None, FillsPage((dnse_fill("27000"),), "p1"), MONDAY + timedelta(minutes=61))
+    return j
+
+
+def stored(journal: FillJournal) -> dict[str, Any]:
+    row = json.loads(journal.state_path.read_bytes())
+    assert isinstance(row, dict)
+    return row
+
+
+def test_a_day_in_doubt_still_moves_its_cursor_and_the_next_day_starts_without_the_field(
+    tmp_path: Path,
+) -> None:
+    j = in_doubt(tmp_path)
+    assert (stored(j)["v"], stored(j)["doubted"]) == (2, "2026-12-27T17:00:00.000Z")
+    new = dnse_fill(fill_id="1002-100", at=MONDAY + timedelta(minutes=70))
+    record(j, "p1", FillsPage((new,), "p2"), MONDAY + timedelta(minutes=71))
+    record(j, "p2", FillsPage((), "p2"), MONDAY + timedelta(minutes=72))
+    assert pos(j) == ("p2", MONDAY + timedelta(minutes=1))
+    # 23:59:59 is of the same DNSE day, 00:00:00 of the next one.
+    midnight = datetime(2026, 12, 28, 17, tzinfo=UTC)
+    record(j, "p2", FillsPage((), "p2"), midnight - timedelta(seconds=1))
+    assert pos(j) == ("p2", MONDAY + timedelta(minutes=1))
+    record(j, "p2", FillsPage((), "p2"), midnight)
+    assert j.state() == FillState("p2", midnight, midnight, "1002-100")
+    assert stored(j)["v"] == 1
+    assert "doubted" not in stored(j)
+
+
+def test_a_read_of_the_day_before_that_is_stored_later_does_not_end_the_doubt(
+    tmp_path: Path,
+) -> None:
+    j = in_doubt(tmp_path)
+    record(j, "p1", FillsPage((), "p1"), MONDAY - timedelta(hours=12))
+    record(j, None, FillsPage((dnse_fill("28000"),), "p1"), MONDAY - timedelta(hours=12))
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=62))
+    assert pos(j) == ("p1", MONDAY + timedelta(minutes=1))
+    assert stored(j)["doubted"] == "2026-12-27T17:00:00.000Z"
+
+
+def test_a_state_from_before_is_not_rewritten_by_a_read_that_sets_nothing(tmp_path: Path) -> None:
+    """The files byte for byte: the same page again, one that names an order, one from another cursor.
+    Then the state moves as before, in the form of before."""
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    j.path.write_bytes(BEFORE_LINES)
+    j.state_path.write_bytes(BEFORE_STATE)
+    for cursor, data, minutes in (
+        ("p1", FillsPage((), "p1"), 2),
+        ("p1", NamingPage((dnse_fill(),), "p2", ("c-1002",)), 5),
+        ("p1", NamingPage((), "p1", ("c-1002",)), 5),
+        ("elsewhere", FillsPage((dnse_fill(),), "p2"), 5),
+        ("elsewhere", FillsPage((), "elsewhere"), 5),
+    ):
+        record(j, cursor, data, MONDAY + timedelta(minutes=minutes))
+        assert (j.path.read_bytes(), j.state_path.read_bytes()) == (BEFORE_LINES, BEFORE_STATE)
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=5))
+    moved = BEFORE_STATE.replace(b"T03:02:00.000Z", b"T03:05:00.000Z")
+    assert (j.path.read_bytes(), j.state_path.read_bytes()) == (BEFORE_LINES, moved)
+
+
+def read_by_an_older_vth(raw: bytes) -> tuple[dict[str, Any] | None, bool]:
+    """The checks of the reader before the field ``doubted``, copied: the state it takes, or
+    ``None`` for an empty one, and whether it may write over the file."""
+    row = json.loads(raw)
+    keys = {"v", "cursor", "anchor", "since", "read_through", "bytes", "sha256", "excused"}
+    if type(row.get("v")) is int and row["v"] != 1:
+        return None, False
+    return (row if set(row) == keys else None), True
+
+
+def test_an_older_vth_claims_nothing_from_a_state_in_doubt_and_leaves_it_alone(
+    tmp_path: Path,
+) -> None:
+    j = in_doubt(tmp_path)
+    assert read_by_an_older_vth(j.state_path.read_bytes()) == (None, False)
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(days=1))
+    row, writes = read_by_an_older_vth(j.state_path.read_bytes())
+    assert writes
+    assert row is not None
+    assert (row["cursor"], row["read_through"]) == ("p1", "2026-12-29T03:00:00.000Z")
+
+
+def test_a_state_in_doubt_over_a_cut_journal_is_not_written(tmp_path: Path) -> None:
+    j = in_doubt(tmp_path)
+    j.path.write_bytes(j.path.read_bytes()[:-5])
+    before = j.state_path.read_bytes()
+    journal_module._TAILS.clear()
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(days=1))
+    record(j, None, FillsPage((dnse_fill(), dnse_fill("27000")), "p1"), MONDAY + timedelta(days=1))
+    assert j.state_path.read_bytes() == before
+    assert j.state() == FillState(None, None)
+
+
+@pytest.mark.parametrize("doubted", [None, 5, "today", "2026-12-28T00:00:00"])
+def test_a_state_whose_day_in_doubt_cannot_be_read_claims_nothing(
+    tmp_path: Path, doubted: Any
+) -> None:
+    j = in_doubt(tmp_path)
+    j.state_path.write_text(json.dumps({**stored(j), "doubted": doubted}))
+    assert j.state() == FillState(None, None)
+
+
+def test_the_drift_report_does_not_call_a_day_in_doubt_complete(tmp_path: Path) -> None:
+    """An order of 10:30 without a fill: the empty page at 11:02 is no word on it."""
+    order = drift_fills.OrderFacts(
+        client_order_id="c-1002",
+        symbol="ACB",
+        side="BUY",
+        order_type="LIMIT",
+        qty=Decimal(100),
+        at=MONDAY + timedelta(minutes=30),
+        bar=MONDAY,
+        sent=True,
+        decision=Decimal(25000),
+    )
+
+    def report() -> tuple[str, str]:
+        snap = drift_fills.read_snapshot(tmp_path, "dnse-sandbox", "main")
+        data = drift_fills.measure_fills([order], snap, None, account="dnse-sandbox:main")
+        assert data.block["stored"] == 1
+        return data.block["state"], data.orders["c-1002"]["fill_state"]
+
+    j = in_doubt(tmp_path)
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=62))
+    assert report() == ("stale", "not_read")
