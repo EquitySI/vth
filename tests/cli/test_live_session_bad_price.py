@@ -234,7 +234,8 @@ def paper_session(world: Two, change: Change) -> None:
         max_order_value=100_000.0,
         db=world.settings.data_dir / "own.sqlite3",
     )
-    feed = paper.DatasetFeed(world.settings, "feed", follow=True, sleep=sleep)
+    # A poll shorter than one look at the control is slept in one step: one sleep for each read.
+    feed = paper.DatasetFeed(world.settings, "feed", follow=True, poll=0.01, sleep=sleep)
     world.change = change
     with pytest.raises(paper.CancelledError):
         paper.run_paper(world.settings, options, feed, cancel)

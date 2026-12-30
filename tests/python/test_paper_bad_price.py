@@ -109,7 +109,8 @@ class Session:
         self.write()
 
     def run(self) -> None:
-        feed = paper.DatasetFeed(self.settings, self.name, follow=True, sleep=self.sleep)
+        # A poll shorter than one look at the control is slept in one step: one sleep for each read.
+        feed = paper.DatasetFeed(self.settings, self.name, follow=True, poll=0.01, sleep=self.sleep)
         options = paper.PaperOptions(
             alpha="two",
             dataset=self.name,
