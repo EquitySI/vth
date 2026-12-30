@@ -283,7 +283,7 @@ of `migrations/`). Where the code still differs from the contract, the part says
   of step 2 too and are removed with the run in the same way; an optimization also writes each
   step's `run_steps` row as the step ends (`add_step`), and its end update replaces them.
 - **Versions.** The schema is made and upgraded by numbered SQL files
-  `vector_trading/services/migrations/NNNN_<name>.sql` (`0001` to `0006`), and each applied
+  `vector_trading/services/migrations/NNNN_<name>.sql` (`0001` to `0007`), and each applied
   version is a row of `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a
   new file and an upgraded file reach the same shape. On open the store follows section 5.5
   (`services/store_migrate.py`). `crates/vt-io/migrations/0001_init.sql` is read by no store code
@@ -513,6 +513,10 @@ version names: its fit, or a look at that fit's holdout.
 indexes, in `0006_agent_events.sql`. It only adds a table; the upgrade first copies the file, like
 every upgrade. `services/agent_events.py` owns the table and opens the file as `services/alerts.py`
 does.
+
+**Version 7, built** ([Spec 40](40_STRATEGIES.md) section 8.2): the column `saved_by` of
+`alpha_sources`, in `0007_alpha_owner.sql`. It only adds a column, null for every row that is there;
+the upgrade first copies the file, like every upgrade.
 
 ### 5.4 Python API
 

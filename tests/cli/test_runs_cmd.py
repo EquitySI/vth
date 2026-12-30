@@ -6,6 +6,7 @@ data is loaded and nothing is downloaded.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from vector_trading.cli.commands import runs as runs_cmd
 from vector_trading.cli.main import app, root_command
 from vector_trading.cli.runner import Shared, run_in_process
 from vector_trading.errors import ConfigError
+from vector_trading.services import run_sorts
 from vector_trading.services.backtest import params_hash
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import STEP_COLUMNS, Store
@@ -311,6 +313,159 @@ def test_list_since_refuses_a_naive_datetime(vth: Callable[..., Any]) -> None:
     result = vth("list", "--since", "2026-03-01T00:00:00", "--json")
     assert result.exit_code == 1
     assert _error(result)["code"] == "CONFIG_ERROR"
+
+
+def test_list_sorts_by_total_return_with_a_run_without_metrics_last(
+    vth: Callable[..., Any],
+) -> None:
+    best = _data(vth("list", "--sort", "total_return", "--json"))
+    assert [r["id"] for r in best["items"]] == [COMPARE, BACKTEST, OPTIMIZATION]
+    worst = _data(vth("list", "--sort", "total_return", "--asc", "--json"))
+    assert [r["id"] for r in worst["items"]] == [BACKTEST, COMPARE, OPTIMIZATION]
+
+
+#: Id to ``(created, request, metrics_json)`` of the runs of the sort tests, in the order they are
+#: stored. ``even`` and ``odd`` are equal in every figure, ``odd`` the newer; ``twin`` is as new as
+#: ``odd`` and stored after it.
+SORTED_RUNS: dict[str, tuple[str, dict[str, Any], str | None]] = {
+    "even000000000000": (
+        "2026-04-01T00:00:00Z",
+        {},
+        '{"total_return": 0.3, "sharpe_ratio": 1.5, "max_drawdown": -0.2, "trades": 10}',
+    ),
+    "odd0000000000000": (
+        "2026-04-02T00:00:00Z",
+        {},
+        '{"total_return": 0.3, "sharpe_ratio": 1.5, "max_drawdown": -0.2, "trades": 10}',
+    ),
+    "twin000000000000": (
+        "2026-04-02T00:00:00Z",
+        {},
+        '{"total_return": 0.3, "sharpe_ratio": 1.5, "max_drawdown": -0.2, "trades": 10}',
+    ),
+    "high000000000000": (
+        "2026-04-03T00:00:00Z",
+        {},
+        '{"total_return": 1, "sharpe_ratio": 2.5, "max_drawdown": -0.1, "trades": 200}',
+    ),
+    "low0000000000000": (
+        "2026-04-04T00:00:00Z",
+        {},
+        '{"total_return": -0.4, "sharpe_ratio": -1, "max_drawdown": -0.3, "trades": 0}',
+    ),
+    "book000000000000": (
+        "2026-04-05T00:00:00Z",
+        {"book": {"name": "b", "legs": [{}, {}]}},
+        '{"total_return": 0.5, "sharpe_ratio": 2.0, "max_drawdown": -0.15}',
+    ),
+    "none000000000000": ("2026-04-06T00:00:00Z", {}, None),
+    "nulls00000000000": (
+        "2026-04-07T00:00:00Z",
+        {},
+        '{"total_return": null, "sharpe_ratio": null, "max_drawdown": null, "trades": null}',
+    ),
+    "broken0000000000": ("2026-04-08T00:00:00Z", {}, '{"total_return": 9, "trades'),
+}
+NO_VALUE = ["broken0000000000", "nulls00000000000", "none000000000000"]
+EQUAL = ["twin000000000000", "odd0000000000000", "even000000000000"]
+
+
+@pytest.fixture
+def figures(db: Path) -> Path:
+    """The store of :data:`SORTED_RUNS` alone."""
+    store = Store(db)
+    for run_id in (BACKTEST, OPTIMIZATION, COMPARE):
+        store.delete_run(run_id)
+    for run_id, (_created, request, _metrics) in SORTED_RUNS.items():
+        store.create_run(run_id, "backtest", request, alpha="a1", dataset="d1")
+        store.finish_run(run_id, "succeeded", 5)
+    store.close()
+    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+        for run_id, (created, _request, metrics) in SORTED_RUNS.items():
+            conn.execute(
+                "UPDATE runs SET created=?, metrics_json=? WHERE id=?", (created, metrics, run_id)
+            )
+    return db
+
+
+@pytest.mark.parametrize(
+    ("key", "descending", "valued"),
+    [
+        ("total_return", True, ["high", "book", "=", "low"]),
+        ("total_return", False, ["low", "=", "book", "high"]),
+        ("sharpe_ratio", True, ["high", "book", "=", "low"]),
+        ("sharpe_ratio", False, ["low", "=", "book", "high"]),
+        ("max_drawdown", True, ["high", "book", "=", "low"]),
+        ("max_drawdown", False, ["low", "=", "book", "high"]),
+        ("trades", True, ["high", "=", "low"]),
+        ("trades", False, ["low", "=", "high"]),
+    ],
+)
+def test_list_sorts_by_a_figure_in_both_directions(
+    figures: Path, vth: Callable[..., Any], key: str, descending: bool, valued: list[str]
+) -> None:
+    """Equal values go newest first (the later stored of two created in one second first), and a
+    run without the figure is last, newest first too, whichever way the sort runs."""
+    want: list[str] = []
+    for word in valued:
+        want += EQUAL if word == "=" else [word.ljust(16, "0")]
+    if key == "trades":  # a book run has no count of trades
+        want += [*NO_VALUE[:2], "none000000000000", "book000000000000"]
+    else:
+        want += NO_VALUE
+    way = () if descending else ("--asc",)
+    data = _data(vth("list", "--sort", key, *way, "--json"))
+    assert [r["id"] for r in data["items"]] == want
+    assert data["total"] == len(SORTED_RUNS)
+
+
+def test_list_pages_follow_the_sort_by_a_figure(figures: Path, vth: Callable[..., Any]) -> None:
+    whole = [r["id"] for r in _data(vth("list", "--sort", "sharpe_ratio", "--json"))["items"]]
+    pages: list[str] = []
+    for page in ("1", "2", "3"):
+        args = ("--sort", "sharpe_ratio", "--page", page, "--page-size", "4", "--json")
+        pages += [r["id"] for r in _data(vth("list", *args))["items"]]
+    assert pages == whole
+
+
+def test_list_shows_a_run_with_unreadable_metrics_as_one_without(
+    figures: Path, vth: Callable[..., Any]
+) -> None:
+    items = {r["id"]: r for r in _data(vth("list", "--json"))["items"]}
+    assert items["broken0000000000"]["metrics"] is None
+    assert items["high000000000000"]["metrics"]["total_return"] == 1
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["", "win_rate", "metrics_json", "$.total_return", "total_return; DROP TABLE runs", "1) --"],
+)
+def test_list_sorts_by_created_for_a_key_it_does_not_know(
+    figures: Path, vth: Callable[..., Any], key: str
+) -> None:
+    by_created = [r["id"] for r in _data(vth("list", "--json"))["items"]]
+    data = _data(vth("list", "--sort", key, "--json"))
+    assert [r["id"] for r in data["items"]] == by_created
+    assert key not in run_sorts.KEYS
+    assert _data(vth("list", "--json"))["total"] == len(SORTED_RUNS)
+
+
+@pytest.mark.parametrize("metrics", ['{"trades": "999"}', '{"trades": [999]}', "[1, 2]", "7", ""])
+def test_store_counts_a_figure_that_is_no_number_as_none(figures: Path, metrics: str) -> None:
+    with contextlib.closing(sqlite3.connect(figures)) as conn, conn:
+        conn.execute("UPDATE runs SET metrics_json=? WHERE id='high000000000000'", (metrics,))
+    store = Store(figures)
+    for descending in (True, False):
+        ids = [r["id"] for r in store.list_runs(sort="trades", descending=descending)[1]]
+        assert ids.index("high000000000000") > max(ids.index(run_id) for run_id in EQUAL)
+    store.close()
+
+
+def test_no_text_of_a_caller_is_in_the_order_of_the_list() -> None:
+    known = {run_sorts.order_by(key, way) for key in run_sorts.KEYS for way in (True, False)}
+    assert len(known) == 2 * len(run_sorts.KEYS)
+    assert run_sorts.order_by("x' OR 1=1 --", True) == run_sorts.order_by("created", True)
+    assert run_sorts.order_by("x' OR 1=1 --", False) == run_sorts.order_by("created", False)
 
 
 def test_list_until_includes_the_whole_day(vth: Callable[..., Any]) -> None:

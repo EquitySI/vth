@@ -112,7 +112,10 @@ Override with `--set`, for example: vth backtest -a sample_momentum --set lookba
 ```
 
 JSON (`vt.alphas.show.v1`): the same object as one `items` entry above plus `"source_sha": "5d1c0b..."`
-(lower-case hex of the whole 64 characters).
+(lower-case hex of the whole 64 characters) and `owner`: who first saved a source under this name,
+`{"kind": "agent", "id": "quant", "name": "Quant Lin"}` or `{"kind": "person", "id": "user", "name": null}`.
+`name` is `null` for a person and for an agent that was deleted; `owner` is `null` when it is not known (a file
+written by hand, an alpha from before owners were kept). A later save by somebody else does not change it.
 
 ## A3. `vth alphas new NAME`
 
@@ -373,6 +376,25 @@ started").
 
 `vth alphas eval-run` and `vth alphas eval-step` are started by `chat send` and by the
 supervisor; they are not in the gateway, and the Father and the phone are refused them.
+
+## A7. `vth alphas setup NAME --lookahead`
+
+`vth alphas setup NAME` shows the run setup an alpha declares and its checks, and runs nothing.
+With `--lookahead` it also checks that setup for look-ahead before you start its run: it computes
+the weights of five sampled bars and the last one again without the later bars, for each cell of
+the matrix, and stops at the first cell where a weight differs.
+
+```text
+$ vth alphas setup momentum -d sample_panel --lookahead
+...
+Checks
+Look-ahead: passed. Cells checked: 1. Bars tested: 6.
+```
+
+An alpha that uses future data gets a refused check that names the symbol, the bar and the two
+weights. The option does not go with `--run`; every backtest checks for look-ahead itself before
+it runs. Nothing is stored. An alpha that fails, or that takes longer than the check allows, is
+the error of the command.
 
 ---
 

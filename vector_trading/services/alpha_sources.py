@@ -8,6 +8,9 @@ opening step, which marks ``running`` runs interrupted.
 ``origin`` says how the date was found: ``save``, ``new`` and ``run`` are the moment the store
 first held the text; ``mtime`` is a file read for the first time, dated by the earlier of its
 modification time and its first stored run.
+
+``saved_by`` is who saved the text through the app (``user``, ``device:<id>`` or ``bot:<id>``), or
+null; :func:`owner` reads an alpha's owner from its oldest row.
 """
 
 from __future__ import annotations
@@ -30,9 +33,17 @@ ORIGINS = frozenset({"save", "new", "run", "mtime"})
 _FIELDS = ("source_hash", "sha256", "name", "first_saved", "origin")
 
 
-def record(conn: sqlite3.Connection, source: str, name: str, origin: str, at: datetime) -> str:
+def record(
+    conn: sqlite3.Connection,
+    source: str,
+    name: str,
+    origin: str,
+    at: datetime,
+    saved_by: str | None = None,
+) -> str:
     """Keep ``source`` under the alpha ``name`` unless it is held, and return its 16 hex.
 
+    ``saved_by`` is the actor who saves it, None when nobody does (a run, a file written by hand).
     A held source keeps its first row. Another source with the same 16 hex characters but
     another SHA-256 is refused with ``StoreError``.
     """
@@ -42,8 +53,8 @@ def record(conn: sqlite3.Connection, source: str, name: str, origin: str, at: da
     whole = hashlib.sha256(source.encode("utf-8")).hexdigest()
     conn.execute(
         "INSERT OR IGNORE INTO alpha_sources "
-        "(source_hash, sha256, name, source, first_saved, origin) VALUES (?,?,?,?,?,?)",
-        (digest, whole, name, source, at.astimezone(UTC).strftime(TIME_FORMAT), origin),
+        "(source_hash, sha256, name, source, first_saved, origin, saved_by) VALUES (?,?,?,?,?,?,?)",
+        (digest, whole, name, source, at.astimezone(UTC).strftime(TIME_FORMAT), origin, saved_by),
     )
     held = conn.execute(
         "SELECT sha256 FROM alpha_sources WHERE source_hash=?", (digest,)
@@ -146,3 +157,24 @@ def get(db_path: Path, name: str, source_hash: str) -> dict[str, str] | None:
             (name, source_hash),
         ).fetchone()
     return None if row is None else dict(zip((*_FIELDS, "source"), row, strict=True))
+
+
+def owner(db_path: Path, name: str) -> dict[str, str | None] | None:
+    """Who first saved a source under the alpha ``name``: ``{kind, id, name}``, or None when that
+    is not known. ``kind`` is ``agent`` (``id`` the agent's) or ``person`` (``id`` ``user`` or
+    ``device:<id>``). ``name`` is null here: ``library.owner`` adds an agent's, since this module
+    is under the store and imports nothing of the agents."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT saved_by FROM alpha_sources WHERE name=? ORDER BY first_saved, rowid LIMIT 1",
+            (name,),
+        ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    actor = str(row[0])
+    agent = actor.startswith("bot:")
+    return {
+        "kind": "agent" if agent else "person",
+        "id": actor.removeprefix("bot:"),
+        "name": None,
+    }

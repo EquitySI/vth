@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,8 +22,8 @@ from typer.testing import CliRunner
 
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
-from vector_trading.host import registry
-from vector_trading.services import alpha_setup, alpha_setup_checks
+from vector_trading.host import child_limits, registry
+from vector_trading.services import alpha_setup, alpha_setup_checks, check, check_process
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
 
@@ -731,3 +732,253 @@ def test_the_api_runs_a_setup_on_the_main_and_streams_its_cells(
     (result,) = [x for x in lines if x.get("event") == "result"]
     data = result["data"]
     assert data["run"]["trials"] == 3 and data["dispatch"]["where"] == "main"
+
+
+# ---- FINAL-47: the look-ahead check before a run ------------------------------------------------
+
+LOOK = ("alphas", "setup", "setup_mom", "-d", "panel", "--lookahead", "--json")
+
+
+def _alpha(body: str, head: str = "", before: str = "") -> str:
+    """The alpha ``setup_mom`` whose function is ``body``, with ``head`` in its decorator."""
+    return (
+        "from vector_trading import DataFrame, Series, register_alpha, ta\n\n\n"
+        f'{before}@register_alpha(name="setup_mom"{head})\n'
+        f"def setup_mom(df: DataFrame, window: int = 10) -> Series:\n{body}\n"
+    )
+
+
+#: Causal, and one whose weight is the number of rows it is given: it changes with later bars.
+CAUSAL = '    return (df["close"] > ta.ts_sma(df["close"], window)) * 1.0'
+PEEKS = '    return df["close"] * 0.0 + float(len(df))'
+
+
+@pytest.fixture
+def utc() -> Iterator[None]:
+    """The time zone of the process is UTC: a date of the range without an offset is local time
+    (``data_read._at``), so the bars a test counts would follow the computer."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", "UTC")
+        time.tzset()
+        yield
+    time.tzset()
+
+
+def _runs(home: Path) -> int:
+    store = Store(load_settings({"VT_HOME": str(home)}).ensure().db_path)
+    try:
+        return int(store.list_runs()[0])
+    finally:
+        store.close()
+
+
+def _passes(home: Path, vth: Callable[..., Any]) -> None:
+    """A good alpha still passes after a check that ended badly."""
+    _write(home, "setup_mom", _alpha(CAUSAL))
+    assert _data(vth(*LOOK))["lookahead"]["status"] == "passed"
+
+
+def test_lookahead_of_an_alpha_that_reads_no_later_bar_passes_and_stores_nothing(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", _alpha(CAUSAL))
+    data = _data(vth(*LOOK))
+    found = data["lookahead"]
+    assert (found["status"], found["cells_checked"]) == ("passed", 1)
+    assert found["bars_tested"] == 6 and found["seconds"] > 0  # 5 samples and the last bar
+    assert found["text"] == "Look-ahead: passed. Cells checked: 1. Bars tested: 6."
+    assert data["checks"] == [] and "run" not in data
+    assert _runs(home) == 0
+    assert _data(vth(*LOOK[:-2], "--json"))["lookahead"] is None  # not asked
+    text = vth(*LOOK[:-1])
+    assert text.exit_code == 0 and found["text"] in text.stdout
+
+
+def test_lookahead_of_an_alpha_that_reads_a_later_bar_is_a_refused_check(
+    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", _alpha(PEEKS))
+    data = _data(vth(*LOOK))
+    found = data["lookahead"]
+    assert (found["status"], found["cells_checked"]) == ("refused", 1)
+    (row,) = data["checks"]
+    assert (row["id"], row["kind"]) == ("lookahead:*|binance_spot", "lookahead")
+    assert row["severity"] == "refused" and row["text"] == found["text"]
+    assert row["text"].startswith(f"Look-ahead: the weight of {symbol} at 2")
+    assert " is 120 with the later bars and 48 without them. " in row["text"]
+    assert row["text"].endswith(" without them. The alpha uses future data.")
+    assert _runs(home) == 0
+    _passes(home, vth)
+
+
+def test_lookahead_checks_the_values_of_the_setup_not_its_grid(
+    home: Path, symbol: str, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, Any]] = []
+    real = check.run_check
+
+    def spy(settings: Any, request: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        seen.append(request)
+        return real(settings, request, *args, **kwargs)
+
+    monkeypatch.setattr(check, "run_check", spy)
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol).rsplit("raise", 1)[0])
+    options = ("-P", "window=15", "-p", "binance_spot", "--to", "2024-04-01", "--mode", "grid")
+    assert _data(vth(*LOOK, *options))["lookahead"]["status"] == "passed"
+    (request,) = seen
+    assert request["params"] == {"window": 15, "scale": 1.0, "side": "long"}
+    assert (request["dataset"], request["profile"]) == ("panel", "binance_spot")
+    assert request["range"]["to"] == "2024-04-01" and request["range"]["symbols"] == [symbol]
+    assert request["check"] == {"samples": 5, "lookback": False}
+
+
+def test_an_alpha_that_raises_is_the_error_of_the_command(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", _alpha('    raise ValueError("no such column")'))
+    error = _error(vth(*LOOK))
+    assert error["code"] == "ALPHA_ERROR" and "no such column" in error["message"]
+    assert _runs(home) == 0
+    _passes(home, vth)
+
+
+def test_an_alpha_that_hangs_ends_at_the_limit_of_one_evaluation(
+    home: Path, symbol: str, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(home, "setup_mom", _alpha("    while True:\n        pass"))
+    with monkeypatch.context() as limit:
+        limit.setattr(check_process, "EVAL_TIMEOUT", 2.0)
+        error = _error(vth(*LOOK))
+    assert error["code"] == "ALPHA_ERROR" and "took more than 2 s" in error["message"]
+    _passes(home, vth)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX resource limits")
+def test_an_alpha_that_uses_too_much_memory_ends_as_an_error(
+    home: Path, symbol: str, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "    held = [0.0] * (2 ** 28)\n    return df['close'] * float(len(held) * 0)"
+    _write(home, "setup_mom", _alpha(body))
+    with monkeypatch.context() as limit:  # the child sets it on itself before it loads the alpha
+        limit.setattr(child_limits, "limits_left", lambda: {"data": 1 << 30})
+        error = _error(vth(*LOOK))
+        assert error["code"] == "ALPHA_ERROR"
+        _passes(home, vth)  # under the same limit
+
+
+def test_a_cancelled_look_ahead_check_ends_and_starts_nothing(home: Path, symbol: str) -> None:
+    import threading
+
+    from vector_trading import _core
+    from vector_trading.cli.main import root_command
+    from vector_trading.cli.runner import Shared, run_in_process
+
+    _write(home, "setup_mom", _alpha("    while True:\n        pass"))
+    token = _core.CancelToken()
+    timer = threading.Timer(1.5, token.cancel)
+    timer.start()
+    argv = [*LOOK[:-1], "--home", str(home)]
+    shared = Shared(load_settings({"VT_HOME": str(home)}).ensure())
+    answer = run_in_process(root_command(), argv, shared=shared, cancel=token)
+    timer.join()
+    assert answer["ok"] is False and answer["error"]["code"] == "CANCELLED"
+    assert _runs(home) == 0
+
+
+def test_the_first_cell_that_fails_ends_the_check(
+    home: Path, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three symbols, the second reads the future: the third is never checked."""
+    out = vth("data", "sample", "panel", "--symbols", "3", "--bars", "60", "--interval", "1d",
+              "--json")  # fmt: skip
+    one, two, three = json.loads(out.stdout)["data"]["symbols"]
+    targets = "".join(
+        f'{{"venue": "binance", "kind": "spot", "symbol": "{s}"}},' for s in (one, two, three)
+    )
+    body = f'    return (df["symbol"] == "{two}") * float(len(df))'
+    _write(home, "setup_mom", _alpha(body, f", targets=[{targets}]"))
+    lines = _events(vth(*LOOK[:-1], "--ndjson").stdout)
+    data = lines[-1].get("data")
+    assert data is not None, lines[-1]
+    assert (data["lookahead"]["status"], data["lookahead"]["cells_checked"]) == ("refused", 2)
+    assert data["lookahead"]["bars_tested"] == 12
+    assert [c["id"] for c in data["checks"]] == [f"lookahead:{two}|binance_spot"]
+    steps = [x["label"] for x in lines if x.get("event") == "progress"]
+    assert steps == [f"{one}|binance_spot", f"{two}|binance_spot"]
+    only = _data(vth(*LOOK, "--symbol", one, "--symbol", three))["lookahead"]
+    assert only["text"] == "Look-ahead: passed. Cells checked: 2. Bars tested: 12."
+
+
+def test_lookahead_with_run_is_a_wrong_use(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    """So the check never travels to a worker."""
+    _write(home, "setup_mom", _alpha(CAUSAL))
+    for options in (("--run",), ("--run", "--on", "main"), ("--run", "--on", "auto")):
+        error = _error(vth(*LOOK, *options))
+        assert error["code"] == "CONFIG_ERROR"
+        assert error["message"] == "--lookahead only checks the setup: leave out --run."
+    assert "give --run too" in _error(vth(*LOOK, "--on", "main"))["message"]
+    assert _runs(home) == 0
+
+
+def test_a_refused_setup_runs_no_alpha_code_in_its_look_ahead_check(
+    home: Path, symbol: str, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the check of a refused setup ran")
+
+    monkeypatch.setattr(check, "run_check", never)
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
+    data = _data(vth(*LOOK, "-P", "window=99"))
+    assert _kinds(data) == ["bounds"]
+    found = data["lookahead"]
+    assert (found["status"], found["cells_checked"], found["bars_tested"]) == ("skipped", 0, 0)
+    assert found["text"] == "Look-ahead: not tested, because the setup is refused."
+
+
+def test_data_too_short_to_test_is_skipped(
+    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", _alpha(CAUSAL))
+    first = _data(vth(*LOOK[:-2], "--json"))["spec"]["time"]["data_start"]
+    found = _data(vth(*LOOK, "--from", first, "--to", first))["lookahead"]
+    assert (found["status"], found["cells_checked"], found["bars_tested"]) == ("skipped", 1, 0)
+    assert found["text"] == "Look-ahead: not tested, because the data has fewer than two bars."
+
+
+@pytest.mark.parametrize(("body", "status"), [(CAUSAL, "passed"), (PEEKS, "refused")])
+def test_the_legs_of_an_alpha_are_checked_as_one_cell(
+    home: Path, symbol: str, vth: Callable[..., Any], body: str, status: str
+) -> None:
+    head = (
+        f', targets=[{{"venue": "binance", "kind": "spot", "symbol": "{symbol}"}}], '
+        'legs=[{"target": "t1", "side": "long", "profile": "binance_spot", "leverage": 1}]'
+    )
+    _write(home, "setup_mom", _alpha(body, head))
+    data = _data(vth(*LOOK))
+    assert (data["lookahead"]["status"], data["lookahead"]["cells_checked"]) == (status, 1)
+    assert data["lookahead"]["bars_tested"] == 6
+    ids = [f"lookahead:{symbol}|binance_spot"] if status == "refused" else []
+    assert [c["id"] for c in data["checks"]] == ids
+
+
+def test_the_code_on_disk_is_checked_not_the_code_loaded_before(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    """A long-lived server holds the alpha it loaded: the answer is about the file as it is."""
+    _passes(home, vth)
+    _write(home, "setup_mom", _alpha(PEEKS))
+    data = _data(vth(*LOOK))
+    assert data["lookahead"]["status"] == "refused"
+    assert data["spec"]["source_hash"] == registry.source_hash(_alpha(PEEKS))
+    _write(home, "setup_mom", _alpha(CAUSAL) + "import pandas\n")
+    assert _error(vth(*LOOK))["code"] == "ALPHA_IMPORT"
+
+
+def test_the_check_of_each_backtest_stays(home: Path, symbol: str, vth: Callable[..., Any]) -> None:
+    _write(home, "setup_mom", _alpha(PEEKS))
+    data = _data(vth("alphas", "setup", "setup_mom", "-d", "panel", "--run", "--json"))
+    (cell,) = data["run"]["cells"]
+    assert cell["status"] == "refused" and "Look-ahead pre-check: FAIL" in cell["reason"]
+    assert data["lookahead"] is None and data["checks"] == []

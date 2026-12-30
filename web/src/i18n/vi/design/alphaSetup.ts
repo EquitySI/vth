@@ -157,6 +157,21 @@ export const alphaSetup: Readonly<Record<string, string>> = {
   "This grid is {n} trials, above the cap of {n} that runs without asking.": "Lưới này có {n} lượt thử, vượt mức {n} được chạy mà không hỏi.",
   "It keeps running if you leave this tab.": "Nó vẫn chạy nếu bạn rời tab này.",
 
+  // the look-ahead check before a run
+  "Checking for look-ahead": "Đang kiểm tra look-ahead",
+  "Not tested": "Chưa kiểm tra",
+  "Look-ahead: passed. Cells checked: {n}. Bars tested: {n}.": "Look-ahead: đạt. Số ô đã kiểm tra: {}. Số nến đã kiểm tra: {}.",
+  "Look-ahead: passed. Cells checked: {n}. Bars tested: {n}. Cells with fewer than two bars, not tested: {n}.":
+    "Look-ahead: đạt. Số ô đã kiểm tra: {}. Số nến đã kiểm tra: {}. Số ô có ít hơn hai nến, chưa kiểm tra: {}.",
+  "Look-ahead: not tested, because the setup is refused.": "Look-ahead: chưa kiểm tra, vì cấu hình bị từ chối.",
+  "Look-ahead: not tested, because the data has fewer than two bars.": "Look-ahead: chưa kiểm tra, vì dữ liệu có ít hơn hai nến.",
+  "Look-ahead: the weight of {} at {} is {} with the later bars and {} without them. The alpha uses future data.":
+    "Look-ahead: tỷ trọng của {} lúc {} là {} khi có các nến về sau và {} khi không có chúng. Alpha dùng dữ liệu tương lai.",
+  "The run did not start. Look-ahead: the weight of {} at {} is {} with the later bars and {} without them. The alpha uses future data.":
+    "Lượt chạy chưa bắt đầu. Look-ahead: tỷ trọng của {} lúc {} là {} khi có các nến về sau và {} khi không có chúng. Alpha dùng dữ liệu tương lai.",
+  "The look-ahead check was stopped.": "Lần kiểm tra look-ahead đã bị dừng.",
+  "The look-ahead check gave no answer.": "Lần kiểm tra look-ahead không trả lời.",
+
   // the refusals (the text of each check)
   "Look-ahead: {} is stamped at {} but the code reads it at {}. The value would be used before it is known.":
     "Nhìn trước tương lai: {} được đóng dấu lúc {} nhưng mã đọc nó lúc {}. Giá trị sẽ được dùng trước khi nó được biết.",

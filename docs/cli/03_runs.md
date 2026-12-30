@@ -36,6 +36,8 @@ All four commands are single-shot and fast; none supports `--ndjson`.
 | `--profile ID` | none | Exact profile id. |
 | `--kind KIND` | none | `backtest`, `optimize` or `compare`. Anything else is `CONFIG_ERROR`. |
 | `--since DATE` | none | Runs created at or after this date/datetime (UTC). |
+| `--sort KEY` | `created` | `created`, `alpha`, `dataset`, `profile`, `duration_ms`, or a figure of the run: `total_return`, `sharpe_ratio`, `max_drawdown`, `trades`. Largest first. A run without the figure is last in both directions, and equal figures go newest first. Any other key sorts by `created`. |
+| `--asc` | off | Smallest or oldest first: `--sort max_drawdown --asc` starts at the deepest drawdown (-0.30 before -0.10). |
 | `--page N` | `1` | 1-based page number. |
 | `--page-size N` | `20` | Items per page (1 to 200 **[proposed upper bound]**). |
 
@@ -89,6 +91,7 @@ an objective. `checked` is true when the prefix pre-check ran and passed.
 ```bash
 vth runs list
 vth runs list --alpha trend_atr --page 1 --page-size 10
+vth runs list --sort sharpe_ratio --page-size 10
 vth runs list --kind optimize --since 2025-06-01 --json | jq '.data.items[].id'
 ```
 

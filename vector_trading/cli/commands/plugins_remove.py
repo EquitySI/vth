@@ -26,7 +26,7 @@ _LINES: Mapping[str, str] = {
     "follow": "followed datasets",
     "alpha": "alphas",
     "strategy": "saved strategies",
-    "bot": "commands of bots",
+    "bot": "commands of agents",
     "schedule": "schedules",
     "unread": "could not be checked",
 }

@@ -11,6 +11,9 @@ A request is refused, with a stable ``reason`` in the error's details, when a ca
 backtest (``no_backtest``), trades another symbol (``mixed_targets``), the runs read different
 datasets (``mixed_datasets``) or time zones (``mixed_timezones``), or they share fewer than
 ``min_days`` days (``too_few_days``).
+
+With a method the view also mixes the returns of the candidates (``combined``, made by
+``returns_combine``), which refuses with ``walk_forward`` or ``weights``.
 """
 
 from __future__ import annotations
@@ -18,6 +21,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 import polars as pl
@@ -25,6 +30,7 @@ import polars as pl
 from vector_trading.services import run_returns
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
+from vector_trading.services.strategies import returns_combine
 from vector_trading.services.strategies.errors import invalid
 from vector_trading.services.strategies.request import DEFAULTS, MAX_CANDIDATES
 
@@ -40,6 +46,8 @@ REASONS = (
     "mixed_datasets",
     "mixed_timezones",
     "too_few_days",
+    "walk_forward",
+    "weights",
 )
 NOTES = (
     "Research only: a Returns view has no profile, is not saved and cannot run on an account.",
@@ -153,15 +161,29 @@ def _ident(target: str, min_days: int, runs: list[str]) -> str:
     return "rv_" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def _days_per_year(store: Store, runs: list[str]) -> int | None:
+    """The trading days per year of the profile stored with every run, or ``None`` when one is
+    unknown or two differ."""
+    found: set[int | None] = set()
+    for run in runs:
+        profile = (store.run_inputs(run) or {}).get("profile")
+        days = profile.get("trading_days_per_year") if isinstance(profile, dict) else None
+        found.add(days if type(days) is int and days > 0 else None)
+    return found.pop() if len(found) == 1 else None
+
+
 def build(
     settings: Settings,
     store: Store,
     target: str,
     candidates: list[str],
     min_days: int = MIN_DAYS,
+    method: str | None = None,
+    limits: Mapping[str, float | None] | None = None,
 ) -> dict[str, Any]:
     """The Returns view of ``candidates`` on ``target``, or ``StrategyInvalid`` with the
-    ``reason`` of the first refusal and every problem of that reason."""
+    ``reason`` of the first refusal and every problem of that reason. With a ``method`` the
+    candidates are combined under ``limits`` (``cap``, ``floor``, ``max_change``)."""
     target = target.strip()
     _check_request(target, candidates, min_days)
     problems: dict[str, Problems] = {reason: [] for reason in REASONS}
@@ -223,6 +245,19 @@ def build(
                 "total_return": _clean((1 + column).product() - 1),
             }
         )
+    combined = None
+    if method is not None:
+        whole = shared.drop_nulls().filter(pl.all_horizontal(pl.col(columns).is_finite()))
+        days = [date.fromisoformat(str(d)) for d in whole["date"]]
+        combined = returns_combine.combine(
+            {
+                name: dict(zip(days, whole[key].to_list(), strict=True))
+                for name, key in zip(names, columns, strict=True)
+            },
+            method,
+            limits or {},
+            _days_per_year(store, [item["id"] for item in chosen]),
+        )
     return {
         "id": _ident(target, min_days, [item["id"] for item in chosen]),
         "kind": "returns",
@@ -240,5 +275,6 @@ def build(
             name: [_clean(v) for v in shared[key]] for name, key in zip(names, columns, strict=True)
         },
         "correlation": {"names": names, "matrix": _correlation(shared, columns)},
+        "combined": combined,
         "notes": list(NOTES),
     }

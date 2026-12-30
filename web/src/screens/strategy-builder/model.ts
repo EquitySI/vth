@@ -1,4 +1,3 @@
-import type { LibraryRow } from "../../design/contract/alphas";
 import type { ErrorView } from "../../design/contract/common";
 import type {
   BuilderChoices,
@@ -16,7 +15,7 @@ import type { StepLineItem } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { isBare, type BuilderPlace } from "./address";
 import { BUILTIN_PARAMS, builtinProblems } from "./method";
-import type { Product } from "./returns";
+import { combineKey, returnsSteps, type Product } from "./returns";
 
 // What the person chose in the builder (Spec 16 section 18.37), the jobs it started and what they answered.
 // Everything here is pure: the request that is sent, which steps are open, and what is out of date.
@@ -124,6 +123,9 @@ export interface BuilderModel {
   refused: { kind: JobStep; error: ErrorView; problems: Problem[] } | null;
 }
 
+/** A Returns view has no Correlation step of its own: the correlation is on Candidates, with the returns. */
+const stepOf = (product: Product, step: BuilderStep): BuilderStep => (product === "returns" && step === "correlation" ? "candidates" : step);
+
 export function initialModel(choices: BuilderChoices, place: BuilderPlace, kept: BuilderModel | null = null): BuilderModel {
   const base: BuilderModel =
     kept && !isBare(place)
@@ -153,10 +155,11 @@ export function initialModel(choices: BuilderChoices, place: BuilderPlace, kept:
           refused: null,
         };
   const fitRun = place.fit ?? base.fitRun;
+  const product = place.mode ?? (isBare(place) ? base.product : "strategy");
   return {
     ...base,
-    step: place.step ?? base.step,
-    product: place.mode ?? (isBare(place) ? base.product : "strategy"),
+    step: stepOf(product, place.step ?? base.step),
+    product,
     target: place.target ?? base.target,
     dataset: place.dataset ?? base.dataset,
     profile: place.profile ?? base.profile,
@@ -182,6 +185,8 @@ export const placeOfModel = (model: BuilderModel): BuilderPlace => ({
 export type BuilderAction =
   | { type: "step"; step: BuilderStep }
   | { type: "product"; product: Product }
+  /** The returns were combined for the question `key` (`combineKey`). */
+  | { type: "combined"; key: string }
   | { type: "target"; target: string }
   | { type: "source"; source: MethodSource }
   | { type: "dataset"; id: string }
@@ -242,10 +247,13 @@ export const fieldOf = (setting: keyof Settings) => FIELD_OF[setting];
 export function builderReducer(model: BuilderModel, action: BuilderAction): BuilderModel {
   switch (action.type) {
     case "step":
-      return { ...model, step: action.step };
+      return { ...model, step: stepOf(model.product, action.step) };
     case "product":
-      // A Returns view is made on the Candidates step: the other steps belong to a strategy.
-      return busy(model) ? model : { ...model, product: action.product, step: action.product === "returns" ? "candidates" : model.step };
+      // Both products start from the same candidates; the steps after them hold nothing of the other one.
+      return busy(model) ? model : { ...model, product: action.product, step: "candidates" };
+    case "combined":
+      // The results open for the question that is still on the screen.
+      return model.product === "returns" && model.step === "combine" && combineKey(model) === action.key ? { ...model, step: "results" } : model;
     case "target":
       return { ...model, target: action.target.toUpperCase() };
     case "source":
@@ -530,7 +538,8 @@ export function keptMembers(model: BuilderModel): string[] | null {
 
 // -------------------------------------------------------------------------------------------------- the steps
 
-export function stepItems(model: BuilderModel): StepLineItem[] {
+/** `combined`: a Returns view has a combination of what is chosen now. */
+export function stepItems(model: BuilderModel, combined = false): StepLineItem[] {
   const count = model.candidates.length;
   const single = count === 1;
   const running = model.job?.kind === "correlation" ? "correlation" : model.job ? "fit" : model.sending?.kind;
@@ -541,9 +550,7 @@ export function stepItems(model: BuilderModel): StepLineItem[] {
     state: count === 0 ? "todo" : "done",
   };
   if (model.product === "returns") {
-    // A Returns view stops at the candidates: it has no weights, no fit and nothing to save.
-    const locked = (id: BuilderStep, label: string): StepLineItem => ({ id, label, note: "A strategy's step", state: "locked" });
-    return [candidates, locked("correlation", "Correlation"), locked("combine", "Combine"), locked("results", "Results")];
+    return [candidates, ...returnsSteps(model, combined)];
   }
   let correlation: StepLineItem;
   if (single) {
@@ -569,45 +576,6 @@ export function stepItems(model: BuilderModel): StepLineItem[] {
     : { id: "results", label: "Results", note: model.fitRun ? "Loading" : "Needs a fit", state: model.fitRun ? "todo" : "locked" };
   return [candidates, correlation, combine, results];
 }
-
-// ------------------------------------------------------------------------------------------------ the library
-
-const metric = (row: LibraryRow, key: string): number | null => (row.error ? null : (row.metrics?.[key] ?? null));
-
-export function filtered(library: readonly LibraryRow[], model: Pick<BuilderModel, "filters" | "candidates">): LibraryRow[] {
-  const { filters } = model;
-  const words = filters.query.trim().toLowerCase();
-  return library.filter((row) => {
-    const sharpe = metric(row, "sharpe_ratio");
-    const drawdown = metric(row, "max_drawdown");
-    return (
-      (words === "" || `${row.name} ${row.description} ${row.tags.join(" ")}`.toLowerCase().includes(words)) &&
-      (filters.runOn === "" || row.datasets.includes(filters.runOn)) &&
-      (filters.sharpe === "" || (sharpe !== null && sharpe >= Number(filters.sharpe))) &&
-      (filters.drawdown === "" || (drawdown !== null && Math.abs(drawdown) * 100 <= Number(filters.drawdown))) &&
-      (filters.tag === "" || row.tags.includes(filters.tag)) &&
-      (!filters.ticked || model.candidates.includes(row.name))
-    );
-  });
-}
-
-/** The rows in the order asked for; an alpha without the figure goes last either way. */
-export function sorted(rows: readonly LibraryRow[], sort: BuilderModel["sort"]): LibraryRow[] {
-  const direction = sort.asc ? 1 : -1;
-  return [...rows].sort((a, b) => {
-    if (sort.key === "name") {
-      return direction * a.name.localeCompare(b.name);
-    }
-    const x = metric(a, sort.key);
-    const y = metric(b, sort.key);
-    if (x === null || y === null) {
-      return x === y ? a.name.localeCompare(b.name) : x === null ? 1 : -1;
-    }
-    return direction * (x - y) || a.name.localeCompare(b.name);
-  });
-}
-
-export const hasFilters = (filters: Filters) => JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
 
 /** "3 members, 1 duplicate, 1 unknown" of a correlation check. */
 export function outcomeCounts(fit: StrategyFit): string {
