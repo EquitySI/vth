@@ -83,6 +83,40 @@ describe("the avatar picker", () => {
     expect(seen.at(-1)?.tint).toBeNull();
   });
 
+  it("takes a colour of one's own, keeps it from mark to mark, and leaves it for a tint or the name's", () => {
+    const seen: AvatarArt[] = [];
+    render(<Harness start={art({ tint: 3 })} onChange={(next) => seen.push(next.art)} />);
+    fireEvent.click(trigger());
+    const own = () => screen.getByRole("radio", { name: "Your own colour" });
+    const checked = () => screen.getAllByRole("radio", { checked: true }).map((radio) => radio.getAttribute("aria-label"));
+    const press = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
+    fireEvent.click(own());
+    expect(press).toHaveBeenCalledTimes(1);
+    const colours = document.querySelector<HTMLInputElement>("input[type=color]")!;
+    fireEvent.change(colours, { target: { value: "#2f6f9f" } });
+    expect(seen.at(-1)).toMatchObject({ custom: "#2f6f9f", tint: null, style: 2 });
+    expect(checked()).toEqual(["Bars", "Your own colour"]);
+    expect(own()).toHaveStyle({ background: "#2f6f9f" });
+    expect(colours.value).toBe("#2f6f9f");
+    fireEvent.click(screen.getByRole("button", { name: "Next mark" }));
+    expect(seen.at(-1)).toMatchObject({ custom: "#2f6f9f", tint: null, style: 3 });
+    fireEvent.click(screen.getByRole("radio", { name: "Tint 3" }));
+    expect(seen.at(-1)).toMatchObject({ custom: null, tint: 2 });
+    expect(checked()).toEqual(["Dots", "Tint 3"]);
+    fireEvent.change(colours, { target: { value: "#804020" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Follow the name" }));
+    expect(seen.at(-1)).toMatchObject({ custom: null, tint: null });
+    expect(checked()).toEqual(["Dots", "Follow the name"]);
+  });
+
+  it("offers the generated mark in place of a colour of one's own", () => {
+    const seen: AvatarArt[] = [];
+    render(<Harness start={art({ style: 0, custom: "#2f6f9f" })} onChange={(next) => seen.push(next.art)} />);
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole("button", { name: "Use the generated mark" }));
+    expect(seen.at(-1)).toMatchObject({ custom: null, tint: null, style: 0 });
+  });
+
   it("closes on Escape and gives the focus back to its button", async () => {
     render(<Harness />);
     fireEvent.click(trigger());

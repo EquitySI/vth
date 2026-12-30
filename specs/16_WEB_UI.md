@@ -2590,7 +2590,12 @@ interface BotView {
 Home (what needs the person, its automations, its latest sessions), Sessions (its chat), Schedules, Skills and
 Settings, each in the address (`?tab=`). Settings edits the name, what it does, the harness, the model and the
 reasoning level (`bots edit`), and opens **Advanced**: Overview, Profile (`AGENTS.md`, `SOUL.md`, `MEMORY.md`), Memory and
-Files, whose editors are those of Spec 39 section 8.
+Files, whose editors are those of Spec 39 section 8. What needs the person is `["bots", "needs", "--", ID]`: a failed run, a
+confirmation, a request to share a skill, and a question the agent asked in a chat, whose row has the badge "Question"
+and opens that chat. The picker of the picture has the eight marks, "Follow the name", the six tints, "Your own colour" and an
+upload: `["bots", "avatar", "--style", N, "--tint", T, "--", ID]`, or `"--custom", "#rrggbb"` in place of the tint. No option
+takes a tint or a colour away, so "Follow the name" over one of them writes the tint the name gives. The Agents page, this
+page, the chat and the left bar draw the colour; one that is not `#rrggbb` is not drawn.
 
 **Below 1024 px** the web's page of an agent has its picture, its harness and its state, New session (a session with a
 harness, or Renew Home, which asks), Turn on when it is off, and the tabs Home, Sessions and Skills. A session opens in
@@ -2788,6 +2793,25 @@ not see the earlier messages of this chat." when there are any, and offers "Use 
 (`["bots", "edit", "--harness", H, "--clear-model", "--clear-reasoning", "--", ID]`). These rows and the results of the
 `/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
+
+**A turn another window sent** (the web). The PC pushes no events. While `work.state` of the open chat is `working` and
+this window did not send the turn, the page reads `["chat", "sessions", "show", ID]` every 2 s and draws each new or changed row of
+its `items`, then the answer once it is stored: the words of an answer come when the turn ends. It learns that such a
+turn began at its read of the chats, every 15 s. A row is known by its `message_id` and its `id`, so it is there once,
+also after a lost connection, a reload or a double read. A read that fails keeps the rows and is done again after 2 s.
+A tool call shows its `ms`; one without it shows no time.
+
+**An empty chat** (the web) offers the three sentences of `suggestions` of `["chat", "sessions", "list"]` ([Spec 29](29_CHAT_HARNESSES.md)
+section 5.5), each in the language of the page; one that is pressed fills the composer and is not sent. An older server
+gives none, and then the three of a home that has everything are there.
+
+**The pictures of an answer** (the web's Chat page and the agent's page). An answer names one as `![words](img:<id>)`. The page
+lists the pictures of the session (`["chat", "pictures", "--", ID]`), then asks for the named ones with the state `ready`, at
+most 20 in a call and once for each id. While one is read its place says so; one that is missing, too large or no picture
+says "Image could not load". A press opens the picture in the viewer. A picture with a web address is never loaded.
+
+**The files of a question** (the web) are the `attachments` of its stored message, so they are there after a reload and in
+another window: the name and the size of each, or "The file is gone" for one with `present: false`.
 
 **A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
 started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being

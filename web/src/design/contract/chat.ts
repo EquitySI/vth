@@ -44,6 +44,18 @@ export interface ChatMessageRow {
   context: ChatContext | null;
   /** The usage stored with an answer; null for a question and for a harness that did not say. */
   usage?: TurnUsage | null | undefined;
+  /** The files sent with a question; null for an answer and for a message from before the PC kept them. */
+  attachments?: ChatAttachment[] | null | undefined;
+}
+
+/** A file of a stored question (Spec 29 section 5.4). The PC gives no path and no content. */
+export interface ChatAttachment {
+  name: string;
+  /** `image`, `text`, `pdf` or `data`. */
+  kind: string;
+  bytes: number;
+  /** The session still holds this file. */
+  present: boolean;
 }
 
 /** One row of a turn as `chat send` streams it and `chat sessions show` returns it. The id is the row's place in its
@@ -60,7 +72,7 @@ export interface StoredItem {
   output?: string | undefined;
   reply?: string | undefined;
   state?: string | undefined;
-  /** How long a tool call took, for a turn this window streamed. GAP: the PC stores no time of its end. */
+  /** How long a tool call took, in milliseconds; absent while it runs and for a call stored without its time. */
   ms?: number | undefined;
 }
 
@@ -115,7 +127,7 @@ export interface ChatView {
   page_contexts: PageContextChoice[];
   /** `server.name` of `remote status`, for the line under the composer; null while the remote server is off. */
   server_name: string | null;
-  /** Questions an empty chat offers. GAP: no command lists them, so the client names three. */
+  /** What an empty chat offers: the three sentences of `suggestions` of `chat sessions list` (Spec 29 section 5.5). */
   suggestions: string[];
 }
 
@@ -170,7 +182,7 @@ export interface NewChatInput {
 export type ChatEvent =
   | { type: "turn"; session_id: string; turn: ChatTurn }
   | { type: "message"; session_id: string; message: ChatMessageRow }
-  /** A row of a turn another client runs. GAP: the PC pushes no events, so a page reads the chat again instead. */
+  /** A new or changed row of a turn another client runs, which the client reads while the chat works (Spec 16 section 18.24). */
   | { type: "item"; session_id: string; item: StoredItem }
   | { type: "session"; session: ChatSession };
 

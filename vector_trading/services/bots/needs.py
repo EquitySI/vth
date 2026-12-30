@@ -5,9 +5,11 @@
 - ``failed``: the schedule runs of the agent that ended ``failed`` or ``timeout``;
 - ``confirmation``: the commands the agent asked for that need the person (an audit line of kind
   ``refused`` with code ``BOT_CONFIRM_REQUIRED``);
-- ``share``: its requests to share a skill or delete a shared one that wait for an answer.
+- ``share``: its requests to share a skill or delete a shared one that wait for an answer;
+- ``question``: its chats whose newest message is an answer that ends with a question, read from
+  the stored text by a fixed rule (:func:`asked`); no model is asked.
 
-``--seen`` closes the failed runs and confirmations listed now: their ids go to
+``--seen`` closes the failed runs, confirmations and questions listed now: their ids go to
 ``<bot>/.vt/needs-seen.json`` and they leave the list. A share request closes only when it is
 approved or denied. ``closed`` counts both.
 
@@ -24,6 +26,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 from collections.abc import Callable, Iterable
@@ -44,6 +47,10 @@ SEEN_FILE: Final = "needs-seen.json"
 #: The ids kept as seen, newest last: more than the runs and audit lines that can be listed.
 KEEP_SEEN: Final = 2000
 MAX_SEEN_BYTES: Final = 512 * 1024
+#: The most characters of a question that a row shows, and how many chats are read for one agent.
+MAX_QUESTION: Final = 200
+CHAT_LIMIT: Final = 200
+_FENCE: Final = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 #: How many audit lines and runs are read for one agent.
 AUDIT_LINES: Final = 1000
 RUN_LIMIT: Final = 200
@@ -159,11 +166,82 @@ def _shares(root: Path, bot_id: str) -> list[dict[str, Any]]:
     return items
 
 
-def needs(schedules: ScheduleStore, bot_id: str, *, seen: bool = False) -> dict[str, Any]:
-    """The data of ``vt.bots.needs.v1``; with ``seen`` the failed runs and confirmations close."""
+def asked(answer: str) -> str | None:
+    """The question an answer ends with: its last line that is not empty and in no code block, when
+    that line ends with a question mark (``?`` or the full-width one), cut at ``MAX_QUESTION``."""
+    last, fence = "", ""
+    for line in answer.splitlines():
+        mark = _FENCE.fullmatch(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif line.strip():
+            last = line.strip()
+    return last[:MAX_QUESTION] if last.endswith(("?", "\uff1f")) else None
+
+
+def _questions(chat_db: Path | None, bot_id: str) -> list[dict[str, Any]]:
+    """The chats of the bot that wait for an answer of the person: the newest message is an answer
+    of the bot that asks something, no turn runs, and no other agent wrote the message before it."""
+    from vector_trading.services.chat.records import running_turn, stamp
+
+    conn = None if chat_db is None else _read_only(chat_db)
+    if conn is None:
+        return []
+    rows: list[sqlite3.Row] = []
+    with contextlib.closing(conn), contextlib.suppress(sqlite3.Error):
+        # A database of an earlier vth, which only `vth chat` upgrades, may lack the two columns.
+        columns = {
+            row["name"]
+            for table in ("sessions", "messages")
+            for row in conn.execute(f"PRAGMA table_info({table})")
+        }
+        work = "s.work_json" if "work_json" in columns else "NULL"
+        by_agent = "by_agent" if "by_agent" in columns else "NULL"
+        newest = "session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        rows = conn.execute(
+            f"SELECT s.id AS session, {work} AS work, m.id, m.content, m.created_at, "  # noqa: S608
+            f"(SELECT {by_agent} FROM messages WHERE {newest} OFFSET 1) AS by_agent "
+            f"FROM sessions s JOIN messages m ON m.id = (SELECT id FROM messages WHERE {newest}) "
+            "WHERE s.bot_id = ? AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT ?",
+            (bot_id, CHAT_LIMIT),
+        ).fetchall()
+    items = []
+    for row in rows:
+        question = asked(row["content"])
+        if question is None or row["by_agent"] or running_turn(row["work"], datetime.now(UTC)):
+            continue
+        at = _parse_time(row["created_at"])
+        items.append(
+            {
+                "id": f"question:{row['id']}",
+                "kind": "question",
+                "title": "Asks you something",
+                "detail": question,
+                "at": row["created_at"] if at is None else stamp(at),
+                "session": row["session"],
+                "command": None,
+            }
+        )
+    return items
+
+
+def needs(
+    schedules: ScheduleStore, bot_id: str, *, chat_db: Path | None = None, seen: bool = False
+) -> dict[str, Any]:
+    """The data of ``vt.bots.needs.v1``; with ``seen`` all but the share requests close.
+
+    The questions are read from ``chat_db``, the chat store; without it there are none.
+    """
     root = schedules.root
     schedules._require_bot(bot_id)
-    closable = [*_failed_runs(schedules, bot_id), *_confirmations(schedules.audit, bot_id)]
+    closable = [
+        *_failed_runs(schedules, bot_id),
+        *_confirmations(schedules.audit, bot_id),
+        *_questions(chat_db, bot_id),
+    ]
     marked = 0
     with bots_lock(root):
         done = read_seen(root, bot_id)
@@ -315,6 +393,7 @@ __all__ = [
     "SEEN_FILE",
     "SEEN_SCHEMA",
     "agent_status",
+    "asked",
     "needs",
     "read_seen",
     "seen_path",

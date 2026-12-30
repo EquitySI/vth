@@ -474,7 +474,9 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT,
     context_json TEXT,
     items_json TEXT,
-    thread_usage TEXT
+    thread_usage TEXT,
+    files_json TEXT,
+    by_agent INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
@@ -496,6 +498,12 @@ Every read names its columns, so an older vth ignores the added ones.
 
 - A user message stores its text as typed. `context_json` is `NULL` unless page context was sent with it.
 - An assistant message stores the `harness` and `model` that answered it.
+- A question stores in `files_json` the files sent with it, the list of the `start` event (section 6.4), `[]` for none,
+  and in `by_agent` 1 when an agent sent it, else 0. Both are `NULL` for an answer and for a message from before.
+  `by_agent` is in no message; the row of a question reads it ([Spec 31](31_BOT_MODE.md) section 7.1).
+- `chat sessions show` has on each message `attachments`: `null` where `files_json` is, else
+  `[{name, kind, mime, bytes, sha256, present}]`. `present` is false when the session's folder no longer has a plain
+  file of that name with that size. No content and no path of a file is stored or sent.
 - `Message.to_dict` carries `harness`, `model` and `context` (`null` when absent); `Session.to_dict` carries
   `home` (boolean) and `home_until` (`YYYY-MM-DDTHH:MM:SSZ` or `null`), and `work` (section 5.4).
 
@@ -567,6 +575,28 @@ field exists, and an older vth sends none: a client then shows no state.
    person in that chat clears it; one that another agent sends does not.
 5. **Two turns in one chat.** A second message to a chat whose turn still runs is not refused. The later turn is the
    one `work` shows, and the earlier one writes nothing more to it.
+6. **The rows of a running turn.** The turn's items (its reasoning, tool calls, agent messages and notices) are stored on
+   its question in `messages.items_json`. The same thread writes them while the turn runs, at most once a second and
+   only after a change, and the end of the turn writes them once more. A write that fails changes nothing for the turn;
+   it is tried again a second later. `chat sessions show` gives them as `items`, each with the `message_id` of its
+   question, so another window sees them during the turn. A call stored as `running` whose turn is not the one that
+   `work` shows as `working` never ends: it is given as `failed`.
+7. **The time of a call.** An item of the kind `tool` has `ms`, a whole number: how long the call ran, from the event
+   that started it to the one that ended it, by a clock that never goes back. A call that still runs, one whose start
+   was not seen and one stored by an older vth have no `ms`.
+
+### 5.5 What an empty chat suggests (`suggestions`)
+
+`chat sessions list` has `suggestions: {basis, items}`: three sentences by the first thing the home lacks. The PC counts
+the names of files and looks for one row; it opens no dataset, runs no alpha and asks no model. The field is left out
+for an agent (`VT_BOT_ID` is set). A client without the field shows the three of `ready`.
+
+| `basis` | When | `items` |
+|---|---|---|
+| `no_data` | no dataset | "Help me get my first dataset", "What can you do for me here?", "What data do I need for a first test?" |
+| `no_alpha` | data, no file in the folder of the alphas (a name that starts with `_` is no alpha) | "Write a simple momentum alpha for my data", "What is in my newest dataset?", "What makes a good first alpha?" |
+| `no_run` | an alpha, no backtest that ended well | "Run a backtest of my newest alpha", "Explain what my newest alpha does", "Check my newest alpha for look-ahead" |
+| `ready` | else | "How did paper do overnight?", "Explain the drawdown of my last run", "What should I look at first today?" |
 
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
@@ -738,7 +768,8 @@ Only `claude` and `codex` take files; any other harness is refused with `CHAT_FI
 prompt gets, after the typed text, one line per file with its name, type, size and absolute path; `claude` gets
 `--add-dir` for the folder so its Read tool opens them, and `codex` gets each picture as `--image=<path>` (a path with a
 comma is refused, since codex splits the value at commas) and reads the other files by their path. The stored
-message stays as typed; the `start` event and the result carry `attachments` (`{name, kind, mime, bytes, sha256}`).
+message stays as typed; the `start` event and the result carry `attachments` (`{name, kind, mime, bytes, sha256}`), and
+the question keeps that list (section 5.1).
 
 **Outbound data.** The content of the attached files goes to the harness, which sends it to its model provider. That is
 the only data this adds; vth itself sends nothing. No file's content is logged or put in an error, a stored message,
@@ -749,7 +780,15 @@ saves there as `<id>.png|jpg|jpeg|gif|webp` (`id` matching `[a-z0-9_-]{1,64}`) i
 `img:<id>`. `vth chat pictures SESSION ID...` serves each as `{id, ref, state, mime, bytes, width, height, base64}`;
 a file over 2 MiB is refused with `CHAT_PICTURE_TOO_LARGE`, bytes that are not one of those four types with
 `CHAT_PICTURE_TYPE`, a symlink or a missing file with `CHAT_PICTURE_NOT_FOUND`. With no id the pictures are listed
-without bytes, each with `state` `ready`, `too_large` or `not_picture`.
+without bytes, each with `state` `ready`, `too_large` or `not_picture`. The platform text of every bot
+([Spec 39](39_BOT_DOCK.md) section 2.4) ends with this line, before the one about a demo account:
+
+```text
+- To show a picture in an answer, save a PNG, JPEG, GIF or WebP of at most 2 MiB as `<id>.png` in the folder that `VT_CHAT_PICTURES_DIR` names, the one place outside this directory for you to write to, and write `![what it shows](img:<id>)`. An `<id>` is lowercase letters, digits, `-` and `_`.
+```
+
+A page looks for `img:<id>` in the answers it shows, lists the pictures of the session, and reads those with the state
+`ready`, at most 20 in a call and once for each id. A picture with a web address is never loaded.
 
 **Scopes.** `chat files add`, `chat pictures` and `chat send --file` are not in the phone's or an operator's scope and
 are denied to every bot (the Father included); a bot reads its own pictures as files.
@@ -792,8 +831,8 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args and the custom provider (`--provider-name`, `--provider-url`, `--provider-key-secret`, section 2.4); path, extra args and the provider only on a person's own terminal, section 3 rule 5 |
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
-| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4) |
-| `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
+| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions, each with `work`: what the chat is doing (section 5.4); `suggestions`: what an empty chat suggests (section 5.5) |
+| `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history, and in `items` the rows of every turn, the running one too (section 5.4) |
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
 | `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages; the current Home of a bot is refused with `BOT_FORBIDDEN` (section 5.2) |
