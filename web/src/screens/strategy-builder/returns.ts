@@ -45,8 +45,8 @@ export const REFUSAL: Record<ReturnsReason, { title: string; todo: string }> = {
     todo: "Backtest them over a longer common period: a combination needs at least 315 shared days.",
   },
   weights: {
-    title: "The limits of the weights were refused",
-    todo: "Raise the cap, lower the floor or tick more candidates, then combine again.",
+    title: "The weights were refused",
+    todo: "Raise the cap, lower the floor, tick more candidates, or backtest them over days on which they trade. Then combine again.",
   },
 };
 

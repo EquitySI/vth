@@ -220,9 +220,9 @@ export const strategies: Readonly<Record<string, string>> = {
   "The candidates share too few days to combine": "Các ứng viên có quá ít ngày chung để kết hợp",
   "Backtest them over a longer common period: a combination needs at least 315 shared days.":
     "Hãy backtest chúng trên một giai đoạn chung dài hơn: việc kết hợp cần ít nhất 315 ngày chung.",
-  "The limits of the weights were refused": "Các giới hạn của tỷ trọng bị từ chối",
-  "Raise the cap, lower the floor or tick more candidates, then combine again.":
-    "Hãy nâng mức trần, hạ mức sàn hoặc đánh dấu thêm ứng viên, rồi kết hợp lại.",
+  "The weights were refused": "Tỷ trọng bị từ chối",
+  "Raise the cap, lower the floor, tick more candidates, or backtest them over days on which they trade. Then combine again.":
+    "Hãy nâng mức trần, hạ mức sàn, đánh dấu thêm ứng viên, hoặc backtest chúng trên những ngày chúng có giao dịch. Rồi kết hợp lại.",
   "Figures of the combination": "Số liệu của kết hợp",
   "Out of sample {} to {}, {n} folds": "Out of sample {} đến {}, {} fold",
   "Out of sample {} to {}, {n} fold": "Out of sample {} đến {}, {} fold",
