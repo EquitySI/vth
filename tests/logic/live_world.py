@@ -24,6 +24,7 @@ a busy computer that holds up the thread never makes a deadline pass (:meth:`Wor
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import os
@@ -85,14 +86,16 @@ SHM = Path("/dev/shm")  # noqa: S108 - mkdtemp makes a private folder in it
 MEMORY = SHM if os.access(SHM, os.W_OK) else None
 
 DEATHS = ("dies before", "dies after")
+#: The answer comes when the session has given the call up: a refusal of the sign-in, or any other one.
+LATES = ("refused late", "answers late")
 #: What can happen at a call of each port, besides that it works.
 MOMENTS: dict[str, tuple[str, ...]] = {
     "state": DEATHS,  # a write of the state file
     "line": (*DEATHS, "torn"),  # a line of the session journal
     "reserve": DEATHS,  # a line of the send journal
     "audit": DEATHS,  # a row of the order audit
-    "account": (*DEATHS, "no answer", "hangs", "no number", "signed out"),
-    "find": (*DEATHS, "no answer", "hangs", "signed out"),
+    "account": (*DEATHS, "no answer", "hangs", "no number", "signed out", *LATES),
+    "find": (*DEATHS, "no answer", "hangs", "signed out", *LATES),
     "submit": (*DEATHS, "no answer", "lost", "rejected", "hangs", "lost and hangs", "signed out"),
     "sleep": DEATHS,
 }
@@ -103,6 +106,11 @@ SPINS = 20_000
 #: How long the session waits, in seconds of real time, for a call that is not meant to hang. After it
 #: the session goes by its clock, as it does for a call that hangs.
 PATIENCE = 60.0
+#: An answer that comes late comes this many seconds after the session gave its call up.
+LATE = 6
+#: While the venue holds an answer, the clock moves by this many seconds between two looks of the session:
+#: each deadline is a multiple of it, so a question that is asked at once is given up exactly in time.
+TICK = 20
 
 
 class Died(BaseException):
@@ -153,6 +161,17 @@ def moment(seconds: float) -> datetime:
     return T0 + timedelta(seconds=seconds)
 
 
+@dataclass
+class Held:
+    """A question that the venue answers only after the session gave its call up."""
+
+    loop: asyncio.AbstractEventLoop
+    answer: asyncio.Event
+    refuses: bool  # it refuses the sign-in
+    since: float  # when the question was asked
+    at: float  # when the answer comes: it moves with the clock for as long as the session waits
+
+
 @functools.cache
 def document(since: int, ends: int) -> AccountDocument:
     """The account signed in at ``since``; the sign-in ends at ``ends``, unless that is below 0."""
@@ -181,6 +200,8 @@ class World:
         self._asked = (0.0, 0)  # how often the session asked for a stop at that time
         self.spins = False
         self.hangs = threading.Event()  # the last call of the session hangs, as the story says
+        self.last: Call | None = None
+        self.held: Held | None = None  # the answer that comes after the deadline of that call
 
     # -- time --
 
@@ -192,7 +213,13 @@ class World:
 
     def sleep(self, seconds: float) -> None:
         with self.port("sleep"):
-            self.book.now += max(seconds, self.story.step)
+            until = self.book.now + max(seconds, self.story.step)
+            if self.held is not None and self.held.at <= until:
+                self.book.now = self.held.at
+                if self.held.refuses:
+                    self.note("refused", said=self.held.since)
+                self.release()
+            self.book.now = until
 
     @property
     def cancelled(self) -> bool:
@@ -250,11 +277,17 @@ class World:
         """A call of the session. On a calm computer it ends within the 50 ms that the session waits
         before it looks at the clock. Here the wait goes on until the call has ended, however busy the
         computer is, unless the story means it to hang."""
+        self.release()  # the session asks anew: an answer to an earlier call finds nobody
         self.hangs = hangs = threading.Event()
-        call = Call(work, name)
+        self.last = call = Call(work, name)
         ended = call.done.wait
 
         def wait(timeout: float | None = None) -> bool:
+            if self.held is not None:
+                waited = self.book.now - self.held.since
+                self.book.now += TICK - waited % TICK
+                self.held.at = self.book.now + LATE
+                return ended(0)
             until = time.monotonic() + PATIENCE
             found = ended(timeout)
             while not found and not hangs.is_set() and time.monotonic() < until:
@@ -264,6 +297,14 @@ class World:
         call.done.wait = wait  # type: ignore[method-assign]
         return call
 
+    def release(self) -> None:
+        """The venue answers the question that it held, and the call hears it if it still listens."""
+        held, self.held = self.held, None
+        if held is not None and self.last is not None:
+            with contextlib.suppress(RuntimeError):  # its loop is closed: the call was cut off
+                held.loop.call_soon_threadsafe(held.answer.set)
+            assert self.last.done.wait(PATIENCE), "a call goes on after its answer"
+
     async def ask(self, name: str, what: str) -> None:
         """What every request meets: a venue that is away, a sign-in that ended, a call that hangs."""
         self.book.now += 1
@@ -271,6 +312,14 @@ class World:
             self.book.now += 1200  # longer than any call may take
             self.hangs.set()
             await asyncio.Event().wait()
+        if what in LATES:
+            answer, refuses = asyncio.Event(), what == "refused late"
+            now = self.book.now
+            self.held = Held(asyncio.get_running_loop(), answer, refuses, now - 1, now + LATE)
+            self.hangs.set()
+            await answer.wait()
+            if refuses:
+                raise AuthRequired()
         if not self.reached() or what in ("no answer", "lost"):
             raise VenueUnavailable("DNSE could not be reached; retry later.")
         if not self.signed_in() or what == "signed out":
@@ -332,6 +381,7 @@ class World:
     def attempt(self) -> dict[str, Any]:
         """One start of the session, until it ends or its process dies."""
         comeback = self.book.start > 0
+        self.held = None  # the process that asked is gone
         self.note("start")
         return live_session.start(
             SimpleNamespace(home=self.home),  # type: ignore[arg-type]
@@ -422,7 +472,9 @@ class Service:
         with world.port("account") as what:
             inside = threading.current_thread().name == "live-bar"
             world.note("read", said="decision" if inside else "before")
-            await world.ask("account", what)
+            # A decision that is cut off is no read of the waiting session: its answer only hangs.
+            late = inside and what in LATES
+            await world.ask("account", "hangs" if late else what)
             if what != "no number":
                 world.note("shown")
             return {"cash": "NaN" if what == "no number" else "1000000", "positions": []}

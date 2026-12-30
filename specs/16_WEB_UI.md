@@ -2362,6 +2362,31 @@ open orders, the fills and the drift). The health check is not read again.
   three are shown. An open dialog, a typed value, the older fills asked for with "Show 100 more" and
   the scroll position stay. An answer that was asked for before a halt or another change is not used.
 
+**The live session** (`web/src/screens/account-detail/SessionCard.tsx`). An account of a demo connector (a row of
+`DEMO_ENDPOINTS`) has the card "Live session" under the account's own card; no other account has it, and an account
+that no connector serves has none. Source: `["live", "status", KEY]` (`vt.live.session.v1`,
+[Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9), through `POST /api/v1/cli`. The card only shows. It has no
+button that starts or stops a session: `vth live start` and `vth live stop` do that.
+
+| State | What the card says |
+|---|---|
+| `none` | "No session. Ask an agent to start one, or run vth live start." |
+| `running` | since when, and the last bar with its state |
+| `waiting` | the reason in words, the message of the PC, "Next try 10:05" only when the PC names a next try, and Sign in only for the reason `SIGN_IN` |
+| `stopped` | the message with its code and the code of its cause, small; "Nothing starts it again: start it when the reason is gone." while `needs_restart` is true. A stop that was asked for has a quiet badge |
+| `starting`, `stopping` | the badge, and the facts below |
+
+Below the state stand the last bar (a skipped or failed one with its reason or message, and "Look at the open orders
+below." when an earlier order is still open), how often the session came back, who started it, the orders sent, the
+skipped and failed bars, and its two limits. A value the PC does not send is `-`. A state or a reason this version does
+not know is shown with the PC's own word and message.
+
+- **Reads.** 15 s after each answer while the page is visible, one at a time; at once when the page is visible again,
+  and after a sign-in, a halt or a switch made here. A hidden page reads nothing.
+- **A failed read.** The first one shows the error of the block with Try again. A later one keeps the values and says
+  "The live session could not be read again", with the time of the values shown and Try again.
+- **Seats.** A seat that may not run `live status` has no card and does not ask again.
+
 **On the app** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) an account is a page of Live, `/live?account=KEY`: over the list on a phone and on a
 tablet held upright, beside it from 1,100 points. Balances, orders and fills are read again every 30 s while the page is
 in front, the health and the drift when it opens or the person comes back. Halt is there from the first moment, also
@@ -2738,6 +2763,15 @@ not see the earlier messages of this chat." when there are any, and offers "Use 
 `/` commands belong to this window: they are not stored. What a turn does
 is on its session, `work`, for every client; one without it (an older vth) shows no state (13.4).
 
+**A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
+started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being
+asked, one line for each such account stands above the message box: "binance-demo:main waits: the venue does not
+answer." in the warning tone, or "binance-demo:main stopped:" with the PC's message in the danger tone. "Open the
+account" leads to 18.19; below 1024 px there is no account page, so the button is not there. Close hides the line until the
+state, the reason or the start of the wait is another one, also after a reload. The line is not a message: it is not
+stored and never sent. It is read as the card of 18.19 is, from `["connectors", "accounts"]` and `["live", "status",
+KEY]`; an account that does not answer keeps its last line, and a seat that may not ask has none.
+
 **The web below 1024 px** shows the conversation alone, with a composer for text. Its header names the agent and the
 open session; pressing the session opens one sheet with every chat by agent and a search, and New session: Renew Home,
 or a session with a harness that is ready. The menu has Rename, Copy address, Delete and New chat with another agent.
@@ -3108,6 +3142,10 @@ interface AlertsView {
   `warning` or `critical`: a system notification on the desktop (12.4), an in-page toast on the web;
   at most three at once, then one line "and N more". An `info` alert changes only the badge. The
   first answer after a start only records `newest`, so an old alert never pops up.
+- **The live session's alerts** `live_session_waiting`, `live_session_back` and `live_session_stopped`
+  ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9) say in their detail why the session waited, or why it ended with the
+  code behind the words ("The account is halted (LIVE_SESSION_HALTED)"), and the time of the last bar. A reason or a code this
+  version does not know is shown as it came. Their link opens the account.
 - The PC holds no alert rule of its own: what an alert is, its severity and its words come from
   `vth` (section 2, rule 1).
 

@@ -216,7 +216,11 @@ def test_install_list_update_remove(fake: Fake, tmp_path: Path) -> None:
 
     data = _ok(_vth(tmp_path, *CHANGE_ARGV["remove"]))
     assert (data["status"], data["after"]) == ("changed", None)
-    assert _ok(_vth(tmp_path, "plugins", "list"))["items"][1]["status"] == "not_installed"
+    left = _ok(_vth(tmp_path, "plugins", "list"))["items"]
+    # No source holds the exec package, so it is in the list only while it is installed.
+    assert [(i["name"], i["status"]) for i in left] == [
+        ("vector-trading-connectors", "not_installed")
+    ]
 
 
 def test_the_notice_comes_before_pip_on_ndjson(fake: Fake, tmp_path: Path) -> None:
