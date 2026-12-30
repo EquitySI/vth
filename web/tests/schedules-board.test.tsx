@@ -6,6 +6,7 @@ import { type Envelope, setTransport, type Transport } from "../src/api/transpor
 import { DeviceProvider } from "../src/design/primitives";
 import { translate } from "../src/i18n/translate";
 import { ScheduleRuns } from "../src/pages/ScheduleRuns";
+import { STATUS_LABEL, harnessText } from "../src/screens/schedules/format";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
 
@@ -146,6 +147,14 @@ describe("the runs board", () => {
     await screen.findByRole("table", { name: "Runs" });
     fireEvent.click(screen.getByRole("tab", { name: "Schedules" }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/schedules"));
+  });
+});
+
+describe("the words for the agent of a schedule", () => {
+  it("says agent, not bot", () => {
+    expect(STATUS_LABEL["bot-disabled"]).toBe("Agent disabled");
+    expect(harnessText({ harness: null, model: null })).toBe("The agent's own");
+    expect(harnessText({ harness: "claude", model: "sonnet" })).toBe("claude · sonnet");
   });
 });
 

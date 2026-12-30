@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { scheduleNodes } from "../../api/nodes";
 import { LOG_LINES, type BoardRun, type RunLog } from "../../design/contract/schedules";
 import { Badge, Button, CellLink, CellText, DataTable, Dialog, KeyValue, LogPanel, Notice, Skeleton, Stack, StatusChip, Text, type DataColumn, type StatusTone } from "../../design/primitives";
 import { copyText } from "../../design/primitives/clipboard";
@@ -6,8 +8,10 @@ import { useNow } from "../shared/clock";
 import { EMPTY } from "../shared/format";
 import { useResource } from "../shared/resource";
 import { NodeName } from "../workers/parts";
-import { durationText, exitOf, problemCode, triggerKindText, utcText } from "./format";
+import { workerAddress } from "../workers/workers";
+import { dueText, durationText, exitOf, limitReached, problemCode, triggerKindText, utcText } from "./format";
 import { isLost, isPlacementSkip, runNode, runProblem, runStateText, type NodeView, type ScheduleNodes } from "./node";
+import { useScheduleNodes } from "./useNodes";
 
 // Runs as a table: when each was due and started, how long it took, how it ended, what started it, what went wrong,
 // and the chat it opened. A command run opens no chat: it has its exit code, its log, the node it ran on and, when a
@@ -76,9 +80,19 @@ export function outputOf(runs: readonly BoardRun[]): { exit: boolean; header: st
   return { exit, header: !exit ? "Chat" : runs.some((run) => run.kind === "agent") ? "Chat or log" : "Log" };
 }
 
-/** The log viewer: how the run ended and the last lines of its output, in a box that scrolls on its own. */
-function LogBody({ run, onLog, onClose }: { run: BoardRun; onLog: NonNullable<RunListProps["onLog"]>; onClose: () => void }) {
+/** The worker of a run, in a list that does not say how to open a worker's page. */
+function WorkerNode({ run, nodes }: { run: BoardRun; nodes: ScheduleNodes | null }) {
+  const navigate = useNavigate();
+  return nodeCell(run, 0, { nodes, onOpenNode: (id) => navigate(workerAddress(id)) });
+}
+
+/** The log viewer: how the run ended, when it was due, where it ran and the last lines of its output, in a box that scrolls
+ * on its own. A list that did not read the names of the nodes (none of its runs names a worker, or it has no Node column)
+ * leaves them to the viewer. */
+function LogBody({ run, onLog, nodes, onOpenNode, onClose }: { run: BoardRun; onLog: NonNullable<RunListProps["onLog"]>; onClose: () => void } & Pick<RunListProps, "nodes" | "onOpenNode">) {
   const now = useNow();
+  const read = useScheduleNodes(scheduleNodes, nodes ? null : "none");
+  const known = nodes ?? read;
   const { state, retry } = useResource((signal) => onLog(run.bot_id, run.run_id, signal), { now: () => now.toISOString() });
   const [copied, setCopied] = useState(false);
   const exit = exitOf(run);
@@ -104,8 +118,15 @@ function LogBody({ run, onLog, onClose }: { run: BoardRun; onLog: NonNullable<Ru
             { label: "Exit", value: exit ? <StatusChip label={exit.label} tone={exit.tone} /> : EMPTY },
             { label: "Started", value: utcText(run.started_at) },
             { label: "Duration", value: durationText(run) },
+            { label: "Due", value: dueText(run) },
+            { label: "Node", value: run.node_id && !onOpenNode ? <WorkerNode run={run} nodes={known} /> : nodeCell(run, 0, { nodes: known, onOpenNode }) },
           ]}
         />
+        {run.status === "timeout" ? (
+          <Notice tone="warning" title={limitReached(run.duration_ms)}>
+            The script and its child processes were stopped.
+          </Notice>
+        ) : null}
         {state.status === "loading" ? (
           <Skeleton label="Loading the log" rows={8} slow={state.slow} />
         ) : state.data === null ? (
@@ -124,12 +145,12 @@ function LogBody({ run, onLog, onClose }: { run: BoardRun; onLog: NonNullable<Ru
   );
 }
 
-/** The log a list has open: `open` for its rows, and the viewer to draw beside it. */
-export function useRunLog(onLog: RunListProps["onLog"]) {
+/** The log a list has open: `open` for its rows, and the viewer to draw beside it. `at` is what the list knows of the nodes. */
+export function useRunLog(onLog: RunListProps["onLog"], at: Pick<RunListProps, "nodes" | "onOpenNode"> = {}) {
   const [run, setRun] = useState<BoardRun | null>(null);
   return {
     open: onLog ? setRun : undefined,
-    viewer: run && onLog ? <LogBody key={run.run_id} run={run} onLog={onLog} onClose={() => setRun(null)} /> : null,
+    viewer: run && onLog ? <LogBody key={run.run_id} run={run} onLog={onLog} nodes={at.nodes} onOpenNode={at.onOpenNode} onClose={() => setRun(null)} /> : null,
   };
 }
 
@@ -159,7 +180,8 @@ function outputCell(run: BoardRun, tab: 0 | -1, { onOpenSession, onOpenJob }: Ru
 /** The whole name of a node on hover, and that it is the main: the column has room for the name alone. */
 const nodeTitle = (node: NodeView | null) => (node === null || node.name === "" ? undefined : node.main ? `${node.name} (main)` : node.name);
 
-function nodeCell(run: BoardRun, tab: 0 | -1, { nodes, onOpenNode }: RunListProps) {
+/** Where a run ran: the main by its name, or a worker whose name opens its page. */
+function nodeCell(run: BoardRun, tab: 0 | -1, { nodes, onOpenNode }: Pick<RunListProps, "nodes" | "onOpenNode">) {
   const node = runNode(run, nodes ?? null);
   if (node === null) {
     return none;
@@ -221,7 +243,7 @@ function columns(props: RunListProps, onOpenLog: ((run: BoardRun) => void) | und
 }
 
 export function RunList(props: RunListProps) {
-  const log = useRunLog(props.onLog);
+  const log = useRunLog(props.onLog, props);
   return (
     <>
       <DataTable

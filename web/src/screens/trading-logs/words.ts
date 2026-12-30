@@ -66,7 +66,7 @@ export function whoOf(actor: string | null, names: LogNames): string {
   }
   if (actor.startsWith("bot:")) {
     const id = actor.slice("bot:".length);
-    return names.bots[id] ?? (id === "unknown" ? "Unknown bot" : id);
+    return names.bots[id] ?? (id === "unknown" ? "Unknown agent" : id);
   }
   if (actor.startsWith("device:")) {
     return names.devices[actor.slice("device:".length)] ?? "Unknown device";

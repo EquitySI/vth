@@ -2832,26 +2832,51 @@ Empty: "No jobs." Cancel is shown on `queued` and `running` rows, and Open on a 
 
 ### 18.26 Plugins (S-27, PC)
 
-As built ([Spec 37](37_PLUGIN_PACKAGES.md)). Source: `["plugins", "list"]` (`vt.plugins.list.v1`).
+As built ([Spec 37](37_PLUGIN_PACKAGES.md), [Spec 41](41_EXTENSION_INTERFACES.md) sections 15 to 17). `/plugins` lists every plugin
+this PC has, of the five kinds (profile, connector, dataset, execution, page), each once; `/plugins/marketplace` has every
+entry of the catalog as a card.
 
-```ts
-interface PluginsView {
-  install_mode: string; changes: "terminal" | "by_hand" | "none"; cli: string;
-  items: { name: string; kind: "connectors" | "execution"; package: string; installed: boolean;
-           version: string | null; status: "ok" | "broken" | "not_installed"; error: string | null;
-           provides: string[] }[];
-}
-```
+Source of the list: the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
+(`GET /api/v1/plugins/changes`), `["plugins", "list"]` (`vt.plugins.list.v1`: the packages, the profiles and the datasets) and
+`["plugins", "js-list"]` (the pages; in the browser `GET /api/v1/plugins-js`). The number of installed plugins, and the numbers
+of the chips, show once all of them were read; a part that could not be read is said above the list.
 
-```json
-{"install_mode": "pip_wheel", "changes": "terminal", "cli": "vth",
- "items": [{"name": "connectors", "kind": "connectors", "package": "vector-trading-connectors", "installed": true,
-            "version": "0.4.0", "status": "ok", "error": null, "provides": ["binance", "bybit", "dnse", "okx", "ssi"]},
-           {"name": "execution", "kind": "execution", "package": "vector-trading-exec", "installed": false,
-            "version": null, "status": "not_installed", "error": null, "provides": []}]}
-```
+**Kinds.** Above the list stand five chips, Profile, Connector, Dataset, Execution and Page, each with its number, 0 as well.
+Several may be on; none on is every kind, and so are all five. A press is a step of the browser's history. With one kind on, its
+name is the heading of the list: Profiles, Connectors, Datasets, Execution algorithms, Pages.
 
-States: a row never has an Install button; it shows the terminal command to run (D-101).
+**Address.** The address is the view: a reload, Back and a pasted link bring it back.
+
+| Address | Page |
+|---|---|
+| `/plugins?kind=dataset,page`, with only the five names | the list of these kinds |
+| `/plugins` with `tab=`, `tier=`, `source=`, `installed=` or `q=`, or with a `kind=` that holds any other word (`js` and `source` of before) | replaced by `/plugins/marketplace` with these filters; `tab=js` alone by `/plugins` |
+| `/plugins?create=1&kind=connector` | the list with "Create a plugin" open at Connector; at Page when `kind=` names no kind or several |
+
+**A row** has the title, the id, the owner's badge, the chip of its kind, the summary, the installed and the latest version, how it
+stands and what a click does. Under the id stands what matters of its kind, only as far as an answer reports it:
+
+| Kind | Line | From |
+|---|---|---|
+| profile | Market | `provides` of `plugins list`, else `adds` of the catalog |
+| connector | Venues, each once | `provides` (`venue:environment`) |
+| execution | Algorithms | `provides` |
+| page | Permissions ("None" when the installed page asks for none), and Opens in: its own tab in the left bar | `permissions` of `plugins js-list`, else of the catalog |
+| dataset | none: no answer reports its feeds | - |
+
+No answer reports whether a profile is of spot, stock or future either, so its row does not say it. A page that does not load has
+no line.
+
+**Create a plugin** (New plugin, `?create=1`) asks "What will you create?" with the five kinds in two groups, No Python code
+(Profile, Page) and Python code (Connector, Dataset, Execution), each with what its template holds, and gives two commands to
+copy, `make new TYPE=<kind> OWNER=your-login SLUG=my-<kind>` and `make check TYPE=<kind> ENTRY=<kind>/your-login/my-<kind>`, for a
+copy of the community repository. For a page it also shows how to write one with Vite: the layout, the commands and the rules.
+The page runs none of these commands. A kind chosen here is the `kind=` of the address, so the list below shows that kind.
+
+States: nothing of the chosen kinds is installed ("No dataset is installed", or "Nothing of these kinds is installed" for
+several), with "Open the Marketplace", which keeps the kinds. With nothing installed at all, `/plugins` alone opens the
+marketplace. A change by click opens its review first; a kind that does not change by click here shows the terminal command to
+run (D-101).
 
 ### 18.27 Connections (S-28, PC)
 

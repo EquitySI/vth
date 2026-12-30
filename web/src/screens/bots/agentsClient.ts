@@ -23,25 +23,34 @@ async function guard<T>(call: () => Promise<T>): Promise<T> {
 /** The most sessions read to count each agent's. */
 export const SESSIONS_READ = 1000;
 
-const pictures = new Map<string, { sha: string; src: string }>();
+/** The pictures read or being read, by their digest. */
+const pictures = new Map<string, Promise<string>>();
+
+/** The picture of agent `id` whose digest is `sha256`, as a data address: `bots avatar --read` runs once for each digest,
+ * whoever asks (the Agents page, an agent's page, the chat, the left bar). A read that fails, or that gives another picture
+ * because it changed meanwhile, is not kept: the next one who asks reads it again. */
+export function pictureOf(id: string, sha256: string): Promise<string> {
+  const known = pictures.get(sha256);
+  if (known) {
+    return known;
+  }
+  const read = run<AvatarRead>(["bots", "avatar", "--read", "--", id]).then((full) => {
+    const src = pictureSrc(full);
+    if (src === null || full.picture?.sha256 !== sha256) {
+      throw new Error("The picture changed while it was read.");
+    }
+    return src;
+  });
+  pictures.set(sha256, read);
+  read.catch(() => pictures.delete(sha256));
+  return read;
+}
 
 /** The mark of one agent; its picture is read again only when its digest changed. A refusal leaves the generated mark. */
 async function faceOf(id: string): Promise<AgentFace | null> {
   try {
     const read = await run<AvatarRead>(["bots", "avatar", "--", id]);
-    if (!read.picture) {
-      return { style: read.style, tint: read.tint, src: null };
-    }
-    const known = pictures.get(id);
-    if (known && known.sha === read.picture.sha256) {
-      return { style: read.style, tint: read.tint, src: known.src };
-    }
-    const full = await run<AvatarRead>(["bots", "avatar", "--read", "--", id]);
-    const src = pictureSrc(full);
-    if (src !== null && full.picture) {
-      pictures.set(id, { sha: full.picture.sha256, src });
-    }
-    return { style: full.style, tint: full.tint, src };
+    return { style: read.style, tint: read.tint, src: read.picture ? await pictureOf(id, read.picture.sha256).catch(() => null) : null };
   } catch {
     return null;
   }
