@@ -321,6 +321,15 @@ def test_only_the_install_or_update_of_a_dataset_has_a_download() -> None:
         assert _valid(Job("job-1", "s", _plan("dataset", action)))["download"]["rows"] == 0
 
 
+def test_the_symbol_of_a_download_is_cut_and_holds_no_control_character() -> None:
+    """The symbol is the recipe's or the vendor's text: it is made safe to show."""
+    job = Job("job-1", "s", _plan("dataset"))
+    job.step("install", 50.0, rows=3, symbol="AAA\x07\x1b[31m" + "x" * 100)
+    symbol = _valid(job)["download"]["symbol"]
+    assert symbol.startswith("AAA") and symbol.isprintable(), symbol
+    assert len(symbol) == 64
+
+
 def test_a_symbol_without_data_is_counted_as_skipped(
     copy_clicks: Clicks,
     vendor: Vendor,  # noqa: F811
