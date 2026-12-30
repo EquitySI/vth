@@ -50,7 +50,7 @@ export function pictureOf(id: string, sha256: string): Promise<string> {
 async function faceOf(id: string): Promise<AgentFace | null> {
   try {
     const read = await run<AvatarRead>(["bots", "avatar", "--", id]);
-    return { style: read.style, tint: read.tint, src: read.picture ? await pictureOf(id, read.picture.sha256).catch(() => null) : null };
+    return { style: read.style, tint: read.tint, custom: read.custom, src: read.picture ? await pictureOf(id, read.picture.sha256).catch(() => null) : null };
   } catch {
     return null;
   }
@@ -61,7 +61,7 @@ export async function facesOf(ids: readonly string[]): Promise<Map<string, Agent
   return new Map(read.filter((entry): entry is readonly [string, AgentFace] => entry[1] !== null));
 }
 
-export type AvatarChoice = { style: number; tint: number | null } | { png: string };
+export type AvatarChoice = { style: number; tint: number | null; custom: string | null } | { png: string };
 
 export interface NewAgent {
   name: string;
@@ -78,7 +78,7 @@ export interface AgentsClient {
   harnesses(): Promise<HarnessRow[]>;
   /** `bots create`, no id: the command makes it from the name (D-130). */
   create(input: NewAgent): Promise<BotInfo>;
-  /** `bots avatar`: a mark (`--style`, `--tint`) or a picture (`--file -`). */
+  /** `bots avatar`: a mark (`--style` with `--tint` or `--custom`) or a picture (`--file -`). */
   setAvatar(id: string, choice: AvatarChoice): Promise<AvatarRead>;
   setEnabled(id: string, on: boolean): Promise<BotInfo>;
   /** `chat sessions renew --bot`: the old Home is kept, a new one starts. */
@@ -89,7 +89,7 @@ export function avatarArgv(id: string, choice: AvatarChoice): { argv: string[]; 
   if ("png" in choice) {
     return { argv: ["bots", "avatar", "--file", "-", "--", id], stdin: choice.png };
   }
-  return { argv: ["bots", "avatar", "--style", String(choice.style), ...opt("tint", choice.tint), "--", id] };
+  return { argv: ["bots", "avatar", "--style", String(choice.style), ...opt("tint", choice.tint), ...opt("custom", choice.custom), "--", id] };
 }
 
 export function createArgv(input: NewAgent): string[] {

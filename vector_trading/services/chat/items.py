@@ -14,7 +14,8 @@ items:
 - a stopped turn ends with the notice ``Stopped by you``.
 
 The items are stored on the turn's user message (``messages.items_json``), so a stopped turn,
-which stores no reply, keeps them too.
+which stores no reply, keeps them too. They are stored while the turn runs as well, so another
+window sees them (Spec 29 section 5.4).
 """
 
 from __future__ import annotations
@@ -25,13 +26,15 @@ import json
 import re
 import shlex
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vector_trading.services.chat.page_context import SECRET_LINE, _plain_paths, _secret
-from vector_trading.services.chat.records import stamp
+from vector_trading.services.chat.records import running_turn, stamp
 from vector_trading.services.chat.redact import redact
 
 __all__ = [
@@ -99,18 +102,34 @@ class Transcript:
 
     ``add`` takes a driver event and returns the cleaned item to stream, or None when the turn
     already has ``MAX_ITEMS`` items. An event whose ``key`` was seen before updates that item in
-    place (a tool call's result), so it keeps its place and its id.
+    place (a tool call's result), so it keeps its place and its id. A tool call whose start was
+    seen gets ``ms``, how long it ran by ``ticks``, a clock that never goes back.
+
+    One thread adds and another may store what is there (``save_changed``), so both take a lock.
     """
 
-    def __init__(self, home: Path | None, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        home: Path | None,
+        clock: Callable[[], datetime],
+        ticks: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._home = home
         self._clock = clock
+        self._ticks = ticks
         self._items: list[dict[str, Any]] = []
         self._keys: dict[str, int] = {}
+        self._started: dict[str, float] = {}
+        self._lock = threading.Lock()
+        #: Held for a whole write, so an older state never replaces a newer one.
+        self._writing = threading.Lock()
+        self._changes = 0
+        self._stored = 0
 
     @property
     def items(self) -> list[dict[str, Any]]:
-        return [dict(item) for item in self._items]
+        with self._lock:
+            return [dict(item) for item in self._items]
 
     def _text(self, value: Any, field: str) -> str:
         """A field's text, cleaned and cut to its limit.
@@ -131,6 +150,13 @@ class Transcript:
         return {"id": str(len(self._items) + 1), "kind": kind, "at": stamp(self._clock())}
 
     def add(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock:
+            item = self._add(event)
+            if item is not None:
+                self._changes += 1
+            return item
+
+    def _add(self, event: dict[str, Any]) -> dict[str, Any] | None:
         kind = str(event.get("event"))
         key = event.get("key")
         index = self._keys.get(str(key)) if key is not None else None
@@ -153,6 +179,8 @@ class Transcript:
             item["input"] = self._text(event.get("input"), "input")
             item["state"] = "running"
             item["output"] = ""
+            if event.get("state") not in ("done", "failed"):
+                self._started[item["id"]] = self._ticks()
             self._update(item, event)
         elif kind == "agent":
             item["name"] = self._text(event.get("name"), "name")
@@ -179,6 +207,10 @@ class Transcript:
         if item["kind"] == "tool":
             if state in _TOOL_STATES:
                 item["state"] = state
+            if state in ("done", "failed"):
+                started = self._started.pop(item["id"], None)
+                if started is not None:
+                    item["ms"] = round((self._ticks() - started) * 1000)
             if result is not None:
                 item["output"] = self._text(result, "output")
         elif item["kind"] == "agent":
@@ -189,33 +221,56 @@ class Transcript:
 
     def stop(self) -> None:
         """End the items with ``Stopped by you``; at the cap it takes the last item's place."""
-        if len(self._items) >= MAX_ITEMS:
-            self._items.pop()
-        self._items.append({**self._new("notice"), "text": STOPPED})
+        with self._lock:
+            if len(self._items) >= MAX_ITEMS:
+                self._items.pop()
+            self._items.append({**self._new("notice"), "text": STOPPED})
+            self._changes += 1
 
     def save(self, db_path: Path, message_id: str) -> None:
         """Store the items on the turn's user message; a turn with none stores nothing."""
-        if not self._items:
-            return
-        with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
-            conn.execute(
-                "UPDATE messages SET items_json = ? WHERE id = ?;",
-                (json.dumps(self._items, ensure_ascii=False), message_id),
-            )
+        with self._writing:
+            with self._lock:
+                changes = self._changes
+                items = [dict(item) for item in self._items]
+            if not items:
+                return
+            with contextlib.closing(sqlite3.connect(str(db_path))) as conn, conn:
+                conn.execute(
+                    "UPDATE messages SET items_json = ? WHERE id = ?;",
+                    (json.dumps(items, ensure_ascii=False), message_id),
+                )
+            self._stored = changes
+
+    def save_changed(self, db_path: Path, message_id: str) -> None:
+        """``save``, when an item came or changed since the last one that ended well."""
+        if self._changes != self._stored:
+            self.save(db_path, message_id)
 
 
-def session_items(db_path: Path, session_id: str) -> list[dict[str, Any]]:
-    """Every stored item of a session, turn by turn, each with the ``message_id`` of its turn."""
+def session_items(
+    db_path: Path, session_id: str, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Every stored item of a session, turn by turn, each with the ``message_id`` of its turn.
+
+    A call stored as ``running`` whose turn no longer runs never ends: it is given as ``failed``.
+    """
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        work = conn.execute(
+            "SELECT work_json FROM sessions WHERE id = ?;", (session_id,)
+        ).fetchone()
         rows = conn.execute(
             "SELECT id, items_json FROM messages WHERE session_id = ? AND items_json IS NOT NULL "
             "ORDER BY created_at ASC;",
             (session_id,),
         ).fetchall()
+    running = running_turn(work[0], now or datetime.now(UTC)) if work is not None else None
     found: list[dict[str, Any]] = []
     for message_id, raw in rows:
-        stored = json.loads(raw)
-        found.extend({**item, "message_id": message_id} for item in stored)
+        for item in json.loads(raw):
+            if item.get("state") == "running" and message_id != running:
+                item["state"] = "failed"
+            found.append({**item, "message_id": message_id})
     return found
 
 

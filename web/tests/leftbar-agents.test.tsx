@@ -218,6 +218,15 @@ describe("the mark of an agent in the left bar", () => {
     expect(reads()).toEqual([]);
   });
 
+  it("is the colour of one's own that `bots list` gives", async () => {
+    listed = withAvatar("analyst", { style: 3, tint: null, custom: "#2f6f9f", picture: null });
+    renderShell();
+    await agents().findByRole("link", { name: /Analyst/ });
+    expect(mark(/Analyst/)).toHaveStyle({ background: "#2f6f9f" });
+    expect(mark(/Analyst/)).not.toHaveAttribute("data-tint");
+    expect(reads()).toEqual([]);
+  });
+
   it("is the agent's own picture, with the mark in its place while the picture is on its way", async () => {
     let send: (envelope: Envelope) => void = () => undefined;
     pictures = { analyst: () => new Promise((resolve) => (send = resolve)) };

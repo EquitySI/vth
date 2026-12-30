@@ -414,6 +414,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
         dispatch({ type: "draft", session: id, value: draft });
       }
     },
+    onPictures: api.pictures,
     onUpload: addFile && active ? (name, base64) => addFile(active.session.id, name, base64) : undefined,
     onStop: () => running.current?.abort(),
     // A turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.

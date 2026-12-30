@@ -4,10 +4,10 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BotInfo } from "../src/api/bots-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { DeviceProvider } from "../src/design/primitives";
+import { DeviceProvider, tintOf } from "../src/design/primitives";
 import { MAX_AVATAR_BYTES, base64Bytes, cropBox, cropToPng, sourceProblem } from "../src/design/primitives/avatarimage";
 import { Bots } from "../src/pages/Bots";
-import { agentsOf, statusOf, templateOf } from "../src/screens/bots/agentsData";
+import { agentsOf, artOf, statusOf, templateOf, writtenTint } from "../src/screens/bots/agentsData";
 import { agentsReducer, initialAgentsUi, nameProblem, pageOf } from "../src/screens/bots/agents";
 import { FIXTURE_BOT_ANALYST, FIXTURE_BOT_HELPER, FIXTURE_BOT_SCOUT, FIXTURE_DEPARTMENTS_LIST, FIXTURE_FATHER } from "./fixtures/bots";
 
@@ -326,6 +326,36 @@ describe("New agent", () => {
     expect(callsOf("bots", "create")).toHaveLength(1);
     expect(callsOf("bots", "create")[0]?.argv).toEqual(["bots", "create", "--name", "Nova", "--description", "Watches fees."]);
     expect(callsOf("bots", "avatar", "--style")[0]?.argv).toEqual(["bots", "avatar", "--style", "2", "--tint", "2", "--", "nova"]);
+  });
+
+  it("draws a colour of one's own, and creates an agent with one", async () => {
+    renderList("/agents", (argv) => (starts(argv, "bots", "avatar") && argv.at(-1) === "scout" ? ok({ bot_id: "scout", style: 1, tint: null, custom: "#2f6f9f", picture: null }) : undefined));
+    await screen.findAllByText("Scout");
+    await waitFor(() => expect(document.querySelector<HTMLElement>("[data-custom]")).toHaveStyle({ background: "#2f6f9f" }));
+    expect(document.querySelectorAll("[data-custom]")).toHaveLength(1);
+    const dialog = await openNew();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Blank" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.change(await within(dialog).findByRole("textbox", { name: "Name" }), { target: { value: "Nova" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change the avatar of Nova" }));
+    fireEvent.change(document.querySelector("input[type=color]")!, { target: { value: "#804020" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(callsOf("bots", "avatar", "--style")).toHaveLength(1));
+    expect(callsOf("bots", "avatar", "--style")[0]?.argv).toEqual(["bots", "avatar", "--style", "0", "--custom", "#804020", "--", "nova"]);
+  });
+
+  it("takes only a colour as #rrggbb, and writes the name's tint where another colour is left", () => {
+    expect(artOf("Nova", { style: 1, tint: null, custom: "#2F6f9f" }).custom).toBe("#2F6f9f");
+    for (const custom of ["red", "#fff", "url(https://example.com/x.png)", "#2f6f9f;color:red", null, undefined]) {
+      expect(artOf("Nova", { style: 1, tint: 4, custom })).toMatchObject({ tint: 4, custom: null });
+    }
+    const plain = artOf("Nova", { style: 1, tint: null });
+    expect(writtenTint(plain, null)).toBeNull();
+    expect(writtenTint(plain, { tint: null, custom: null })).toBeNull();
+    expect(writtenTint(plain, { tint: 5 })).toBe(tintOf("Nova"));
+    expect(writtenTint(plain, { tint: null, custom: "#2f6f9f" })).toBe(tintOf("Nova"));
+    expect(writtenTint({ ...plain, custom: "#2f6f9f" }, { tint: 5 })).toBeNull();
+    expect(writtenTint({ ...plain, tint: 1 }, { tint: 5 })).toBe(1);
   });
 
   it("creates from a template with its harness and the model the picker names", async () => {

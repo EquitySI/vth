@@ -1,7 +1,7 @@
 /** The `vth` commands of the chat area: one function per command the UI uses. */
 import { flag, opt, run } from "./cli";
 import { type DoneHook, startJob } from "./jobs";
-import type { ChatMessage, ChatModelsResult, ChatReasoningResult, ChatSearchResult, ChatSendBody, ChatSession, HarnessInfo } from "./chat-types";
+import type { ChatMessage, ChatModelsResult, ChatPicture, ChatSessionsResult, ChatReasoningResult, ChatSearchResult, ChatSendBody, ChatSession, HarnessInfo } from "./chat-types";
 
 export * from "./chat-types";
 
@@ -42,11 +42,12 @@ export const chatReasoning = (harness: string, model?: string, refresh = false) 
     ...flag("refresh", refresh),
   ]);
 
-export const chatSessionsList = async (limit = 100, bot?: string) =>
-  (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)])).items;
+/** The sessions with what the PC suggests for an empty chat. */
+export const chatSessions = (limit = 100, bot?: string) =>
+  run<ChatSessionsResult>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)]);
 
 export const chatSessionShow = (sessionId: string) =>
-  run<{ session: ChatSession; messages: ChatMessage[] }>(["chat", "sessions", "show", sessionId]);
+  run<{ session: ChatSession; messages: ChatMessage[]; items?: unknown }>(["chat", "sessions", "show", sessionId]);
 
 export const chatSessionNew = (b?: {
   harness?: string;
@@ -71,6 +72,21 @@ export const chatSessionRename = (sessionId: string, title: string) =>
 
 export const chatSessionDelete = (sessionId: string) =>
   run<{ id: string; deleted: boolean }>(["chat", "sessions", "delete", sessionId]);
+
+/** The most pictures one `chat pictures` serves. */
+export const PICTURES_A_CALL = 20;
+
+/** Of these pictures of a session, the ones the PC has ready, with their bytes: one list, then at most 20 in a call. */
+export async function chatPictures(sessionId: string, ids: readonly string[]): Promise<ChatPicture[]> {
+  const read = async (some: readonly string[]) => (await run<{ pictures: ChatPicture[] }>(["chat", "pictures", "--", sessionId, ...some])).pictures;
+  const ready = new Set((await read([])).flatMap((picture) => (picture.state === "ready" ? [picture.id] : [])));
+  const wanted = ids.filter((id) => ready.has(id));
+  const found: ChatPicture[] = [];
+  for (let at = 0; at < wanted.length; at += PICTURES_A_CALL) {
+    found.push(...(await read(wanted.slice(at, at + PICTURES_A_CALL))));
+  }
+  return found;
+}
 
 export const chatSearch = async (query: string, limit = 50) =>
   (await run<{ query: string; items: ChatSearchResult[] }>(["chat", "search", query, ...opt("limit", limit)])).items;

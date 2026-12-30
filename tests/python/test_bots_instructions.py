@@ -20,6 +20,7 @@ from vector_trading.connectors.demo_guard import DEMO_ENDPOINTS
 from vector_trading.connectors.models import Environment
 from vector_trading.services.bots import instructions
 from vector_trading.services.bots._lock import is_locked
+from vector_trading.services.bots.authority import Role
 from vector_trading.services.bots.builtin import builtins_for
 from vector_trading.services.bots.content import BotContent, SkillInfo
 from vector_trading.services.bots.departments import Departments
@@ -34,6 +35,7 @@ from vector_trading.services.bots.instructions import (
     PLATFORM_CHIEF,
     PLATFORM_DEMO,
     PLATFORM_HEAD,
+    PLATFORM_PICTURES,
     SOUL_TRUNCATED_NOTICE,
     TAIL_MARKER,
     DepartmentView,
@@ -207,6 +209,7 @@ You are the bot `analyst` of Vector Trading Harness. This working directory is y
 - Before you create, change, pause, resume, delete or run one of your schedules, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change schedules; say in your reply what the user should run.
 - Save a note with: vth bots memory append analyst -- "<note>"
+- To show a picture in an answer, save a PNG, JPEG, GIF or WebP of at most 2 MiB as `<id>.png` in the folder that `VT_CHAT_PICTURES_DIR` names, the one place outside this directory for you to write to, and write `![what it shows](img:<id>)`. An `<id>` is lowercase letters, digits, `-` and `_`.
 
 ## Soul
 # Soul
@@ -222,6 +225,27 @@ Calm.
 - 2026-11-22: looked at the runs
 """
     assert rendered == expected
+
+
+@pytest.mark.parametrize("role", ["chief", "head", "worker"])
+def test_every_agent_is_told_in_one_line_how_to_show_a_picture(role: Role) -> None:
+    """The names the line gives are the ones ``chat pictures`` reads (Spec 29 section 6.4)."""
+    from vector_trading.services.chat import files
+
+    spec = SPEC.with_name("29_CHAT_HARNESSES.md").read_text(encoding="utf-8")
+    section = spec.split("### 6.4 ", 1)[1].split("### 6.5 ", 1)[0]
+    assert re.findall(r"```text\n(.*?)```", section, re.S) == [PLATFORM_PICTURES]
+    assert PLATFORM_PICTURES.count("\n") == 1
+
+    department = DepartmentView(id="research", name="Research", members=())
+    rendered = render_tail(
+        _bot(), "# Soul\n", [], "# Memory\n", role=role, department=department, demo_account=True
+    )
+    platform = rendered.split("\n\n## Soul", 1)[0]
+    assert platform.count(PLATFORM_PICTURES) == 1
+    assert platform.endswith(f"{PLATFORM_PICTURES}{PLATFORM_DEMO}".rstrip("\n"))
+    assert f"at most {files.MAX_PICTURE_BYTES // (1024 * 1024)} MiB" in PLATFORM_PICTURES
+    assert ".png" in files._PICTURE_EXTENSIONS
 
 
 def test_render_tail_for_a_head_has_a_department_section_and_for_the_chief_none() -> None:
@@ -283,7 +307,7 @@ def test_render_tail_for_a_head_has_a_department_section_and_for_the_chief_none(
 
 def test_render_tail_uses_the_bot_text_for_a_head_without_a_department() -> None:
     rendered = render_tail(_bot(), "# Soul\n", [], "# Memory\n", role="head", department=None)
-    assert f"# Platform\n{PLATFORM_BOT.format(id='analyst')}" in rendered
+    assert f"# Platform\n{PLATFORM_BOT.format(id='analyst')}{PLATFORM_PICTURES}" in rendered
     assert "## Department" not in rendered
     assert "## Skills\nNo skills yet." in rendered
 

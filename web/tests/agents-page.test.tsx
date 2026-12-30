@@ -3,7 +3,8 @@ import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { DeviceProvider } from "../src/design/primitives";
+import { DeviceProvider, tintOf } from "../src/design/primitives";
+import { translate } from "../src/i18n/translate";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
 import { FIXTURE_BOT_ANALYST, FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST, FIXTURE_FILES_LIST, FIXTURE_MEMORY_LIST } from "./fixtures/bots";
@@ -189,6 +190,34 @@ describe("the agent's page", () => {
     expect(callsOf("bots", "avatar", "--style")[0]).toEqual(["bots", "avatar", "--style", "2", "--", "analyst"]);
   });
 
+  it("the avatar: a colour of one's own is written and drawn; Follow the name writes the tint the name gives", async () => {
+    let kept: { style: number; tint: number | null; custom: string | null } = { style: 1, tint: null, custom: "#2f6f9f" };
+    show("/agents/analyst", (argv) => {
+      if (!starts(argv, "bots", "avatar")) return undefined;
+      const after = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1]! : null);
+      if (after("--custom")) kept = { ...kept, tint: null, custom: after("--custom") };
+      if (after("--tint")) kept = { ...kept, tint: Number(after("--tint")), custom: null };
+      return ok({ bot_id: "analyst", ...kept, picture: null });
+    });
+    await tabs();
+    const trigger = screen.getByRole("button", { name: "Change the avatar of Analyst" });
+    const mark = () => trigger.querySelector<HTMLElement>("[data-size]")!;
+    await waitFor(() => expect(mark()).toHaveStyle({ background: "#2f6f9f" }));
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("radio", { name: "Your own colour" })).toBeChecked();
+    fireEvent.change(dialog.querySelector("input[type=color]")!, { target: { value: "#804020" } });
+    await waitFor(() => expect(callsOf("bots", "avatar", "--style")).toEqual([["bots", "avatar", "--style", "1", "--custom", "#804020", "--", "analyst"]]));
+    await waitFor(() => expect(mark()).toHaveStyle({ background: "#804020" }));
+    // No command takes a colour away, so the name's own tint is written.
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Follow the name" }));
+    await waitFor(() => expect(callsOf("bots", "avatar", "--style")).toHaveLength(2));
+    expect(callsOf("bots", "avatar", "--style")[1]).toEqual(["bots", "avatar", "--style", "1", "--tint", String(tintOf("Analyst")), "--", "analyst"]);
+    await waitFor(() => expect(mark()).toHaveAttribute("data-tint", String(tintOf("Analyst"))));
+    expect(mark()).not.toHaveAttribute("data-custom");
+    expect(translate("Your own colour", "vi")).toBe("Màu của bạn");
+  });
+
   it("says who it works for and who owns it, and goes back to the list", async () => {
     show("/agents/analyst");
     await tabs();
@@ -223,6 +252,18 @@ describe("the agent's page", () => {
     const needs = await screen.findByRole("list", { name: "What needs you" });
     fireEvent.click(within(needs).getByRole("button", { name: /Morning report failed/ }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
+  });
+
+  it("Home: a question the agent asked says Question and opens its chat", async () => {
+    const asked = { id: "question:m_9", kind: "question", title: "Asks you something", detail: "Shall I hedge the book?", at: "2026-11-23T01:00:00Z", session: "s_fees", command: null };
+    show("/agents/analyst", (argv) => (starts(argv, "bots", "needs") ? ok({ ...NEEDS, items: [asked], total: 1 }) : undefined));
+    const needs = await screen.findByRole("list", { name: "What needs you" });
+    const row = within(needs).getByRole("listitem");
+    expect(within(row).getByText("Question")).toBeInTheDocument();
+    expect(within(row).getByText("Shall I hedge the book?")).toBeInTheDocument();
+    fireEvent.click(within(needs).getByRole("button", { name: /Asks you something/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=sessions&session=s_fees"));
+    expect(["Question", "Asks you something"].map((text) => translate(text, "vi"))).toEqual(["Câu hỏi", "Hỏi bạn một điều"]);
   });
 
   it("Home: Automations lists its schedules; Run now runs one and says it is running until it ends", async () => {

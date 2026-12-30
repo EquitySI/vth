@@ -49,6 +49,14 @@ export interface ChatSession {
   message_count: number;
   bot_id: string | null;
   schedule_id: string | null;
+  /** What the chat is doing; null before its first turn, absent from an older server. */
+  work?: { state: "working" | "waiting" | "done" | "failed"; activity: string | null; since: string; needs: unknown } | null;
+}
+
+export interface ChatSessionsResult {
+  items: ChatSession[];
+  /** Three sentences by what the home has; absent from an older server. */
+  suggestions?: { basis: string; items: string[] } | null;
 }
 
 export interface ChatMessage {
@@ -58,6 +66,20 @@ export interface ChatMessage {
   content: string;
   created_at: string;
   usage?: Record<string, unknown> | null;
+  /** The files of a question; null for an answer, absent from an older server. */
+  attachments?: { name: string; kind: string; mime: string; bytes: number; sha256: string; present: boolean }[] | null;
+}
+
+/** A picture of a session, `img:<id>` in an answer: its bytes only when it was asked for by its id. */
+export interface ChatPicture {
+  id: string;
+  ref: string;
+  state: "ready" | "too_large" | "not_picture";
+  mime?: string;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
+  base64?: string;
 }
 
 export interface ChatSearchResult {

@@ -529,6 +529,23 @@ def test_an_old_database_gets_the_work_column_and_its_chats_have_no_work(tmp_pat
     assert [(s.id, s.to_dict()["work"]) for s in listed] == [("s_old", None)]
 
 
+def test_an_old_database_gets_the_columns_of_a_question_and_its_messages_have_none(
+    tmp_path: Path,
+) -> None:
+    store, sid = _work_store(tmp_path)
+    store.add_message(sid, "user", "before")
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn, conn:
+        conn.execute("ALTER TABLE messages DROP COLUMN files_json;")
+        conn.execute("ALTER TABLE messages DROP COLUMN by_agent;")
+
+    again = ChatStore(store.db_path)
+    again.add_message(sid, "user", "after", files=[], by_agent=True)
+
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+        rows = conn.execute("SELECT content, files_json, by_agent FROM messages ORDER BY rowid;")
+        assert rows.fetchall() == [("before", None, None), ("after", "[]", 1)]
+
+
 def test_a_turn_is_working_then_done_and_updated_at_stays(tmp_path: Path) -> None:
     store, sid = _work_store(tmp_path)
     before = store.get_session(sid)
@@ -680,3 +697,28 @@ def test_a_file_that_cannot_be_written_never_fails_the_turn() -> None:
     with TurnWork(busy, "m_1") as turn:
         turn.saw({"event": "delta", "text": "x"})
         turn.step()
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("full")])
+def test_a_turn_writes_its_rows_while_it_runs_and_a_failed_write_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    store, sid = _work_store(tmp_path)
+    monkeypatch.setattr(records, "STEP_SECONDS", 0.01)
+    called = threading.Event()
+
+    def rows() -> None:
+        called.set()
+        raise error
+
+    with TurnWork(functools.partial(store.change_work, sid), "m_1", rows=rows) as turn:
+        assert called.wait(10)  # by the turn's own thread, with no new activity
+        turn.saw({"event": "delta", "text": "x"})
+        turn.step()
+        running = _work_of(store, sid)
+
+    assert running is not None
+    assert (running["state"], running["activity"]) == ("working", "writing")
+    ended = _work_of(store, sid)
+    assert ended is not None
+    assert ended["state"] == "done"
