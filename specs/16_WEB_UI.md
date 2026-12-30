@@ -1433,6 +1433,10 @@ interface AlphaDetailView {
            "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
 ```
 
+The subtitle is the latest run, the file and the owner (`owner` of `alphas show`, [Spec 40](40_STRATEGIES.md)
+section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
+deleted, and nothing when the owner is not known.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 

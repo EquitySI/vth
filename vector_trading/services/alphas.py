@@ -117,12 +117,15 @@ def _keep_before_change(settings: Settings, path: Path) -> None:
     _keep_file(settings, path, source)
 
 
-def _keep_loaded(settings: Settings, specs: list[registry.AlphaSpec], origin: str) -> None:
-    """Keep the source that was just saved and imported, under its first alpha."""
-    if not specs or specs[0]._source is None:
+def _keep_loaded(
+    settings: Settings, specs: list[registry.AlphaSpec], origin: str, saved_by: str | None
+) -> None:
+    """Keep the source that ``saved_by`` just saved and that imported, under its first alpha."""
+    if not specs or (source := specs[0]._source) is None:
         return
     with alpha_sources.connect(settings.db_path) as conn:
-        alpha_sources.record(conn, specs[0]._source, specs[0].name, origin, datetime.now(UTC))
+        now = datetime.now(UTC)
+        alpha_sources.record(conn, source, specs[0].name, origin, now, saved_by)
 
 
 def list_all(settings: Settings) -> list[dict[str, Any]]:
@@ -403,9 +406,11 @@ def create(
     template: str = "blank",
     data: dict[str, Any] | None = None,
     description: str | None = None,
+    saved_by: str | None = None,
 ) -> dict[str, Any]:
     """Create ``{name}.py`` from a template and load it. Without a name a readable random one is
-    chosen. With ``data`` the alpha carries that data recipe and reads its ``df`` from it."""
+    chosen. With ``data`` the alpha carries that data recipe and reads its ``df`` from it.
+    ``saved_by`` is the actor who makes it (the alpha's owner)."""
     made = preview(settings, name, template, data, description)
     name = made["name"]
     path = _file(settings, name)
@@ -413,7 +418,7 @@ def create(
         raise ConfigError(f"alpha file {path.name} already exists. Pick another name.")
     settings.alphas_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(made["source"], encoding="utf-8")
-    _keep_loaded(settings, registry.load_file(path), "new")
+    _keep_loaded(settings, registry.load_file(path), "new", saved_by)
     return with_universe(settings, read_source(settings, name), data)
 
 
@@ -510,7 +515,11 @@ def rewrite_data(source: str, name: str, data: dict[str, Any]) -> str:
 
 
 def set_data(
-    settings: Settings, name: str, data: dict[str, Any], if_match: str | None = None
+    settings: Settings,
+    name: str,
+    data: dict[str, Any],
+    if_match: str | None = None,
+    saved_by: str | None = None,
 ) -> dict[str, Any]:
     """Write the universe in ``data`` into the ``data=`` of the alpha's decorator and save the
     file (Spec 27 section 15.7). Nothing else of the file changes. The answer is the save's, with
@@ -521,7 +530,7 @@ def set_data(
     universe_service.check(found["universe"])
     path = _path_of(settings, name)
     source = rewrite_data(path.read_text(encoding="utf-8"), name, found)
-    saved = save_source(settings, name, source, if_match)
+    saved = save_source(settings, name, source, if_match, saved_by)
     return with_universe(settings, saved, found)
 
 
@@ -536,9 +545,12 @@ def read_source(settings: Settings, name: str) -> dict[str, Any]:
     return {"name": name, "source": source, "path": str(path), "etag": registry.source_hash(source)}
 
 
-def save_source(settings: Settings, name: str, source: str, if_match: str | None) -> dict[str, Any]:
+def save_source(
+    settings: Settings, name: str, source: str, if_match: str | None, saved_by: str | None = None
+) -> dict[str, Any]:
     """Save text; re-import it. A file that fails to import is still saved (the user is editing)
-    and the error is returned as a diagnostic; the previous working version stays registered."""
+    and the error is returned as a diagnostic; the previous working version stays registered.
+    ``saved_by`` is the actor who saves."""
     try:
         path = _path_of(settings, name)
     except AlphaNotFoundError:
@@ -559,7 +571,7 @@ def save_source(settings: Settings, name: str, source: str, if_match: str | None
         found = registry.load_file(path)
     except Exception as exc:
         error = str(exc)
-    _keep_loaded(settings, found, "save")
+    _keep_loaded(settings, found, "save", saved_by)
     return {
         "name": name,
         "etag": registry.source_hash(source),

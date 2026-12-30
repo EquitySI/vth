@@ -27,7 +27,7 @@ def add(alphas_app: typer.Typer) -> None:
         """Copy an alpha under a new name (the copy is registered as that name)."""
         from vector_trading.services import library
 
-        data = library.duplicate(env.settings, name, to)
+        data = library.duplicate(env.settings, name, to, env.actor)
         error = f" It does not import: {data['import_error']}" if data["import_error"] else ""
         return Result(
             "vt.alphas.duplicate.v1", data, f"Copied {name} to {to} ({data['file']}).{error}"

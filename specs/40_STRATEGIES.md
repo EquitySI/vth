@@ -305,6 +305,14 @@ earlier source can be read again. The store keeps each source once, by its hash,
   and stays a candidate in the versions that list it. A source is a few kilobytes.
 - **Read** with `vth alphas versions NAME` (`vt.alphas.versions.v1`: the hashes of a name, newest
   first, with their dates) and `vth alphas source NAME --hash H` (one of them).
+- **Owner.** `saved_by` is who saved the source: the actor of `alphas new`, `alphas save` and `alphas
+  duplicate` (`user`, `device:<id>` or `bot:<id>`), and `user` for the two routes that create and save.
+  It is null for a row from before version 7, a file written by hand, an example and a source a run
+  kept. The owner of an alpha is `saved_by` of the oldest row of its name, so a later save by somebody
+  else does not change it. `alphas show` gives it as `owner`: `{kind, id, name}`, `kind` `agent` with the
+  agent's id and name (`name` null once it is deleted) or `person` with `name` null; null when it is not
+  known. A source that comes back from a worker never has one: the bundle leaves `saved_by` out and the
+  main stores null.
 
 A member runs from its pinned source through `registry.load_source`, with the import check on, never
 from its file: editing or deleting the file changes no version.
@@ -363,6 +371,7 @@ CREATE TABLE alpha_sources (
     source      TEXT NOT NULL,
     first_saved TEXT NOT NULL,             -- ISO-8601 UTC
     origin      TEXT NOT NULL              -- 'save' | 'new' | 'run' | 'mtime'
+    -- version 7 (0007_alpha_owner.sql) adds: saved_by TEXT, 'user' | 'device:<id>' | 'bot:<id>', or NULL (8.2)
 );
 CREATE INDEX alpha_sources_name ON alpha_sources(name, first_saved);
 

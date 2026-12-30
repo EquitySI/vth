@@ -112,7 +112,10 @@ Override with `--set`, for example: vth backtest -a sample_momentum --set lookba
 ```
 
 JSON (`vt.alphas.show.v1`): the same object as one `items` entry above plus `"source_sha": "5d1c0b..."`
-(lower-case hex of the whole 64 characters).
+(lower-case hex of the whole 64 characters) and `owner`: who first saved a source under this name,
+`{"kind": "agent", "id": "quant", "name": "Quant Lin"}` or `{"kind": "person", "id": "user", "name": null}`.
+`name` is `null` for a person and for an agent that was deleted; `owner` is `null` when it is not known (a file
+written by hand, an alpha from before owners were kept). A later save by somebody else does not change it.
 
 ## A3. `vth alphas new NAME`
 

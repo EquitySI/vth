@@ -115,6 +115,22 @@ def test_a_failing_alpha_marks_the_job_and_the_run_failed(client: TestClient, sa
     assert client.get(f"/api/v1/runs/{started['run_id']}").json()["state"] == "failed"
 
 
+def test_an_alpha_made_or_saved_through_the_routes_belongs_to_the_person(
+    client: TestClient,
+) -> None:
+    def owner(name: str) -> object:
+        shown = client.post("/api/v1/cli", json={"argv": ["alphas", "show", name]}).json()
+        return shown["data"]["owner"]
+
+    you = {"kind": "person", "id": "user", "name": None}
+    source = client.post("/api/v1/alphas", json={"name": "made", "template": "blank"}).json()
+    assert owner("made") == you
+    text = source["source"].replace("made", "typed")
+    assert client.put("/api/v1/alphas/typed/source", json={"source": text}).status_code == 200
+    assert owner("typed") == you
+    assert owner("mom") is None  # a file written by hand
+
+
 def test_alpha_file_lifecycle_with_etag_and_diagnostics(client: TestClient) -> None:
     created = client.post("/api/v1/alphas", json={"name": "fresh", "template": "momentum"})
     assert created.status_code == 201

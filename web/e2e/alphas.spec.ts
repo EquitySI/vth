@@ -1,4 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { cli } from "./cli";
 
 // The alpha library, an alpha's detail and the pool (S-04 to S-06) on a real server with a temporary home. The home holds
@@ -451,6 +456,32 @@ test("Duplicate makes a copy that opens on its own page, and Archive takes it ou
   // brought back so the end of this file removes it with the others
   expect((await cli(request, ["alphas", "unarchive", copy])).ok()).toBeTruthy();
   expect(outside).toEqual([]);
+});
+
+/** Runs `vth` as the agent `bot` does: a process of its own on the server's home (`VT_HOME`), with its id in `VT_BOT_ID`. */
+async function asAgent(request: APIRequestContext, bot: string, argv: string[]) {
+  const home = ((await (await cli(request, ["config", "show"])).json()).data as { home: string }).home;
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: root, VT_HOME: home, VT_BOT_ID: bot };
+  for (const name of ["VT_ALPHAS_DIR", "VT_CONNECTORS"]) delete env[name];
+  await promisify(execFile)(python, ["-m", "vector_trading.cli.main", ...argv, "--json"], { cwd: root, env });
+}
+
+test("the page says who made the alpha: a person, or the agent that did, also after a person saves it (RA-07)", async ({ page, request }) => {
+  await page.goto(`/research/alphas/${DECLARED}`);
+  await expect(page.getByText(new RegExp(`alphas/${DECLARED}\\.py, owner you$`))).toBeVisible();
+  await shot(page, "owner-you");
+
+  // the chief of staff is the agent that may make an alpha
+  const drafted = "e2e_drafted";
+  await asAgent(request, "father", ["alphas", "new", drafted, "--template", "momentum"]);
+  const { source } = (await (await cli(request, ["alphas", "source", drafted])).json()).data as { source: string };
+  const saved = await request.post("/api/v1/cli", { data: { argv: ["alphas", "save", drafted, "-"], stdin: `${source}# read by a person\n` } });
+  expect((await saved.json()).ok).toBeTruthy();
+  await page.goto(`/research/alphas/${drafted}`);
+  await expect(page.getByText(new RegExp(`^Never run, .*alphas/${drafted}\\.py, owner agent Chief of staff$`))).toBeVisible();
+  await shot(page, "owner-agent");
 });
 
 test("the runs table holds the runs of its period and a period with none offers to widen it", async ({ page }) => {

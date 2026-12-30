@@ -26,6 +26,9 @@ export interface AlphaShown {
   tags: string[];
   params: Schemas["ParamModel"][];
   universe: Universe | null;
+  /** Who first saved a source under this name; null when that is not known, absent from an older PC. An agent that was
+   * deleted has no name. */
+  owner?: { kind: "person" | "agent"; id: string; name: string | null } | null;
 }
 
 export const alphaShow = (name: string) => run<AlphaShown>(["alphas", "show", name]);

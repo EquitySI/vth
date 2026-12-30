@@ -249,7 +249,7 @@ def test_a_d75b89f_database_opens_is_upgraded_and_keeps_every_run(db: Path) -> N
 
     store = Store(db)
 
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert rows(db, "runs") == runs_before and len(runs_before) == 5
     assert rows(db, "run_series") == series_before
     shape = tables(db)
@@ -274,7 +274,7 @@ def test_the_upgraded_file_has_the_shape_of_a_new_file(tmp_path: Path) -> None:
     Store(old)
     Store(new)
     assert tables(old) == tables(new)
-    assert versions(new) == [1, 2, 3, 4, 5, 6]
+    assert versions(new) == [1, 2, 3, 4, 5, 6, 7]
     assert not backup_path(new).exists()
 
 
@@ -340,7 +340,7 @@ def test_an_earlier_copy_is_never_overwritten(db: Path) -> None:
     earlier.write_bytes(b"an earlier copy")
     Store(db)
     assert earlier.read_bytes() == b"an earlier copy"
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert not list(db.parent.glob("*.partial"))
 
 
@@ -392,7 +392,7 @@ def test_an_upgrade_waits_for_the_write_lock_then_runs(db: Path) -> None:
         timer.join()
         writer.close()
     assert time.monotonic() - started >= 0.4
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
 
 
 # -- failures leave the file as it was ------------------------------------------------------------
@@ -400,10 +400,10 @@ def test_an_upgrade_waits_for_the_write_lock_then_runs(db: Path) -> None:
 
 @pytest.fixture
 def failing_migrations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The real migrations plus a 0007 that adds a column, then fails on the stored rows only."""
+    """The real migrations plus a 0008 that adds a column, then fails on the stored rows only."""
     directory = tmp_path / "migrations"
     shutil.copytree(store_migrate.MIGRATIONS_DIR, directory)
-    (directory / "0007_broken.sql").write_text(
+    (directory / "0008_broken.sql").write_text(
         "ALTER TABLE runs ADD COLUMN half_done TEXT;\nCREATE UNIQUE INDEX one_per_alpha ON runs(alpha);\n"
     )
     monkeypatch.setattr(store_migrate, "MIGRATIONS_DIR", directory)
@@ -423,9 +423,9 @@ def test_a_failed_migration_leaves_the_file_usable_with_nothing_lost(
     assert dump(db) == before
     assert "schema_migrations" not in tables(db)
     assert dump(backup_path(db)) == before
-    (failing_migrations / "0007_broken.sql").unlink()
+    (failing_migrations / "0008_broken.sql").unlink()
     store = Store(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert store.get_run("r_0001c0de")["state"] == "succeeded"
 
 
@@ -461,7 +461,7 @@ def test_an_interrupted_migration_leaves_the_file_usable_with_nothing_lost(db: P
     assert killed.returncode == 9, killed.stderr
     assert dump(db) == before
     store = Store(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert rows(db, "runs") == rows(backup_path(db), "runs")
     assert store.get_run("r_0000c0de")["state"] == "succeeded"
 
@@ -487,7 +487,7 @@ def test_two_openers_at_once_upgrade_the_file_once(db: Path) -> None:
         t.join()
 
     assert errors == []
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert rows(db, "runs") == before
     assert rows(backup_path(db), "runs") == before
 
@@ -506,7 +506,7 @@ def test_two_processes_open_a_d75b89f_file_at_once(db: Path) -> None:
     ]
     codes = [(p.wait(timeout=120), p.stderr.read() if p.stderr else b"") for p in procs]
     assert all(code == 0 for code, _ in codes), codes
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert rows(db, "runs") == before
 
 
@@ -528,7 +528,7 @@ def test_a_newer_version_raises_store_error_and_changes_nothing(db: Path) -> Non
     Store(db).close()
     conn = sqlite3.connect(db)
     conn.execute("PRAGMA journal_mode=DELETE")
-    conn.execute("INSERT INTO schema_migrations VALUES (7, '2027-01-01T00:00:00Z')")
+    conn.execute("INSERT INTO schema_migrations VALUES (8, '2027-01-01T00:00:00Z')")
     conn.commit()
     conn.close()
     refused(db, "newer")
@@ -602,7 +602,7 @@ def test_a_wal_file_that_is_refused_keeps_its_content(db: Path) -> None:
 
 def test_a_new_file_gets_every_migration(db: Path) -> None:
     Store(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert sqlite3.connect(db).execute("PRAGMA journal_mode").fetchone() == ("wal",)
 
 
@@ -610,7 +610,7 @@ def test_an_empty_file_gets_every_migration(db: Path) -> None:
     db.parent.mkdir()
     db.write_bytes(b"")
     Store(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
 
 
 def test_a_version_1_file_without_run_series_is_adopted(db: Path) -> None:
@@ -621,7 +621,7 @@ def test_a_version_1_file_without_run_series_is_adopted(db: Path) -> None:
     conn.close()
     before = rows(db, "runs")
     store = Store(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert rows(db, "runs") == before
     assert "run_series" in tables(db)
     assert store.get_series("r_0000c0de", "equity") is None
@@ -639,6 +639,7 @@ def test_the_migrations_ship_inside_the_package() -> None:
         "0004_alerts.sql",
         "0005_strategies.sql",
         "0006_agent_events.sql",
+        "0007_alpha_owner.sql",
     ]
 
 
@@ -659,7 +660,7 @@ def test_a_version_3_file_gains_the_alerts_table_and_keeps_its_runs(db: Path) ->
 
     store = Store(db)
 
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert tables(db)["alerts"] == {
         "seq", "kind", "severity", "object", "ref", "link", "subject", "message", "details",
         "count", "time", "read_at",
@@ -686,14 +687,14 @@ def test_a_version_4_file_gains_the_strategy_tables_and_keeps_its_runs(db: Path)
     store = Store(db)
 
     new = tables(db)
-    assert versions(db) == [1, 2, 3, 4, 5, 6]
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
     assert {name: new[name] for name in old} == old
     assert set(new) - set(old) - {"sqlite_sequence"} == {
         "alpha_sources", "strategies", "strategy_versions", "strategy_looks",
         "account_assignments", "strategy_decisions", "agent_events",
     }  # fmt: skip
     assert new["alpha_sources"] == {
-        "source_hash", "sha256", "name", "source", "first_saved", "origin",
+        "source_hash", "sha256", "name", "source", "first_saved", "origin", "saved_by",
     }  # fmt: skip
     with closing(sqlite3.connect(db)) as check:
         made = check.execute(
@@ -709,6 +710,35 @@ def test_a_version_4_file_gains_the_strategy_tables_and_keeps_its_runs(db: Path)
     ]
     assert store.get_run("r_v4000001")["state"] == "succeeded"
     assert dump(backup_path(db, 4)) == before
+
+
+def test_a_version_6_file_gains_the_owner_column_and_its_sources_have_no_owner(db: Path) -> None:
+    """Version 7: who saved a source; a row from before it stays unknown (FINAL-47)."""
+    db.parent.mkdir()
+    conn = sqlite3.connect(db)
+    conn.execute(store_migrate.SCHEMA_MIGRATIONS)
+    for version, sql in store_migrate._migrations()[:6]:
+        conn.executescript(sql)
+        conn.execute("INSERT INTO schema_migrations VALUES (?, '2026-12-01T00:00:00Z')", (version,))
+    conn.execute(
+        "INSERT INTO alpha_sources (source_hash, sha256, name, source, first_saved, origin) "
+        "VALUES ('00000000000000aa', 'aa', 'mom', 'x = 1', '2026-12-01T00:00:00Z', 'save')"
+    )
+    conn.commit()
+    conn.close()
+    before, old = dump(db), tables(db)
+
+    Store(db)
+
+    new = tables(db)
+    assert versions(db) == [1, 2, 3, 4, 5, 6, 7]
+    assert new.pop("alpha_sources") == old.pop("alpha_sources") | {"saved_by"}
+    assert new == old
+    with closing(sqlite3.connect(db)) as check:
+        assert check.execute("SELECT * FROM alpha_sources").fetchall() == [
+            ("00000000000000aa", "aa", "mom", "x = 1", "2026-12-01T00:00:00Z", "save", None)
+        ]
+    assert dump(backup_path(db, 6)) == before
 
 
 def test_the_store_module_still_offers_the_migration_steps() -> None:

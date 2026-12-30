@@ -289,7 +289,9 @@ The `CheckReport` fields ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §7)
 
 ### 4.11 `vt.alphas.show.v1`
 
-One `AlphaItem` plus `source_sha: str` (64 lower-case hex characters).
+One `AlphaItem` plus `source_sha: str` (64 lower-case hex characters) and
+`owner: {kind: enum(person,agent), id: str, name: str?}?`: who first saved a source under this name, `null` when that is
+not known.
 
 ### 4.12 `vt.alphas.new.v1` **[proposed]**
 

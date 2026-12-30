@@ -193,16 +193,34 @@ def renamed(source: str, tree: ast.Module, name: str, new: str) -> str:
     return raw.decode("utf-8")
 
 
-def duplicate(settings: Settings, name: str, new: str) -> dict[str, Any]:
+def owner(settings: Settings, name: str) -> dict[str, str | None] | None:
+    """The owner of the alpha ``name`` (:func:`alpha_sources.owner`), with the name of an agent;
+    the name of one that was deleted is null."""
+    from vector_trading.services import alpha_sources
+    from vector_trading.services.bots.model import load_bot
+    from vector_trading.services.bots.paths import bots_root
+
+    found = alpha_sources.owner(settings.db_path, name)
+    if found is not None and found["kind"] == "agent":
+        # a deleted agent or a damaged file has no name
+        with contextlib.suppress(Exception):
+            found["name"] = load_bot(bots_root(settings.home) / str(found["id"])).name
+    return found
+
+
+def duplicate(
+    settings: Settings, name: str, new: str, saved_by: str | None = None
+) -> dict[str, Any]:
     """Copy the file of the alpha ``name`` to ``<new>.py`` with the alpha registered as
-    ``new``, and load it."""
+    ``new``, and load it. The copy belongs to ``saved_by``, who makes it."""
     if not registry.NAME_RE.match(new):
         raise ConfigError(
             f"alpha name '{new}' is invalid. Use lower-case letters, digits and underscores."
         )
     _path, source, tree = _locate(settings, name)
     target = _free(settings, new)
-    saved = alpha_service.save_source(settings, new, renamed(source, tree, name, new), None)
+    text = renamed(source, tree, name, new)
+    saved = alpha_service.save_source(settings, new, text, None, saved_by)
     return {
         "name": new,
         "duplicate_of": name,
