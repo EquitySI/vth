@@ -780,7 +780,15 @@ saves there as `<id>.png|jpg|jpeg|gif|webp` (`id` matching `[a-z0-9_-]{1,64}`) i
 `img:<id>`. `vth chat pictures SESSION ID...` serves each as `{id, ref, state, mime, bytes, width, height, base64}`;
 a file over 2 MiB is refused with `CHAT_PICTURE_TOO_LARGE`, bytes that are not one of those four types with
 `CHAT_PICTURE_TYPE`, a symlink or a missing file with `CHAT_PICTURE_NOT_FOUND`. With no id the pictures are listed
-without bytes, each with `state` `ready`, `too_large` or `not_picture`.
+without bytes, each with `state` `ready`, `too_large` or `not_picture`. The platform text of every bot
+([Spec 39](39_BOT_DOCK.md) section 2.4) ends with this line, before the one about a demo account:
+
+```text
+- To show a picture in an answer, save a PNG, JPEG, GIF or WebP of at most 2 MiB as `<id>.png` in the folder that `VT_CHAT_PICTURES_DIR` names, the one place outside this directory for you to write to, and write `![what it shows](img:<id>)`. An `<id>` is lowercase letters, digits, `-` and `_`.
+```
+
+A page looks for `img:<id>` in the answers it shows, lists the pictures of the session, and reads those with the state
+`ready`, at most 20 in a call and once for each id. A picture with a web address is never loaded.
 
 **Scopes.** `chat files add`, `chat pictures` and `chat send --file` are not in the phone's or an operator's scope and
 are denied to every bot (the Father included); a bot reads its own pictures as files.
