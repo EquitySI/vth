@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../src/api/transport";
 import { LOCALE_KEY } from "../src/lib/i18n";
-import { version, show, pc, argvs, open, address, press, header } from "./fixtures/strategyDetail";
+import { LOOK_TABLES, version, show, pc, argvs, fail, noTable, ok, open, address, press, header, type Pc } from "./fixtures/strategyDetail";
 import { detailAddress, detailPlaceOf } from "../src/screens/strategy-detail/address";
 import { comparePair, endProblem, headerLine } from "../src/screens/strategy-detail/model";
 
@@ -145,6 +145,87 @@ describe("the detail of a strategy", () => {
     expect(screen.getByText("No strategy named 'nope'.")).toBeInTheDocument();
     press("All strategies");
     await waitFor(() => expect(address()).toBe("/research/strategies"));
+  });
+});
+
+// -------------------------------------------------------------------------------- the chart of a holdout look
+
+describe("the holdout result draws the equity of the look", () => {
+  const TABLE = "Metrics of the holdout beside the design period";
+  const looked = (over: Partial<Pc> = {}) => {
+    const shown = show(3, { version: version(3, { looks: [{ run: "r_look0001", by: "web:trader", at: "2026-12-10T08:00:00Z" }] }) });
+    open("/research/strategies/crypto_core", { show: () => shown, ...over });
+  };
+  const chart = () => screen.findByRole("img", { name: /^Holdout equity/ });
+  const seriesOfLook = () => argvs("runs", "series").filter((argv) => argv[2] === "r_look0001");
+
+  it("reads both series of the look's run and draws the two lines above the table, from the fit's start value", async () => {
+    looked();
+    const drawn = await chart();
+    expect(seriesOfLook().map((argv) => argv[argv.indexOf("--what") + 1]).sort()).toEqual(["equal_weight", "equity"]);
+    expect(drawn).toHaveAccessibleName("Holdout equity against equal weight: Holdout ends at 10,640.00; Equal weight ends at 10,310.00");
+    const table = screen.getByRole("table", { name: TABLE });
+    expect(drawn.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Holdout equity")).toBeInTheDocument();
+    expect((drawn.parentElement as HTMLElement).style.height).toBe("110px");
+    // A point is read with the arrow keys, as on the other charts.
+    expect(screen.getByRole("slider", { name: "Holdout equity" })).toBeInTheDocument();
+    // The chart reads two stored series: it asks for no other run and starts nothing.
+    expect(argvs("strategies", "holdout")).toHaveLength(0);
+  });
+
+  it("draws the holdout line alone when the look has no equal-weight series", async () => {
+    looked({ lookSeries: (what) => (what === "equity" ? ok(LOOK_TABLES.equity) : noTable(what)) });
+    expect(await chart()).toHaveAccessibleName("Holdout equity: Holdout ends at 10,640.00");
+    expect(screen.queryByText("This look has no equity series.")).toBeNull();
+  });
+
+  it("keeps the table and says so when the look has no equity series", async () => {
+    looked({ lookSeries: noTable });
+    expect(await screen.findByText("This look has no equity series.")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Holdout equity/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says the same of a stored series with no row", async () => {
+    looked({ lookSeries: () => ok({ datetime: [], equity: [], drawdown: [] }) });
+    expect(await screen.findByText("This look has no equity series.")).toBeInTheDocument();
+  });
+
+  it("draws a skeleton while the series load, with the table on the page", async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    looked({ lookSeries: async (what) => held.then(() => ok(LOOK_TABLES[what])) });
+    expect(await screen.findByRole("status", { name: "Loading the holdout equity" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
+    await act(async () => release());
+    await chart();
+    expect(screen.queryByRole("status", { name: "Loading the holdout equity" })).toBeNull();
+  });
+
+  it("shows the message of a failed read with Try again, keeps the table, and reads again", async () => {
+    looked({ lookSeries: () => fail("STORE_ERROR", "The store is locked.") });
+    expect(await screen.findByText("The holdout equity did not load")).toBeInTheDocument();
+    expect(screen.getByText("The store is locked.")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
+    pc.lookSeries = undefined;
+    press("Try again");
+    await chart();
+    expect(screen.queryByText("The store is locked.")).toBeNull();
+  });
+
+  it("asks for no series of a holdout before the look", async () => {
+    open();
+    await header();
+    await waitFor(() => expect(argvs("runs", "series")).toHaveLength(4));
+    expect(seriesOfLook()).toHaveLength(0);
+  });
+
+  it("names the chart and its missing series in Vietnamese", async () => {
+    localStorage.setItem(LOCALE_KEY, "vi");
+    looked({ lookSeries: noTable });
+    expect(await screen.findByText("Lần xem này không có chuỗi equity.")).toBeInTheDocument();
   });
 });
 
