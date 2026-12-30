@@ -95,6 +95,13 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
   const counts = await (await cli(request, ["alerts", "list", "--limit", "0"])).json();
   expect(counts.data.unread).toBe(0);
 
+  // A new alert is stored with today's address of the account; the address of an older one leads there too.
+  const stored = (await (await cli(request, ["alerts", "list"])).json()).data.items as { subject: string; link: string }[];
+  expect(stored.find((item) => item.subject === `${ACCOUNT} halted`)?.link).toBe(`/live/accounts?account=${ACCOUNT}`);
+  await page.goto(`/connectors?account=${ACCOUNT}`);
+  await expect(page).toHaveURL(/\/live\/accounts\?account=fake(%3A|:)e2e-alerts/);
+  await expect(page.getByText("Balances and positions")).toBeVisible();
+
   // Selecting an alert shows its detail beside the list, in the address.
   await page.goto("/alerts");
   await page.getByText(`${ACCOUNT} halted`).first().click();
