@@ -88,7 +88,6 @@ export const strategies: Readonly<Record<string, string>> = {
   "Tick candidates whose datasets share one time zone.": "Đánh dấu các ứng viên có dataset cùng một múi giờ.",
   "The candidates share too few days": "Các ứng viên có quá ít ngày chung",
   "Backtest them over a longer common period: the view needs at least 120 shared days.": "Hãy backtest chúng trên một giai đoạn chung dài hơn: bảng cần ít nhất 120 ngày chung.",
-  "A strategy's step": "Bước của chiến lược",
   "Plugin": "Plugin",
   "No method plugin exists: there is no discovery and no parameter schema yet.": "Chưa có plugin phương pháp nào: chưa có cơ chế tìm và chưa có lược đồ tham số.",
   "Check only": "Chỉ kiểm tra",
@@ -190,4 +189,58 @@ export const strategies: Readonly<Record<string, string>> = {
   "Read in the server, never run": "Được đọc trên máy chủ, không bao giờ chạy",
   "A range cannot be declared in code today: the signature gives a type and a default, nothing more. The Range column stays empty until a new declaration exists.":
     "Hiện chưa khai báo được khoảng giá trị trong mã: chữ ký hàm chỉ cho kiểu và mặc định. Cột Khoảng để trống cho đến khi có khai báo mới.",
+
+  // the equity of a holdout look (RD-39)
+  "Holdout equity": "Equity của holdout",
+  "Holdout equity against equal weight: {}": "Equity của holdout so với tỷ trọng đều: {}",
+  "Holdout equity: {}": "Equity của holdout: {}",
+  "Loading the holdout equity": "Đang tải equity của holdout",
+  "The holdout equity did not load": "Chưa tải được equity của holdout",
+  "This look has no equity series.": "Lần xem này không có chuỗi equity.",
+
+  // Combine and Results of a Returns view (RD-41)
+  "No profile. Research only. Cannot run on an account.": "Không có profile. Chỉ để nghiên cứu. Không chạy được trên tài khoản.",
+  "Shown with the returns": "Hiện cùng lợi nhuận",
+  "Needs a target": "Cần mã mục tiêu",
+  "Needs a combination": "Cần kết hợp trước",
+  "Combined": "Đã kết hợp",
+  "Combine the returns": "Kết hợp lợi nhuận",
+  "Combining the returns": "Đang kết hợp lợi nhuận",
+  "Combine the returns first": "Hãy kết hợp lợi nhuận trước",
+  "The returns were not combined": "Chưa kết hợp được lợi nhuận",
+  "The results are of the target, the candidates and the method that are chosen now.":
+    "Kết quả là của mã mục tiêu, các ứng viên và phương pháp đang được chọn.",
+  "The results open when the returns are combined. Nothing is saved.": "Kết quả mở ra khi lợi nhuận được kết hợp xong. Không có gì được lưu.",
+  "A method written as code is checked, never run: a Returns view cannot use it. Choose Built-in to combine.":
+    "Phương pháp viết bằng mã chỉ được kiểm tra, không bao giờ chạy: bảng lợi nhuận không dùng được nó. Hãy chọn Có sẵn để kết hợp.",
+  "Walk-forward: the weights of each fold are fitted on 252 shared days and judged on the 63 days after them. That needs 315 shared days.":
+    "Walk-forward: tỷ trọng của mỗi fold được fit trên 252 ngày chung và được đánh giá trên 63 ngày sau đó. Cần 315 ngày chung.",
+  "{n} members: a cap of {n} or more. A fold that drops a duplicate needs a higher one.":
+    "{} thành viên: mức trần từ {} trở lên. Một fold loại bản trùng lặp cần mức cao hơn.",
+  "The candidates share too few days to combine": "Các ứng viên có quá ít ngày chung để kết hợp",
+  "Backtest them over a longer common period: a combination needs at least 315 shared days.":
+    "Hãy backtest chúng trên một giai đoạn chung dài hơn: việc kết hợp cần ít nhất 315 ngày chung.",
+  "The weights were refused": "Tỷ trọng bị từ chối",
+  "Raise the cap, lower the floor, tick more candidates, or backtest them over days on which they trade. Then combine again.":
+    "Hãy nâng mức trần, hạ mức sàn, đánh dấu thêm ứng viên, hoặc backtest chúng trên những ngày chúng có giao dịch. Rồi kết hợp lại.",
+  "Figures of the combination": "Số liệu của kết hợp",
+  "Out of sample {} to {}, {n} folds": "Out of sample {} đến {}, {} fold",
+  "Out of sample {} to {}, {n} fold": "Out of sample {} đến {}, {} fold",
+  "Net of the fees and slippage of each candidate's own backtest.": "Đã trừ phí và trượt giá trong backtest riêng của từng ứng viên.",
+  "Growth of 10,000 and drawdown": "Tăng trưởng của 10.000 và drawdown",
+  "Combined equity": "Equity kết hợp",
+  "Combined equity against equal weight: {}": "Equity kết hợp so với tỷ trọng đều: {}",
+  "Drawdown of the combination: {}": "Drawdown của kết hợp: {}",
+  "Thin vertical lines: the first day of each fold.": "Các đường dọc mảnh: ngày đầu của mỗi fold.",
+  "Folds of the combination": "Các fold của kết hợp",
+  "{n} folds": "{} fold",
+  "{n} fold": "{} fold",
+  "Fitted on": "Fit trên",
+  "Judged on": "Đánh giá trên",
+  "Dropped": "Bị loại",
+  "{}: duplicate of {}": "{}: trùng lặp với {}",
+  "{}: below the floor": "{}: dưới mức sàn",
+  "{}: no movement": "{}: không biến động",
+  "{}: unknown": "{}: không rõ",
+  "Weights for the next days": "Tỷ trọng cho các ngày tới",
 };

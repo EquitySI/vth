@@ -1433,6 +1433,17 @@ interface AlphaDetailView {
            "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
 ```
 
+The subtitle is the latest run, the file and the owner (`owner` of `alphas show`, [Spec 40](40_STRATEGIES.md)
+section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
+deleted, and nothing when the owner is not known.
+
+Setup tab: Run and Run grid ask `alphas setup NAME ... --lookahead` first ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2), as a streamed command that Stop cancels. The run bar says "Checking for look-ahead". `passed` and
+`skipped` start the run and Checks shows the text. `refused` adds a refused row to Checks, starts no run and keeps Run
+off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
+for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
+is said in the run bar and nothing starts.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 
@@ -1559,6 +1570,13 @@ interface RunsView {
  "filters": {"alpha": null, "dataset": null, "profile": null, "kind": null, "state": null},
  "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
 ```
+
+The headings Alpha, Dataset, Created, Return, Sharpe, MDD and Trades sort the table with `--sort` and
+`--asc`; the first press starts at the end a person looks for (A, the newest, the highest figure, the
+deepest drawdown) and the second turns it. The Sort menu and the app's sheet have "Newest first", "Oldest
+first", "Best total return", "Worst total return", "Best Sharpe", "Deepest drawdown", "Alpha A to Z" and
+"Alpha Z to A". The server sorts all the runs that match, not the page shown; a run without the figure
+shows "-" and is last in both directions. The address keeps the sort (13.2).
 
 Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
 A `running` row shows a progress bar and refreshes every 10 s.
@@ -3418,7 +3436,31 @@ What each step shows:
   member's weight over time; each member's cumulative contribution and the line "Netting, costs and
   limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
   contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
-  a note.
+  a note. After a look the card "Holdout result" draws the equity of the look above its table, 110 px
+  high, with the equal-weight line and the start value of the fit's backtest as its baseline. It reads
+  `["runs", "series", RUN, "--what", W]` of the look's own run (`W`: `equity`, `equal_weight`). A failed
+  read says so with **Try again**, and the table stays; a look without the series says "This look has no
+  equity series."; without equal weight the holdout line stands alone.
+
+**A Returns view** (`mode=returns` with `target` in the address) is the other product of the same steps,
+for research only (Spec 40 section 18). It starts no job, it is never saved, and it cannot run on an
+account. Source: `["strategies", "returns", "--target", SYMBOL, "--candidates", "a,b"]`, and the same
+with `"--method", M, "--cap", C, "--floor", F, "--max-change", X` to combine; one candidate holds weight 1
+and sends the method alone.
+- **Candidates**: the target instead of the dataset and the profile, then the returns with each
+  candidate's own figures and their correlation. The Correlation step says "Shown with the returns" and
+  cannot be opened.
+- **Combine**: the three built-in methods with cap, floor and change cap, and **Combine the returns**. A
+  method written as code stays check only. A refusal stands in this step with its message and what to do,
+  and the view of before stays.
+- **Results**: the figures in the three blocks (out of sample, in sample, equal weight), with "-" for a
+  figure a mix of returns does not have; the growth of 10,000 with equal weight; the drawdown; each fold
+  with its weights and what it dropped; the weights for the next days. It says "Net of the fees and
+  slippage of each candidate's own backtest." Below it: "A Returns view is not saved and cannot run on an
+  account. A strategy needs a profile for its fees, slippage and gates." with **Make a strategy from
+  this**, which opens Candidates of a strategy with the same candidates. Before there is a combination:
+  "Combine the returns first".
+- A change of the target, the candidates, the method or a limit takes the old result away.
 
 | State | Shows |
 |---|---|

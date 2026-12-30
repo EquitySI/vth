@@ -7,7 +7,19 @@ import { SLOW_AFTER_MS } from "../shared/state";
 import { COMPACT_FROM, VISIBLE_ROWS } from "./CorrelationStep";
 import { ToDo } from "./parts";
 import { ReturnsNote } from "./ReturnsNote";
-import { REFUSAL, candidateOf, correlationText, dailyPercent, periodLine, refusalOf, type ReturnsRefusal } from "./returns";
+import {
+  REFUSAL,
+  candidateOf,
+  combineKey,
+  correlationText,
+  dailyPercent,
+  periodLine,
+  refusalOf,
+  viewKey,
+  weightsOf,
+  type ReturnsChoice,
+  type ReturnsRefusal,
+} from "./returns";
 
 // The answer of `strategies returns` under the Candidates step: the period the candidates share, each candidate's own
 // backtest of the target, the correlation of their daily returns, and the labels that say what it is not (no profile, not
@@ -20,33 +32,82 @@ export type ReturnsState =
   | { status: "refused"; refusal: ReturnsRefusal; asked: string[] }
   | { status: "failed"; message: string };
 
-/** Shows the returns of `candidates` on `target`; a second press while one is on its way sends nothing. */
-export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns) {
-  const [state, setState] = useState<ReturnsState>({ status: "idle" });
-  const asking = useRef(false);
-  const show = useCallback(
-    (target: string, candidates: readonly string[]) => {
-      if (asking.current) {
-        return undefined;
+const IDLE: ReturnsState = { status: "idle" };
+
+/** One question at a time: a second press of the same one sends nothing, and only the newest one's answer is kept. */
+function useQuestion() {
+  const [now, setNow] = useState<{ key: string; state: ReturnsState }>({ key: "", state: IDLE });
+  const flying = useRef<{ key: string } | null>(null);
+  const send = useCallback((key: string, candidates: readonly string[], question: (asked: string[]) => Promise<ReturnsView>) => {
+    if (flying.current?.key === key) {
+      return undefined;
+    }
+    const asked = [...candidates];
+    const mine = { key };
+    flying.current = mine;
+    const say = (state: ReturnsState) => {
+      if (flying.current === mine) {
+        setNow({ key, state });
       }
-      const asked = [...candidates];
-      asking.current = true;
-      setState({ status: "loading", slow: false });
-      const slow = setTimeout(() => setState((now) => (now.status === "loading" ? { status: "loading", slow: true } : now)), SLOW_AFTER_MS);
-      return ask(target, asked).then(
-        (view) => setState({ status: "ready", view, asked }),
+    };
+    say({ status: "loading", slow: false });
+    const slow = setTimeout(() => say({ status: "loading", slow: true }), SLOW_AFTER_MS);
+    return question(asked)
+      .then(
+        (view) => {
+          say({ status: "ready", view, asked });
+          return view;
+        },
         (error: unknown) => {
           const refusal = refusalOf(error);
-          setState(refusal ? { status: "refused", refusal, asked } : { status: "failed", message: errorText(error) });
+          say(refusal ? { status: "refused", refusal, asked } : { status: "failed", message: errorText(error) });
+          return null;
         },
-      ).finally(() => {
+      )
+      .finally(() => {
         clearTimeout(slow);
-        asking.current = false;
+        if (flying.current === mine) {
+          flying.current = null;
+        }
       });
-    },
-    [ask],
+  }, []);
+  /** Keeps an answer that came with another question, unless this one waits for its own. */
+  const keep = useCallback((key: string, view: ReturnsView, asked: string[]) => {
+    if (!flying.current) {
+      setNow({ key, state: { status: "ready", view, asked } });
+    }
+  }, []);
+  /** The state of `key`; an answer to another question is none. */
+  const of = (key: string): ReturnsState => (now.key === key ? now.state : IDLE);
+  return { state: now.state, send, keep, of };
+}
+
+/** The returns of the candidates (`show`) and their combination (`combine`). Each state belongs to the choice it was asked for,
+ * so a change of the target, the candidates or the method takes the old answer away. */
+export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns) {
+  const { state, send, keep, of: viewOf } = useQuestion();
+  const { send: sendCombination, of: combinationOf } = useQuestion();
+  const show = useCallback(
+    (target: string, candidates: readonly string[]) => send(viewKey({ target, candidates }), candidates, (asked) => ask(target, asked)),
+    [ask, send],
   );
-  return { state, show };
+  const combine = useCallback(
+    (choice: ReturnsChoice) =>
+      sendCombination(combineKey(choice), choice.candidates, async (asked) => {
+        const view = await ask(choice.target, asked, weightsOf(choice));
+        // The answer holds the view too; a refusal leaves the view as it was.
+        keep(viewKey(choice), view, asked);
+        return view;
+      }),
+    [ask, sendCombination, keep],
+  );
+  return {
+    state,
+    show,
+    combine,
+    viewOf: (choice: ReturnsChoice) => viewOf(viewKey(choice)),
+    combinationOf: (choice: ReturnsChoice) => combinationOf(combineKey(choice)),
+  };
 }
 
 function Candidates({ view }: { view: ReturnsView }) {
@@ -91,10 +152,15 @@ function Correlation({ view }: { view: ReturnsView }) {
   );
 }
 
-function Refused({ refusal, asked }: { refusal: ReturnsRefusal; asked: string[] }) {
+/** A refusal of the view or of its combination, in the command's words with what to do. */
+export function ReturnsRefused({ refusal, asked, onCandidates }: { refusal: ReturnsRefusal; asked: string[]; onCandidates?: (() => void) | undefined }) {
   const words = refusal.reason ? REFUSAL[refusal.reason] : null;
   return (
-    <Notice tone="danger" title={words?.title ?? "The Returns view was refused"}>
+    <Notice
+      tone="danger"
+      title={words?.title ?? "The Returns view was refused"}
+      {...(onCandidates ? { action: { label: "Change the candidates", onPress: onCandidates } } : {})}
+    >
       <Stack gap={2}>
         {refusal.problems.length > 0 ? (
           refusal.problems.map((problem) => {
@@ -120,12 +186,14 @@ function Refused({ refusal, asked }: { refusal: ReturnsRefusal; asked: string[] 
 
 export interface ReturnsPanelProps {
   state: ReturnsState;
+  /** The same choice is combined: there are weights, on the Results step. */
+  combined?: boolean | undefined;
   onRetry: () => void;
   /** Takes the same candidates to the strategy steps. */
   onMakeStrategy: () => void;
 }
 
-export function ReturnsPanel({ state, onRetry, onMakeStrategy }: ReturnsPanelProps) {
+export function ReturnsPanel({ state, combined, onRetry, onMakeStrategy }: ReturnsPanelProps) {
   if (state.status === "idle") {
     return null;
   }
@@ -140,7 +208,7 @@ export function ReturnsPanel({ state, onRetry, onMakeStrategy }: ReturnsPanelPro
     );
   }
   if (state.status === "refused") {
-    return <Refused refusal={state.refusal} asked={state.asked} />;
+    return <ReturnsRefused refusal={state.refusal} asked={state.asked} />;
   }
   const { view } = state;
   return (
@@ -149,7 +217,7 @@ export function ReturnsPanel({ state, onRetry, onMakeStrategy }: ReturnsPanelPro
       actions={<Button label="Make a strategy from this" variant="secondary" size="sm" onPress={onMakeStrategy} />}
     >
       <Stack gap={3}>
-        <ReturnsNote />
+        <ReturnsNote combined={combined} />
         <Text weight="medium">{periodLine(view)}</Text>
         <Stack gap={1}>
           {view.notes.map((note) => (

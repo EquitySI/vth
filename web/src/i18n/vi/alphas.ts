@@ -56,6 +56,13 @@ export const alphas: Readonly<Record<string, string>> = {
   "Every symbol": "Mọi mã",
 
   // The alpha page header (UX11-23): the Version menu, Duplicate, Archive; the Profiles in use card of the summary.
+  "Never run, {}": "Chưa chạy lần nào, {}",
+  "Last run {}, just now, {}": "Lần chạy gần nhất {}, vừa xong, {}",
+  "Last run {}, {n} min ago, {}": "Lần chạy gần nhất {}, {} phút trước, {}",
+  "Last run {}, {n} h ago, {}": "Lần chạy gần nhất {}, {} giờ trước, {}",
+  "Last run {}, {n} days ago, {}": "Lần chạy gần nhất {}, {} ngày trước, {}",
+  "{}, owner you": "{}, chủ sở hữu là bạn",
+  "{}, owner agent {}": "{}, chủ sở hữu là agent {}",
   "Show the code": "Xem mã",
   "Archive": "Lưu trữ",
   "Duplicate {}": "Nhân bản {}",

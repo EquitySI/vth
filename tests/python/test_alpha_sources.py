@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -26,6 +27,8 @@ from vector_trading.services import alphas as alpha_service
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
+from vector_trading.services import universe as universe_service
+from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 from vector_trading.ta import clear_custom
@@ -117,7 +120,8 @@ def collide(settings: Settings, source: str) -> None:
     """A held row with the 16 hex of ``source`` but the digest of another source."""
     with alpha_sources.connect(settings.db_path) as conn:
         conn.execute(
-            "INSERT INTO alpha_sources VALUES (?,?,?,?,?,?)",
+            "INSERT INTO alpha_sources (source_hash, sha256, name, source, first_saved, origin) "
+            "VALUES (?,?,?,?,?,?)",
             (hash_of(source), hash_of(source) + "0" * 48, "other", "x", "2020-01-01", "save"),
         )
 
@@ -362,3 +366,132 @@ def test_cli_new_save_backtest_and_delete_keep_every_source(
     ran = Store(settings.db_path).get_run(run["run_id"])
     assert ran["source_hash"] == hash_of(saved[-1])
     assert not (settings.alphas_dir / "journey.py").exists()
+
+
+# -- the owner of an alpha (FINAL-47) -------------------------------------------------------------
+
+YOU = {"kind": "person", "id": "user", "name": None}
+
+
+def saved_by(settings: Settings) -> list[tuple[str, str | None]]:
+    """``(name, saved_by)`` of every held source, oldest first."""
+    with alpha_sources.connect(settings.db_path) as conn:
+        found = conn.execute("SELECT name, saved_by FROM alpha_sources ORDER BY rowid")
+        return [tuple(row) for row in found]
+
+
+@pytest.fixture
+def agent(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
+    """Makes the commands that follow run as the agent ``quant`` ("Quant Lin"), or as a person."""
+    folder = bots_root(settings.home) / "quant"
+    folder.mkdir(parents=True)
+    harness = {"name": None, "model": None, "reasoning": None, "extra_args": []}
+    bot = {
+        "schema": "vt.bot.v1", "id": "quant", "name": "Quant Lin", "description": "",
+        "kind": "bot", "enabled": True, "harness": harness, "platform_access": "read",
+        "created_at": "2026-11-22T05:00:00Z", "updated_at": "2026-11-22T05:00:00Z",
+    }  # fmt: skip
+    (folder / "bot.json").write_text(json.dumps(bot), encoding="utf-8")
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+
+    def become(bot_id: str | None) -> None:
+        if bot_id is None:
+            monkeypatch.delenv("VT_BOT_ID", raising=False)
+        else:
+            monkeypatch.setenv("VT_BOT_ID", bot_id)
+
+    return become
+
+
+def test_the_owner_of_an_alpha_a_person_made(
+    vth: Callable[..., dict[str, Any]], settings: Settings, agent: Callable[[str | None], None]
+) -> None:
+    vth("alphas", "new", "mine")
+    vth("alphas", "save", "typed", "-", input=source_of("typed"))
+
+    assert vth("alphas", "show", "mine")["owner"] == YOU
+    assert vth("alphas", "show", "typed")["owner"] == YOU
+    assert saved_by(settings) == [("mine", "user"), ("typed", "user")]
+
+
+def test_the_owner_of_an_alpha_an_agent_made_has_the_agents_name(
+    vth: Callable[..., dict[str, Any]], settings: Settings, agent: Callable[[str | None], None]
+) -> None:
+    agent("quant")
+    vth("alphas", "new", "drafted")
+    agent(None)
+
+    owner = {"kind": "agent", "id": "quant", "name": "Quant Lin"}
+    assert vth("alphas", "show", "drafted")["owner"] == owner
+    shutil.rmtree(bots_root(settings.home) / "quant")
+    assert vth("alphas", "show", "drafted")["owner"] == {**owner, "name": None}
+
+
+def test_a_later_save_by_somebody_else_does_not_change_the_owner(
+    vth: Callable[..., dict[str, Any]], settings: Settings, agent: Callable[[str | None], None]
+) -> None:
+    agent("quant")
+    vth("alphas", "save", "shared", "-", input=source_of("shared", 5))
+    agent(None)
+    vth("alphas", "save", "shared", "-", input=source_of("shared", 9))
+
+    assert vth("alphas", "show", "shared")["owner"]["id"] == "quant"
+    assert saved_by(settings) == [("shared", "bot:quant"), ("shared", "user")]
+
+
+def test_the_oldest_row_says_the_owner_not_the_order_of_the_inserts(settings: Settings) -> None:
+    with alpha_sources.connect(settings.db_path) as conn:
+        alpha_sources.record(conn, source_of("a", 2), "a", "save", datetime.now(UTC), "bot:late")
+        alpha_sources.record(conn, source_of("a", 3), "a", "save", OLD, "device:phone1")
+        alpha_sources.record(conn, source_of("b", 3), "b", "save", OLD, "bot:late")
+
+    owner = alpha_sources.owner(settings.db_path, "a")
+    assert owner == {"kind": "person", "id": "device:phone1", "name": None}
+
+
+def test_a_copy_belongs_to_who_made_the_copy(
+    vth: Callable[..., dict[str, Any]], agent: Callable[[str | None], None]
+) -> None:
+    vth("alphas", "new", "first")
+    agent("quant")
+    vth("alphas", "duplicate", "first", "--to", "second")
+
+    assert vth("alphas", "show", "first")["owner"] == YOU
+    assert vth("alphas", "show", "second")["owner"]["id"] == "quant"
+
+
+def test_a_file_written_by_hand_and_a_source_a_run_kept_have_no_owner(
+    vth: Callable[..., dict[str, Any]], settings: Settings, agent: Callable[[str | None], None]
+) -> None:
+    older_file(settings, "by_hand", source_of("by_hand"))
+    assert vth("alphas", "show", "by_hand")["owner"] is None
+    # the next save is no reason to call the alpha that person's
+    vth("alphas", "save", "by_hand", "-", input=source_of("by_hand", 7))
+    assert vth("alphas", "show", "by_hand")["owner"] is None
+
+    with alpha_sources.connect(settings.db_path) as conn:
+        alpha_sources.record_run(conn, {"source": source_of("ran")}, "ran", None, datetime.now(UTC))
+    assert alpha_sources.owner(settings.db_path, "ran") is None
+    assert alpha_sources.owner(settings.db_path, "nobody") is None
+
+
+def test_saving_the_data_of_an_alpha_keeps_who_saved_it(
+    vth: Callable[..., dict[str, Any]],
+    settings: Settings,
+    agent: Callable[[str | None], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(universe_service, "check", lambda _universe: None)  # reads market lists
+    monkeypatch.setattr(alpha_service, "with_universe", lambda _settings, answer, _data: answer)
+    universe = {
+        "bar": "1d",
+        "markets": ["binance_spot"],
+        "filter": {"search": "", "categories": [], "top": 2, "min_value": None},
+        "include": [],
+        "exclude": [],
+    }
+    vth("alphas", "new", "wide")
+    agent("quant")
+    vth("alphas", "save", "wide", "--data", json.dumps({"universe": universe}))
+
+    assert saved_by(settings) == [("wide", "user"), ("wide", "bot:quant")]

@@ -114,6 +114,7 @@ def _export(store: Any, run_ids: list[str]) -> dict[str, Any]:
                 for row in _rows(
                     conn, "SELECT * FROM alpha_sources WHERE source_hash = ?", (source_hash,)
                 ):
+                    row.pop("saved_by", None)  # who saved it on the worker is not the main's owner
                     sources[str(source_hash)] = row
     return {"runs": runs, **tables, "alpha_sources": [sources[k] for k in sorted(sources)]}
 
@@ -297,7 +298,7 @@ def import_run(store: Any, bundle: Path) -> dict[str, Any]:
                 "SELECT sha256 FROM alpha_sources WHERE source_hash = ?", (source["source_hash"],)
             ).fetchone()
             if known is None:
-                _insert(conn, "alpha_sources", source)
+                _insert(conn, "alpha_sources", {**source, "saved_by": None})
             elif known[0] != source["sha256"]:
                 raise ConfigError("the run's alpha source clashes with another source of the main")
         for run in runs:

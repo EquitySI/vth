@@ -160,7 +160,7 @@ def test_a_connector_names_its_accounts_and_the_bots_that_use_them(
     store.add("analyst", "daily", trigger=TriggerInput(cron="0 1 * * *"), kind="command",
               command="pos")  # fmt: skip
     _removes(
-        vth, PACKAGE, "accounts: desk-venue:desk", "commands of bots: analyst/pos",
+        vth, PACKAGE, "accounts: desk-venue:desk", "commands of agents: analyst/pos",
         "schedules: analyst/daily",
     )  # fmt: skip
     assert uninstalled == [] and "kimnt93_desk" not in sys.modules
@@ -214,7 +214,7 @@ def test_algorithms_name_the_schedules_that_run_them(
     homes._command(vth.settings, tmp_path, "slice", "exec", "run", "--algo", "slicer")
     store.add("analyst", "slice", trigger=TriggerInput(cron="0 1 * * *"), kind="command",
               command="slice")  # fmt: skip
-    _removes(vth, PACKAGE, "commands of bots: analyst/slice", "schedules: analyst/slice")
+    _removes(vth, PACKAGE, "commands of agents: analyst/slice", "schedules: analyst/slice")
 
 
 def test_a_profile_names_the_alphas_and_the_strategies(vth: Vth, profile: Path) -> None:

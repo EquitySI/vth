@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { Button, EmptyState, Notice, Skeleton, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
+import { ReturnsResults } from "../strategy-shared/ReturnsResults";
 import { StepBar } from "./parts";
+import { ReturnsNote } from "./ReturnsNote";
+import type { ReturnsState } from "./ReturnsPanel";
 import { fitChanges, listed, type BuilderModel } from "./model";
 
-// Step 4: the results of the fit (the shared view, passed in), then Save.
+// Step 4: the results of the fit (the shared view, passed in), then Save. Of a Returns view: its combination, never saved.
 
 export interface ResultsStepProps {
   model: BuilderModel;
@@ -59,6 +62,26 @@ export function ResultsStep({ model, results, onSave, onCombine, onCandidates, o
       >
         <Button label="Save as strategy" popup="dialog" onPress={onSave} />
       </StepBar>
+    </>
+  );
+}
+
+/** The combination of what is chosen now. A refusal stands on the Combine step, which this one leads to. */
+export function ReturnsResultsStep({ state, onCombine, onMakeStrategy }: { state: ReturnsState; onCombine: () => void; onMakeStrategy: () => void }) {
+  if (state.status === "loading") {
+    return <Skeleton label="Combining the returns" shape="chart" slow={state.slow} />;
+  }
+  if (state.status !== "ready" || !state.view.combined) {
+    return (
+      <EmptyState icon="chart" title="Combine the returns first" action={{ label: "Go to Combine", onPress: onCombine }}>
+        <Text tone="muted">The results are of the target, the candidates and the method that are chosen now.</Text>
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      <ReturnsNote combined />
+      <ReturnsResults view={state.view} combined={state.view.combined} onMakeStrategy={onMakeStrategy} />
     </>
   );
 }
