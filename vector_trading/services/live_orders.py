@@ -1,0 +1,271 @@
+"""The orders of a live session on a venue without MARKET orders (Spec 33 sections 10.1 and 14.9).
+
+- LIV-R21: :func:`at_the_close` makes an intent a LIMIT day order at the close of the decision bar,
+  a BUY rounded up to the tick and a SELL down, and refuses one whose value is above the limit.
+- LIV-R22: :func:`clear` lets a bar be decided only when every earlier order of the runner is final.
+  An open one is cancelled once. In doubt no cancel is sent and the bar is skipped.
+- LIV-R23: :func:`style_of` gives this price only to a session whose connector declares no MARKET
+  orders. ``live run`` never asks for it, and no option or setting turns it on.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
+
+from vector_trading.connectors import registry
+from vector_trading.connectors.credentials import AccountDocument
+from vector_trading.connectors.errors import ConnectorConfigError, ConnectorError
+from vector_trading.connectors.models import (
+    Constraints,
+    OrderRequest,
+    OrderStatus,
+    OrderType,
+    Side,
+    TimeInForce,
+)
+from vector_trading.connectors.send_journal import NOT_PLACED, acknowledged, stored_ack
+from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.valuation import exactly, order_value
+from vector_trading.services.live_journal import of_a_session
+from vector_trading.services.live_settle import READ_SECONDS
+from vector_trading.services.live_wait import Call, meaning
+
+if TYPE_CHECKING:
+    from vector_trading.services.live_session import _Runner
+
+__all__ = [
+    "STILL_OPEN",
+    "OrderStyle",
+    "at_the_close",
+    "clear",
+    "close_price",
+    "instruments_of",
+    "limit_price",
+    "resting",
+    "style_of",
+]
+
+OrderStyle = Literal["market", "limit_at_close"]
+#: Why a bar is skipped while an earlier order of the runner is not final.
+STILL_OPEN: Final = "an earlier order is still open"
+
+Problem = dict[str, Any]
+_FINAL: Final = frozenset(
+    {OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.REJECTED, OrderStatus.EXPIRED}
+)
+_DAY: Final = timedelta(hours=24)
+
+
+def style_of(document: AccountDocument) -> OrderStyle:
+    """How a session prices the orders of this account: by what its connector declares."""
+    cls = registry.resolve_account(document.connector, document.environment)
+    return "market" if OrderType.MARKET in cls.capabilities.order_types else "limit_at_close"
+
+
+# -- the price (LIV-R21) ---------------------------------------------------------------------------
+
+
+def close_price(close: float) -> Decimal:
+    """The close of a bar as the number it stands for. A dataset holds it as a float, and a price
+    that was scaled can be off in its last digits: twelve digits are the price, the rest is not."""
+    return Decimal(f"{close:.12g}")
+
+
+def limit_price(side: Side, close: Decimal, tick: Decimal) -> Decimal:
+    """``close`` on the tick: a BUY rounded up, a SELL down. ``ArithmeticError``: it has none."""
+    with exactly():
+        whole = close // tick
+        if side is Side.BUY and whole * tick < close:
+            whole += 1
+        return whole * tick
+
+
+def at_the_close(
+    request: OrderRequest, close: Decimal, limits: Constraints, most: Decimal
+) -> tuple[OrderRequest, list[Problem]]:
+    """``request`` as a LIMIT day order at ``close``, and what forbids it: the rules of the
+    instrument, or a value at its limit above ``most``. An order with a problem is not sent."""
+    try:
+        price = limit_price(request.side, close, limits.tick_size)
+        order = dataclasses.replace(
+            request, type=OrderType.LIMIT, limit_price=price, tif=TimeInForce.DAY
+        )
+        problems = [problem for broken in limits.ok(order) for problem in broken.problems]
+        value = order_value(order.qty, price)
+    except ArithmeticError:
+        said = f"the close {close} of '{request.symbol}' gives no exact price on its tick."
+        return request, [{"field": "limit_price", "message": said}]
+    if value > most:
+        said = f"the order is worth {value} at its limit {price}, above --max-order-value {most}."
+        problems.append({"field": "max_order_value", "message": said})
+    return order, problems
+
+
+async def instruments_of(
+    service: ConnectorService, key: str, symbols: Iterable[str]
+) -> list[dict[str, Any]]:
+    """The instrument of each symbol, asked for once and by its name: the venue may have no list.
+    A symbol that the connector does not know is left out, as in a list."""
+    found = []
+    for symbol in dict.fromkeys(symbols):
+        try:
+            found.append(await service.instrument(key, symbol))
+        except ConnectorConfigError as error:
+            if error.details.get("field") != "symbol":
+                raise
+    return found
+
+
+# -- the resting orders (LIV-R22) ------------------------------------------------------------------
+
+
+class Resting(NamedTuple):
+    """The runner's orders that the venue lists as open, or ``doubt``: it cannot be told."""
+
+    ours: list[str]
+    doubt: bool
+
+
+def resting(
+    listed: Iterable[Mapping[str, Any]],
+    sent: Mapping[str, datetime],
+    numbers: Mapping[str, Iterable[str]],
+    bare: Iterable[str],
+    now: datetime,
+) -> Resting:
+    """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` and ``bare``
+    are what :func:`_numbers` knows of the orders. In doubt it says so."""
+    ours: list[str] = []
+    doubt = False
+    recent = {order_id for order_id, at in sent.items() if now - at <= _DAY}
+    unsure = not recent.isdisjoint(bare)
+    for state in listed:
+        if state["status"] in _FINAL:
+            continue
+        order_id = state["client_order_id"]
+        if order_id in sent:
+            ours.append(order_id)
+        elif number := state["venue_order_id"]:
+            doubt = doubt or unsure or not recent.isdisjoint(numbers.get(str(number), ()))
+        else:
+            doubt = doubt or bool(recent)
+    return Resting(ours, doubt)
+
+
+def clear(runner: _Runner) -> bool:
+    """Whether a new bar may be decided: every earlier order of the runner is final. One that is
+    open is cancelled, once in the life of the session, and then the venue is asked again."""
+    if not (sent := _sent(runner)):
+        return True
+    found = _look(runner, sent)
+    if found.doubt:
+        return False
+    if not found.ours:
+        return True
+    done = set(runner.state["cancels"])
+    left = [order_id for order_id in found.ours if order_id not in done]
+    if not left or not all(_cancel(runner, order_id) for order_id in left):
+        return False
+    return _look(runner, sent) == Resting([], False)
+
+
+def _sent(runner: _Runner) -> dict[str, datetime]:
+    """The orders that a session or ``live run`` handed over, and when."""
+    lines = runner.desk.send_journal(runner.ref.key).read()
+    return {
+        key: datetime.fromisoformat(line.at)
+        for key, line in lines.items()
+        if of_a_session(runner.ref, key)
+    }
+
+
+def _numbers(runner: _Runner) -> tuple[dict[str, set[str]], set[str]]:
+    """What is known of the orders beside their names, for :func:`resting`."""
+    rows = runner.desk.audit(runner.ref.key).read()
+    numbers = {name: set(ids) for name, ids in acknowledged(rows).items()}
+    for order_id, line in runner.journal.settled().items():
+        if line["venue_order_id"]:
+            numbers.setdefault(line["venue_order_id"], set()).add(order_id)
+    ids = {
+        str(row.get("client_order_id"))
+        for row in rows
+        if stored_ack((row,), str(row.get("client_order_id")))
+    }
+    return numbers, ids.difference(*numbers.values())
+
+
+def _look(runner: _Runner, sent: Mapping[str, datetime]) -> Resting:
+    """What rests at the venue now. Only this read is repeated, as every other one (LIV-R15)."""
+    key = runner.ref.key
+
+    async def work(call: Call) -> list[dict[str, Any]]:
+        async with runner.connect(lambda: True) as service:
+            return await service.open_orders(key)
+
+    while True:
+        document = runner.ready(account=False)
+        kind, value = runner._read(work, READ_SECONDS)
+        if kind == "report":
+            break
+        runner._failed_read([value], document, [])
+    runner.pauses.good()
+    now = runner.clock()
+    found = resting(value, sent, *_numbers(runner), now)
+    # A mark is of use while its order can still be shown as open.
+    marks = runner.state["cancels"]
+    kept = [i for i in marks if i in found.ours or (i in sent and now - sent[i] <= _DAY)]
+    if kept != marks:
+        runner.state["cancels"] = kept
+        runner.files.write(runner.state)
+    return found
+
+
+def _cancel(runner: _Runner, order_id: str) -> bool:
+    """Send the one cancel of ``order_id``; whether it got a clear answer.
+
+    The mark is on disk before anything leaves, so no crash makes a second one. It is taken back
+    only when the audit says that this cancel did not leave.
+    """
+    key = runner.ref.key
+    document = runner.look()
+
+    def rows(service: ConnectorService) -> list[Mapping[str, Any]]:
+        return [
+            row
+            for row in service.audit(key).read()
+            if row.get("action") == "cancel" and row.get("client_order_id") == order_id
+        ]
+
+    async def work(call: Call) -> tuple[ConnectorError | None, bool]:
+        async with runner.connect(lambda: runner._before_send(None, call.left)) as service:
+            runner._proved(service)
+            before = len(rows(service))
+            try:
+                await service.cancel(key, order_id)
+            except ConnectorError as error:
+                new = rows(service)[before:]
+                return error, bool(new) and not any(row.get("sent") for row in new)
+            return None, False
+
+    runner.state["cancels"] = [*runner.state["cancels"], order_id]
+    runner.files.write(runner.state)
+    kind, value = runner._read(work, READ_SECONDS)
+    error, unsent = value if kind == "report" else (value, False)
+    if error is None:
+        return True
+    if not isinstance(error, ConnectorError):
+        raise runner._unclassified(error) from error
+    if unsent:
+        runner.state["cancels"] = [i for i in runner.state["cancels"] if i != order_id]
+        runner.files.write(runner.state)
+    what = meaning(error.code, False)
+    if what.kind == "end":
+        raise runner._classified(error.code, error.details, str(error), False) from error
+    if what.reason == "SIGN_IN":
+        runner.refuse(document)
+    # The venue refused it, or it did not leave because the order is not open: the next look tells.
+    return error.code in NOT_PLACED or (unsent and error.code == "ORDER_UNKNOWN")

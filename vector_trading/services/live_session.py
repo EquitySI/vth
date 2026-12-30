@@ -20,7 +20,9 @@ The rules, each with a property test in ``tests/cli/test_live_session.py``:
 This module decides bars and says what an error means. What a session does in between (it reads,
 waits for a lost venue or sign-in, and settles an order without an answer) is
 ``services.live_wait``, with LIV-R10, LIV-R14, LIV-R15 and LIV-R19 in
-``tests/logic/test_live_session_rules.py``. After the claim of a bar nothing is repeated.
+``tests/logic/test_live_session_rules.py``. On a venue without MARKET orders its orders have the
+price of ``services.live_orders`` and none of them rests under a new bar (LIV-R21 to LIV-R23, in
+``tests/logic/test_live_limit_rules.py``). After the claim of a bar nothing is repeated.
 
 When the process of a session dies, or the PC restarts, the lock is free and the standing request
 still says ``running``: ``live status`` reports ``waiting`` with the reason ``RESTART``, until
@@ -42,10 +44,10 @@ from typing import Any, Final
 from vector_trading import _core
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
-from vector_trading.connectors.service import AccountRef, utc_now
+from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
-from vector_trading.services import live
+from vector_trading.services import live, live_orders
 from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     CLOCK,
@@ -156,6 +158,8 @@ class _Runner(Waiting):
     comeback = False
     #: The account as the last good reads before a claim used it.
     signed: AccountDocument
+    #: How it prices its orders: by what the connector of the account declares (LIV-R23).
+    style: live_orders.OrderStyle = "market"
 
     # -- the start --
 
@@ -198,6 +202,7 @@ class _Runner(Waiting):
             )
         if self.desk.halted(self.ref.key):
             raise SessionRefused(HALTED, self._halted())
+        self.style = live_orders.style_of(document)
         now = self.clock()
         proved = make_plan(self.settings, self.ref.key, self.options, now)
         if plan is None:
@@ -251,6 +256,8 @@ class _Runner(Waiting):
             "counts": dict(EMPTY["counts"]),
             "checked_at": _iso(now),
             "back": back,
+            # The orders that a session cancelled once: none of them is cancelled again (LIV-R22).
+            "cancels": [] if before is None else list(before.get("cancels", [])),
             **kept,
         }
         self.files.write(self.state)
@@ -286,6 +293,8 @@ class _Runner(Waiting):
             raise _Ended(CLOCK, f"bar {_iso(bar)} is later than the clock of this PC.")
         if (late := self._late(bar, plan)) is not None:
             return self._skip(bar, late)
+        if self.style == "limit_at_close" and not live_orders.clear(self):
+            return self._skip(bar, live_orders.STILL_OPEN)
         self.signed = self.ready(account=True)
         if (late := self._late(bar, plan)) is not None:  # time passed while it waited
             return self._skip(bar, late)
@@ -322,8 +331,9 @@ class _Runner(Waiting):
 
     # -- one bar --
 
-    def _before_send(self, bar: datetime, over: threading.Event) -> bool:
-        """The last look before an order leaves: ``True`` or an error, and nothing is sent.
+    def _before_send(self, bar: datetime | None, over: threading.Event) -> bool:
+        """The last look before an order leaves: ``True`` or an error, and nothing is sent. Without
+        a ``bar`` it is the look before a cancel, which does not get too old.
 
         The service calls it before the send journal line and ``SendGate`` when the order leaves.
         It raises nothing but ``SessionRefused``, which the service records as a refusal.
@@ -334,13 +344,18 @@ class _Runner(Waiting):
             if self.desk.halted(self.ref.key):
                 raise SessionRefused(HALTED, self._halted())
             self._account()
-            if self.clock() - bar > 2 * self.interval:
+            if bar is not None and self.clock() - bar > 2 * self.interval:
                 raise SessionRefused(CLOCK, f"bar {_iso(bar)} is too old now. Nothing was sent.")
         except SessionRefused:
             raise
         except Exception as exc:
             raise SessionRefused(ERROR, "the check before the send failed.") from exc
         return False
+
+    def _proved(self, service: ConnectorService) -> None:
+        """Refuse a service that could reach another host than that of a demo account."""
+        if not service.demo_only:
+            raise SessionRefused(DEMO_ONLY, "the service is not in demo-only mode.")
 
     def _decide(self, bar: datetime, plan: Plan) -> tuple[str, Any]:
         """Run ``run_live`` on ``bar`` in a thread, so that a call that hangs can be left.
@@ -351,8 +366,7 @@ class _Runner(Waiting):
 
         async def work(call: Call) -> dict[str, Any]:
             async with self.connect(lambda: self._before_send(bar, call.left)) as service:
-                if not service.demo_only:
-                    raise SessionRefused(DEMO_ONLY, "the service is not in demo-only mode.")
+                self._proved(service)
                 return await live.run_live(
                     self.settings,
                     service=service,
@@ -368,6 +382,7 @@ class _Runner(Waiting):
                     max_orders_per_bar=self.options.max_orders_per_bar,
                     dry_run=False,
                     clock=self.clock,
+                    order_style=self.style,
                 )
 
         deadline = self.monotonic() + self.options.bar_timeout

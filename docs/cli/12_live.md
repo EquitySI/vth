@@ -82,6 +82,9 @@ when it is higher. `orders[].order_value` is that value, the exact number the se
 `risk.quote`. The bundled `fake` quotes `BTCUSDT` at 30999.95 / 31000.05 while the synthetic panel's
 close is near 139, so a 0.5 BTC sell is worth 15499.975 and a 1000 account cap refuses it.
 
+`live run` sends MARKET orders only, on every account. A venue that takes no MARKET orders, such as DNSE's sandbox,
+refuses them; [a live session](15_live_session.md#8-dnse) sends LIMIT orders at the close there.
+
 An order whose venue has no usable touch (no touch at all, an empty or crossed book, a touch more than
 5 s from the clock) is refused as `CONNECTOR_CONFIG`, field `valuation`, and a real run stops there.
 The value is still not the fill: a market buy can cost more (depth, movement), a sell can fill higher,

@@ -1523,6 +1523,168 @@ def test_a_sign_in_that_ends_in_the_middle_of_a_bar_sends_nothing(
     assert shown["bar"]["reason"] in ("LIVE_SESSION_SIGN_IN", "CONNECTOR_AUTH_REQUIRED")
 
 
+# -- a venue without MARKET orders, a list and market data (LIV-R21, LIV-R22) ----------------------
+
+STEPS = '''"""A fifth of the account above 25,000 and nothing below it."""
+from vector_trading import DataFrame, Series, register_alpha
+
+
+@register_alpha(name="steps")
+def steps(df: DataFrame) -> Series:
+    return (df["close"] > 25000) * 0.2
+'''
+LOTS = """market_id: lots
+extends: binance_spot
+currency: VND
+lot_size: 100
+tick_size: 10
+min_notional: 0
+"""
+
+
+@pytest.fixture
+def desk(
+    dnse: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
+) -> tuple[World, venue_double.Exchange]:
+    """The same world on a venue that answers like the sandbox. The bars of HPG close at ``closes``, from
+    the first one after the start on, and the last of them goes on."""
+    world, mock = dnse
+    cls = venue_double.venue_class("dnse-sandbox", bare=True, checks=True)
+    others = [kind for name, kind in VENUES.items() if name != "dnse-sandbox"]
+    venue_double.serve(monkeypatch, cls, *others)
+    mock.bare = mock.settles = True
+    mock.cash, mock.price = Decimal(100_000_000), Decimal(25_040)
+    mock.listed = [{**venue_double.share("HPG"), "tick": "100"}]
+    world.closes = [25_040.0]  # type: ignore[attr-defined]
+    (world.home / "alphas" / "steps.py").write_text(STEPS)
+    (world.home / "profiles").mkdir(exist_ok=True)
+    (world.home / "profiles" / "lots.yaml").write_text(LOTS)
+    world.paper(100, alpha="steps", params="{}", profile="lots")
+
+    def bars() -> None:
+        closes = world.closes  # type: ignore[attr-defined]
+        rows = []
+        for n, bar in enumerate(world.bars):
+            close = 24_960.0 if n < 3 else closes[min(n - 3, len(closes) - 1)]
+            rows.append((bar, "HPG", close, close, close, close, 10_000.0))
+        names = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
+        frame = pl.DataFrame(rows, schema=names, orient="row")
+        frame = frame.with_columns(pl.col("datetime").cast(pl.Datetime("ns", "UTC")))
+        data_service.write_parquet_atomic(frame, world.settings.data_dir / "feed.parquet")
+
+    monkeypatch.setattr(world, "_write_bars", bars)
+    bars()
+    return world, mock
+
+
+LIMITS: dict[str, Any] = {"alpha": "steps", "max_order_value": 50_000_000.0}
+
+
+def wire(mock: venue_double.Exchange) -> list[tuple[str, ...]]:
+    """What the session wrote to the venue: each order with its limit, each cancel with its number."""
+    return [
+        (seen.body["side"], seen.body["type"], seen.body["tif"], str(int(Decimal(seen.body["qty"]))),
+         seen.body["limit_price"]) if seen.method == "POST" else ("cancel", seen.path[-4:])
+        for seen in mock.writes
+    ]  # fmt: skip
+
+
+def test_three_bars_send_one_limit_order_for_each_change_of_position(
+    desk: tuple[World, venue_double.Exchange],
+) -> None:
+    """LIV-R21 on the DNSE double: the closes 25,040, 24,960, 25,040 and 25,040 give a BUY at 25,100, a
+    SELL at 24,900, a BUY and nothing, each LIMIT for the day. The list is never asked for."""
+    world, mock = desk
+    world.closes = [25_040.0, 24_960.0, 25_040.0, 25_040.0]  # type: ignore[attr-defined]
+    story = [(f"0{n}:20", lambda n=n: mock.fill(str(1001 + n))) for n in range(3)]
+    ended = world.play("03:30", story, **LIMITS)
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED", ended["stop"]
+    assert wire(mock) == [
+        ("BUY", "LIMIT", "DAY", "700", "25100"),
+        ("SELL", "LIMIT", "DAY", "700", "24900"),
+        ("BUY", "LIMIT", "DAY", "700", "25100"),
+    ]
+    counts = {"decided": 4, "skipped": 0, "failed": 0, "orders": 3, "errors": 0}
+    assert ended["counts"] == counts and mock.held["HPG"] == 700
+    assert world.hours() == [0, 1, 2]
+    assert not [seen for seen in mock.requests if seen.path in ("/instruments", "/quote")]
+
+
+def test_a_resting_order_is_cancelled_once_and_the_next_bar_starts_from_the_position(
+    desk: tuple[World, venue_double.Exchange],
+) -> None:
+    """LIV-R22: 300 of 700 are filled and the rest stays open. It is cancelled once, the account is read
+    with 300, and the bar buys the 400 that miss. No order goes out again."""
+    world, mock = desk
+    ended = world.play("01:30", [("00:20", lambda: mock.fill("1001", "300"))], **LIMITS)
+    assert wire(mock) == [
+        ("BUY", "LIMIT", "DAY", "700", "25100"),
+        ("cancel", "1001"),
+        ("BUY", "LIMIT", "DAY", "400", "25100"),
+    ]
+    assert (mock.row("1001")["status"], mock.held["HPG"]) == ("CANCELED", 300)
+    assert (ended["counts"]["decided"], ended["counts"]["skipped"]) == (2, 0)
+    seen = [(item.method, item.path.split("/")[1]) for item in mock.requests]
+    cut = seen[seen.index(("DELETE", "order")) :]
+    assert (
+        cut.index(("GET", "orders")) < cut.index(("GET", "account")) < cut.index(("POST", "order"))
+    )
+
+
+def test_an_order_that_stays_open_skips_the_bars_until_it_is_final(
+    desk: tuple[World, venue_double.Exchange],
+) -> None:
+    """LIV-R22: the cancel is taken and the order stays open: two bars are skipped with one cancel in
+    all. Once it is filled the next bar starts from the position."""
+    world, mock = desk
+    mock.inject(lambda request: httpx.Response(200, json=mock.row("1001")), "DELETE")
+    said: list[Any] = []
+    story = [
+        ("01:30", lambda: said.append(world.status()["bar"])),
+        ("02:30", lambda: (said.append(world.status()["bar"]), mock.fill("1001"))),
+    ]
+    ended = world.play("03:30", story, **LIMITS)
+    assert [(bar["state"], bar["reason"]) for bar in said] == [
+        ("skipped", "an earlier order is still open")
+    ] * 2
+    assert wire(mock) == [("BUY", "LIMIT", "DAY", "700", "25100"), ("cancel", "1001")]
+    counts = {"decided": 2, "skipped": 2, "failed": 0, "orders": 1, "errors": 0}
+    assert ended["counts"] == counts and mock.held["HPG"] == 700
+
+
+def test_a_cancel_without_a_clear_answer_skips_the_bar_and_is_not_sent_again(
+    desk: tuple[World, venue_double.Exchange],
+) -> None:
+    """LIV-R22: the venue cancels and its answer is lost: the bar is skipped although the order is gone,
+    and the next one is decided."""
+    world, mock = desk
+    mock.inject("lost", "DELETE")
+    ended = world.play("02:30", **LIMITS)
+    order = ("BUY", "LIMIT", "DAY", "700", "25100")
+    assert wire(mock) == [order, ("cancel", "1001"), order]
+    assert (world.hours(), ended["counts"]["skipped"]) == ([0, 2], 1)
+
+
+@pytest.mark.parametrize("whose", ["--max-order-value", "the cap of the account"])
+def test_the_value_at_the_limit_is_within_every_cap(
+    desk: tuple[World, venue_double.Exchange], whose: str
+) -> None:
+    """LIV-R21: 100 shares at 25,100 are worth 2,510,000. A cap of that sends them and one of 2,509,999
+    does not, although they are worth 2,504,000 at the close."""
+    world, mock = desk
+    mock.cash = Decimal(12_600_000)
+    for cap, sent in ((2_509_999, 0), (2_510_000, 1)):
+        limits = dict(LIMITS)
+        if whose == "--max-order-value":
+            limits["max_order_value"] = float(cap)
+        else:
+            world.store.save(replace(world.document(), max_order_value=Decimal(cap)))
+        hour = world.bars[-1] - T0 + HOUR
+        world.play(f"0{hour // HOUR}:30", **limits)
+        assert len(wire(mock)) == sent, (whose, cap, wire(mock))
+    assert wire(mock) == [("BUY", "LIMIT", "DAY", "100", "25100")]
+
+
 # -- waiting, settling and coming back (Spec 33 section 14.9) --------------------------------------
 
 
@@ -2385,34 +2547,54 @@ def the_command_line(world: World, monkeypatch: pytest.MonkeyPatch) -> Callable[
     return lambda *args: CliRunner().invoke(cli_app, [*args, "--home", str(world.home)])
 
 
-def test_live_start_on_dnse_names_the_missing_market_data(
-    dnse: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
+def test_live_start_on_dnse_decides_and_sends(
+    desk: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The sandbox has no list of instruments, so the first bar ends the session."""
-    world, mock = dnse
-
-    async def instruments(self: Any) -> Any:
-        raise ConnectorConfigError(
-            "DNSE lists no instruments: the sandbox has no market data.", field="symbol"
-        )
-
-    monkeypatch.setattr(VENUES["dnse-sandbox"], "instruments", instruments, raising=False)
+    """``live start`` and ``live status`` on the sandbox, which has no list of instruments and no market
+    data. While an earlier order is open the status says why nothing trades."""
+    world, mock = desk
     pbt = the_command_line(world, monkeypatch)
     found: list[Any] = []
-    args = ("live", "start", world.key, "-a", "steady", "-d", "feed", "--max-order-value",
-            "1000000", "--poll", "0.01", "--foreground", "--json")  # fmt: skip
+    args = ("live", "start", world.key, "-a", "steps", "-d", "feed", "--max-order-value",
+            "50000000", "--poll", "0.01", "--foreground", "--json")  # fmt: skip
     runner = threading.Thread(target=lambda: found.append(pbt(*args)), daemon=True)
     runner.start()
+
+    def shown(state: str) -> dict[str, Any]:
+        world.until(lambda: bool(found) or (world.status()["bar"] or {}).get("state") == state)
+        assert not found, found[0].output
+        return dict(json.loads(pbt("live", "status", world.key, "--json").stdout)["data"])
+
     world.until(lambda: world.files.state.exists() or bool(found))
     world.bar()
-    runner.join(60)
-    (out,) = found
-    data = json.loads(out.stdout)["data"]
-    assert (out.exit_code, data["stop"]["cause"]) == (1, "CONNECTOR_CONFIG")
-    assert "no order was sent" in data["stop"]["message"]
-    assert "the sandbox has no market data" in data["stop"]["message"]
-    assert "an order ended" not in data["stop"]["message"]
-    assert data["counts"]["orders"] == 0 and mock.writes == []
+    data = shown("done")
+    assert (data["state"], data["counts"]["orders"], len(mock.writes)) == ("running", 1, 1)
+    mock.inject(lambda request: httpx.Response(200, json=mock.row("1001")), "DELETE")
+    world.bar()
+    data = shown("skipped")
+    assert (data["state"], data["bar"]["reason"]) == ("running", "an earlier order is still open")
+    assert "an earlier order is still open" in pbt("live", "status", world.key).stdout
+    live_session.stop(world.settings, world.key, clock=world.clock)
+    runner.join(30)
+    assert found and found[0].exit_code == 0, found
+    assert [seen.method for seen in mock.writes] == ["POST", "DELETE"]
+
+
+def test_live_run_on_the_same_account_sends_no_limit_order(
+    desk: tuple[World, venue_double.Exchange], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LIV-R23: ``live run`` answers as before on a venue without MARKET orders: it needs the list."""
+    world, mock = desk
+    world.bar()
+    pbt = the_command_line(world, monkeypatch)
+    args = ("live", "run", "--connector", world.key, "-a", "steps", "-d", "feed", "--profile", "lots",
+            "--max-order-value", "50000000", "--json")  # fmt: skip
+    for how in ((), ("--live",)):
+        out = pbt(*args, *how)
+        error = json.loads(out.stdout)["error"]
+        assert (error["code"], out.exit_code) == ("CONNECTOR_CONFIG", 1), out.stdout
+        assert "has no list of instruments" in error["message"], out.stdout
+    assert mock.writes == []
 
 
 def test_the_help_of_live_start_says_which_dataset_is_needed() -> None:

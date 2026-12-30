@@ -984,6 +984,10 @@ on the gateway).
 
 `vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `vth signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. The decision bar, including the default newest one, must be within `2 x interval` of `clock()`; the run's own sizing and local notional checks use that bar's close as the reference price, which the report records on every intent and order. The close reaches `ConnectorService.submit` as `reference_price`, a floor only: the service values each MARKET order at the venue touch (D8), `orders[].order_value` is that value, an order without a usable touch is refused and stops a real run, and a venue fill may differ from either. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a missing or non-finite/not-positive `--max-order-value`, and a decision bar older than `2 x interval`; the connector service remains the only live guard (D8, C7), so a refused halt, `live_enabled` or account cap is reported in `errors` at submit, never by a second command check. It writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`.
 
+**Order style** (CCR-33-24). `run_live` has the parameter `order_style`. `market` is the default and what `vth live
+run` sends, on every account and venue: a connector that takes no MARKET orders refuses them, as before. Only the
+runner of a live session passes `limit_at_close` (14.9, `LIV-R21` to `LIV-R23`). The command has no option for it.
+
 **Strategy versions** (built, [Spec 40](40_STRATEGIES.md) section 10): `--strategy NAME@V`, in
 place of `--alpha`, decides with a saved version. On an account with an assigned version, `live run`
 decides with that version and refuses `--alpha`, and with `--live` it refuses a `--strategy` that is
@@ -1067,6 +1071,7 @@ output.
 | CCR-33-21 | Section 5.3 (#1323): a connector may ask for the time at which each order was sent. The optional method `remember_send_times` (the `RemembersSendTimes` protocol) gets, right before `remember_orders`, the time of the acknowledgement of each order in the order audit; a time that cannot be read is left out. A connector without the method, and one with `names_by_client_id`, is called as before. The audit, the send journal, the caps, `submit` and `cancel` do not change; no new request and no contract revision bump. | Spec 33 |
 | CCR-33-22 | Sections 10 and 14.12 (#1327): the command `vth connectors watch` (`vt.connectors.watch.v1`, the events `state` and `changed`) runs `ConnectorService.watch` through the existing stream route; an event names a part and holds no figure. A connection without a message for 300 seconds is asked with an empty ping frame and stays when a pong comes within 20 seconds; before, it was closed. The watch ends when the account is removed, and a close waits at most 3 seconds for the venue. `watch`, `WatchUpdate`, the four methods of `StreamsEvents`, the reads, the journals and every plugin do not change; no new route and no contract revision bump. | Spec 33 |
 | CCR-33-23 | Sections 5.6, 5.7 and 14.9 (#1342): an order without an answer is "result unknown", and `vth connectors orders` looks it up on a proved demo account by reading only: from 90 s to 24 hours after its line, 5 orders in one call, 10 s each. `unknown` of `vt.connectors.orders.v1` also lists an order whose audit row has no answer of the venue. What is found is a `settled` line of the session journal, in its present form, and gives the order its name in `remember_orders`. No key, command or code is new. `submit`, `cancel`, `settle`, the send journal, the audit, the caps and the halt file do not change; at most 5 more `GET` look-ups in one call, to the same host, and no contract revision bump. | Spec 33 |
+| CCR-33-24 | Sections 10.1 and 14.9 ([D-154](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1212): a live session on a venue without MARKET orders. `run_live` gets the parameter `order_style`, by default `market`; the session runner passes `limit_at_close` when the connector declares no `MARKET`, and a service that is not in demo-only mode is refused it. The state file gets the key `cancels`; a file without it reads as none. `bar.reason` gets the text `an earlier order is still open`, and `problems[].field` of a rejected intent the value `max_order_value`. `live run`, `submit`, `cancel`, the guard, the caps, the send journal, the demo check and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -1414,9 +1419,9 @@ refuses; one runner; stop on the unknown) are named in `services/live_session.py
 > Built: the files, the error table, the pauses and what `live status` shows (FINAL-5701, #1205), the
 > settling of an order without an answer (FINAL-5702, #1206, CCR-33-14), the process of its own and its
 > standing request (FINAL-5703, #1207), the waiting and the comeback of the runner (FINAL-5704, #1208), the
-> alerts (FINAL-5705, #1209) and the supervisor that starts a session again (FINAL-5706, #1210). `LIV-R21` to
-> `LIV-R23` are planned. Demo accounts only, as in 14.8; no limit is loosened
-> ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+> alerts (FINAL-5705, #1209), the supervisor that starts a session again (FINAL-5706, #1210) and the orders of a
+> venue without MARKET orders (FINAL-5708, #1212, CCR-33-24). Demo accounts only, as in 14.8; no limit is
+> loosened ([D-146](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-154](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 A session that a person started once keeps trading through the end of a chat, a crash, a
 restart and a network fault. It never sends an order twice, and it tells the person when it waits,
@@ -1543,6 +1548,29 @@ repeated: a read that fails inside the decision makes the bar `failed`, and the 
 - While it waits, the stop file, the halt file, the clock and the demo check are looked at every 5 s or
   oftener.
 
+**A venue without MARKET orders** (CCR-33-24, `services/live_orders.py`). A connector whose
+`Capabilities.order_types` has no `MARKET` gets LIMIT day orders at the close of the decision bar: the runner
+passes `order_style="limit_at_close"` to the run of section 10.1. What the connector declares decides this alone.
+No option, setting or key of a file turns it on, and `run_live` refuses it for a service that is not in demo-only
+mode (`LIV-R23`).
+
+- **Price.** The close of the bar on the instrument's tick: a BUY is rounded up, a SELL down. A dataset holds the
+  close as a float, so it is read with 12 significant digits. No other price is asked for, and none is made up.
+- **Limits.** The value at that price must be within `--max-order-value`. An order above it is `rejected` with field
+  `max_order_value`, and nothing is sent for it. The rules of the instrument (lot, tick, smallest and largest
+  quantity) are checked as before, and the service checks the caps of the account for each order.
+- **Instruments.** `ConnectorService.instrument` is asked for each symbol of the bar's orders, once, and never for
+  the whole list. An order of a symbol that the connector does not know is `rejected`.
+- **Orders that rest.** A LIMIT order can stay open. After the three things above and before a bar is claimed the
+  runner reads the open orders. Each of its own that is still open is cancelled, and the orders are read again.
+  Only when none is open the account is read and the bar is decided (`LIV-R22`). Else the bar is `skipped` with
+  the reason `an earlier order is still open`, which `live status` shows in `bar.reason` for each such bar.
+- **One cancel.** The session cancels an order once in its life, over every crash and comeback. The key `cancels` of
+  the state file holds the id before the cancel leaves. It is taken out only when the order audit says that this
+  cancel was not sent; then the next bar may try it. In doubt no cancel is sent and the bar is skipped. A cancel
+  by a person and the halt file work as always, whatever `cancels` holds.
+- An order is never sent again, also not one that was cancelled. The next bar decides from the real positions.
+
 **A comeback.** `live_session.start(..., comeback=True)` goes on with the standing request. It takes the
 runner lock, removes an old stop file, and only then reads the request; it leaves when that does not say
 `running`. It runs the stored plan and options, not those of its caller, and checks the demo account, the caps,
@@ -1612,10 +1640,11 @@ once ([Spec 30](30_MOBILE_REMOTE.md) section 14).
 **The rules.** `LIV-R1` to `LIV-R5` (14.8) stay as they are. "Table" is a test over every case, "property"
 one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to `LIV-R9` are in
 `tests/python/test_live_state.py`, those of `LIV-R6` and `LIV-R16` in `tests/cli/test_live_process.py`, those of
-`LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
+`LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, those of `LIV-R21` to `LIV-R23` in
+`tests/logic/test_live_limit_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
 `LIV-R19` in `tests/logic/test_live_session_rules.py`, those of `LIV-R17` and `LIV-R18` in
 `tests/logic/test_live_comeback_rules.py`, and that of `LIV-R20` in `tests/python/test_live_alerts.py`
-([Spec 43](43_LOGIC_PROOF.md) sections 3.8 and 3.11).
+([Spec 43](43_LOGIC_PROOF.md) sections 3.8, 3.11 and 3.17).
 
 | ID | Rule | Allowed | Refused | Check | State |
 |---|---|---|---|---|---|
@@ -1633,9 +1662,9 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes, TLA+: `test_liv_r18_stop_wins_over_a_comeback` | built, FINAL-5706 (#1210) |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided | an order at 16:31; or the session is over at 16:30 | property: `test_liv_r19_no_sign_in_no_order` | built, FINAL-5704 (#1208) |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | built, FINAL-5705 (#1209) |
-| `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | planned, FINAL-5708 (#1212) |
-| `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | planned, FINAL-5708 (#1212) |
-| `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | planned, FINAL-5708 (#1212) |
+| `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | built, FINAL-5708 (#1212) |
+| `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | built, FINAL-5708 (#1212) |
+| `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | built, FINAL-5708 (#1212) |
 
 `LIV-R13` was the rule for a venue that keeps no client id. It holds for the connector, which is a plugin:
 such a venue is asked by content (symbol, side, quantity, price, not older than the send), one match is the
