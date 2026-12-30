@@ -331,11 +331,13 @@ def unknown_orders(
     audit_rows: Iterable[Mapping[str, Any]],
     settled: Mapping[str, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """The orders that vth handed to the venue without writing a result, oldest first (section 5.7).
+    """The orders that vth handed to the venue and whose result it never learned, oldest first
+    (section 5.7, ``send_journal.answered``).
 
     ``sends`` is the send journal, ``audit_rows`` the order audit read after it, and ``settled`` the
-    ``settled`` line of each order id of the session journal. ``state`` is :data:`RESULT_UNKNOWN`,
-    or the ``result`` of the order's ``settled`` line. ``request`` is ``null`` on a journal line
+    ``settled`` line of each order id of the session journal, or an answer of the venue that has no
+    line (its ``at`` is ``None``). ``state`` is :data:`RESULT_UNKNOWN`, or the ``result`` of the
+    order's ``settled`` line. ``request`` is ``null`` on a journal line
     written by hand, and the order's fields are then ``null`` too.
     """
     found = []

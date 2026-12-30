@@ -6,17 +6,24 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import vector_trading
+from vector_trading.connectors.base import check_constraints
 from vector_trading.connectors.credentials import MemoryStore
-from vector_trading.connectors.errors import ConnectorError, VenueUnavailable
+from vector_trading.connectors.errors import (
+    ConnectorError,
+    ConstraintViolation,
+    VenueUnavailable,
+)
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import OrderAck, OrderRequest
+from vector_trading.connectors.models import Instrument, OrderAck, OrderRequest, OrderType, Side
 from vector_trading.connectors.reconcile_text import RECONCILE_WITH
 from vector_trading.connectors.service import ConnectorService
 
@@ -130,6 +137,26 @@ def test_a_submit_the_venue_accepts_returns_its_ack(tmp_path: Path) -> None:
     assert result["ack"]["client_order_id"] == "c1"
     assert result["ack"]["duplicate"] is False
     assert result["ack"]["status"] == "FILLED"
+
+
+def test_a_refusal_of_the_constraints_has_one_full_stop_after_its_problems() -> None:
+    instrument = Instrument(
+        symbol="BTCUSDT", base="BTC", quote="USDT", kind="spot", market="spot",
+        tick_size=Decimal("0.01"), step_size=Decimal("0.001"), min_qty=Decimal("0.001"),
+        max_qty=Decimal(100), min_notional=Decimal(10),
+    )  # fmt: skip
+    begins = "order c1 for BTCUSDT is rejected locally: "
+    ends = " Fix the request or fetch the instrument constraints again."
+    one = "qty 0.0105 is not a multiple of step_size 0.001"
+    two = "limit_price 20000.005 is not a multiple of tick_size 0.01"
+    order = OrderRequest("c1", "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal("0.0105"))
+    limit = replace(order, type=OrderType.LIMIT, limit_price=Decimal("20000.005"))
+    for request, problems in ((order, one), (limit, f"{one}; {two}")):
+        with pytest.raises(ConstraintViolation) as caught:
+            check_constraints(instrument, request)
+        assert str(caught.value) == f"{begins}{problems}.{ends}"
+    # The problems themselves keep their own sentences.
+    assert caught.value.problems[-1] == {"field": "limit_price", "message": f"{two}."}
 
 
 def test_the_reconcile_step_is_written_once_in_the_package() -> None:

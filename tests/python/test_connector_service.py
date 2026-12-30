@@ -73,6 +73,7 @@ from vector_trading.connectors.models import (
 )
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.live_journal import Journal
 
 MARKER = "S3CR3T-MARKER-c0de"
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
@@ -662,6 +663,32 @@ async def test_constraint_problems_are_listed_and_never_sent(svc: ConnectorServi
     assert caught.value.problems[0]["field"] == "qty"
     assert caught.value.details["guard"] == "constraints"
     assert await writes(svc) == 0
+
+
+@pytest.mark.parametrize(
+    ("order", "detail"),
+    [
+        (
+            {"qty": "0.0105"},
+            "qty 0.0105 is not a multiple of step_size 0.001 at price 31000.05.",
+        ),
+        (
+            {"qty": "0.0105", "type": "LIMIT", "limit_price": "20000.005"},
+            "qty 0.0105 is not a multiple of step_size 0.001; "
+            "limit_price 20000.005 is not a multiple of tick_size 0.01 at price 20000.005.",
+        ),
+        ({}, "the request meets the instrument constraints at price 31000.05"),
+    ],
+    ids=["one problem", "two problems", "none"],
+)
+@sync
+async def test_the_detail_of_the_constraints_has_one_full_stop(
+    svc: ConnectorService, order: dict[str, str], detail: str
+) -> None:
+    await ready(svc, max_order_value="1000")
+    plan = await svc.submit("fake:main", {**BUY, **order})
+    checks = {row["name"]: row["detail"] for row in plan["risk"]["checks"]}
+    assert checks["constraints"] == detail
 
 
 @sync
@@ -2539,6 +2566,84 @@ async def test_an_id_that_an_older_release_sent_twice_has_the_time_of_its_last_r
     orders = {"l1": ("again-1", L1), "l2": (ids["l2"], L2)}
     heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
     assert heard == [[("times", times), ("orders", orders)]] * 3
+
+
+def settled_as(home: Path, *lines: tuple[str, str, str | None]) -> Path:
+    """The session journal of ``fake:main`` with such ``settled`` lines."""
+    path = Journal(home, service_module.AccountRef.parse("fake:main")).path
+    path.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "v": 1,
+                    "seq": number,
+                    "at": "2026-11-24T09:05:00Z",
+                    "session": "s-1",
+                    "event": "settled",
+                    "client_order_id": order_id,
+                    "result": result,
+                    "venue_order_id": venue_id,
+                }
+            )
+            + "\n"
+            for number, (order_id, result, venue_id) in enumerate(lines, start=1)
+        )
+    )
+    return path
+
+
+@sync
+async def test_an_order_settled_as_at_the_venue_is_told_with_the_time_of_its_journal_line(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    ids = await two_orders(tmp_path, store, clock)
+    times = {"l1": T0, "l2": T0 + timedelta(minutes=1)}
+    orders = {"l1": (ids["l1"], L1), "l2": (ids["l2"], L2)}
+    lost = replace(L1, client_order_id="lost")
+    # A venue id of an acknowledgement, a result that is not at the venue, and an id without a line.
+    settled_as(tmp_path, ("lost", "at_venue", ids["l1"]), ("none", "at_venue", "v-8"))
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    assert heard == [[("times", times), ("orders", orders)]] * 3
+    settled_as(tmp_path, ("lost", "day_over", None))
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    assert heard == [[("times", times), ("orders", orders)]] * 3
+    settled_as(tmp_path, ("lost", "at_venue", "v-9"), ("l2", "at_venue", "v-10"))
+    heard = await told_by_each_call(tmp_path, store, clock, TimedVenue)
+    told = [("times", {**times, "lost": T0}), ("orders", {**orders, "lost": ("v-9", lost)})]
+    assert heard == [told] * 3
+    heard = await told_by_each_call(tmp_path, store, clock, NamedVenue)
+    named = {**orders, "lost": ("v-9", lost), "no": ("", replace(L1, client_order_id="no"))}
+    assert heard == [[("orders", named)]] * 3
+
+
+@pytest.mark.parametrize("damaged", ["session journal", "send journal"])
+@sync
+async def test_a_file_that_cannot_be_read_is_logged_and_changes_no_name(
+    tmp_path: Path,
+    store: MemoryStore,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+    damaged: str,
+) -> None:
+    ids = await two_orders(tmp_path, store, clock)
+    path = settled_as(tmp_path, ("lost", "at_venue", "v-9"))
+    if damaged == "send journal":
+        path = make(tmp_path, store, clock).send_journal("fake:main").path
+    with path.open("ab") as file:
+        file.write(b"{}\n")
+    kept = path.read_bytes()
+    with caplog.at_level("WARNING", logger=service_module.__name__):
+        svc = make(tmp_path, store, clock, {"fake": TimedVenue})
+        await svc.auth("fake:main")
+        venue(svc).told.clear()
+        await svc.open_orders("fake:main")
+    assert venue(svc).told == [
+        ("times", {"l1": T0, "l2": T0 + timedelta(minutes=1)}),
+        ("orders", {"l1": (ids["l1"], L1), "l2": (ids["l2"], L2)}),
+    ]
+    assert "fake:main: the sent orders could not all be read" in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert path.read_bytes() == kept
 
 
 def test_vth_gives_the_connector_the_send_times_first_in_every_new_process(tmp_path: Path) -> None:

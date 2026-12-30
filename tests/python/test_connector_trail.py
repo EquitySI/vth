@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +29,14 @@ from tests.cli import test_live_session as sessions
 from vector_trading.cli.main import app
 from vector_trading.connectors import trail
 from vector_trading.connectors.credentials import FileStore, MemoryStore
-from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.errors import (
+    ConnectorConfigError,
+    ConnectorError,
+    OrderRejected,
+    VenueUnavailable,
+)
 from vector_trading.connectors.fake import FakeConnector, FakeOtpConnector
+from vector_trading.connectors.models import OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, OrderAudit
 from vector_trading.services import live
 from vector_trading.services.bots._lock import FileLock
@@ -649,15 +656,18 @@ def test_a_settled_line_gives_its_result_in_place_of_result_unknown(
 
 
 def test_only_a_row_of_the_send_itself_counts_as_its_row(desk: Path) -> None:
-    """A dry run, a refusal and a cancel of the same id say nothing about what the venue did."""
+    """A dry run, a refusal and a cancel of the same id say nothing about what the venue did, and
+    of the errors of the send only a definite refusal does."""
     handed_over(desk, "c2", 3)
     audit = OrderAudit(trail.orders_path(desk / "connectors", "fake", "main"))
-    for action, dry_run, sent in (
-        ("submit", True, False),
-        ("submit", False, False),
-        ("cancel", False, True),
-        ("submit", False, True),
-    ):
+    no = ConnectorConfigError("no", field="x")
+    rows: tuple[tuple[str, bool, bool, ConnectorError], ...] = (
+        ("submit", True, False, no),
+        ("submit", False, False, OrderRejected("no")),
+        ("cancel", False, True, no),
+        ("submit", False, True, OrderRejected("no")),
+    )
+    for action, dry_run, sent, error in rows:
         found = orders_json(desk)["unknown"]
         assert [row["client_order_id"] for row in found] == ["c2"], (action, dry_run, sent)
         audit.write(
@@ -671,10 +681,76 @@ def test_only_a_row_of_the_send_itself_counts_as_its_row(desk: Path) -> None:
             risk={},
             sent=sent,
             result=None,
-            error=ConnectorConfigError("no", field="x"),
+            error=error,
             latency_ms=0,
         )
-    assert orders_json(desk)["unknown"] == []  # its send has a row now, with an error
+    assert orders_json(desk)["unknown"] == []  # the venue refused its one send
+
+
+def failed_send(home: Path, order_id: str, error: ConnectorError) -> None:
+    """The audit row of a send that ended with ``error``."""
+    OrderAudit(trail.orders_path(home / "connectors", "fake", "main")).write(
+        at=T0 + timedelta(minutes=9),
+        action="submit",
+        account=KEY,
+        environment=_sandbox(),
+        dry_run=False,
+        client_order_id=order_id,
+        request=OrderRequest(
+            order_id,
+            "BTCUSDT",
+            Side.BUY,
+            OrderType.LIMIT,
+            Decimal("0.01"),
+            Decimal("60000"),
+        ),
+        risk={"order_value": "600"},
+        sent=True,
+        result=None,
+        error=error,
+        latency_ms=0,
+    )
+
+
+@pytest.mark.parametrize("in_the_journal", [True, False])
+def test_a_send_without_an_answer_is_listed_as_result_unknown(
+    desk: Path, in_the_journal: bool
+) -> None:
+    """Its audit row has an error that says nothing about the order; its line may be missing."""
+    if in_the_journal:
+        handed_over(desk, "c2", 9)
+    failed_send(desk, "c2", VenueUnavailable("no answer"))
+    found = orders_json(desk)
+    assert found["unknown"] == [
+        {
+            "at": "2026-12-09T09:09:00.000Z",
+            "client_order_id": "c2",
+            "state": "result unknown",
+            **REQUEST,
+            "order_value": "600",
+            "venue_order_id": None,
+            "settled_at": None,
+        }
+    ]
+    assert len(found["notes"]) == 1
+    failed_send(desk, "c3", OrderRejected("no"))
+    assert orders_json(desk)["unknown"] == found["unknown"]
+
+
+def test_an_account_that_never_sent_an_order_has_no_note(tmp_path: Path) -> None:
+    """It has no send journal, and nothing is missing. A dry run and a refusal send nothing."""
+
+    async def looked() -> None:
+        svc = build(tmp_path, Clock(), store=FileStore(tmp_path / "connectors", env={}))
+        svc.add_account(KEY, environment="sandbox", fields=CREDS, caps_currency="USDT")
+        await svc.auth(KEY)
+        await svc.submit(KEY, BUY)
+        with pytest.raises(ConnectorConfigError):  # no cap
+            await svc.submit(KEY, BUY, dry_run=False)
+
+    asyncio.run(looked())
+    found = orders_json(tmp_path)
+    assert (found["unknown"], found["notes"], len(found["history"])) == ([], [], 2)
 
 
 @pytest.mark.parametrize(
