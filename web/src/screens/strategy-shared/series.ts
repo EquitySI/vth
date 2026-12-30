@@ -44,7 +44,7 @@ export function holdoutLines({ equity, equal_weight }: HoldoutSeries): ChartSeri
   const points = (from: readonly EquityPoint[]) => from.map((point) => ({ t: time(point.t), v: point.equity }));
   return [
     { id: "holdout", label: "Holdout", color: "s1", points: points(equity) },
-    ...(equal_weight.length > 0 ? [{ id: "equal_weight", label: "Equal weight", color: "s2" as const, dashed: true, points: points(equal_weight) }] : []),
+    ...(equal_weight.length > 0 ? [{ id: "equal_weight", label: "Equal weight", color: "s2" as const, dash: "dash" as const, points: points(equal_weight) }] : []),
   ];
 }
 
@@ -54,7 +54,7 @@ export function combinedLines({ dates, equity, equal_weight, drawdown }: Returns
   return {
     equity: [
       { id: "combined", label: "Combined", color: "s1", points: points(equity) },
-      { id: "equal_weight", label: "Equal weight", color: "s2", dashed: true, points: points(equal_weight) },
+      { id: "equal_weight", label: "Equal weight", color: "s2", dash: "dash", points: points(equal_weight) },
     ],
     drawdown: [{ id: "combined", label: "Combined", color: "s1", points: points(drawdown) }],
   };

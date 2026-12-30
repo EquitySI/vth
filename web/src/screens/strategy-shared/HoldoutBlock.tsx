@@ -6,6 +6,7 @@ import { formatCompact } from "../run-detail/format";
 import { formatDateTime, formatMoney, formatMonth, plural } from "../shared/format";
 import type { HoldoutActions, HoldoutLook } from "./holdout";
 import { blockRows } from "./metrics";
+import { LineKey } from "./ReturnsResults";
 import { holdoutLines, type HoldoutSeries } from "./series";
 import { WarningList } from "./WarningList";
 import { dayText, periodText } from "./words";
@@ -42,6 +43,7 @@ export function HoldoutEquity({ series, cash, onRetry }: { series: ScreenState<H
   return (
     <Stack gap={1}>
       <Text size="sm" tone="muted" weight="medium">Holdout equity</Text>
+      <LineKey series={lines} />
       <LineChart
         label={`Holdout equity${lines.length > 1 ? " against equal weight" : ""}: ${ends}`}
         name="Holdout equity"
@@ -51,7 +53,6 @@ export function HoldoutEquity({ series, cash, onRetry }: { series: ScreenState<H
         xFormat={formatMonth}
         valueFormat={(value) => formatMoney(value)}
         height={110}
-        legend
       />
     </Stack>
   );

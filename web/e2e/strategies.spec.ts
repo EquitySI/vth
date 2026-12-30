@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // Strategies (S-39 to S-41) on a real server with a temporary home: the examples are generated through the `cli` helper, a
@@ -14,13 +14,13 @@ const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
 };
 
-/** The page beside the menu, whole, at a desktop width and at 1024 px. */
-async function shotPage(page: Page, name: string) {
+/** The page beside the menu, or one part of it, whole, at a desktop width and at 1024 px. */
+async function shotPage(page: Page, name: string, part: Locator = page.getByRole("main").last()) {
   if (!shots) return;
   const size = page.viewportSize();
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 2000 });
-    await page.getByRole("main").last().screenshot({ path: `${shots}/${name}-${width}.png` });
+    await part.screenshot({ path: `${shots}/${name}-${width}.png` });
   }
   if (size) await page.setViewportSize(size);
 }
@@ -158,7 +158,9 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await expect(page.getByRole("table", { name: "Metrics of the holdout beside the design period" })).toBeVisible({ timeout: 300_000 });
   // Its equity beside equal weight stands above the table.
   await expect(page.getByRole("img", { name: /^Holdout equity against equal weight: Holdout ends at / })).toBeVisible({ timeout: 60_000 });
-  await shotPage(page, "holdout-equity");
+  // The card alone: the one above it names who looked.
+  const card = page.locator("div").filter({ has: page.getByRole("heading", { name: "Holdout result" }) }).filter({ has: page.getByRole("img", { name: /^Holdout equity/ }) });
+  await shotPage(page, "holdout-equity", card.last());
   await expect(page.getByRole("button", { name: "Looked at" })).toBeDisabled();
   const looks = await cli(request, ["runs", "list", "--kind", "strategy_holdout", "--page-size", "50"]);
   expect(((await looks.json()).data.items as unknown[]).length).toBe(1);

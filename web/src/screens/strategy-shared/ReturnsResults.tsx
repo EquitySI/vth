@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ReturnsCombined, ReturnsView } from "../../api/strategies";
 import type { Outcome } from "../../design/contract/strategies";
-import { BlockTable, Button, Card, LineChart, Stack, Table, Text } from "../../design/primitives";
+import { BlockTable, Button, Card, LineChart, LineSwatch, Stack, Table, Text, type ChartSeries } from "../../design/primitives";
 import { formatCompact } from "../run-detail/format";
 import { formatMoney, formatMonth, formatPercent, plural } from "../shared/format";
 import { blockRows } from "./metrics";
@@ -21,6 +21,20 @@ type Dropped = Fold["dropped"][number];
 /** A weight or a drawdown. */
 const percent = (value: number) => formatPercent(value, { decimals: 1 });
 
+/** The names of the lines beside their pattern, so a line is never told apart by colour alone. */
+export function LineKey({ series }: { series: readonly ChartSeries[] }) {
+  return (
+    <Stack direction="row" gap={3} wrap>
+      {series.map((line) => (
+        <Stack key={line.id} direction="row" gap={1} align="center">
+          <LineSwatch color={line.color} dash={line.dash} />
+          <Text size="sm">{line.label}</Text>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 /** "rev_demo: duplicate of mom_demo", "rev_demo: below the floor" */
 export function droppedText({ candidate, reason, of }: Dropped): string {
   if (reason === "duplicate" && of) {
@@ -37,6 +51,7 @@ function Charts({ combined }: { combined: ReturnsCombined }) {
   return (
     <Card title="Growth of 10,000 and drawdown">
       <Stack gap={2}>
+        <LineKey series={lines.equity} />
         <LineChart
           label={`Combined equity against equal weight: ${ends}`}
           name="Combined equity"
@@ -47,7 +62,6 @@ function Charts({ combined }: { combined: ReturnsCombined }) {
           xFormat={formatMonth}
           valueFormat={(value) => formatMoney(value)}
           height={200}
-          legend
         />
         <Text size="sm" tone="muted">Thin vertical lines: the first day of each fold.</Text>
         <Text size="sm" tone="muted" weight="medium">Drawdown</Text>
