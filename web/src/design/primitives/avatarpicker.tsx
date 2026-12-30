@@ -10,6 +10,7 @@ import { Icon } from "./icons";
 import { Portal, usePopup } from "./menu";
 import menu from "./menu.module.css";
 import { useDevice } from "./device";
+import { themes } from "../tokens/tokens";
 import css from "./avatarpicker.module.css";
 
 // The avatar picker (UX-05 A1): a large avatar with a pencil badge that opens a popover. In it: a carousel of generated
@@ -57,7 +58,7 @@ export const generatedArt = (art: AvatarArt): AvatarArt => ({ ...art, picture: n
 
 /** Where the browser's colour picker starts while the agent has no colour of its own: a plain grey, since a browser tells
  * of a colour only when it is another one than at the start. */
-const FIRST_COLOUR = "#808080";
+const FIRST_COLOUR = themes.light.text.faint;
 
 const TOO_HEAVY = "This picture stays over 256 KiB as a PNG. Pick a simpler one.";
 
