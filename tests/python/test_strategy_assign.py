@@ -10,6 +10,7 @@ import json
 import shutil
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,8 @@ from test_strategy_fit import alone, make_home, small_request
 
 import vector_trading
 from vector_trading.host import registry
+from vector_trading.services import check, paper, strategy_run
 from vector_trading.services import data as data_service
-from vector_trading.services import paper, strategy_run
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import assign, db, decide, evidence, reproduce, versions
 from vector_trading.services.strategies.errors import (
@@ -38,6 +39,12 @@ NEXT_BAR = "2024-09-11T00:00:00Z"
 GATES = ("reproducible", "results_shown", "paper_stage", "sandbox_stage", "shadow_stage",
          "holdout_looked_at", "trade_diff", "limits", "no_open_orders")  # fmt: skip
 
+
+#: The fit of a strategy of two members. Each candidate costs a look-ahead check, the slow part.
+TWO: dict[str, Any] = {
+    "end": "2024-08-20",
+    "candidates": [{"alpha": "fit_trend"}, {"alpha": "fit_dip"}],
+}
 
 #: The fit of a strategy of one member: the alpha fit_trend alone, weighted 1.
 SOLO: dict[str, Any] = {
@@ -123,6 +130,29 @@ class Quiet:
 # -- a home with versions saved and reproduced ------------------------------------------------------
 
 
+@contextmanager
+def each_check_once() -> Iterator[None]:
+    """The look-ahead check takes nearly all the time of a fit, and the fits of ``template`` ask it
+    again and again for two alphas on two sets of rows. Here it runs once for each alpha and set,
+    and its report and weights are given again. Every fit still evaluates and trades by itself."""
+    run_check, done = check.run_check, {}
+
+    def once(settings: Any, request: Any, cancel: Any = None, keep: Any = None) -> Any:
+        frame, fingerprint = check._LOADED.get()
+        bars = frame["datetime"].to_list()
+        key = (json.dumps(request, sort_keys=True), fingerprint, len(bars), min(bars), max(bars))
+        if key not in done:
+            kept: dict[str, Any] = {}
+            done[key] = (run_check(settings, request, cancel, kept), kept)
+        report, kept = done[key]
+        keep.update(kept)
+        return report
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(check, "run_check", once)
+        yield
+
+
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A home with ``blend@1`` and ``other@1``, a refit ``blend@2`` of ``blend@1``, the
@@ -131,24 +161,25 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     registry.clear()
     root = tmp_path_factory.mktemp("assign")
     settings, store = make_home(root)
-    first = run_fit(settings, store, Job(small_request(end="2024-08-20")))
-    versions.save(settings, store, first["run"], "blend", "", "terminal:t")
-    run_holdout(settings, store, first["run"], "terminal:t")
-    equal = run_fit(
-        settings,
-        store,
-        Job(small_request(end="2024-08-20", weights={"method": "equal", "cap": 0.8})),
-    )
-    versions.save(settings, store, equal["run"], "other", "", "terminal:t")
-    again = reproduce.refit(settings, store, "blend@1", "2024-09-02")
-    versions.save(settings, store, again["run"], "blend", "refit", "terminal:t")
-    for ref in ("blend@1", "other@1", "blend@2"):
-        assert reproduce.reproduce(settings, store, ref)["reproduced"]["ok"]
-    # An alpha placed on an account: a strategy of one member (UX-08k).
-    solo = run_fit(settings, store, Job(small_request(end="2024-08-20", **SOLO)))
-    versions.save(settings, store, solo["run"], "solo", "fit_trend alone", "terminal:t")
-    run_holdout(settings, store, solo["run"], "terminal:t")
-    assert reproduce.reproduce(settings, store, "solo@1")["reproduced"]["ok"]
+    with each_check_once():
+        first = run_fit(settings, store, Job(small_request(**TWO)))
+        versions.save(settings, store, first["run"], "blend", "", "terminal:t")
+        run_holdout(settings, store, first["run"], "terminal:t")
+        equal = run_fit(
+            settings,
+            store,
+            Job(small_request(**TWO, weights={"method": "equal", "cap": 0.8})),
+        )
+        versions.save(settings, store, equal["run"], "other", "", "terminal:t")
+        again = reproduce.refit(settings, store, "blend@1", "2024-09-02")
+        versions.save(settings, store, again["run"], "blend", "refit", "terminal:t")
+        for ref in ("blend@1", "other@1", "blend@2"):
+            assert reproduce.reproduce(settings, store, ref)["reproduced"]["ok"]
+        # An alpha placed on an account: a strategy of one member (UX-08k).
+        solo = run_fit(settings, store, Job(small_request(end="2024-08-20", **SOLO)))
+        versions.save(settings, store, solo["run"], "solo", "fit_trend alone", "terminal:t")
+        run_holdout(settings, store, solo["run"], "terminal:t")
+        assert reproduce.reproduce(settings, store, "solo@1")["reproduced"]["ok"]
     store.close()
     registry.clear()
     return root
