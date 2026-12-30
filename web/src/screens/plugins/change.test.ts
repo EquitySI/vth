@@ -39,7 +39,7 @@ describe("the review", () => {
   });
   it("names the update and the roll back by their versions", () => {
     expect(versionText(review({ from_version: "1.0.0" }, "update"))).toBe("1.0.0 to 1.1.0");
-    expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"), "official")).toBe("Use yahoo-chart 1.0.0 (3f9a7c1)");
+    expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"), "official")).toBe("Roll back yahoo-chart to 1.0.0 (3f9a7c1)");
     expect(mainLabel(review({}, "remove"), "official")).toBe("Remove yahoo-chart");
   });
   it("names the plugin by its tier in the title, the main button and the result", () => {

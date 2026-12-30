@@ -92,6 +92,31 @@ def _parquet(shelf: Shelf, dataset_id: str = DATASET) -> Path:  # noqa: F811
     return shelf.settings.data_dir / f"{dataset_id}.parquet"
 
 
+# ---------------------------------------------------------------------- the rows of a page
+
+
+def test_the_rows_of_a_recipe_say_each_download(vendor: Vendor) -> None:
+    named = {"source": "binance", "market": "spot-usdt", "interval": "1d", "start": "2020-01-01"}
+    text = _recipe(
+        requests=[{**named, "symbols": ["AAAUSDT", "BBBUSDT"]}, {**named, "group": "top"}]
+    )
+    rows = plugin_datasets.recipe_rows(plugin_datasets.check_recipe(text))
+    assert rows == {
+        "requests": [
+            {**named, "symbols": ["AAAUSDT", "BBBUSDT"], "group": None},
+            {**named, "symbols": [], "group": "top"},
+        ],
+        "hosts": [HOST],
+        "limits": {"requests": 4, "symbols": 200},
+    }
+    assert vendor.requests == [], "the vendor is not asked what a group holds"
+
+
+def test_the_limits_of_a_page_are_those_of_the_reader() -> None:
+    limits = (plugin_datasets._MAX_REQUESTS, plugin_datasets._MAX_SYMBOLS)
+    assert limits == (contracts._MAX_REQUESTS, contracts._MAX_SYMBOLS)
+
+
 # ---------------------------------------------------------------------- install
 
 

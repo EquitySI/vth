@@ -375,6 +375,7 @@ vth plugins update <id> [--version <version>]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
 vth plugins catalog [--kind profile|connector|dataset|execution|page|all]
+vth plugins entry <id> [--version <version>]
 vth plugins js-versions <owner>/<name>
 vth plugins js-outdated
 vth plugins js-use <owner>/<name> <version>
@@ -399,6 +400,13 @@ vth plugins js-prune <owner>/<name>
   kind, tier (`official` or `community`), whether it is installed and at which version, its
   latest version and the hosts it reaches; it is the listing of the Plugins page (`GET /api/v1/plugins/catalog`). It changes nothing and reads the catalog
   through the same local copy, so it reaches no host but the catalog's.
+* `entry <id> [--version <version>]` shows one version of an entry: the text of its `README.md`, its
+  change log (`changelog`, and `changes` with one note per version) and what it needs (`needs`: the
+  hosts, the permissions, the credentials and what its author says it sends, from the manifest of
+  that version). A dataset recipe also has its `recipe`: the downloads it runs, their hosts and the
+  limits. `needs` and `recipe` are `null` when that manifest cannot be read, and `recipe` for every
+  other kind. An installed version answers
+  from this machine; any other reads its files from the catalog's host.
 * `js-outdated` compares every installed JS plugin with the catalog (latest, yanked, whether an
   update adds a permission or a host). It changes nothing and runs from any terminal or program.
 * A yanked version installs only when named with `--version` and `--allow-yanked`.

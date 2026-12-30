@@ -1,5 +1,5 @@
 import type { CatalogKind, PluginKind } from "../../../api/plugins";
-import { ChipFilter, MarketKindChip, marketKindOption } from "../../../design/primitives";
+import { Badge, ChipFilter, MarketKindChip, marketKindOption } from "../../../design/primitives";
 import { shownKind } from "../model";
 
 // Who stands behind an item and what it is (PLG-25, PLG-29 design): the tier badge, the id with its owner muted and the
@@ -12,6 +12,9 @@ export { OwnerBadge, PluginId } from "../../../design/primitives";
 export function KindChip({ kind }: { kind: PluginKind | CatalogKind }) {
   return <MarketKindChip kind={shownKind(kind)} />;
 }
+
+/** The author withdrew the version that is installed, or the one that an install takes. */
+export const WithdrawnBadge = () => <Badge label="Withdrawn" tone="warning" icon="alert" />;
 
 export interface KindFilterProps {
   label: string;

@@ -42,6 +42,7 @@ __all__ = [
     "install_dataset",
     "pin_record",
     "place_dataset",
+    "recipe_rows",
     "record_of",
     "records",
     "records_dir",
@@ -50,6 +51,7 @@ __all__ = [
 
 RECIPE_BYTES = 20_000
 RECORD_SCHEMA = "vt.plugins.dataset.v1"
+_MAX_REQUESTS = 4
 _MAX_SYMBOLS = 200
 
 Notice = Callable[[str], None]
@@ -126,6 +128,23 @@ def check_recipe(text: str, *, src: bool = False) -> Dataset:
             "dataset.json: a recipe makes one dataset, so its requests share one interval"
         )
     return recipe
+
+
+def recipe_rows(recipe: Dataset) -> dict[str, Any]:
+    """What a page says of ``recipe`` (``recipe`` of ``vt.plugins.entry.v1``): the downloads it
+    runs, the hosts they reach and the limits of a recipe. A request has its ``symbols`` or its
+    ``group``; how many symbols a group has is not asked of anybody."""
+    return {
+        "requests": [
+            {
+                "source": request.source, "market": request.market, "interval": request.interval,
+                "symbols": list(request.symbols), "group": request.group, "start": request.start,
+            }
+            for request in recipe.requests
+        ],
+        "hosts": list(recipe.hosts),
+        "limits": {"requests": _MAX_REQUESTS, "symbols": _MAX_SYMBOLS},
+    }  # fmt: skip
 
 
 def _symbols(request: Any, http: Any) -> list[str]:

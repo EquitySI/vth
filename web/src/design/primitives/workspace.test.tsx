@@ -166,8 +166,12 @@ describe("the answer under Copy address (SH-08)", () => {
     const button = screen.getByRole("button", { name: "Copy address" });
     fireEvent.click(button);
     expect(await screen.findByText("Address copied")).toBeVisible();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByText("Address copied")).toBeNull();
+    // The button listens for Escape in an effect after the text is drawn, so an Escape right away can come too early.
+    // This ends within 1 s, before the text goes by itself after 2.5 s.
+    await waitFor(() => {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.queryByText("Address copied")).toBeNull();
+    });
     expect(button).toHaveFocus();
   });
 

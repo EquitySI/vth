@@ -45,6 +45,9 @@ function view(api: PluginsApi, at = "/plugins") {
 }
 
 const dialog = () => screen.findByRole("dialog");
+const MARKET = "/plugins/marketplace";
+/** The two pages of the catalog, installed: the rows of the list. */
+const HELD = [item({ installed: true, current: "1.0.0", update_available: true }), { ...DNSE, installed: true, current: "1.2.0" }];
 
 async function openVersion(name: string, version: string) {
   fireEvent.click(await screen.findByRole("button", { name: `Version of ${name}` }));
@@ -70,7 +73,7 @@ describe("the kinds", () => {
 
 describe("the list", () => {
   it("shows Official for equitysi and Community for any other owner", async () => {
-    view(fakeApi());
+    view(fakeApi({ catalog: listing(HELD) }));
     const yahoo = (await screen.findByText("Yahoo chart")).closest("tr");
     const dnse = screen.getByText("DNSE data").closest("tr");
     expect(yahoo).not.toBeNull();
@@ -97,7 +100,7 @@ describe("the list", () => {
   });
 
   it("shows no change control at all on a page that is not the PC's own", async () => {
-    view(fakeApi({ offers: offers({ local: false }) }));
+    view(fakeApi({ catalog: listing(HELD), offers: offers({ local: false }) }));
     await screen.findByText("Yahoo chart");
     expect(screen.getByText("This page cannot change plugins")).toBeInTheDocument();
     expect(screen.getByText(NOT_LOCAL)).toBeInTheDocument();
@@ -107,7 +110,7 @@ describe("the list", () => {
 
   it("says why when git is missing, and offers no Install for a JS plugin", async () => {
     const base = offers();
-    view(fakeApi({ offers: offers({ git: null, kinds: { ...base.kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } }) }), "/plugins");
+    view(fakeApi({ offers: offers({ git: null, kinds: { ...base.kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } }) }), MARKET);
     await screen.findByText("Yahoo chart");
     expect(screen.getByText(/no git was found on this PC/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Install/ })).toBeNull();
@@ -115,7 +118,7 @@ describe("the list", () => {
   });
 
   it("shows the description of an entry as text, never as markup", async () => {
-    view(fakeApi({ catalog: listing([item({ summary: "<script>alert(1)</script><b>bold</b>" })]) }));
+    view(fakeApi({ catalog: listing([item({ summary: "<script>alert(1)</script><b>bold</b>", installed: true, current: "1.1.0" })]) }));
     expect(await screen.findByText("<script>alert(1)</script><b>bold</b>")).toBeInTheDocument();
     expect(document.querySelector("b")).toBeNull();
   });
@@ -124,7 +127,7 @@ describe("the list", () => {
 describe("the review", () => {
   it("prepares an install of the latest, shows hosts, sends and commit, and applies only on its own button", async () => {
     const api = fakeApi();
-    view(api);
+    view(api, MARKET);
     fireEvent.click(await screen.findByRole("button", { name: "Install yahoo-chart" }));
     const modal = await dialog();
     await within(modal).findByText("stream.example.com", { exact: false });
@@ -151,7 +154,7 @@ describe("the review", () => {
 
   it("installs a chosen version from the version menu", async () => {
     const api = fakeApi();
-    view(api);
+    view(api, MARKET);
     await openVersion("yahoo-chart", "1.0.0");
     await dialog();
     expect(api.prepare).toHaveBeenCalledWith({ kind: "js", action: "install", name: "equitysi/yahoo-chart", version: "1.0.0" }, expect.anything());
@@ -194,7 +197,7 @@ describe("the review", () => {
 
   it("lists a yanked version only with Show yanked, sends allow_yanked and asks for its box", async () => {
     const api = fakeApi({ review: (request) => prepared(request, { yanked: true, to_version: "1.0.0" }) });
-    view(api);
+    view(api, MARKET);
     fireEvent.click(await screen.findByRole("button", { name: "Version of kimnt93/dnse-data" }));
     expect(screen.queryByRole("menuitem", { name: /^1\.0\.0/ })).toBeNull();
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Show yanked/ }));
@@ -344,9 +347,9 @@ describe("the name of a plugin", () => {
   });
 
   it("keeps the full id for an equitysi plugin the server calls community", async () => {
-    view(fakeApi({ catalog: listing([item({ tier: "community" })]) }));
-    expect(await screen.findByRole("button", { name: "Install equitysi/yahoo-chart" })).toBeInTheDocument();
-    expect(screen.queryByText(/Official/)).toBeNull();
+    view(fakeApi({ catalog: listing([item({ tier: "community" })]) }), MARKET);
+    const install = await screen.findByRole("button", { name: "Install equitysi/yahoo-chart" });
+    expect(within(install.closest("article") as HTMLElement).queryByText(/Official/)).toBeNull();
   });
 
   it("is the same in Vietnamese, with the mark in words of that language", async () => {

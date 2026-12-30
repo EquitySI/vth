@@ -1,11 +1,13 @@
 import type { CatalogItem, CatalogListing } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
-import { CopyCode, EmptyState, Notice, Stack, Text } from "../../design/primitives";
+import { CopyCode, EmptyState, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useNow } from "../shared/clock";
 import { clockText, secondsLeft } from "./change";
+import { marketAddress } from "./address";
+import type { InstalledItem } from "./installed";
 import { MarketBody } from "./Market";
-import { familyOf, itemsOfTab, offerOf, type Family, type Offer } from "./model";
+import { familyOf, offerOf, type Family, type Offer } from "./model";
 import { checkedOf, GIT_VERSION_COMMAND, newsText } from "./news";
 import type { Ui } from "./pageState";
 import { PAIR_NOTE } from "./pairing";
@@ -17,11 +19,7 @@ import type { PluginsContext, PluginsProps } from "./Plugins";
 // what this PC can change, the pairing, a plugin installed elsewhere, a new version), the line that says where the
 // plugins come from and when the catalog was checked, and the list or the marketplace.
 
-/** The families each page lists: the JS plugins on the list, everything in the marketplace. */
-const FAMILIES: Record<"list" | "market", readonly Family[]> = {
-  list: ["js"],
-  market: ["js", "python", "profile", "dataset"],
-};
+const FAMILIES: readonly Family[] = ["js", "python", "profile", "dataset"];
 
 /** "30 entries, 6 installed, 1 update". */
 export function marketLine(items: readonly CatalogItem[]): string {
@@ -32,6 +30,13 @@ export function marketLine(items: readonly CatalogItem[]): string {
 
 export interface LoadedProps extends PluginsProps {
   listing: CatalogListing;
+  /** Every plugin this machine has: the rows of the list. */
+  held: readonly InstalledItem[];
+  /** Why the list may lack a plugin: the pages or `vth plugins list` could not be read. */
+  heldError: ErrorView | null;
+  /** The list is known to be whole, so an empty one means that nothing is installed. */
+  whole: boolean;
+  onReadHeld: () => void;
   ui: Ui;
   context: PluginsContext;
   staleError: ErrorView | null;
@@ -49,13 +54,13 @@ export interface LoadedProps extends PluginsProps {
 export function Loaded(props: LoadedProps) {
   const { listing, ui, context, address } = props;
   const market = address.page === "market";
-  const all = market ? listing.entries : itemsOfTab(listing.entries, "js");
-  // Why a kind of this tab does not change by click here, or that it asks for a pairing first, said once each above
+  const all: readonly InstalledItem[] = market ? listing.entries : props.held;
+  // Why a kind of this page does not change by click here, or that it asks for a pairing first, said once each above
   // the list.
   const notes = new Map<string, Offer>();
   let paired = false;
-  for (const family of FAMILIES[address.page]) {
-    if (all.some((item) => familyOf(item.kind) === family)) {
+  for (const family of FAMILIES) {
+    if (context.offers?.local === false || all.some((item) => !item.elsewhere && familyOf(item.kind) === family)) {
       const offer = offerOf(context.offers, family);
       if (offer.state === "pair") {
         notes.set("pair", offer);
@@ -70,7 +75,7 @@ export function Loaded(props: LoadedProps) {
   // No git, or one too old: the command that shows which git this PC has, under the reason.
   const js = offerOf(context.offers, "js");
   const gitReason = context.offers?.local && context.offers.kinds.js.reason === "no_git" && js.state === "command" ? js.reason : null;
-  const listed = new Set(listing.entries.map((item) => item.id));
+  const listed = new Set([...listing.entries, ...props.held].map((item) => item.id));
   return (
     <Stack gap={4}>
       {props.staleError ? <ErrorNotice tone="warning" title="The plugins could not be read again" error={props.staleError} onRetry={props.onRefresh} /> : null}
@@ -117,16 +122,25 @@ export function Loaded(props: LoadedProps) {
           {ui.refreshed.length === 1 ? "It was installed outside this page and has its own tab in the left bar." : "They were installed outside this page and have their own tabs in the left bar."}
         </Notice>
       ) : null}
-      {all.length === 0 ? (
-        <EmptyState title={market ? "The repository lists no entries" : "The repository lists no plugins"} icon="puzzle" headingLevel={2}>
-          <Text tone="muted">{market ? "Press Refresh to read the repository again." : "Press Check for updates to read the repository again."}</Text>
+      {!market && props.heldError ? <ErrorNotice tone="warning" title="Some installed plugins could not be read" error={props.heldError} onRetry={props.onReadHeld} /> : null}
+      {all.length === 0 && market ? (
+        <EmptyState title="The repository lists no entries" icon="puzzle" headingLevel={2}>
+          <Text tone="muted">Press Refresh to read the repository again.</Text>
         </EmptyState>
+      ) : all.length === 0 ? (
+        props.whole ? (
+          <EmptyState title="No plugin is installed" icon="puzzle" headingLevel={2} action={{ label: "Open the Marketplace", onPress: () => props.navigate(marketAddress()) }}>
+            <Text tone="muted">Plugins that are not installed are in the Marketplace.</Text>
+          </EmptyState>
+        ) : props.heldError ? null : (
+          <Skeleton label="Loading the plugins" shape="table" rows={6} />
+        )
       ) : market ? (
-        <MarketBody items={all} address={address} context={context} fresh={props.news} navigate={props.navigate} onToggleYanked={props.onToggleYanked} onOpen={props.onOpen} />
+        <MarketBody items={listing.entries} address={address} context={context} fresh={props.news} navigate={props.navigate} onToggleYanked={props.onToggleYanked} onOpen={props.onOpen} />
       ) : (
         <PluginList
           label="Plugins"
-          items={all}
+          items={[...all]}
           offerOf={context.offerOf}
           jobs={context.jobs}
           broken={context.broken}

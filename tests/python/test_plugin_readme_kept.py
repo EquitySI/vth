@@ -75,7 +75,17 @@ def _kept(kind: str, plugin_id: str, version: str, name: str) -> Path:
     return root / kind / owner / slug / version / name
 
 
-ALL = ["README.md", "assets/a.png", "kept.json"]
+#: The manifest that is kept with a plugin, by the shape of its folder; a profile needs nothing.
+MANIFEST = {"page": ["src/vth-plugin.json"], "recipe": ["src/dataset.json"], "profile": []}
+
+
+def _files(layout: str, *pictures: str) -> list[str]:
+    """What the folder of a kept version of a plugin with ``layout`` holds."""
+    return sorted(["README.md", "kept.json", *pictures, *MANIFEST.get(layout, ["pyproject.toml"])])
+
+
+def _all(layout: str) -> list[str]:
+    return _files(layout, "assets/a.png")
 
 
 # ------------------------------------------------------------------------------- the catalog
@@ -115,14 +125,16 @@ def test_an_install_and_an_update_keep_the_readme_of_their_release(
 ) -> None:
     assert _vth("install", shape.id)[0] == 0
     commit = released.commits["1.1.0"]
-    assert _copies(shape.kind, shape.id) == {"1.1.0": {"files": ALL, "commit": commit}}
+    assert _copies(shape.kind, shape.id) == {
+        "1.1.0": {"files": _all(shape.layout), "commit": commit}
+    }
     assert _kept(shape.kind, shape.id, "1.1.0", "README.md").read_bytes() == _about("1.1.0")
     assert _kept(shape.kind, shape.id, "1.1.0", "assets/a.png").read_bytes() == SHOT
 
     released.publish((shape, _rows(released, "1.1.0", "1.1.1")))
     assert _vth("update", shape.id)[0] == 0
     now = _copies(shape.kind, shape.id)
-    assert now["1.1.1"] == {"files": ALL, "commit": released.commits["1.1.1"]}
+    assert now["1.1.1"] == {"files": _all(shape.layout), "commit": released.commits["1.1.1"]}
     # only a page keeps its former version, so only its former README stays
     assert list(now) == (["1.1.0", "1.1.1"] if shape.kind == "page" else ["1.1.1"])
     assert released.raw.files() == [], "the files come from the clone of the install"
@@ -250,7 +262,7 @@ def test_what_breaks_a_rule_is_left_out_with_one_notice(
     if pictures is None:
         assert kept == {}
     else:
-        assert kept["1.1.2"]["files"] == ["README.md", *pictures, "kept.json"]
+        assert kept["1.1.2"]["files"] == _files(shape.layout, *pictures)
 
 
 @pytest.mark.parametrize("shape", ["page", "profile", "recipe"], indirect=True)
@@ -404,9 +416,14 @@ def test_an_address_gives_the_readme_of_its_release(
     more = ["--folder", prefix.rstrip("/")] if prefix else []
     _ok("install", plugin.typed, "--url", plugin.url, "--version", "1.1.0", *more)
     kind = _kind(plugin)
-    assert _copies(kind, plugin.id) == {"1.1.0": {"files": ALL, "commit": commits["1.1.0"]}}
+    assert _copies(kind, plugin.id) == {
+        "1.1.0": {"files": _all(plugin.shape), "commit": commits["1.1.0"]}
+    }
     _ok("update", plugin.id)
-    assert _copies(kind, plugin.id)["1.1.1"] == {"files": ALL, "commit": commits["1.1.1"]}
+    assert _copies(kind, plugin.id)["1.1.1"] == {
+        "files": _all(plugin.shape),
+        "commit": commits["1.1.1"],
+    }
     entry = _ok("entry", plugin.id)[0]  # no catalog holds it
     assert (entry["readme"]["from"], entry["readme"]["version"]) == ("installed", "1.1.1")
     assert entry["display_name"] == plugin.typed
@@ -427,7 +444,7 @@ def test_a_local_folder_gives_a_token_in_place_of_a_commit(
     _ok("install", plugin.typed, "--path", str(work))
     kind = _kind(plugin)
     first = _copies(kind, plugin.id)["1.1.0"]
-    assert first["files"] == ALL
+    assert first["files"] == _all(plugin.shape)
     assert len(first["token"]) == 40 and int(first["token"], 16)
     entry = _ok("entry", plugin.id)[0]
     assert (entry["commit"], entry["readme"]["commit"]) == (None, None)

@@ -7,7 +7,6 @@ import { useNow } from "../shared/clock";
 import { plural } from "../shared/format";
 import {
   BROKER_NOTE,
-  NEED_TEXT,
   OWNER_NOTE,
   REMOVES_NOTE,
   RUNS_CODE_BANNER,
@@ -21,8 +20,10 @@ import {
   isExpired,
   kindText,
   mainLabel,
+  needText,
   needsOf,
   permissionText,
+  reachOf,
   refusedTitle,
   reviewTitle,
   secondsLeft,
@@ -44,7 +45,7 @@ import { addsFact, RESTART_TEXT } from "./news";
 import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
-import { HostChips, IconLine, Quote } from "./parts/Hosts";
+import { HostChips, HostList, IconLine, Quote } from "./parts/Hosts";
 
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
@@ -248,7 +249,7 @@ function ReviewNote({ review, ticks, expired, pairedUntil }: { review: Review; t
 
 function ReviewBody({ review, ticks, tier, item, busy, onTick }: { review: Review; ticks: Ticks; tier: CatalogTier | null; item: ChangeDialogProps["item"]; busy: boolean; onTick: (need: Need, on: boolean) => void }) {
   const needs = needsOf(review);
-  const tick = (need: Need) => <Checkbox label={NEED_TEXT[need]} checked={ticks[need]} disabled={busy} onChange={(on) => onTick(need, on)} />;
+  const tick = (need: Need) => <Checkbox label={needText(need, review)} checked={ticks[need]} disabled={busy} onChange={(on) => onTick(need, on)} />;
   return (
     <Stack gap={4}>
       {/* What the person must decide comes first, in view before the facts and the long lists. */}
@@ -366,7 +367,7 @@ function Access({ review, tier }: { review: Review; tier: CatalogTier | null }) 
       ) : null}
       <Stack gap={2}>
         <Heading level={3}>Connects to</Heading>
-        {review.connect.length === 0 ? <Text>Nothing: it cannot reach the internet.</Text> : <HostChips label={`${shownName(review.id, tier)} connects to`} origins={review.connect} stacked />}
+        <HostList label={`${shownName(review.id, tier)} connects to`} hosts={review.connect} reach={reachOf(review.kind)} />
       </Stack>
       {review.kind === "profile" ? null : (
         <Stack gap={2}>
@@ -398,19 +399,31 @@ function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | n
   if (!added) {
     return null;
   }
+  const { compared } = added;
   return (
-    <Card tone="warning" title="Widened: this update asks for more" headingLevel={3}>
+    <Card tone="warning" title={compared ? "Widened: this update asks for more" : "vth cannot compare with the installed version"} headingLevel={3}>
       <Stack gap={3}>
-        <Text>{`${review.to ?? "This version"} adds ${addedText(added.permissions.length, added.hosts.length)} that ${review.from ?? "the installed version"} does not have.`}</Text>
+        <Text>
+          {compared
+            ? `${review.to ?? "This version"} adds ${addedText(added)} that ${review.from ?? "the installed version"} does not have.`
+            : `The manifest of ${review.from ?? "the installed version"} cannot be read on this PC. This is all that ${review.to ?? "this version"} asks for:`}
+        </Text>
         {added.permissions.map((permission) => (
           <Stack key={permission} gap={0}>
-            <IconLine icon="plus">{permissionText(permission)}</IconLine>
+            <IconLine icon={compared ? "plus" : "check"}>{permissionText(permission)}</IconLine>
             <Text variant="mono" tone="muted">
               {permission}
             </Text>
           </Stack>
         ))}
-        {added.hosts.length > 0 ? <HostChips label={`${shownName(review.id, tier)} now also connects to`} origins={added.hosts} stacked /> : null}
+        {added.hosts.length > 0 ? <HostChips label={`${shownName(review.id, tier)} ${compared ? "now also connects to" : "connects to"}`} origins={added.hosts} stacked /> : null}
+        {added.credentials.map((field) => (
+          <IconLine key={field} icon="key">
+            <Text variant="mono" verbatim>
+              {field}
+            </Text>
+          </IconLine>
+        ))}
         {tick}
       </Stack>
     </Card>

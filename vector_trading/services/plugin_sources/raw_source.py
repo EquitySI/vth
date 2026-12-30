@@ -112,8 +112,8 @@ class RawSource:
         self.sends = (
             f"{RAW_HOST}: an HTTPS GET of {base} and of the entry and image paths that "
             "file lists, also at the commit of a release: a plugin's README.md and the pictures it "
-            "names when you open the plugin (the request line, the standard HTTP headers and "
-            "If-None-Match; no "
+            "names when you open the plugin, and the manifest of a version of which this machine "
+            "has no copy (the request line, the standard HTTP headers and If-None-Match; no "
             "credential, cookie or identifier of this machine, you or the installed items; "
             f"redirects are not followed); {git_host}: git over https, anonymous, only when you "
             "install a version, for that version's folder"
