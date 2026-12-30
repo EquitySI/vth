@@ -31,8 +31,8 @@ ALPHA = '''"""Two weights that change with each bar, so that every bar has order
 from vector_trading import DataFrame, Series, register_alpha
 
 
-@register_alpha(name="two", lookback=1)
-def two(df: DataFrame) -> Series:
+@register_alpha(name="bad_price_two", lookback=1)
+def bad_price_two(df: DataFrame) -> Series:
     return 0.1 + 0.05 * (df["close"] % 7)
 '''
 BAD = {
@@ -70,7 +70,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         monkeypatch.delenv(name, raising=False)
     found = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     (tmp_path / "alphas").mkdir(exist_ok=True)
-    (tmp_path / "alphas" / "two.py").write_text(ALPHA)
+    (tmp_path / "alphas" / "bad_price_two.py").write_text(ALPHA)
     return found
 
 
@@ -112,7 +112,7 @@ class Session:
         # A poll shorter than one look at the control is slept in one step: one sleep for each read.
         feed = paper.DatasetFeed(self.settings, self.name, follow=True, poll=0.01, sleep=self.sleep)
         options = paper.PaperOptions(
-            alpha="two",
+            alpha="bad_price_two",
             dataset=self.name,
             follow=True,
             max_order_value=100_000.0,

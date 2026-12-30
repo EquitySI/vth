@@ -23,8 +23,8 @@ ALPHA = '''"""A constant weight for every symbol."""
 from vector_trading import DataFrame, Series, register_alpha
 
 
-@register_alpha(name="steady", lookback=1)
-def steady(df: DataFrame) -> Series:
+@register_alpha(name="bad_price_version", lookback=1)
+def bad_price_version(df: DataFrame) -> Series:
     return (df["close"] > 0) * 0.3
 '''
 
@@ -36,7 +36,7 @@ def saved(tmp_path: Path) -> Iterator[tuple[Any, strategy_run.VersionRun]]:
     settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     data.generate_sample(settings, "daily", 4, 60, "1d", 11)
     registry.clear()
-    source = members.Source("steady", {}, ALPHA, registry.source_hash(ALPHA), "")
+    source = members.Source("bad_price_version", {}, ALPHA, registry.source_hash(ALPHA), "")
     yield (
         settings,
         strategy_run.VersionRun(
@@ -50,8 +50,8 @@ def saved(tmp_path: Path) -> Iterator[tuple[Any, strategy_run.VersionRun]]:
             config={},
             risk={},
             sources=[source],
-            weights={"steady": 1.0},
-            specs={"steady": members.load_pinned(ALPHA, "steady")},
+            weights={"bad_price_version": 1.0},
+            specs={"bad_price_version": members.load_pinned(ALPHA, "bad_price_version")},
             source_hash="",
         ),
     )

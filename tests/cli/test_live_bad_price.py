@@ -31,8 +31,8 @@ ALPHA = '''"""A constant weight for every symbol."""
 from vector_trading import DataFrame, Series, register_alpha
 
 
-@register_alpha(name="steady", lookback=1)
-def steady(df: DataFrame) -> Series:
+@register_alpha(name="bad_price_run", lookback=1)
+def bad_price_run(df: DataFrame) -> Series:
     return (df["close"] > 0) * 0.3
 '''
 
@@ -41,7 +41,7 @@ def steady(df: DataFrame) -> Series:
 def ready(pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch) -> Pbt:
     monkeypatch.setenv("VT_HOME", str(home))
     monkeypatch.setattr(live_service, "utc_now", lambda: NOW)
-    (home / "alphas" / "steady.py").write_text(ALPHA)
+    (home / "alphas" / "bad_price_run.py").write_text(ALPHA)
     assert pbt("data", "sample", "--symbols", "2", "--bars", "240").code == 0
     # At 100, the order value of 1,000 is 10 units: whole steps of both instruments of the fake.
     whole = [pl.when(NEWEST).then(100.0).otherwise(pl.col(name)).alias(name) for name in PRICES]
@@ -68,7 +68,7 @@ def set_price(where: pl.Expr, value: float, column: str = "close") -> Callable[.
 
 def live(pbt: Pbt, *extra: str) -> Any:
     return pbt(
-        "live", "run", "--connector", "fake:main", "--alpha", "steady", "--dataset",
+        "live", "run", "--connector", "fake:main", "--alpha", "bad_price_run", "--dataset",
         "sample_panel", "--max-order-value", "1000", "--json", *extra,
     )  # fmt: skip
 
@@ -113,7 +113,7 @@ def test_a_real_run_sends_the_order_of_the_other_symbol_only(ready: Pbt, home: P
     assert [row["symbol"] for row in sent["orders"]] == ["ETHUSDT"]
     assert [order["symbol"] for order in fake_orders(home)["orders"].values()] == ["ETHUSDT"]
     shown = ready(
-        "live", "run", "--connector", "fake:main", "--alpha", "steady", "--dataset",
+        "live", "run", "--connector", "fake:main", "--alpha", "bad_price_run", "--dataset",
         "sample_panel", "--max-order-value", "1000",
     )  # fmt: skip
     assert "'BTCUSDT' has the close nan at the decision bar" in shown.stdout
@@ -151,7 +151,7 @@ def test_another_fault_of_the_data_is_still_refused(ready: Pbt, home: Path) -> N
 
 def test_vth_signal_still_refuses_a_bad_price(ready: Pbt, home: Path) -> None:
     rewrite(home, set_price(at_bar("BTCUSDT"), math.nan))
-    out = ready("signal", "--alpha", "steady", "--dataset", "sample_panel", "--json")
+    out = ready("signal", "--alpha", "bad_price_run", "--dataset", "sample_panel", "--json")
     assert "non-positive or non-finite price" in failed(out, "DATA_ERROR")["message"]
 
 

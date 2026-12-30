@@ -525,8 +525,9 @@ def load_priced(
     """The panel of a dataset without the bars that have a bad price, and those bars by symbol,
     oldest first. A dataset with good prices is read by ``load_panel`` alone. Every other fault is
     refused as ``load_panel`` refuses it, also when it is in a bar that is left out."""
+    market = {} if profile is None else {"profile": profile}
     try:
-        return data_service.load_panel(settings, dataset_id, profile=profile), {}
+        return data_service.load_panel(settings, dataset_id, **market), {}
     except DataError:
         frame = data_service.read_frame(settings, dataset_id)
         if not _only_prices_can_be_bad(frame):
@@ -568,15 +569,14 @@ def newest_bar(panel: Any, bad: Mapping[str, list[BadBar]]) -> datetime | None:
 def only_bad(panel: Any, bad: Mapping[str, list[BadBar]], bar: datetime) -> list[str]:
     """The bad prices at ``bar`` when no symbol has a good price there, so that nothing can be
     decided. Empty when some symbol has a good one, and when ``bar`` is not in the dataset."""
-    if panel.slice_time(None, bar).end == bar:
-        return []
-    return [
+    here = [
         f"{symbol} {name} {price}"
         for symbol, bars in sorted(bad.items())
         for when, prices in bars
         if when == bar
         for name, price in prices.items()
     ]
+    return here if here and panel.slice_time(None, bar).end != bar else []
 
 
 def bad_until(bad: Mapping[str, list[BadBar]], bar: datetime) -> dict[str, list[BadBar]]:
