@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -17,12 +17,12 @@ look for the case nobody thought of.
 | Check | What it shows | Where |
 |---|---|---|
 | Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
-| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/` |
-| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `proofs/lean/Main.lean` |
-| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `Send.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `send/` |
+| Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/`, `Limit/` |
+| Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `limit_cases.py`, `proofs/lean/Main.lean` |
+| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `limit.jsonl` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `LiveLimit.tla`; `Send.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `live_limit/`, `send/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -39,8 +39,9 @@ has property tests and planted faults but no Lean proof.
   code while a quantity and a price have at most 12 decimal places and a quantity times a price has at
   most 28 digits. The shared cases stay in that range. Outside it nothing is claimed. The limits of section
   3.12 are worked out with 60 digits, and a result that would have to be rounded there is refused.
-- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`, `Caps/Spec.lean`),
-  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`): a mistake there would
+- A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`, `Caps/Spec.lean`,
+  `Limit/Spec.lean`),
+  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`, `Limit/Model.lean`): a mistake there would
   change the promise together with the model.
 - Not covered by the Lean proofs: whether a venue fills an order, the journal and the run after the
   plan row (section 3.2), and constraints that change between the plan and a decision.
@@ -623,6 +624,36 @@ of the order table and every kind of owner of a class, one named by `VT_CONNECTO
 wrote is opened by `tests/python/test_core_without_venues.py`. Not covered: a real venue, and what a plugin
 itself does with an order.
 
+### 3.17 The LIMIT orders of a live session
+
+| ID | Rule |
+|---|---|
+| `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. |
+| `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. |
+| `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. |
+
+The code is `vector_trading/services/live_orders.py`, that of [Spec 33](33_LIVE_CONNECTORS.md) section 14.9; the tests
+are in `tests/logic/test_live_limit_rules.py`.
+
+**The price.** `proofs/lean/Limit/` proves LIV-R21 for every close, tick, lot, quantity and limit: an order that is
+sent has the price on the tick, whole lots and a value within `--max-order-value`, and an order that is all of this is
+sent. The shared cases ask `at_the_close` the same questions, with values at the limit and one unit beside it. The
+caps of the account are those of section 3.12, checked by the service for every order.
+
+**The open orders.** `tests/logic/resting_world.py` is the world of section 3.11 with a venue where an order rests
+until it is filled or cancelled. A cancel can be refused, get no answer or change nothing, an order can fill between
+two reads, and the process can die at every step. LIV-R22 is judged by what the venue saw: when a bar is decided no
+order of the session is open there, and no order got two cancels of the session.
+
+**The model.** `proofs/tla/LiveLimit.tla` adds the open orders to `LiveSession.tla`: 2 bars of 1 order and 3 bad
+things, then 2 orders. The gate turns off the look before a claim and the mark before a cancel, one at a time, and
+LIV-R22 breaks each time. The price is not part of the model.
+
+LIV-R23 is a table of every order style, kind of account and connector. It also shows that no option of `live start`,
+no setting and no key of a file turns the price on.
+
+Not covered: a real venue, its own price limits, and whether an order at the close is filled.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -673,7 +704,7 @@ reference, which needs Java.
    temporary folder gets that from its command: `TMPDIR=/dev/shm` for `tests/cli/test_live_process.py`.
    Where there is no `/dev/shm`, Python takes its usual temporary folder.
 9. A test that is too long for one worker runs in parts (`@every(..., parts=2)`), as those of LIV-R10,
-   LIV-R14, LIV-R15 and LIV-R17 to LIV-R19 do. Each part draws from a seed of its own, and together they are all the
+   LIV-R14, LIV-R15, LIV-R17 to LIV-R19 and LIV-R22 do. Each part draws from a seed of its own, and together they are all the
    cases of the rule. A part that fails prints the command that repeats it, with its `LOGIC_SEED`. A part that
    holds passes only when every other part is in the run too; else it is skipped, and the gate says that the
    rule is not proved.
