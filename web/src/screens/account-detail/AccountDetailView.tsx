@@ -17,8 +17,10 @@ import {
   Divider,
   Grid,
   Heading,
+  HintButton,
   Icon,
   KeyValue,
+  MetricStrip,
   Notice,
   Screen,
   Skeleton,
@@ -26,9 +28,12 @@ import {
   Stat,
   Table,
   Text,
+  type Metric,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
-import { formatAgo, formatClock, formatDateTime, plural } from "../shared/format";
+import { EMPTY, formatAgo, formatClock, formatDateTime, plural } from "../shared/format";
+import { PnlFigure } from "../trading-live/TradingLiveView";
+import { NO_AVERAGE, dayLines, markLines, pnlTone, reasonWords, signed } from "../trading-shared/words";
 import { ModeBadge, StatusBadge, modeWords } from "../connectors/badges";
 import { limitLines } from "../connectors/format";
 import { unavailableText } from "../connectors/RemoveAccount";
@@ -102,6 +107,40 @@ export interface AccountDetailViewProps {
   session?: ReactNode | undefined;
 }
 
+/** The venue's price; its hint says when it was read, or why there is none. */
+function Mark({ position }: { position: AccountPosition }) {
+  const price = <Text variant="number">{amount(position.market_price)}</Text>;
+  const lines = markLines(position);
+  return lines.length === 0 ? price : <HintButton lines={lines}>{price}</HintButton>;
+}
+
+/** The figures of Spec 33 section 10.3: each known, or a dash that says why when it is asked. */
+function ProfitAndLoss({ snapshot }: { snapshot: AccountSnapshot }) {
+  const { currency, day, totals } = snapshot;
+  const reason = (value: string | null | undefined, why: string | undefined) => (value == null ? reasonWords(why) : undefined);
+  const profit = (label: string, value: string | null | undefined, why: string | undefined, hint?: string): Metric => ({
+    label,
+    value: value == null ? EMPTY : `${signed(value)} ${currency}`,
+    tone: value == null ? "muted" : pnlTone(value),
+    hint,
+    reason: reason(value, why),
+  });
+  const today = dayLines(day).join(". ") || undefined;
+  return (
+    <MetricStrip
+      label="Profit and loss"
+      plain
+      line
+      items={[
+        profit("Unrealized P&L", totals?.unrealized_pnl, totals?.unknown.unrealized_pnl, "Profit or loss on what is still held"),
+        profit("Realized P&L (day)", day?.realized_pnl, day?.unknown.realized_pnl, today),
+        profit("Day P&L", day?.total_pnl, day?.unknown.total_pnl, today),
+        { label: "Notional total", value: amount(totals?.notional, currency), hint: "The size of every position, long or short", reason: reason(totals?.notional, totals?.unknown.notional) },
+      ]}
+    />
+  );
+}
+
 function Positions({ snapshot }: { snapshot: AccountSnapshot }) {
   if (snapshot.positions.length === 0) {
     return <Text tone="muted">No open positions. The account holds cash only.</Text>;
@@ -115,9 +154,16 @@ function Positions({ snapshot }: { snapshot: AccountSnapshot }) {
       columns={[
         { key: "symbol", header: "Symbol", primary: true, cell: (position: AccountPosition) => <Text weight="medium">{position.symbol}</Text> },
         { key: "qty", header: "Quantity", align: "end", cell: (position) => <Text variant="number">{amount(position.qty)}</Text> },
-        { key: "avg", header: "Average price", align: "end", cell: (position) => <Text variant="number">{amount(position.avg_price)}</Text> },
-        { key: "mark", header: "Market price", align: "end", cell: (position) => <Text variant="number">{amount(position.market_price)}</Text> },
+        { key: "avg", header: "Average price", align: "end", cell: (position) => (position.average_source === null ? <Text size="sm" tone="muted">{NO_AVERAGE}</Text> : <Text variant="number">{amount(position.avg_price)}</Text>) },
+        { key: "mark", header: "Market price", align: "end", cell: (position) => <Mark position={position} /> },
         { key: "value", header: `Value (${snapshot.currency})`, align: "end", cell: (position) => <Text variant="number">{amount(position.market_value)}</Text> },
+        {
+          key: "pnl",
+          header: `P&L (${snapshot.currency})`,
+          hint: "Profit or loss on what is still held",
+          align: "end",
+          cell: (position) => <PnlFigure value={position.unrealized_pnl} why={position.unknown?.unrealized_pnl} />,
+        },
       ]}
     />
   );
@@ -492,6 +538,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
             {(snapshot) => (
               <Stack gap={4}>
                 <Balances snapshot={snapshot} />
+                <ProfitAndLoss snapshot={snapshot} />
                 <Heading level={3}>{`Positions (${snapshot.positions.length})`}</Heading>
                 <Positions snapshot={snapshot} />
               </Stack>

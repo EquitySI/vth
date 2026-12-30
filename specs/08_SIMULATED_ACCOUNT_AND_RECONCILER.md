@@ -102,7 +102,7 @@ gross                = sum(abs(market_value))
 
 | Method | Rule |
 |---|---|
-| `equity(prices)` | As above. A symbol without a price is valued at its last known price, or at its `avg_price` if none. |
+| `equity(prices)` | As above. A symbol without a usable price (none, or one that is NaN, infinite, zero or negative) is valued at its last good price, or at its `avg_price` if none. The same holds for `gross`, the value of the positions, the open profit, `max_open_qty` and `snapshot`, and for the stock and the future account. |
 | `position_qty(symbol)` | Signed quantity, `0.0` when absent |
 | `max_open_qty(symbol, side, price, prices)` | Largest quantity that **increases** the absolute position in the direction of `side`. See 3.4. |
 | `apply_fill(fill)` | See 3.5. Returns the realized PnL of this fill, net of its fee. |
@@ -326,7 +326,17 @@ tolerance and `min_notional`. A position under one lot cannot be ordered (E12).
 
 **E9. Held symbol without a usable price.** A symbol with a position has no bar on the decision bar,
 or its price there is NaN, infinite, zero or negative -> `Rejection(NO_PRICE, wanted -position,
-allowed 0)`, no exception, no order. Without a position there is no record either.
+allowed 0)`, no exception, no order. Without a position there is no record either. The orders of every
+other symbol are those of a bar without that price (`REC-R4`,
+[Spec 43](43_LOGIC_PROOF.md) section 3.10): holding 40 A and 40 B at 100 with an equity of 10,000 and
+targets of 0.4 and 0.5, a NaN price of A gives `BUY 10 B`.
+
+A paper session, a live run and a live session leave out a bar whose open, high, low or close is such a
+price before the alpha and the account see it: the symbol counts as without a bar, and no price is made up.
+A paper session writes the event `BAD_PRICE` with the time and the prices by symbol; the report of a live
+run has a row in `rejected` with the reason `BAD_PRICE`; the `reason` of the bar of a live session names the
+prices. When no symbol has a good price at a bar, nothing is decided there, and an older bar never takes its
+place: a live session skips it. Every other fault of the dataset is refused as before.
 
 **E10. Average cost and PnL.** Buy 2 at 100, buy 2 at 110 (average 105), sell 3 at 120, fee 0:
 realized `3 * (120 - 105) = 45`; remaining 1 at average 105. Then sell 3 at 100 (flip): the closed
@@ -371,6 +381,7 @@ account is flat. With `min_notional` 0 and `rebalance_tolerance_pct` 0, target 0
 - [ ] `reconcile` is deterministic: same inputs, same output order.
 - [ ] A symbol that is held but absent from `targets` is sold.
 - [ ] A held symbol with no usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) is skipped with `NO_PRICE` and does not raise.
+- [ ] The bad price of one held symbol changes no order of another symbol (`REC-R4`).
 - [ ] Rounding a quantity to the lot exists in exactly one function, `round_toward_zero_of`.
 - [ ] Per-symbol `lot_size`, `min_qty`, `min_notional` from the instruments table override the profile defaults.
 - [ ] Examples E11 to E16 are unit tests.

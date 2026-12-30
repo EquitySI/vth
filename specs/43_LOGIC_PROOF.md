@@ -360,6 +360,7 @@ Not covered: a real venue, and what a connector does with a time.
 | `REC-R1` | Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked |
 | `REC-R2` | An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0 |
 | `REC-R3` | A held symbol without a usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) gets exactly one `NO_PRICE` record, wanted −position and allowed 0, and no order. Without a position it gets neither, and a symbol with a usable price never gets `NO_PRICE` |
+| `REC-R4` | A decision with a price that is NaN, infinite, zero or negative gives the same orders as the decision without that price |
 | `ACC-R1` | equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p |
 | `ACC-R2` | After a buy, gross ≤ equity × L, with the fee counted at max(1, L) |
 | `WGT-R1` | After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0 |
@@ -392,9 +393,12 @@ What the rules mean here:
 
 - REC-R3 plays the same stories, but a decision may get no price of a symbol, or one that is NaN, infinite,
   zero or negative. It says what is recorded and that the symbol itself is not traded.
+- REC-R4 makes each decision of REC-R3's stories once more without its bad prices, and compares every order
+  and every record bit for bit. The stories run on `SimAccount`; a unit test of `sim_account.rs` shows that
+  the stock and the future account, long and short, answer a bad price as they answer none.
 
-Not covered: the orders of the other symbols in a decision where the price of a held one is missing or
-unusable; the pause after a daily loss, which also sets every weight to 0; fills at another price than that
+Not covered: how far the last good price of a held symbol, which values it meanwhile, is from its true one;
+the pause after a daily loss, which also sets every weight to 0; fills at another price than that
 of the decision; infinite weights and weights above a million.
 
 ### 3.11 A live session that waits
@@ -662,6 +666,36 @@ LIV-R23 is a table of every order style, kind of account and connector. It also 
 no setting and no key of a file turns the price on.
 
 Not covered: a real venue, its own price limits, and whether an order at the close is filled.
+
+### 3.18 The profit and loss of an account
+
+| ID | Rule |
+|---|---|
+| `PNL-R1` | Unrealized is `qty` x (mark - average), with the sign of `qty`; a quantity of 0 gives 0. |
+| `PNL-R2` | No figure is made from a mark that is missing, unusable or more than 5 seconds old, or from an average the venue does not give. |
+| `PNL-R3` | For a symbol not held at the start of the day, the total is the cash flow of its fills plus the value of what is held, and it equals realized plus unrealized at the replayed average. |
+| `PNL-R4` | A position that turns over realizes only what it closed; the rest starts at the price of that fill. |
+| `PNL-R5` | The same fills in another order, or read twice, give the same figures. |
+| `PNL-R6` | A sum has one currency and all of its parts, or it is null. |
+| `PNL-R7` | A day figure needs a claim that holds the start of the day and the snapshot, and an empty page after the snapshot. |
+| `PNL-R8` | A fee that is not in the currency of the account is never counted as zero. |
+| `PNL-R9` | The quantity at the start of a day decides the total: held then, the total is null. |
+| `PNL-R10` | Sums are rounded once, at the end, half-even to 12 decimals. |
+| `PNL-R11` | Reading the figures sends nothing that writes to a venue. |
+
+The code is `vector_trading/services/connector_figures.py` and `connector_positions.py`
+([Spec 33](33_LIVE_CONNECTORS.md) section 10.3); the tests are in `tests/logic/test_pnl_rules.py`. Each works the
+figure out again in sums of `fractions.Fraction`. An average needs a division, so what is realized is compared within
+half of the last written decimal; everything else is compared exactly. There is no Lean or TLA+ model:
+nothing here decides an order.
+
+PNL-R5 stores the fills in the real fill journal, on pages that repeat and turn round. PNL-R7 and PNL-R11 read an account whose
+fills arrive before, between and after the calls, in the same second or later, while another process may store one more
+and the venue may answer with an older snapshot. Whatever is said then is the truth at the moment of the snapshot.
+
+Not covered: a real venue, one whose positions show a fill that its list of fills does not have yet, two fills of one second
+whose ids are not in their order, and a mark that is up to one second more than 5 ahead of the clock, because
+a snapshot has whole seconds.
 
 ## 4. The gate
 

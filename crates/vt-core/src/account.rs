@@ -11,12 +11,19 @@ use crate::types::{AccountSnapshot, DateTimeNs, Fill, OrderSide};
 /// Last known price per symbol, sorted by symbol so iteration is deterministic.
 pub type Prices = BTreeMap<String, f64>;
 
+/// Whether `price` can value or trade anything: finite and above zero. Any other one (NaN,
+/// infinite, zero, negative) counts as no price, wherever an account is valued or an order sized.
+pub(crate) fn usable_price(price: f64) -> bool {
+    price.is_finite() && price > 0.0
+}
+
 /// An account that holds cash and signed positions and applies fills.
 pub trait Account {
     /// The market profile whose rules this account follows.
     fn profile(&self) -> &MarketProfile;
 
-    /// Cash plus signed positions value at `prices` (account currency).
+    /// Cash plus signed positions value at `prices` (account currency). A symbol whose price is
+    /// missing, NaN, infinite, zero or negative keeps the value of its last good price.
     fn equity(&self, prices: &Prices) -> f64;
 
     /// Signed position quantity of `symbol` (0 when flat).

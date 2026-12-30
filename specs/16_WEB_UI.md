@@ -669,8 +669,9 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Home (D-128) | the metrics of each latest run | the keys of the metrics line (17.5) on each row of `runs list` | holds | 18.3 |
 | Home (D-128) | the shortcuts ("Go to") | a fixed list in the client | added | 18.3 |
 | Live (D-128) | `TradingBook`, one read of every account's orders, positions and logs | none: each account loads on its own, so one slow venue holds back only its own rows | rejected | 18.40 to 18.43 |
-| Live (D-128) | `profit_today` and the total "Real profit today" | none: no equity is stored at the start of a day | rejected | 18.40 |
-| Live (D-128) | a position's `profit` and `weight` | none: a position's prices are in the instrument's quote currency, which nothing names or converts | rejected | 18.42 |
+| Live (D-128) | `profit_today` and the total "Real profit today" | `day.total_pnl` of `connectors account KEY --day`, from the day's fills: no equity is stored at the start of a day. The total is only in the kept `trading-live` screen | renamed | 18.40 |
+| Live (D-128) | a position's `profit` | `unrealized_pnl` of `connectors account`, null with its reason | renamed | 18.42 |
+| Live (D-128) | a position's `weight` | none: a position's prices are in the instrument's quote currency, which nothing names or converts | rejected | 18.42 |
 | Live (D-128) | `currency`, `equity`, `open_orders`, `positions`, and money totals over the live accounts | the same: from `connectors account` and `connectors orders --open`; a total adds amounts of one currency only | holds | 18.40 |
 | Live (D-128) | `last_order` | the newest row of the order audit that was sent (`history` of `connectors orders KEY`) | renamed | 18.40 |
 | Orders (D-128) | `TradingOrder.open` | the order is in `open_orders`; the other orders come from the audit's `history` | renamed | 18.41 |
@@ -2315,9 +2316,9 @@ because they already read `connectors accounts`.
 
 ### 18.19 Account detail with halt (S-19)
 
-Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
-`["connectors", "orders", KEY, "--open"]`, `["connectors", "fills", KEY]`, `["connectors", "doctor",
-KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
+Source: `["connectors", "account", KEY, "--day"]` (`vt.connectors.account.v1`: balances, positions and the
+profit and loss; the app reads it without `--day`), `["connectors", "orders", KEY, "--open"]`,
+`["connectors", "fills", KEY]`, `["connectors", "doctor", KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
 (PC, tablet and phone; [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Resume, enable and caps are PC
 only.
 
@@ -2359,6 +2360,9 @@ calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" 
 blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+**Profit and loss** (PC). Under the balances stand Unrealized P&L, Realized P&L (day), Day P&L and Notional total
+(`totals` and `day` of the answer), and the table of the positions has the column P&L. They read as 18.40 says.
 
 **Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
 expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
@@ -3649,7 +3653,7 @@ The dialog shows, from top to bottom:
 Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/live-home/`). Sources: `["connectors", "accounts"]` (every
 account with its key, environment, status and `strategy`, 18.18; read every 30 s, as the shell does),
 then, for each account on its own and never for one in status `needs_auth`, `["connectors", "account",
-KEY]` (the snapshot's `currency`, `equity` and positions) and `["connectors", "orders", KEY]`
+KEY, "--day"]` (the snapshot's `currency`, `equity`, positions and trading day) and `["connectors", "orders", KEY]`
 (`open_orders` and the order audit's `history`). The action is `["connectors", "halt", KEY]` after the
 sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row. The
 **Paper** card reads `["paper", "status"]`, with the equity of its newest bars from `["paper",
@@ -3693,9 +3697,25 @@ answer, and the account shows a notice above the table until dismissed. A null f
 `needs_auth`, "Sign in on the PC"; for a failed read, its error and Retry on that row. Empty: "No
 accounts yet. Add one in Accounts."
 
+**Profit and loss.** The pages show the figures of [Spec 33](33_LIVE_CONNECTORS.md) section 10.3 and work out none but a
+sum over accounts. Live has the Day P&L of each account (`day.total_pnl`), the P&L of the largest positions
+(`unrealized_pnl`) and, under Open positions, "Notional total: 19,500 USDT". These rules hold here, on Positions (18.42)
+and on the account page (18.19):
+
+- A gain has a plus sign and the tone of a gain, a loss a minus sign and the tone of a loss, zero neither.
+- A figure that is null is a dash. Its reason, in words, shows on hover and on focus and is read out; under a figure
+  that is itself a button it stands in brackets. An average price the venue does not give reads "Not given by the venue".
+- The hint of a day figure names the day and its zone, and says "Before fees" when `fees_included` is false. The hint of a
+  mark says when it was read.
+- A sum is exact, one figure for each currency, and a dash when a part of it is null. A total over accounts needs every
+  account: when one was not read (it needs a sign-in, or its read failed) the place says "Not all accounts could be read"
+  and shows no number.
+- An older vth, and a paired computer, refuse `--day`: the account is then read without it, the page does not ask that
+  server again until it is loaded anew, and the figures it does not get say "The PC did not give this figure".
+
 **The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one row an account, read only but for Halt, and is always there;
 without an account it says "No account yet". A row says the state and Sandbox or Live in words and opens the account's
-page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown, because nothing stores it. With several
+page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown: the app does not read the day. With several
 computers paired the Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 18.41 Orders (S-44, PC)
@@ -3753,10 +3773,11 @@ total is one figure for each currency and is never added across currencies.
   over the accounts that hold it, and each account's own position under it. A symbol held in two
   currencies says "mixed currencies" and has no value.
 
-**Unrealized P&L**, and the mark of a symbol over its accounts, read "Not available yet" with the
-reason: no command gives them. An account that was not read (it needs a sign-in, or its read failed) is
-named, and the page never says that there are no positions while an account is unread. Empty, with
-every account read: "No open positions."
+**Unrealized P&L** and the marks are those of the PC and read as 18.40 says: by account on each position, with their sum
+on the account's own row; by symbol over the accounts, with the newest mark, when the symbol is held in one currency. The
+line above the table has the value and the unrealized P&L of the positions shown. An account that was not read
+(it needs a sign-in, or its read failed) is named, and the page never says that there are no positions while an account
+is unread. Empty, with every account read: "No open positions."
 
 ### 18.43 Logs (S-46, PC)
 

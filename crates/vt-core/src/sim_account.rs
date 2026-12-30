@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::iter::Peekable;
 use std::sync::Arc;
 
-use crate::account::{Account, Prices};
+use crate::account::{usable_price, Account, Prices};
 use crate::error::{VtError, VtResult};
 use crate::profile::MarketProfile;
 use crate::types::{AccountSnapshot, DateTimeNs, Fill, OrderSide, PositionView, BPS};
@@ -168,7 +168,7 @@ impl SimAccount {
         let mut new_symbols = Vec::new();
         let mut slots = self.last_price.iter_mut().peekable();
         for (symbol, price) in prices {
-            if !(price.is_finite() && *price > 0.0) {
+            if !usable_price(*price) {
                 continue;
             }
             while slots.next_if(|(known, _)| *known < symbol).is_some() {}
@@ -182,8 +182,8 @@ impl SimAccount {
         }
     }
 
-    /// Each position with the price that values it, in symbol order: `prices`, else the last
-    /// known price, else the average cost. The positions and both price maps are sorted, so the
+    /// Each position with the price that values it, in symbol order: a usable one of `prices`, else
+    /// the last known price, else the average cost. The positions and both price maps are sorted, so the
     /// prices are read by forward walks instead of a search per position.
     fn valued<'a>(
         &'a self,
@@ -193,6 +193,7 @@ impl SimAccount {
         let mut known = self.last_price.iter().peekable();
         self.positions.iter().map(move |(symbol, position)| {
             let price = seek(&mut given, symbol)
+                .filter(|price| usable_price(*price))
                 .or_else(|| seek(&mut known, symbol))
                 .unwrap_or(position.avg_price);
             (symbol, position, price)
@@ -259,7 +260,7 @@ impl SimAccount {
         self.cash -= dq * price + fee;
         self.realized_pnl += realized;
         self.fees_paid += fee;
-        if price.is_finite() && price > 0.0 {
+        if usable_price(price) {
             set_price(&mut self.last_price, symbol, price);
         }
         TradeEffect {
@@ -366,7 +367,7 @@ impl Account for SimAccount {
         if side == OrderSide::Sell && !self.profile.allow_short {
             return 0.0;
         }
-        if !(price.is_finite() && price > 0.0) {
+        if !usable_price(price) {
             return 0.0;
         }
         let fee_rate = self.profile.taker_fee_bps * BPS;
@@ -875,5 +876,91 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// REC-R4: every kind of account, long and short, answers a bad price as it answers none.
+    /// Before a mark that is the average cost, after one the last good price.
+    #[test]
+    fn a_bad_price_is_answered_as_no_price_by_every_kind_of_account() {
+        use crate::sim::kinds::KindAccount;
+
+        let kinds = [
+            ("spot", json!({"allow_short": true}), [1.0, -1.0].as_slice()),
+            (
+                "stock",
+                json!({"allow_short": false, "settlement_days": 2, "sell_tax_bps": 10.0}),
+                &[1.0],
+            ),
+            (
+                "future",
+                json!({
+                    "allow_short": true, "contract_multiplier": 10.0, "initial_margin_pct": 0.2,
+                    "maintenance_margin_pct": 0.15, "at_expiry": "roll"
+                }),
+                &[1.0, -1.0],
+            ),
+        ];
+        let bad = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -0.0,
+            -f64::MIN_POSITIVE,
+            -100.0,
+        ];
+        // `Debug` writes the shortest text of each f64, so equal texts are equal bits.
+        let answers = |a: &KindAccount, prices: &Prices| {
+            let sides = [OrderSide::Buy, OrderSide::Sell];
+            format!(
+                "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                a.equity(prices),
+                a.positions_value(prices),
+                a.gross(prices),
+                a.net(prices),
+                a.inner().unrealized_pnl(prices),
+                sides.map(|side| a.max_open_qty("B", side, 50.0, prices)),
+                sides.map(|side| a.fill_limit("B", side, 1.0, 50.0, prices)),
+                a.snapshot(prices, 1),
+            )
+        };
+        for (kind, fields, signs) in kinds {
+            let mut raw = json!({
+                "market_id": "t", "currency": "USDT", "timezone": "UTC",
+                "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+                "kind": kind, "lot_size": 1.0, "taker_fee_bps": 10.0
+            });
+            for (name, value) in fields.as_object().unwrap() {
+                raw[name] = value.clone();
+            }
+            let profile = Arc::new(MarketProfile::from_dict(&raw).unwrap());
+            for sign in signs {
+                let mut a = KindAccount::new(Arc::clone(&profile), 10_000.0, 1.0, 0.002).unwrap();
+                a.apply_trade("A", 40.0 * sign, 100.0, 4.0);
+                a.apply_trade("B", 20.0 * sign, 50.0, 1.0);
+                for marked in [false, true] {
+                    if marked {
+                        a.mark(2, &prices(&[("A", 104.0), ("B", 51.0)]));
+                    }
+                    let without = prices(&[("B", 52.0)]);
+                    let expected = answers(&a, &without);
+                    for price in bad {
+                        let case = format!("{kind} {sign} marked {marked}, A at {price}");
+                        let with = prices(&[("A", price), ("B", 52.0)]);
+                        assert_eq!(answers(&a, &with), expected, "{case}");
+                        // A mark at the bad price is a mark without it, too.
+                        let (mut one, mut other) = (a.clone(), a.clone());
+                        one.mark(3, &with);
+                        other.mark(3, &without);
+                        assert_eq!(format!("{one:?}"), format!("{other:?}"), "{case}");
+                    }
+                }
+            }
+        }
+        // The value itself: 40 at the last good price of 104, not at the average cost of 100.
+        let mut a = account(false, 10_000.0);
+        a.apply_trade("A", 40.0, 100.0, 0.0);
+        a.mark(&prices(&[("A", 104.0)]));
+        assert_eq!(a.positions_value(&prices(&[("A", f64::NAN)])), 4_160.0);
     }
 }

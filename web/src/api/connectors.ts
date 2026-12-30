@@ -10,7 +10,7 @@ import type * as Orders from "../design/contract/orders";
 import { type Envelope, flag, run, stream, unwrapEnvelope } from "./cli";
 import { asScreenError } from "./settings";
 import type { AccountStrategy } from "../design/contract/strategies";
-import { type StreamHandle, transport } from "./transport";
+import { type StreamHandle, type Transport, transport } from "./transport";
 
 export type FieldKind = "text" | "password" | "secret" | "otp" | "select";
 export type Environment = "SANDBOX" | "LIVE";
@@ -118,10 +118,11 @@ export const STATUS_KIND: Record<AccountStatus, "down" | "warn" | "accent" | "up
 };
 
 export interface Check { name: string; ok: boolean; detail: string; fix: string }
-export interface Position { symbol: string; qty: string; avg_price: string; market_price: string; market_value: string }
+export type Position = Design.AccountPosition;
 export interface Snapshot {
   key: string; account_id: string; environment: Environment; currency: string;
   cash: string; equity: string; buying_power: string; positions: Position[]; at: string;
+  totals?: Design.AccountTotals | null; day?: Design.AccountDay | null;
 }
 export interface Instrument {
   symbol: string; base: string; quote: string; kind: string; market: string;
@@ -222,6 +223,29 @@ export const haltAccount = (key: string, reason?: string) => run<ChangeResult>([
 export const resumeAccount = (key: string) => run<ChangeResult>([C, "resume", key, "--json"]);
 
 export const accountSnapshot = (key: string) => run<Snapshot>([C, "account", key, "--json"]);
+
+/** The servers of this page that refuse `--day`: they are not asked again. */
+const refusesDay = new WeakSet<Transport>();
+/** The server refused the option itself, before any read: an older vth does not know it (`USAGE`), and a paired computer
+ * may not use it (403). */
+function isDayRefusal(error: unknown): boolean {
+  const { code, message } = asScreenError(error).view;
+  return code === "USAGE" || message === "the gateway failed (403)";
+}
+
+/** The account with its trading day (`--day`), or without it from a server that refuses the option. */
+export async function accountWithDay(key: string, call: (argv: string[]) => Promise<Snapshot> = (argv) => run<Snapshot>([...argv, "--json"])): Promise<Snapshot> {
+  const server = await transport();
+  if (!refusesDay.has(server)) {
+    try {
+      return await call([C, "account", key, "--day"]);
+    } catch (error) {
+      if (!isDayRefusal(error)) throw error;
+      refusesDay.add(server);
+    }
+  }
+  return call([C, "account", key]);
+}
 export const listInstruments = async (key: string) => (await run<{ instruments: Instrument[] }>([C, "instruments", key, "--json"])).instruments;
 /** An order the service handed to the venue and has no result for (Spec 33 section 5.7). A line of the send journal that a
  * person wrote may hold the id alone. */
@@ -443,7 +467,7 @@ export const connectorsApi: Design.ConnectorsApi = {
   subscribe: (onEvent) => watchAccounts((row) => onEvent({ type: "account_status", key: row.key, status: row.status, halted: row.halted, updated_at: row.updated_at })),
 };
 
-const snapshotOf = (s: Snapshot): Design.AccountSnapshot => ({ currency: s.currency, cash: s.cash, equity: s.equity, buying_power: s.buying_power, at: s.at, positions: s.positions });
+const snapshotOf = (s: Snapshot): Design.AccountSnapshot => ({ currency: s.currency, cash: s.cash, equity: s.equity, buying_power: s.buying_power, at: s.at, positions: s.positions, totals: s.totals ?? null, day: s.day ?? null });
 
 const openOrderOf = (o: OrderState): Design.OpenOrder => ({
   client_order_id: o.client_order_id,
@@ -513,7 +537,7 @@ const watchAccount: Design.AccountDetailApi["watch"] = (key, onChanged, onEnd) =
 export const accountDetailApi: Design.AccountDetailApi = {
   head: (key) => readHead(key),
   async snapshot(key) {
-    return snapshotOf(await commandCall<Snapshot>([C, "account", key]));
+    return snapshotOf(await accountWithDay(key, (argv) => commandCall<Snapshot>(argv)));
   },
   openOrders: (key) => readOpenOrders(key),
   async fills(key, limit) {

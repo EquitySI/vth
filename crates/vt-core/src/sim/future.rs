@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::account::{Account, Prices};
+use crate::account::{usable_price, Account, Prices};
 use crate::error::{VtError, VtResult};
 use crate::panel::format_ns;
 use crate::profile::{AtExpiry, MarketProfile, ProfileKind};
@@ -128,7 +128,7 @@ impl FutureAccount {
             let Some(&close) = closes.get(symbol) else {
                 continue;
             };
-            if !(close.is_finite() && close > 0.0) {
+            if !usable_price(close) {
                 continue;
             }
             let settled = self
@@ -210,7 +210,7 @@ impl FutureAccount {
     /// Largest quantity an order of `side` can add to `|position|` at the contract value
     /// `price`, with `reducible` contracts of the same order closing first. Zero in shortfall.
     fn open_room(&self, symbol: &str, price: f64, reducible: f64) -> f64 {
-        if self.shortfall || !(price.is_finite() && price > 0.0) {
+        if self.shortfall || !usable_price(price) {
             return 0.0;
         }
         let position = self.inner.position_qty(symbol);
