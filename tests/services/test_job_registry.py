@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import sqlite3
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,8 @@ import pytest
 
 from vector_trading.cli.runner import dumps
 from vector_trading.errors import ConfigError
+from vector_trading.services import job_log
+from vector_trading.services.dispatch.facts import Facts
 from vector_trading.services.job_events import EventFile, follow, wait
 from vector_trading.services.job_registry import (
     JOB_ID_RE,
@@ -341,8 +345,6 @@ def test_progress_is_written_with_the_heartbeat_and_ends_at_100(tmp_path: Path) 
 
 
 def test_the_job_log_keeps_starts_the_last_200_lines_and_the_import(tmp_path: Path) -> None:
-    from vector_trading.services import job_log
-
     clock = Clock()
     log = job_log.JobLog(tmp_path, clock=clock)
     registry = JobRegistry(tmp_path, clock=clock)
@@ -388,8 +390,6 @@ def test_the_job_log_keeps_starts_the_last_200_lines_and_the_import(tmp_path: Pa
 
 
 def test_events_make_log_lines(tmp_path: Path) -> None:
-    from vector_trading.services import job_log
-
     events = [
         {"event": "start", "command": "backtest"},
         {"event": "notice", "message": "sending dataset sample_panel"},
@@ -414,8 +414,6 @@ def test_events_make_log_lines(tmp_path: Path) -> None:
 
 
 def test_jobs_are_listed_by_worker_and_kind(tmp_path: Path) -> None:
-    from vector_trading.services import job_log
-
     clock = Clock()
     registry = JobRegistry(tmp_path, clock=clock)
     here = _open(registry)
@@ -443,3 +441,212 @@ def test_jobs_are_listed_by_worker_and_kind(tmp_path: Path) -> None:
     assert job_log.kind_command("schedule") == "bots command"
     with pytest.raises(ConfigError, match="--kind must be one of"):
         job_log.kind_command("live")
+
+
+# -- every connection is closed (FINAL-7401) ------------------------------------------------------
+
+
+class Opened:
+    """The connections to a database, each kept here, so that only ``close`` can close one. The
+    first statement from now on that starts with ``fails`` raises an error."""
+
+    def __init__(self) -> None:
+        self.all: list[sqlite3.Connection] = []
+        self.fails: str | None = None
+
+    def fail(self, sql: str) -> None:
+        if self.fails is not None and sql.startswith(self.fails):
+            raise sqlite3.OperationalError("disk I/O error")
+
+    def still(self) -> int:
+        """How many are open: SQLite itself refuses a statement on a closed one."""
+        self.fails = None
+        return sum(not _closed(conn) for conn in self.all)
+
+
+def _closed(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("SELECT 1")
+    except sqlite3.ProgrammingError as error:
+        return "closed" in str(error)
+    return False
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[Opened]:
+    """Counts the connections, with the garbage collector off and no heartbeat thread."""
+    found = Opened()
+
+    class Counted(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            found.fail(sql)
+            return super().execute(sql, *args)
+
+        def executemany(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            found.fail(sql)
+            return super().executemany(sql, *args)
+
+        def executescript(self, sql: str) -> sqlite3.Cursor:
+            found.fail(sql.lstrip())
+            return super().executescript(sql)
+
+    connect = sqlite3.connect
+
+    def counted(*args: Any, **kw: Any) -> sqlite3.Connection:
+        conn = connect(*args, factory=Counted, **kw)
+        sqlite3.Connection.execute(conn, "PRAGMA synchronous=OFF")  # no test here is about a crash
+        found.all.append(conn)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    monkeypatch.setattr(JobRegistry, "_ensure_beat", lambda self: None)
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        yield found
+    finally:
+        if was:
+            gc.enable()
+
+
+class Jobs:
+    """The three stores of one ``jobs.sqlite3``, with a job in each state that a method needs."""
+
+    def __init__(self, data: Path) -> None:
+        self.data = data
+        clock = Clock()
+        self.registry = JobRegistry(data, clock=clock, alive=lambda pid: False)
+        self.log, self.facts = job_log.JobLog(data), Facts(data)
+        self.lost, self.running, self.failed, self.ended = (_open(self.registry) for _ in range(4))
+        self.registry.start(self.lost)
+        clock.now += timedelta(hours=1)  # the heartbeat of ``lost`` is an hour old now
+        self.queued = _open(self.registry, request_id="request-1")
+        self.registry.start(self.running, Token())
+        self.registry.note_progress(self.running, 5)
+        self.registry.finish(self.failed, FAILED)
+        self.registry.finish(self.ended, OK)
+
+
+#: Each method that opens the database, and the start of the statement that fails in it.
+REGISTRY: dict[str, tuple[str, Callable[[Jobs], Any]]] = {
+    "__init__": ("CREATE", lambda jobs: JobRegistry(jobs.data)),
+    "open": ("INSERT", lambda jobs: _open(jobs.registry)),
+    "open again": (
+        "SELECT",
+        lambda jobs: jobs.registry.open(
+            command="check",
+            argv=[],
+            stdin=None,
+            kind="call",
+            caller="local",
+            request_id="request-1",
+        ),
+    ),
+    "start": ("UPDATE", lambda jobs: jobs.registry.start(jobs.queued)),
+    "finish": ("UPDATE", lambda jobs: jobs.registry.finish(jobs.running, OK)),
+    "finish no job": ("SELECT", lambda jobs: jobs.registry.finish("jb_000000000000", OK)),
+    "request_cancel": ("UPDATE", lambda jobs: jobs.registry.request_cancel(jobs.running)),
+    "cancel_placed": ("UPDATE", lambda jobs: jobs.registry.cancel_placed("n_1")),
+    "place": ("UPDATE", lambda jobs: jobs.registry.place(jobs.queued, "n_1", "named by you")),
+    "remote_beat": ("UPDATE", lambda jobs: jobs.registry.remote_beat(jobs.running, True, 7)),
+    "settle": ("UPDATE", lambda jobs: jobs.registry.settle(jobs.queued, "lost", "LOST", "gone")),
+    "reopen": ("UPDATE", lambda jobs: jobs.registry.reopen(jobs.failed, "CONFIG_ERROR")),
+    "prune": ("DELETE", lambda jobs: jobs.registry.prune(0)),
+    "beat": ("UPDATE", lambda jobs: jobs.registry.beat()),
+    "_pass_cancels": ("SELECT", lambda jobs: jobs.registry._pass_cancels()),
+    "get": ("SELECT", lambda jobs: jobs.registry.get(jobs.queued)),
+    "get a lost job": ("UPDATE", lambda jobs: jobs.registry.get(jobs.lost)),
+    "list_jobs": ("SELECT", lambda jobs: jobs.registry.list_jobs()),
+    "list_jobs of a worker": (
+        "SELECT",
+        lambda jobs: job_log.list_jobs(jobs.registry, worker="n_1"),
+    ),
+}
+#: These open nothing.
+NO_DATABASE = {"now", "event_path", "note_progress", "remembered"}
+LOG: dict[str, tuple[str, Callable[[Jobs], Any]]] = {
+    "__init__": ("CREATE", lambda jobs: job_log.JobLog(jobs.data)),
+    "started": ("UPDATE", lambda jobs: jobs.log.started(jobs.queued)),
+    "start_failed": ("INSERT", lambda jobs: jobs.log.start_failed(jobs.queued, "X", "no answer")),
+    "keep": ("UPDATE", lambda jobs: jobs.log.keep(jobs.queued, [])),
+    "imported": ("UPDATE", lambda jobs: jobs.log.imported(jobs.queued, None)),
+    "many": ("SELECT", lambda jobs: jobs.log.many([jobs.queued])),
+    "log": ("SELECT", lambda jobs: jobs.log.log(jobs.queued)),
+}
+FACTS: dict[str, tuple[str, Callable[[Jobs], Any]]] = {
+    "__init__": ("CREATE", lambda jobs: Facts(jobs.data)),
+    "follow": ("INSERT", lambda jobs: jobs.facts.follow(jobs.queued, 1)),
+    "unfollow": ("UPDATE", lambda jobs: jobs.facts.unfollow(jobs.queued)),
+    "expect": ("UPDATE", lambda jobs: jobs.facts.expect(jobs.queued, None)),
+    "missed": ("UPDATE", lambda jobs: jobs.facts.missed(jobs.queued)),
+    "answered": ("UPDATE", lambda jobs: jobs.facts.answered(jobs.queued)),
+    "stop": ("UPDATE", lambda jobs: jobs.facts.stop(jobs.queued, True)),
+    "waiting": ("UPDATE", lambda jobs: jobs.facts.waiting(jobs.queued, None, 1)),
+    "import_failed": ("UPDATE", lambda jobs: jobs.facts.import_failed(jobs.queued, "a", "b", 1)),
+    "imported": ("UPDATE", lambda jobs: jobs.facts.imported(jobs.queued)),
+    "get": ("SELECT", lambda jobs: jobs.facts.get(jobs.queued)),
+    "many": ("SELECT", lambda jobs: jobs.facts.many([jobs.queued])),
+    "follower": ("SELECT", lambda jobs: jobs.facts.follower(jobs.queued)),
+    "expected": ("SELECT", lambda jobs: jobs.facts.expected(jobs.queued)),
+}
+METHODS = [
+    pytest.param(*method, id=f"{store.__name__}-{name}")
+    for store, methods in ((JobRegistry, REGISTRY), (job_log.JobLog, LOG), (Facts, FACTS))
+    for name, method in methods.items()
+]
+
+
+def test_the_list_of_methods_is_complete() -> None:
+    for store, names in (
+        (JobRegistry, {*REGISTRY, *NO_DATABASE}),
+        (job_log.JobLog, {*LOG, "now"}),
+        (Facts, {*FACTS, "now"}),
+    ):
+        public = {name for name in vars(store) if not name.startswith("_")}
+        assert public <= names, store.__name__
+
+
+@pytest.mark.parametrize(("sql", "method"), METHODS)
+def test_a_method_closes_its_connection(
+    tmp_path: Path, opened: Opened, sql: str, method: Callable[[Jobs], Any]
+) -> None:
+    jobs = Jobs(tmp_path)
+    before = len(opened.all)
+    method(jobs)
+    assert len(opened.all) > before
+    assert opened.still() == 0
+    assert [path.name for path in tmp_path.iterdir()] == ["jobs.sqlite3"]
+
+
+@pytest.mark.parametrize(("sql", "method"), METHODS)
+def test_a_method_that_fails_closes_its_connection(
+    tmp_path: Path, opened: Opened, sql: str, method: Callable[[Jobs], Any]
+) -> None:
+    jobs = Jobs(tmp_path)
+    opened.fails = sql
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        method(jobs)
+    assert opened.still() == 0
+    assert [path.name for path in tmp_path.iterdir()] == ["jobs.sqlite3"]
+
+
+def test_a_connection_that_cannot_be_prepared_is_closed(tmp_path: Path, opened: Opened) -> None:
+    jobs = Jobs(tmp_path)
+    opened.fails = "PRAGMA"
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        jobs.registry.get(jobs.queued)
+    assert opened.still() == 0
+
+
+def test_a_method_that_fails_writes_nothing(tmp_path: Path, opened: Opened) -> None:
+    """The heartbeat is written first; the error of the statement after it takes it back."""
+    jobs = Jobs(tmp_path)
+    jobs.registry._clock.now += timedelta(seconds=10)  # type: ignore[attr-defined]
+    before = jobs.registry.get(jobs.running)
+    opened.fails = "UPDATE jobs SET progress"
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        jobs.registry.beat()
+    opened.fails = None
+    assert jobs.registry.get(jobs.running) == before
+    jobs.registry.beat()
+    assert jobs.registry.get(jobs.running) != before

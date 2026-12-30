@@ -361,6 +361,7 @@ async def _r4(links: tuple[Link, ...], home: str) -> None:
     (Link("refused", 4000),),
     (Link("down"), Link("down"), Link("live", 60), Link("down")),
     (Link("down"), Link("down"), Link("live", 59), Link("down")),
+    parts=5,
 )
 @_soon
 def test_evt_r4_a_lost_connection_waits_and_a_refused_sign_in_waits_for_the_person(

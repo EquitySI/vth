@@ -4,7 +4,6 @@ The commands run for real, in this process: only the child process is replaced.
 """
 
 import fcntl
-import gc
 import json
 import os
 import shutil
@@ -150,9 +149,6 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not kept.exists():
             kept.write_text(json.dumps(Home(shared / "home").job("setup")), encoding="utf-8")
-            # The job registry leaves its connection to the garbage collector (issue #1348), and the
-            # last one to close removes the -wal and -shm files: not while another worker copies.
-            gc.collect()
     result: dict[str, Any] = json.loads(kept.read_text("utf-8"))
     return shared / "home", result
 
