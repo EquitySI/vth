@@ -10,14 +10,15 @@ import { Icon } from "./icons";
 import { Portal, usePopup } from "./menu";
 import menu from "./menu.module.css";
 import { useDevice } from "./device";
+import { themes } from "../tokens/tokens";
 import css from "./avatarpicker.module.css";
 
 // The avatar picker (UX-05 A1): a large avatar with a pencil badge that opens a popover. In it: a carousel of generated
 // marks (eight styles drawn from the name, the current one big and its neighbours smaller, previous and next arrows),
-// a row of backgrounds (the name's own and the six tints), and "Upload or paste". A chosen or pasted picture is read in the
+// a row of backgrounds (the name's own, the six tints and a colour of one's own), and "Upload or paste". A chosen or pasted picture is read in the
 // browser (a bar with the file's name and Cancel), cropped to a square (AvatarCrop) and drawn again as a small PNG: that PNG
 // is the picture. Not an image, or over 2 MB, is said in words. "Use the generated mark" takes it back. A choice counts at
-// once. The PC keeps a mark's style and tint only, so no colour of one's own is offered.
+// once.
 
 /** What an agent's picture is: its mark, and over it a picture as a `data:` address, or null. */
 export interface AvatarValue {
@@ -55,6 +56,10 @@ const wrap = (style: number): number => ((style % AVATAR_STYLES) + AVATAR_STYLES
 /** The generated default of a name: style 0 follows the name. */
 export const generatedArt = (art: AvatarArt): AvatarArt => ({ ...art, picture: null, custom: null, tint: null });
 
+/** Where the browser's colour picker starts while the agent has no colour of its own: a plain grey, since a browser tells
+ * of a colour only when it is another one than at the start. */
+const FIRST_COLOUR = themes.light.text.faint;
+
 const TOO_HEAVY = "This picture stays over 256 KiB as a PNG. Pick a simpler one.";
 
 export function AvatarPicker({ name, value, onChange, size = 56, caption, problem, defaultOpen = false, disabled }: AvatarPickerProps) {
@@ -68,11 +73,12 @@ export function AvatarPicker({ name, value, onChange, size = 56, caption, proble
   const [crop, setCrop] = useState<Crop>(START_CROP);
   const reading = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const colour = useRef<HTMLInputElement>(null);
   const close = useCallback(() => setOpen(false), []);
   const { popup, style, sheet } = usePopup(open, close, trigger, "bottom", "start", platform === "app");
   const active = art.style;
   const hasPicture = value.picture !== null;
-  const generated = !hasPicture && art.tint === null && art.style === 0;
+  const generated = !hasPicture && art.custom === null && art.tint === null && art.style === 0;
   const view = chosen === null ? "pick" : chosen.loaded === null ? "reading" : "crop";
 
   useEffect(() => () => reading.current?.abort(), []);
@@ -114,7 +120,7 @@ export function AvatarPicker({ name, value, onChange, size = 56, caption, proble
   };
   const mark = (next: AvatarArt) => {
     setError(null);
-    onChange({ art: { ...next, custom: null, picture: null }, picture: null });
+    onChange({ art: { ...next, picture: null }, picture: null });
   };
   const keep = (loaded: LoadedPicture) => {
     const png = cropToPng(loaded, crop, canvasDraw(loaded.image));
@@ -243,10 +249,10 @@ export function AvatarPicker({ name, value, onChange, size = 56, caption, proble
                       className={css.swatch}
                       data-auto=""
                       role="radio"
-                      aria-checked={art.tint === null}
+                      aria-checked={art.tint === null && art.custom === null}
                       aria-label="Follow the name"
                       title="Follow the name"
-                      onClick={() => mark({ ...art, tint: null })}
+                      onClick={() => mark({ ...art, tint: null, custom: null })}
                     >
                       <Icon name="refresh" size={14} />
                     </button>
@@ -257,14 +263,36 @@ export function AvatarPicker({ name, value, onChange, size = 56, caption, proble
                         className={css.swatch}
                         data-tint={tint}
                         role="radio"
-                        aria-checked={art.tint === tint}
+                        aria-checked={art.custom === null && art.tint === tint}
                         aria-label={`Tint ${tint + 1}`}
                         title={`Tint ${tint + 1}`}
-                        onClick={() => mark({ ...art, tint })}
+                        onClick={() => mark({ ...art, tint, custom: null })}
                       >
-                        {art.tint === tint ? <Icon name="check" size={14} /> : null}
+                        {art.custom === null && art.tint === tint ? <Icon name="check" size={14} /> : null}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className={css.swatch}
+                      data-custom={art.custom ? "" : undefined}
+                      role="radio"
+                      aria-checked={art.custom !== null}
+                      aria-label="Your own colour"
+                      title="Your own colour"
+                      style={art.custom ? { background: art.custom } : undefined}
+                      onClick={() => colour.current?.click()}
+                    >
+                      <Icon name={art.custom ? "check" : "plus"} size={14} />
+                    </button>
+                    <input
+                      ref={colour}
+                      className={css.native}
+                      type="color"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      value={art.custom ?? FIRST_COLOUR}
+                      onChange={(event) => mark({ ...art, tint: null, custom: event.target.value })}
+                    />
                   </div>
                 </div>
                 <div className={css.section}>

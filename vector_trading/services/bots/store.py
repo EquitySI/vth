@@ -473,7 +473,7 @@ class BotStore:
         picture = found["picture"]
         if picture is not None:
             picture = {key: picture[key] for key in ("mime", "bytes", "sha256")}
-        return {"style": found["style"], "tint": found["tint"], "picture": picture}
+        return {**{key: found[key] for key in ("style", "tint", "custom")}, "picture": picture}
 
     def stats(self, bot_id: str) -> dict[str, Any]:
         """Return the ``stats`` object of BotInfo (Spec 31 section 7.1)."""

@@ -1,4 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cli } from "./cli";
 
 // `make web-e2e` seeds this bot with the fake claude harness; the fake answers with "echo:" and the prompt word it got.
@@ -326,7 +328,7 @@ test("switching the harness of a chat with messages says the new one does not se
 });
 
 // UX11-22: the fake harness answers with the prompt itself, so a prompt in Markdown comes back as an answer in Markdown.
-test("an answer in Markdown: a table cut to 8 rows and sortable, code with Copy, a link to a page of the app, a picture not available", async ({ page, request, context }) => {
+test("an answer in Markdown: a table cut to 8 rows and sortable, code with Copy, a link to a page of the app, a picture the session does not have", async ({ page, request, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const id = await newChat(request, "Markdown");
   await page.goto(`/chat?session=${id}`);
@@ -349,7 +351,7 @@ test("an answer in Markdown: a table cut to 8 rows and sortable, code with Copy,
   await expect(chat(page).getByRole("group", { name: "Code, sql" })).toContainText("SELECT count(*) FROM bars");
   await chat(page).getByRole("button", { name: "Copy code" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("SELECT count(*) FROM bars");
-  await expect(chat(page).getByRole("note", { name: "Picture not available: drawdown" })).toBeVisible();
+  await expect(chat(page).getByRole("group", { name: "Image could not load: drawdown" })).toBeVisible();
 
   await chat(page).getByRole("link", { name: "the runs" }).click();
   await expect(page).toHaveURL(/\/research\/runs$/);
@@ -469,6 +471,82 @@ test("Attach: a file uploads into the chat, the message names it, and the harnes
   expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   expect(shown.messages[0]!.content).toBe("What is in File #1");
   expect(shown.messages[1]!.content).toContain("notes.md");
+
+  // the files come from the PC, so they are there after a reload
+  await page.reload();
+  await expect(chat(page).getByRole("list", { name: "Files" }).getByRole("listitem")).toHaveText(["notes.md13 B"]);
+});
+
+/** For a prompt with "[[steps]]" the fake harness makes two tool calls, each ended by a file of the test, and a picture. */
+const STEPS = `
+if "[[steps]]" in prompt:
+    import base64, os, pathlib, time
+
+    def call(number, command, output):
+        block = {"type": "tool_use", "id": f"t{number}", "name": "Bash", "input": {"command": command}}
+        event({"type": "assistant", "message": {"content": [block]}})
+        gate, until = pathlib.Path(__file__).with_name(f"step-{number}"), time.monotonic() + 40
+        while not gate.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        event({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": output}]}})
+
+    call(1, "vth runs list", "3 runs")
+    call(2, "vth alphas library", "1 alpha")
+    red = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=="
+    pathlib.Path(os.environ["VT_CHAT_PICTURES_DIR"], "equity.png").write_bytes(base64.b64decode(red))
+    text = "Equity so far:\\n\\n![Equity](img:equity)"
+    event({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": "sess-web-e2e"})
+    raise SystemExit(0)
+`;
+
+test("a second window sees the rows of a running turn as they come, each once; the time of a call stays, and the picture opens", async ({ page, browser, request }) => {
+  const home = (await data<{ home: string }>(request, ["config", "show"])).home;
+  const program = join(home, "fake_claude.py");
+  const before = readFileSync(program, "utf-8");
+  const gate = (number: number) => join(home, `step-${number}`);
+  const put = (text: string) => {
+    writeFileSync(`${program}.new`, text, { mode: 0o755 });
+    renameSync(`${program}.new`, program);
+  };
+  const start = 'event({"type": "system"';
+  expect(before).toContain(start);
+  put(before.replace(start, `${STEPS}\n${start}`));
+  const other = await browser.newPage();
+  try {
+    const id = await newChat(request, "Two windows");
+    await page.goto(`/chat?session=${id}`);
+    await chat(page).getByLabel("Message", { exact: true }).fill("Plot the equity [[steps]]");
+    await chat(page).getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByText("Bash vth runs list")).toBeVisible({ timeout: 30_000 });
+
+    const log = chat(other).getByRole("log", { name: "Messages with Analyst e2e" });
+    await other.goto(`/chat?session=${id}`);
+    await expect(log.getByText("Bash vth runs list")).toHaveCount(1);
+    await expect(chat(other).getByText(/is replying to a message from another device/)).toBeVisible();
+    if (process.env.VT_SHOTS) await other.screenshot({ path: `${process.env.VT_SHOTS}/live-rows-1.png` });
+    writeFileSync(gate(1), "");
+    await expect(log.getByText("Bash vth alphas library")).toHaveCount(1, { timeout: 10_000 });
+    await expect(log.getByText("Bash vth runs list")).toHaveCount(1);
+    if (process.env.VT_SHOTS) await other.screenshot({ path: `${process.env.VT_SHOTS}/live-rows-2.png` });
+    writeFileSync(gate(2), "");
+    await expect(log.getByText("Equity so far:")).toHaveCount(1, { timeout: 10_000 });
+    await expect(chat(other).getByText(/is replying to a message/)).toHaveCount(0);
+
+    // After a reload the calls are there once, each with the time the PC kept.
+    await other.reload();
+    await log.getByRole("button", { name: /2 tool calls/ }).click();
+    for (const command of ["Bash vth runs list", "Bash vth alphas library"]) {
+      const row = log.getByRole("button").filter({ hasText: command });
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText(/\d(\.\d)?\s(ms|s)/);
+    }
+    await log.getByRole("button", { name: "Open picture: Equity" }).click();
+    await expect(other.getByRole("dialog", { name: "Picture" }).getByRole("img", { name: "Equity" })).toBeVisible();
+  } finally {
+    await other.close();
+    put(before);
+    for (const number of [1, 2]) rmSync(gate(number), { force: true });
+  }
 });
 
 test("the composer: @ mentions an agent, the model popover searches, Page context switches, a / command answers with a chip", async ({ page, request }) => {

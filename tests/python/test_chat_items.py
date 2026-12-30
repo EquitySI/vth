@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import stat
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -379,8 +380,14 @@ def test_absolute_paths_become_plain_like_page_context() -> None:
     assert other["input"] == "notes.txt"
 
 
+def _ticks(*seconds: float) -> Callable[[], float]:
+    """A clock that gives these seconds, one a call."""
+    moments = iter(seconds)
+    return lambda: next(moments)
+
+
 def test_items_keep_their_order_and_a_tool_is_updated_in_place() -> None:
-    transcript = Transcript(home=None, clock=_clock)
+    transcript = Transcript(home=None, clock=_clock, ticks=_ticks(10.0, 11.2504))
     transcript.add({"event": "reasoning", "text": "first"})
     first = transcript.add({"event": "tool", "key": "t", "name": "Bash", "input": "ls"})
     transcript.add({"event": "notice", "message": "between"})
@@ -401,7 +408,33 @@ def test_items_keep_their_order_and_a_tool_is_updated_in_place() -> None:
         "input": "ls",
         "state": "done",
         "output": "a b",
+        "ms": 1250,
     }
+
+
+def test_the_time_of_a_call_runs_from_its_start_to_its_first_end() -> None:
+    transcript = Transcript(home=None, clock=_clock, ticks=_ticks(5.0, 6.0, 6.5, 9.0))
+    first = transcript.add({"event": "tool", "key": "a", "name": "Bash"})
+    transcript.add({"event": "tool", "key": "b", "name": "Read", "state": "running"})
+    transcript.add({"event": "tool", "key": "a", "state": "running", "output": "half"})
+    failed = transcript.add({"event": "tool", "key": "a", "state": "failed"})
+    again = transcript.add({"event": "tool", "key": "a", "state": "done", "output": "late"})
+    done = transcript.add({"event": "tool", "key": "b", "state": "done"})
+
+    assert first is not None and "ms" not in first
+    assert failed is not None and failed["ms"] == 1500
+    assert again is not None and again["ms"] == 1500
+    assert done is not None and done["ms"] == 3000
+
+
+def test_a_call_whose_start_was_not_seen_and_other_rows_have_no_time() -> None:
+    transcript = Transcript(home=None, clock=_clock)
+    transcript.add({"event": "tool", "key": "t", "name": "edit", "state": "done"})
+    transcript.add({"event": "tool", "key": "t", "state": "done", "output": "again"})
+    transcript.add({"event": "agent", "key": "a", "name": "scout", "text": "go"})
+    transcript.add({"event": "agent", "key": "a", "state": "done", "reply": "ok"})
+    transcript.add({"event": "reasoning", "text": "hm"})
+    assert not [item for item in transcript.items if "ms" in item]
 
 
 def test_at_most_200_items_are_kept_and_later_ones_are_not_streamed() -> None:

@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -365,6 +366,12 @@ for a in "$@"; do last="$a"; done
 case "$mode" in
   sleep) sleep 5; exit 0 ;;
   recorded) cat "$here/stream.jsonl"; exit 0 ;;
+  held)
+    cat "$here/stream.jsonl"
+    n=0
+    while [ ! -e "$here/go" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n+1)); done
+    cat "$here/rest.jsonl"
+    exit 0 ;;
   paced)
     echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first "}}}'
     n=0
@@ -751,6 +758,53 @@ def test_a_stopped_turn_keeps_its_items_and_says_stopped_by_you(
     ]
     assert shown["items"][-1]["text"] == "Stopped by you"
     assert SECRET not in json.dumps(shown)
+
+
+def _until(read: Callable[[], Any], seconds: float = 20.0) -> Any:
+    """What ``read`` gives, once it gives something; its last answer when the time is up."""
+    end = time.monotonic() + seconds
+    while not (found := read()) and time.monotonic() < end:
+        time.sleep(0.1)
+    return found
+
+
+@posix_only
+def test_a_running_turn_shows_its_finished_tool_call(pbt: Callable[..., Out], home: Path) -> None:
+    """Another window reads the rows of a turn while it runs, each once, and again at its end."""
+    fake = _recorded(home, "claude", CLAUDE_STREAM[:5])  # thinking, then a shell call and its end
+    (fake.parent / "rest.jsonl").write_text(
+        "".join(json.dumps(frame) + "\n" for frame in CLAUDE_STREAM[5:]), encoding="utf-8"
+    )
+    (fake.parent / "mode").write_text("held", encoding="utf-8")
+    seed_harness(home, "claude", fake)
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--ndjson"]
+    argv += ["--harness", "claude", "--home", str(home), "--new", "--", "new", PROMPT]
+
+    def tool() -> list[dict[str, Any]]:
+        rows = pbt("chat", "sessions", "show", session, "--json").json()["data"]["items"]
+        return [row for row in rows if row["kind"] == "tool"]
+
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        assert proc.stdout is not None
+        session = ""
+        for line in proc.stdout:
+            event = json.loads(line)
+            session = event.get("session", {}).get("id", session)
+            if event["event"] == "tool" and event["item"]["state"] == "done":
+                break
+        running = _until(tool)
+        work = _work(pbt, session)
+        (fake.parent / "go").touch()
+        proc.stdout.read()
+        proc.wait(timeout=30)
+
+    assert work["state"] == "working"
+    assert [(row["name"], row["state"]) for row in running] == [("Bash", "done")]
+    assert SECRET not in json.dumps(running)
+    shown = pbt("chat", "sessions", "show", session, "--json").json()["data"]
+    assert running[0]["message_id"] == shown["messages"][0]["id"]
+    assert tool() == running
+    assert [row["kind"] for row in shown["items"]] == ["reasoning", "tool", "agent"]
 
 
 def test_a_session_without_items_shows_an_empty_list(pbt: Callable[..., Out], home: Path) -> None:
