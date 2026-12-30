@@ -681,6 +681,8 @@ def run_paper(
                 error = str(exc) or type(exc).__name__
                 _alert_stopped(alerts, opts.alpha, session, "error", error)
         raise
+    finally:
+        feed.over = None  # it holds the simulator and the closed state file
     _alert_stopped(alerts, opts.alpha, session, "stopped" if result["stopped"] else "data_end")
     return result
 

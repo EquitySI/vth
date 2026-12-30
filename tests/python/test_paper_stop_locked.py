@@ -169,6 +169,7 @@ def test_a_session_that_waits_for_a_bar_ends_within_two_seconds_after_the_stop(
         token.cancel()
         run.join(30)
     assert (ended[0]["stopped"], ended[0]["bars_processed"]) == (True, 0)
+    assert feed.over is None  # the feed keeps nothing of the session that is over
     # The files are free: nothing is left beside the state and the STOP file.
     assert {p.name for p in tmp_path.iterdir()} == {"paper.sqlite3", "STOP"}
     assert paper.status(db)["control_state"] == "stopped"
