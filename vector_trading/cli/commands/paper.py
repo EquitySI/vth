@@ -124,7 +124,8 @@ def add(app: typer.Typer) -> None:
         poll: Annotated[float, typer.Option(help="Seconds between polls when following.")] = 5.0,
         buffer_bars: int = 1000,
         new_session: Annotated[
-            bool, typer.Option("--new-session", help="Archive an existing state file.")
+            bool,
+            typer.Option("--new-session", help="Archive an existing state file and its STOP file."),
         ] = False,
         db: Db = None,
         position_mode: c.PositionMode = None,
@@ -289,8 +290,12 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import paper
 
         data = paper.set_control(_db(env, db), "stopped", flatten=flatten)
+        warning = data.pop("warning", None)
         return Result(
-            "vt.paper.control.v1", data, "Stop requested" + (" (flatten)." if flatten else ".")
+            "vt.paper.control.v1",
+            data,
+            "Stop requested" + (" (flatten)." if flatten else "."),
+            warnings=[warning] if warning else [],
         )
 
     @cmd(paper_app, "table", "vt.paper.table.v1", group="paper")
