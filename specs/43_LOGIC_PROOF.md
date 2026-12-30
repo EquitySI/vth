@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -708,6 +708,42 @@ and the venue may answer with an older snapshot. Whatever is said then is the tr
 Not covered: a real venue, one whose positions show a fill that its list of fills does not have yet, two fills of one second
 whose ids are not in their order, and a mark that is up to one second more than 5 ahead of the clock, because
 a snapshot has whole seconds.
+
+### 3.19 An account on paper or live
+
+| ID | Rule |
+|---|---|
+| `LIV-R25` | While the row in force at the bar is on paper, no order reaches a venue: not from `live run --live`, not from a session, not after a crash or a change during the bar. |
+| `LIV-R26` | A change to live is stored only with every gate of today passed at its confirm, also when it comes from paper; a rollback never turns a paper row to live. |
+| `LIV-R27` | `--mode live` is refused on an account that is not proved to be a demo account. |
+| `LIV-R28` | A row without a mode and symbols gives the same decision, the same orders and the same `preview_id` as before the change. |
+| `LIV-R29` | With chosen symbols every other target is 0 and the chosen weight stays. |
+| `LIV-R30` | A session ends at the first bar whose row has another version, mode or symbols than it was started with, and sends nothing on that bar. |
+| `LIV-R31` | The time of a paper row, or of a row without the chosen symbols, is no sandbox evidence. |
+
+The code is that of [Spec 40](40_STRATEGIES.md) section 10.6 and [Spec 33](33_LIVE_CONNECTORS.md) section 14.13; the
+tests are in `tests/logic/test_slot_choice_rules.py`.
+
+**One home, a counted venue.** LIV-R25 to LIV-R29 and LIV-R31 run on one real home: two saved versions of two symbols, a demo
+account and a made-up venue behind the connector. An order counts when the venue got it, below every layer of
+vth. LIV-R25 draws the assignments of a few bars, how each bar is run (`--live`, a dry run, with `--strategy`) and a
+death before or after each step of the send. LIV-R26 draws which gates pass, the account and the change; LIV-R27 the
+connector, its environment and its host, against the list of demo endpoints. LIV-R29 draws weights, holdings and the
+chosen symbols, LIV-R31 the rows of an account and their times.
+
+**The answers of before.** LIV-R28 has no generator of its own answer: `OLD_PREVIEWS` and `OLD_RUNS` are digests of 40
+previews and 160 runs that the code of before this change gave, for five histories of assignments. The same code of
+the test must get the same answers today.
+
+**The session.** LIV-R25 and LIV-R30 also run the real session in the world of section 3.11, which now has a
+store of assignments that changes at any bar. The decision below it does not look at the assignment, so only the
+session itself keeps an order back. It dies before and after every file write and every request, comes back, and
+may die there again. Three tests reach one layer alone: a row that is stored after the bar was looked at (the last look
+before an order leaves), a comeback to an account that runs something else, and a newer bar that the feed writes while
+`live run` is under way.
+
+Not covered: a real venue; a clock of the PC that goes back between a confirm and a bar; and a store that somebody
+edits by hand.
 
 ## 4. The gate
 
