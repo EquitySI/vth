@@ -221,9 +221,13 @@ export interface ChangeRequest {
   allow_yanked?: boolean;
 }
 
-/** One thing that a removal stops, by name: `market` is a market profile, `tab` a page's tab in the left bar. */
+export type StoppedKind = "account" | "alpha" | "bot" | "connector" | "dataset" | "download" | "execution" | "follow" | "market" | "profile" | "schedule" | "source" | "strategy" | "tab" | "unread";
+
+/** One thing that a removal stops, by name: `market` is a market profile, `tab` a page's tab in the left bar. What this
+ *  home uses of the plugin is named too (CCR-41-36): `download` is a dataset that came from it, `profile` a market
+ *  profile that extends it, and `unread` a store that could not be checked. */
 export interface StoppedItem {
-  kind: "connector" | "dataset" | "execution" | "market" | "source" | "tab";
+  kind: StoppedKind;
   name: string;
 }
 

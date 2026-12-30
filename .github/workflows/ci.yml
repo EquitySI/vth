@@ -310,6 +310,7 @@ jobs:
         run: |
           pytest tests -p no:xdist \
             -m "serial and not slow and not perf and not reference and not network" \
+            --durations=25 \
             --cov=vector_trading \
             --cov-append \
             --cov-report=

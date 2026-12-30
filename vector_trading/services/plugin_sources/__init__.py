@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services.plugin_sources.compiled import folder_names, refuse_compiled
+from vector_trading.services.plugin_sources.network import lost
 
 if TYPE_CHECKING:
     from vector_trading.extensions.manifest import PackageManifest
@@ -307,7 +308,7 @@ def _git_failed(url: str, done: subprocess.CompletedProcess[str]) -> DataError:
         )
     lines = [line for line in (done.stderr or "").splitlines() if line.strip()]
     last = _clean(lines[-1], 300) if lines else f"exit code {done.returncode}"
-    return DataError(
+    return lost(done.stderr or "", url) or DataError(
         f"git could not read {url}: {last}. Check the URL and your git sign-in for that host."
     )
 
@@ -594,5 +595,5 @@ def _pip(
             "first; vth plugins does not download Git LFS files"
         )
     lines = [line for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
-    tail = _clean("\n".join(lines[-5:]).replace("\n", " | "), 1000)
-    raise DataError(f"pip failed ({step}): {tail or f'exit code {done.returncode}'}")
+    tail = _clean(" | ".join(lines[-5:]), 1000) or f"exit code {done.returncode}"
+    raise lost(text, url) or DataError(f"pip failed ({step}): {tail}")

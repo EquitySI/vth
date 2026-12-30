@@ -45,7 +45,7 @@ The CLI is Rust (crate `vt-cli`). The `pbt` command is a few lines of Python tha
 | `src/commands/runs.rs` | CLI-07 | `runs list/show/export/delete` |
 | `src/commands/alphas.rs` | REG-04 | `alphas list/show/new/lint` |
 | `src/commands/profiles.rs` | PRF-06 | `profiles list/show/validate/init/calendar` |
-| `src/commands/data.rs` | DAT-07, then DAT-09, DAT-12, DAT-11 (**one owner, in that order**) | `data inspect/validate/sample/convert`, then `fetch`, `list/show/preview/refresh` |
+| `src/commands/data.rs` | DAT-07, then DAT-09, DAT-12, DAT-11 (**one owner, in that order**) | `data inspect/validate/sample/import`, then `download`, `list/show/preview/refresh` |
 | `src/commands/signal.rs`, `paper.rs` | LIV-09, LIV-10 | `signal`, `paper` |
 | `src/commands/ui.rs` | WEB-12 | `ui` (the only place that starts a process) |
 | `schemas/*.json` | CLI-09 | One JSON Schema file per `vt.*.v1` |
@@ -237,10 +237,10 @@ exists, build against a **fake** of its trait (`FnAlpha`, `FakeAccount`) from `v
 | 3 | CLI-10 | Remove the prototype Python CLI, `serve` command, server package and `history` alias | `git grep -n "serve\|history" vector_trading` finds nothing |
 | 4 | CLI-02 | `common.rs` | tests with fake alpha, data and profile |
 | 5 | CLI-03 | `backtest` (Markdown and JSON, save and reuse) | `pbt backtest -a sample_momentum` and `--json` |
-| 6 | DAT-07, REG-04, PRF-06 | `data inspect/validate/sample/convert`, `alphas`, `profiles` | each command's Markdown and JSON tests |
+| 6 | DAT-07, REG-04, PRF-06 | `data inspect/validate/sample/import`, `alphas`, `profiles` | each command's Markdown and JSON tests |
 | 7 | CLI-14, CLI-05 | Signals, progress bar, NDJSON events | SIGTERM test exits 4; `--ndjson` grammar test |
 | 8 | CLI-04, CLI-08, CLI-12 | `check`, `ta list`, `metrics list`, `backtest --compare` and risk flags | |
-| 9 | DAT-09, DAT-12, DAT-11 | `data fetch binance`, then dataset commands | recorded-response tests |
+| 9 | DAT-09, DAT-12, DAT-11 | `data download`, then dataset commands | recorded-response tests |
 | 10 | CLI-06, CLI-07 | `optimize`, `runs` | `--ndjson` emits `start`, `progress`, `result` |
 | 11 | CLI-09, CLI-11 | JSON Schema files and validation test; one error test per `ErrorKind` | contract tests |
 | 12 | LIV-09, LIV-10, WEB-12 | `signal`, `paper`, `ui` in their milestones | |
