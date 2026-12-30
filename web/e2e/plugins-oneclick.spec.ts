@@ -227,6 +227,9 @@ test("remove", async ({ browser }) => {
   await page.getByRole("menuitem", { name: /^Remove/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 30_000 });
+  // The tab is named as the left bar names it (FINAL-6707).
+  await expect(dialog.getByText("Its tab DNSE data in the left bar", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-results/plugins-6707/stops-page-en.png" });
   await confirm(page, /^Remove kimnt93\/dnse-data$/, "Removed kimnt93/dnse-data");
   await expect(row(page, "DNSE data")).toHaveCount(0, { timeout: 30_000 });
   expect(folder("kimnt93", "dnse-data")).toEqual([]);

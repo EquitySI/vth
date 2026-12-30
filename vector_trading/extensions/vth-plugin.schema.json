@@ -2085,6 +2085,36 @@
           ],
           "maxLength": 300
         },
+        "stops": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "name"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "connector",
+                  "dataset",
+                  "execution",
+                  "market",
+                  "source",
+                  "tab"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          },
+          "description": "CCR-41-35: only of a remove: what stops working, by name, sorted by kind, then name; empty when nothing is found."
+        },
         "compared": {
           "type": "boolean"
         }

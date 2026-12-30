@@ -387,8 +387,8 @@ test("the review of a profile and of a dataset, in both languages", async ({ bro
 });
 
 for (const words of [
-  { locale: "en", box: "Code from the terminal", pair: "Pair this page", main: /^Download kimnt93/, running: /^Request [2-4] of 4$/, ended: "36,150 rows for 3 symbols. They are in your datasets." },
-  { locale: "vi", box: "Mã từ terminal", pair: "Ghép nối trang này", main: /^Tải (xuống )?kimnt93/, running: /^Yêu cầu [2-4]\/4$/, ended: "36,150 dòng cho 3 mã. Chúng có trong Dataset của bạn." },
+  { locale: "en", box: "Code from the terminal", pair: "Pair this page", main: /^Download kimnt93/, running: /^Request [2-4] of 4$/, ended: "36,150 rows for 3 symbols. They are in your datasets.", stops: "The dataset vn30 and its bars: a backtest that reads it no longer runs" },
+  { locale: "vi", box: "Mã từ terminal", pair: "Ghép nối trang này", main: /^Tải (xuống )?kimnt93/, running: /^Yêu cầu [2-4]\/4$/, ended: "36,150 dòng cho 3 mã. Chúng có trong Dataset của bạn.", stops: "Dataset vn30 và các bar của nó: backtest đọc nó sẽ không chạy được nữa" },
 ] as const) {
   test(`a dataset downloads, as the dialog shows it (${words.locale})`, async ({ browser }) => {
     test.setTimeout(120_000);
@@ -407,6 +407,10 @@ for (const words of [
       await page.screenshot({ path: `test-results/plugins-6706/download-running-${words.locale}.png` });
       await expect(dialog.getByText(words.ended, { exact: true })).toBeVisible({ timeout: 60_000 });
       await page.screenshot({ path: `test-results/plugins-6706/download-ended-${words.locale}.png` });
+      // Its removal names the dataset (FINAL-6707).
+      await page.goto(`${own.at}/plugins?change=remove:kimnt93/vn30`);
+      await expect(dialog.getByText(words.stops, { exact: true })).toBeVisible({ timeout: 60_000 });
+      await page.screenshot({ path: `test-results/plugins-6707/stops-dataset-${words.locale}.png` });
       await page.close();
     } finally {
       await stop(own.child);

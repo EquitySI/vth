@@ -426,7 +426,7 @@ function Stops({ review, item }: { review: Review; item: ChangeDialogProps["item
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      {stopsOf(review.kind).map((line) => (
+      {stopsOf(review).map((line) => (
         <IconLine key={line} icon="close" tone="danger">
           {line}
         </IconLine>

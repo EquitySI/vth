@@ -1,4 +1,4 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type JobDownload } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type JobDownload, type StoppedItem } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
@@ -75,9 +75,22 @@ export function workerLabelOf(review: Review): string | null {
 
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 
-/** What a remove takes away, per kind. */
-export function stopsOf(kind: string): readonly string[] {
-  switch (kind) {
+const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
+  tab: (name) => `Its tab ${name} in the left bar`,
+  connector: (name) => `The connector ${name}`,
+  source: (name) => `The data source ${name}`,
+  execution: (name) => `The execution algorithm ${name}`,
+  market: (name) => `The market profile ${name}: a backtest that names it no longer runs`,
+  dataset: (name) => `The dataset ${name} and its bars: a backtest that reads it no longer runs`,
+};
+
+/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. */
+export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "stops">>): readonly string[] {
+  const named = (review.stops ?? []).flatMap(({ kind, name }) => (Object.hasOwn(STOPS, kind) ? [STOPS[kind](name)] : []));
+  if (named.length > 0) {
+    return named;
+  }
+  switch (review.kind) {
     case "js":
       return ["Its own tab, and every place that opens it", "Its files in the plugin folder of this PC, every version"];
     case "profile":
@@ -150,6 +163,8 @@ export interface Review {
   /** A removal: the accounts it makes unavailable, or why the server cannot name them. */
   accounts: string[];
   accounts_error: string | null;
+  /** A removal: what stops working, by name; empty when the server names nothing. */
+  stops: StoppedItem[];
 }
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
@@ -191,6 +206,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     contract_revision: review.contract_revision ?? null,
     accounts: review.accounts ?? [],
     accounts_error: review.accounts_error ?? null,
+    stops: review.stops ?? [],
   };
 }
 

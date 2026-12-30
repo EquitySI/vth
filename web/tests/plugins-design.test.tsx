@@ -316,6 +316,24 @@ describe("the review of a change", () => {
     expect([...new Set(found)].filter((text) => !data.includes(text))).toEqual([]);
   });
 
+  it("names what a removal stops, and still the accounts, in both languages", async () => {
+    const pack = { ...EXEC, installed: true, current: "0.1.0" };
+    const stops = [{ kind: "connector" as const, name: "okx" }, { kind: "source" as const, name: "okx" }];
+    const api = fakeApi({ offers: PAIRED, catalog: listing([pack]), review: (request) => prepared(request, { kind: "connector", stops, accounts: ["okx:main"], accounts_error: null }) });
+    const dialog = await review(api, "remove:equitysi.exec");
+    expect(await within(dialog).findByText("The data source okx")).toBeInTheDocument();
+    expect(within(dialog).getByText("The connector okx")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/^What it adds to vth/)).toBeNull();
+    expect(within(dialog).getByText("This makes 1 account unavailable")).toBeInTheDocument();
+    expect(within(dialog).getByText("okx:main")).toBeInTheDocument();
+    const sentences = [
+      "Its tab Yahoo chart in the left bar", "The connector okx", "The data source okx", "The execution algorithm twap",
+      "The market profile tight_spot: a backtest that names it no longer runs", "The dataset vn30 and its bars: a backtest that reads it no longer runs",
+    ];
+    expect(missing(sentences)).toEqual([]);
+    expect(missing(textsOf(dialog)).filter((text) => !["okx:main", "https://github.com/EquitySI/vth-community"].includes(text))).toEqual([]);
+  });
+
   it("says a package needs a restart after its removal, and a page does not", async () => {
     const pack = { ...EXEC, installed: true, current: "0.1.0" };
     const api = () => fakeApi({ offers: PAIRED, catalog: listing([pack, HELD]), review: (request) => prepared(request, { kind: request.kind === "js" ? "js" : "execution" }) });

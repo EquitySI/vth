@@ -194,6 +194,13 @@ export const plugins: Readonly<Record<string, string>> = {
   "{n} row for {n} symbol. It is in your datasets.": "{} dòng cho {} mã. Nó có trong Dataset của bạn.",
   "{n} symbols had no data for this period.": "{} mã không có dữ liệu trong khoảng thời gian này.",
   "{n} symbol had no data for this period.": "{} mã không có dữ liệu trong khoảng thời gian này.",
+  // What stops working after a removal, by name (FINAL-6707).
+  "Its tab {} in the left bar": "Tab {} của nó trong thanh bên trái",
+  "The connector {}": "Connector {}",
+  "The data source {}": "Nguồn dữ liệu {}",
+  "The execution algorithm {}": "Thuật toán khớp lệnh {}",
+  "The market profile {}: a backtest that names it no longer runs": "Hồ sơ thị trường {}: backtest nêu tên nó sẽ không chạy được nữa",
+  "The dataset {} and its bars: a backtest that reads it no longer runs": "Dataset {} và các bar của nó: backtest đọc nó sẽ không chạy được nữa",
   "in your profiles folder": "trong thư mục hồ sơ của bạn",
   "This page cannot be changed": "Không đổi được trang này",
   "This profile cannot be changed": "Không đổi được hồ sơ này",

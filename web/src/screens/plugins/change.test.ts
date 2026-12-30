@@ -13,6 +13,7 @@ import {
   reviewTitle,
   secondsLeft,
   stagesOf,
+  stopsOf,
   stripText,
   titleOf,
   versionText,
@@ -51,6 +52,25 @@ describe("the review", () => {
     expect(review({ kind: "dataset", manifest: { recipe, symbols: null } }).symbols).toBeNull();
     const older = review({ kind: "profile", manifest: { market_id: "tight", file: "tight.yaml" } });
     expect([older.file, older.path, older.text, older.recipe, older.symbols]).toEqual(["tight.yaml", null, null, null, null]);
+  });
+  it("names each thing that a removal stops, and says it in general when the server names none", () => {
+    const stops = (kind: string, named?: unknown) => stopsOf(review({ kind, stops: named as never }, "remove"));
+    expect(stops("connector", [{ kind: "connector", name: "okx" }, { kind: "execution", name: "twap" }, { kind: "source", name: "okx" }])).toEqual([
+      "The connector okx",
+      "The execution algorithm twap",
+      "The data source okx",
+    ]);
+    expect(stops("js", [{ kind: "tab", name: "Yahoo chart" }])).toEqual(["Its tab Yahoo chart in the left bar"]);
+    expect(stops("profile", [{ kind: "market", name: "tight_spot" }])).toEqual(["The market profile tight_spot: a backtest that names it no longer runs"]);
+    expect(stops("dataset", [{ kind: "dataset", name: "vn30" }])).toEqual(["The dataset vn30 and its bars: a backtest that reads it no longer runs"]);
+    for (const kind of ["js", "profile", "dataset", "connector"]) {
+      const general = stops(kind);
+      expect(general.length).toBeGreaterThan(0);
+      expect(stops(kind, [])).toEqual(general);
+      // A kind that this page does not know is of a newer server.
+      expect(stops(kind, [{ kind: "toString", name: "x" }])).toEqual(general);
+    }
+    expect(stops("connector")).toEqual(["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"]);
   });
   it("names the plugin by its tier in the title, the main button and the result", () => {
     const { name: id, version } = INSTALL;

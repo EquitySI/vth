@@ -69,6 +69,12 @@ be read (a version installed before vth kept it, or changed with another tool), 
 and `widened` lists all that the new version asks for, which does not mean that it is new. In every
 other review `compared` is true.
 
+The review of a `remove` also has `stops`, what stops working on this machine, by name:
+`[{"kind", "name"}]`, sorted by kind, then name, at most 50. `kind` is `tab` (a page, by its title),
+`connector`, `source` or `execution` (each one that a package adds), `market` (the `market_id` of a
+profile) or `dataset`. A package is not imported for it, so one that does not load is named too. The
+list is empty when nothing is found, and the removal goes on. Any other review has no `stops`.
+
 The review of a package's `remove` also has `accounts`: the connector accounts (`<connector>:<account>`)
 that become unavailable, the ones `vth plugins remove` names. Their stored credentials stay until
 `vth connectors remove <account>`. A connector package that does not load cannot say which accounts it

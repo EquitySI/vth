@@ -221,6 +221,12 @@ export interface ChangeRequest {
   allow_yanked?: boolean;
 }
 
+/** One thing that a removal stops, by name: `market` is a market profile, `tab` a page's tab in the left bar. */
+export interface StoppedItem {
+  kind: "connector" | "dataset" | "execution" | "market" | "source" | "tab";
+  name: string;
+}
+
 /** `changeReview`: everything the person reads before the one button that applies it. */
 export interface ChangeReview {
   kind: string;
@@ -259,6 +265,8 @@ export interface ChangeReview {
   /** The removal of a package: the accounts (`<connector>:<account>`) it makes unavailable, and why they are not known. */
   accounts?: string[] | undefined;
   accounts_error?: string | null | undefined;
+  /** A removal: what stops working, by name (CCR-41-35). Empty when the server found nothing; an older one has no such field. */
+  stops?: StoppedItem[] | undefined;
 }
 
 export interface ChangePrepared {
