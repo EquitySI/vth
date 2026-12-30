@@ -277,6 +277,11 @@ describe("the log of a command run", () => {
     expect(untranslated(dialog)).toEqual([]);
   });
 
+  it("says By hand, not the time, for a run a person started that has a due time", async () => {
+    const dialog = await openLog({ ...BY_HAND, due_at: "2026-11-23T02:00:00Z" });
+    expect(fact(dialog, "Due")).toBe("DueBy hand");
+  });
+
   it("says when a run of the schedule was due, in UTC, and opens the page of the worker it ran on", async () => {
     const dialog = await openLog({ ...RUN, due_at: "2026-11-23T02:00:00Z" });
     expect(fact(dialog, "Due")).toBe("Due2026-11-23 02:00 UTC");
