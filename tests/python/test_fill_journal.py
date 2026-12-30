@@ -1489,3 +1489,23 @@ def test_the_field_incomplete_is_read_for_the_dnse_ids_only(
     assert record(j, None, NamingPage((dnse_fill(),), "p1", ("c-1002",)), MONDAY) == 1
     assert j.state().cursor == ("p1" if moves else None)
     assert len(j.read()[0]) == 1
+
+
+# -------------------------------------------------- a day with a known fill that had other content
+
+
+@pytest.mark.parametrize("process", ["one process", "a new process"])
+def test_a_day_with_other_content_for_a_known_fill_is_not_moved_over(
+    tmp_path: Path, process: str
+) -> None:
+    j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    record(j, None, FillsPage((dnse_fill(),), "p1"), MONDAY + timedelta(seconds=30))
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=1))
+    assert j.state().read_through == MONDAY + timedelta(minutes=1)
+    # 11:01: the known fill with another price. 11:02: an empty page at the stored cursor.
+    record(j, None, FillsPage((dnse_fill("27000"),), "p1"), MONDAY + timedelta(minutes=61))
+    if process == "a new process":
+        journal_module._TAILS.clear()
+        j = FillJournal.for_account(tmp_path, "dnse-sandbox", "main")
+    record(j, "p1", FillsPage((), "p1"), MONDAY + timedelta(minutes=62))
+    assert j.state().read_through == MONDAY + timedelta(minutes=1)
