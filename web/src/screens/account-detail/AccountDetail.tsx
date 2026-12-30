@@ -84,7 +84,7 @@ export function AccountDetail(props: AccountDetailProps) {
   const orders = useFollowed((signal) => api.openOrders(accountKey, signal), { now, isEmpty: (list) => list.length === 0 });
   const fills = useFollowed((signal) => api.fills(accountKey, ui.fillRows, signal), { now, isEmpty: (list) => list.length === 0 });
   const doctor = useResource((signal) => api.doctor(accountKey, signal), { now });
-  const drift = useFollowed((signal) => api.drift(accountKey, signal), { now });
+  const drift = useFollowed((signal) => api.drift(accountKey, signal).then((report) => ({ report })), { now });
   const history = useResource((signal) => strategies.history(accountKey, HISTORY_ROWS, signal).then((answer) => answer.items), { now, isEmpty: (list) => list.length === 0 });
   const choices = useResource((signal) => strategies.list(signal).then((view) => view.items), { now });
   const active = head.state.data?.strategy?.active ?? null;
@@ -124,7 +124,7 @@ export function AccountDetail(props: AccountDetailProps) {
         patchSnapshot(() => event.snapshot);
         patchOrders((list) => ordersAfter(list, event));
         patchFills((list) => fillsAfter(list, event));
-        patchDrift(() => event.drift);
+        patchDrift(() => ({ report: event.drift }));
         setLive((earlier) => liveAfter(earlier, event));
       }),
     [api, accountKey, patchHead, patchSnapshot, patchOrders, patchFills, patchDrift, refreshDoctor, refreshFills],

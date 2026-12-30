@@ -1,6 +1,7 @@
 import type { DryRunAnswer, OrderProblem } from "../../design/contract/orders";
 import { Badge, Card, KeyValue, Notice, RowList, Skeleton, Stack, Text } from "../../design/primitives";
 import { SOURCE_WORDS, checkLabel, withUnit } from "./format";
+import { Reason } from "./reason";
 import { dryIsCurrent, type Block, type TicketUi } from "./ticket";
 
 // The dry run of the Order ticket: what the service checked before anything is sent (Spec 33 D8, D10): the
@@ -13,7 +14,7 @@ function Problems({ problems }: { problems: OrderProblem[] }) {
       items={problems.map((problem, index) => ({
         id: `${problem.field}-${index}`,
         primary: <Text variant="mono" weight="medium">{problem.field}</Text>,
-        secondary: problem.message,
+        secondary: <Reason text={problem.message} />,
         trailing: <Badge label="Failed" tone="danger" icon="alert" />,
       }))}
     />
@@ -44,7 +45,7 @@ function Answer({ answer }: { answer: DryRunAnswer }) {
         items={risk.checks.map((check) => ({
           id: check.name,
           primary: checkLabel(check.name),
-          secondary: check.detail,
+          secondary: <Reason text={check.detail} />,
           trailing: check.ok ? <Badge label="Passed" tone="success" icon="check" /> : <Badge label="Failed" tone="danger" icon="alert" />,
         }))}
       />

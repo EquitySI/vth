@@ -34,6 +34,8 @@ export interface TradingOrder extends Omit<OpenOrder, "venue_order_id"> {
   open: boolean;
   /** `avg_fill_price`, else `limit_price`, else the price of the order's only fill. */
   price: Decimal | null;
+  /** The PC knows only the id of this order: its symbol, side, type and quantity are not known and are never shown. */
+  bare?: true;
 }
 
 /** A position as the venue gives it. No profit and no weight: its prices are in the instrument's quote currency,
