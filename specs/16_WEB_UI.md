@@ -1433,6 +1433,17 @@ interface AlphaDetailView {
            "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
 ```
 
+The subtitle is the latest run, the file and the owner (`owner` of `alphas show`, [Spec 40](40_STRATEGIES.md)
+section 8.2): "owner you" for a person, "owner agent NAME" for an agent, "owner agent ID" for one that was
+deleted, and nothing when the owner is not known.
+
+Setup tab: Run and Run grid ask `alphas setup NAME ... --lookahead` first ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2), as a streamed command that Stop cancels. The run bar says "Checking for look-ahead". `passed` and
+`skipped` start the run and Checks shows the text. `refused` adds a refused row to Checks, starts no run and keeps Run
+off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
+for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
+is said in the run bar and nothing starts.
+
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
 
@@ -1559,6 +1570,13 @@ interface RunsView {
  "filters": {"alpha": null, "dataset": null, "profile": null, "kind": null, "state": null},
  "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
 ```
+
+The headings Alpha, Dataset, Created, Return, Sharpe, MDD and Trades sort the table with `--sort` and
+`--asc`; the first press starts at the end a person looks for (A, the newest, the highest figure, the
+deepest drawdown) and the second turns it. The Sort menu and the app's sheet have "Newest first", "Oldest
+first", "Best total return", "Worst total return", "Best Sharpe", "Deepest drawdown", "Alpha A to Z" and
+"Alpha Z to A". The server sorts all the runs that match, not the page shown; a run without the figure
+shows "-" and is last in both directions. The address keeps the sort (13.2).
 
 Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
 A `running` row shows a progress bar and refreshes every 10 s.

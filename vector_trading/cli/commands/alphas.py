@@ -172,12 +172,14 @@ def add(app: typer.Typer) -> None:
         """Show one alpha: its parameters and where its file is."""
         from vector_trading.host import get_alpha
         from vector_trading.services import alphas as alpha_service
+        from vector_trading.services import library
         from vector_trading.services import universe as universe_service
 
         src = alpha_service.read_source(env.settings, name)
         row = get_alpha(name).to_dict()
         universe = universe_service.of_recipe(row.get("data"))
         data = {**row, "path": src["path"], "etag": src["etag"], "universe": universe}
+        data["owner"] = library.owner(env.settings, name)
         text = render.join(
             render.record(
                 [
@@ -256,7 +258,7 @@ def add(app: typer.Typer) -> None:
         if show:
             preview = alpha_service.preview(env.settings, name, template, recipe, description)
             return Result("vt.alphas.preview.v1", preview, preview["source"].rstrip("\n"))
-        created = alpha_service.create(env.settings, name, template, recipe, description)
+        created = alpha_service.create(env.settings, name, template, recipe, description, env.actor)
         text = f"Created {created['name']} at {created['path']}"
         return Result("vt.alphas.new.v1", created, text + _universe_text(created))
 
@@ -282,11 +284,11 @@ def add(app: typer.Typer) -> None:
             raise typer.BadParameter("give a source file or --data, one of them.")
         if data is not None:
             saved = alpha_service.set_data(
-                env.settings, name, c.json_arg(env, data, "--data"), if_match
+                env.settings, name, c.json_arg(env, data, "--data"), if_match, env.actor
             )
             return Result("vt.alphas.save.v1", saved, _saved_text(name, saved))
         source = c.local_file_text(env, file or "", "alphas save")
-        saved = alpha_service.save_source(env.settings, name, source, if_match)
+        saved = alpha_service.save_source(env.settings, name, source, if_match, env.actor)
         return Result("vt.alphas.save.v1", saved, f"Saved {name} ({saved.get('etag', '')})")
 
     @cmd(alphas_app, "delete", "vt.alphas.delete.v1", group="alphas")

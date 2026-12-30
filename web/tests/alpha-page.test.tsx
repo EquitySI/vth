@@ -41,6 +41,24 @@ describe("the page and its tabs", () => {
     expect(screen.getByText(/Last run r_latest00, .*, alphas\/setup_mom\.py/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["a person", { kind: "person", id: "user", name: null }, "owner you"],
+    ["a paired device of the person", { kind: "person", id: "device:phone1", name: null }, "owner you"],
+    ["an agent", { kind: "agent", id: "quant", name: "Quant Lin" }, "owner agent Quant Lin"],
+    ["a deleted agent", { kind: "agent", id: "quant", name: null }, "owner agent quant"],
+  ])("the subtitle says who made the alpha: %s (RA-07)", async (_who, owner, text) => {
+    openPage("/research/alphas/setup_mom", { shown: { owner } });
+    await ready();
+    expect(screen.getByText(new RegExp(`^Last run r_latest00, .*, alphas/setup_mom\\.py, ${text}$`))).toBeInTheDocument();
+  });
+
+  it.each([["null", { owner: null }], ["absent", {}]])("an alpha whose owner is not known (%s) keeps the subtitle as it was", async (_how, shown) => {
+    openPage("/research/alphas/setup_mom", { shown });
+    await ready();
+    expect(screen.getByText(/^Last run r_latest00, .*, alphas\/setup_mom\.py$/)).toBeInTheDocument();
+    expect(screen.queryByText(/owner/)).toBeNull();
+  });
+
   it("writes the tab in the address without a new entry, and Results is the bare address", async () => {
     openPage();
     await screen.findByRole("tab", { name: "Setup" });

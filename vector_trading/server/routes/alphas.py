@@ -146,7 +146,9 @@ def preview_alpha(body: NewAlpha, ctx: Context = Depends(get_context)) -> dict[s
 
 @router.post("/alphas", response_model=AlphaSource, status_code=201)
 def create_alpha(body: NewAlpha, ctx: Context = Depends(get_context)) -> dict[str, Any]:
-    return alpha_service.create(ctx.settings, body.name, body.template, body.data, body.description)
+    return alpha_service.create(
+        ctx.settings, body.name, body.template, body.data, body.description, "user"
+    )
 
 
 @router.post("/alphas/validate", response_model=ValidateResponse)
@@ -174,7 +176,7 @@ def put_source(
     ctx: Context = Depends(get_context),
     if_match: str | None = Header(None),
 ) -> dict[str, Any]:
-    return alpha_service.save_source(ctx.settings, name, body.source, if_match)
+    return alpha_service.save_source(ctx.settings, name, body.source, if_match, "user")
 
 
 @router.delete("/alphas/{name}", status_code=204)

@@ -194,8 +194,14 @@ def add(app: typer.Typer) -> None:
             typer.Option(help="backtest, optimization, compare, strategy_fit or strategy_holdout."),
         ] = None,
         state: Annotated[str | None, typer.Option(help="succeeded, failed, cancelled.")] = None,
-        sort: Annotated[str, typer.Option()] = "created",
-        asc: Annotated[bool, typer.Option("--asc", help="Oldest first.")] = False,
+        sort: Annotated[
+            str,
+            typer.Option(
+                help="A column of the list, or total_return, sharpe_ratio, max_drawdown or trades; "
+                "a run without the figure is last."
+            ),
+        ] = "created",
+        asc: Annotated[bool, typer.Option("--asc", help="Oldest or smallest first.")] = False,
         since: Annotated[
             str | None,
             typer.Option(help="Only runs created on or after this UTC date or date and time."),

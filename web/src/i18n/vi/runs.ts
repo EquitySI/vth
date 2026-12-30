@@ -22,6 +22,9 @@ export const runs: Readonly<Record<string, string>> = {
   // the runs list with paper, and Compare
   "Alpha A to Z": "Alpha A đến Z",
   "Alpha Z to A": "Alpha Z đến A",
+  "Best total return": "Tổng lợi nhuận cao nhất",
+  "Worst total return": "Tổng lợi nhuận thấp nhất",
+  "Deepest drawdown": "Drawdown sâu nhất",
   "A paper session is not stored as a run yet": "Phiên paper chưa được lưu thành lượt chạy",
   "The list shows the session the app holds now, with its result so far. Open it to see the alpha or the strategy it runs.":
     "Danh sách cho thấy phiên mà ứng dụng đang giữ, với kết quả đến lúc này. Mở phiên để xem alpha hoặc chiến lược nó đang chạy.",
