@@ -40,7 +40,7 @@ from vector_trading.services.plugin_sources.raw_http import IMAGE_BYTES, README_
 
 __all__ = [
     "SOURCE", "Kept", "about", "catalog_kind", "find", "forget", "keep", "keep_change", "look",
-    "picture", "reading", "root", "title",
+    "needs_of_installed", "picture", "reading", "root", "title",
 ]  # fmt: skip
 
 #: What the asset route calls the copies: no source of a catalog has this id.
@@ -410,6 +410,23 @@ def find(text: str, command: str | None = None) -> tuple[Kept, ...]:
         if (kept := _kept(plugin, version)) is not None:
             found.append(replace(kept, current=index == 0))
     return tuple(found)
+
+
+def needs_of_installed(plugin_id: str, state: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What the installed package or dataset recipe ``plugin_id`` needs (``entry_facts.facts_of``),
+    from the manifest that was kept with it: nothing of it is imported or asked for. ``state`` is
+    its ``{version, commit}``. ``None`` when no manifest is kept, or it is that of another version
+    or commit, as after a change past vth."""
+    if not state or not state.get("version"):
+        return None
+    kept = next((one for one in find(plugin_id) if one.current), None)
+    if kept is None or (kept.version, kept.commit) != (state["version"], state.get("commit")):
+        return None
+    if kept.commit is None and (_source(kept.plugin) or {}).get("kind") != "folder":
+        return None
+    facts = entry_facts.kept_facts(catalog_kind(kept.plugin), _from_folder(kept.folder))
+    needs: dict[str, Any] | None = facts["needs"]
+    return needs
 
 
 def catalog_kind(plugin: names.Named) -> str:

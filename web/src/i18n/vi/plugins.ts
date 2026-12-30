@@ -1,6 +1,20 @@
 // Words of the plugins screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
+/** What a review counts as new, in every form: "1 host", "2 permissions and 1 host", "1 permission, 2 hosts and 1 credential". */
+function addedWords(): Record<string, string> {
+  const words = [["permission", "quyền"], ["host", "host"], ["credential", "thông tin đăng nhập"]] as const;
+  const forms = words.map(([en, vi]) => [["", ""], [`{n} ${en}`, `{} ${vi}`], [`{n} ${en}s`, `{} ${vi}`]] as const);
+  const join = (parts: readonly string[], and: string) => [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(and);
+  const found: Record<string, string> = {};
+  for (const a of forms[0]!) for (const b of forms[1]!) for (const c of forms[2]!) {
+    const some = [a, b, c].filter(([en]) => en !== "");
+    if (some.length > 0) found[join(some.map(([en]) => en), " and ")] = join(some.map(([, vi]) => vi), " và ");
+  }
+  return found;
+}
+
 export const plugins: Readonly<Record<string, string>> = {
+  ...addedWords(),
   // The JS plugins page and the marketplace as the real catalog reads them.
   "{n} installed": "{} đã cài",
   "{n} entries, {n} installed, {n} updates": "{} mục, {} đã cài, {} có bản mới",
@@ -121,6 +135,25 @@ export const plugins: Readonly<Record<string, string>> = {
   "It names no host.": "Không nêu máy chủ nào.",
   "Nothing: it is a file of settings.": "Không có: đây là một tệp cài đặt.",
   "The author names nothing.": "Tác giả không nêu gì.",
+  "The list is the author's statement; vth does not enforce it.": "Danh sách này là lời khai của tác giả; vth không bắt buộc gói tuân theo.",
+  // The list of what is installed, what a review calls new, and a withdrawn version (FINAL-7402).
+  "No plugin is installed": "Chưa cài plugin nào",
+  "Plugins that are not installed are in the Marketplace.": "Các plugin chưa cài nằm trong Marketplace.",
+  "Open the Marketplace": "Mở Marketplace",
+  "Some installed plugins could not be read": "Không đọc được một số plugin đã cài",
+  "The catalog does not list it, so it changes only on a terminal.": "Danh mục không có plugin này, nên chỉ đổi được nó trong terminal.",
+  "Update available": "Có bản cập nhật",
+  "Search id, name or owner": "Tìm theo id, tên hoặc chủ sở hữu",
+  "Clear search the marketplace": "Xóa tìm trong chợ plugin",
+  "Install a withdrawn version": "Cài một phiên bản đã rút",
+  "Install a withdrawn version {}": "Cài một phiên bản đã rút của {}",
+  "Roll back {} {n} to {n}": "Quay {} từ {} về {}",
+  "Roll back {} to {n}": "Quay {} về {}",
+  "Roll back {} to {n} ({})": "Quay {} về {} ({})",
+  "vth cannot compare with the installed version": "vth không so sánh được với phiên bản đã cài",
+  "The manifest of {n} cannot be read on this PC. This is all that {n} asks for:": "Không đọc được manifest của {} trên PC này. Đây là tất cả những gì {} xin:",
+  "I accept all that this version asks for": "Tôi chấp nhận mọi thứ phiên bản này xin",
+  "I accept the added permissions, hosts and credentials": "Tôi chấp nhận các quyền, host và thông tin đăng nhập được thêm",
   // The recipe of a dataset, and its downloads by hand (FINAL-6704).
   "{n} download from {n} hosts. Live feeds are never started.": "{} lượt tải từ {} máy chủ. Luồng dữ liệu trực tiếp không bao giờ được mở.",
   "{n} downloads from {n} hosts. Live feeds are never started.": "{} lượt tải từ {} máy chủ. Luồng dữ liệu trực tiếp không bao giờ được mở.",

@@ -12,12 +12,12 @@ import { stripText, type Job } from "./change";
 import { entryLines, InstallMethod } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
-import { actionFor, compareVersions, hasYanked, isClickable, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { actionFor, compareVersions, hasYanked, INSTALL_WITHDRAWN, isClickable, isWithdrawn, newestFirst, NO_TERMINAL, ownerOf, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
 import { Needs } from "./Needs";
 import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
-import { KindChip, OwnerBadge } from "./parts/Badges";
+import { KindChip, OwnerBadge, WithdrawnBadge } from "./parts/Badges";
 import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
 import { parseReadme } from "./parts/readme";
 import { placedPictures, Readme } from "./parts/Readme";
@@ -64,10 +64,11 @@ export function chosenOf(item: CatalogItem, requested: string | null): { row: Ca
   return row ? { row, missing: requested !== null && asked === null ? requested : null } : null;
 }
 
-/** The version dropdown: newest first, a withdrawn one only when it is the one shown or the one installed. */
+/** The version dropdown: newest first, a withdrawn one only when it is the one shown, the one installed or the one an install
+ * takes. */
 export function versionOptions(item: CatalogItem, chosen: string) {
   return newestFirst(item.versions)
-    .filter((row) => !row.yanked || row.version === chosen || row.version === item.current)
+    .filter((row) => !row.yanked || row.version === chosen || row.version === item.current || row.version === item.latest)
     .map((row) => {
       const marks = [row.version === item.latest ? "Latest" : null, row.version === item.current ? "Installed" : null].filter((mark): mark is string => mark !== null);
       return { value: row.version, label: row.version, hint: row.yanked ? "Withdrawn" : marks.length === 2 ? "Latest, installed" : marks[0] };
@@ -216,8 +217,14 @@ const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; t
 });
 
 function Standing({ item, broken }: { item: CatalogItem; broken: boolean }) {
-  const { label, tone, icon, dot } = STANDING_TEXT(item)[statusOf(item, broken)];
-  return <Badge label={label} tone={tone} icon={icon} dot={dot} />;
+  const status = statusOf(item, broken);
+  const { label, tone, icon, dot } = STANDING_TEXT(item)[status];
+  return (
+    <>
+      <Badge label={label} tone={tone} icon={icon} dot={dot} />
+      {status === "not_installed" && isWithdrawn(item) ? <WithdrawnBadge /> : null}
+    </>
+  );
 }
 
 function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; clickable: boolean; pair: boolean; pin: boolean; reason: string | null }) {
@@ -255,12 +262,12 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
                     <Button
                       fill
                       variant={row.yanked ? "secondary" : "primary"}
-                      label={`${LABEL[action]} ${row.version}${row.yanked ? " (withdrawn)" : ""}`}
+                      label={!item.installed && isWithdrawn(item) && row.version === item.latest ? INSTALL_WITHDRAWN : `${LABEL[action]} ${row.version}${row.yanked ? " (withdrawn)" : ""}`}
                       context={name}
                       disabled={pinnedUpdate}
                       onPress={() => context.onChange(action, item, row.version)}
                     />
-                  ) : context.broken.has(item.id) ? (
+                  ) : context.broken.has(item.id) && item.kind === "js" ? (
                     <Button fill variant="secondary" label="Install again" context={name} onPress={() => context.onChange("install", item, row.version)} />
                   ) : (
                     <Text size="sm" tone="muted">{`Version ${item.current ?? ""} is installed.`}</Text>

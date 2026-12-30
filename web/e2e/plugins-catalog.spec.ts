@@ -32,37 +32,48 @@ let base = "";
 
 test.describe.configure({ mode: "serial" });
 
-test.beforeAll(async () => {
-  work = mkdtempSync(join(tmpdir(), "vth-plugins-catalog-"));
-  if (!existsSync(join(root, "web", "dist", "index.html"))) {
-    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
-    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
-  }
+/** `plugin_catalog.py <folder> serve <port>` on a free port, once it answers `/healthz`. */
+async function start(folder: string, env: Record<string, string> = {}): Promise<{ child: ChildProcess; at: string }> {
   const port = await freePort();
-  server = spawn(python(), [join(here, "plugin_catalog.py"), work, "serve", String(port)], {
+  const child = spawn(python(), [join(here, "plugin_catalog.py"), folder, "serve", String(port)], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: root },
+    env: { ...process.env, PYTHONPATH: root, ...env },
     stdio: "ignore",
   });
-  base = `http://127.0.0.1:${port}`;
+  const at = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
-      if ((await fetch(`${base}/healthz`)).ok) return;
+      if ((await fetch(`${at}/healthz`)).ok) return { child, at };
     } catch {
       // not up yet
     }
     await new Promise((wait) => setTimeout(wait, 100));
   }
   throw new Error("the server did not answer /healthz");
+}
+
+async function stop(child: ChildProcess | undefined) {
+  if (child && child.exitCode === null) {
+    const gone = new Promise((done) => child.once("exit", done));
+    child.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
+test.beforeAll(async () => {
+  work = mkdtempSync(join(tmpdir(), "vth-plugins-catalog-"));
+  if (!existsSync(join(root, "web", "dist", "index.html"))) {
+    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
+  }
+  const started = await start(work);
+  server = started.child;
+  base = started.at;
 });
 
 test.afterAll(async () => {
-  if (server && server.exitCode === null) {
-    const gone = new Promise((done) => server?.once("exit", done));
-    server.kill("SIGTERM");
-    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
-    if (server.exitCode === null) server.kill("SIGKILL");
-  }
+  await stop(server);
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
@@ -164,9 +175,14 @@ test("the description draws no HTML: a <script> in it is gone, never run, and a 
 
 /** A command line of the page, run as typed by the CLI the person has, with `more` after it: its `data` and its stderr. */
 function run(line: string, ...more: string[]): { data: Record<string, unknown>; stderr: string } {
-  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), work, "cli", ...line.split(" ").slice(1), ...more, "--json"], {
+  return runIn(work, {}, line, ...more);
+}
+
+/** The same against the repository of `folder`. */
+function runIn(folder: string, env: Record<string, string>, line: string, ...more: string[]): { data: Record<string, unknown>; stderr: string } {
+  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), folder, "cli", ...line.split(" ").slice(1), ...more, "--json"], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: root },
+    env: { ...process.env, PYTHONPATH: root, ...env },
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -256,5 +272,55 @@ test("a phone (390 px) has no install control, on the list or on a detail", asyn
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(seen.outside()).toEqual([]);
     await page.close();
+  }
+});
+
+// ---- FINAL-7402: a plugin whose only version its author withdrew ----
+
+const SHOTS = "test-results/plugins-7402";
+
+test("a withdrawn plugin is marked on its card and its page, and its command is one the CLI accepts", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const releases = { VTH_E2E_RELEASES: "1" };
+  const folder = mkdtempSync(join(tmpdir(), "vth-plugins-withdrawn-"));
+  const own = await start(folder, releases);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    for (const [locale, badge, note, versions, needs] of [
+      ["en", "Withdrawn", "Not installed", "Versions of kimnt93/old-split", "It names no host. The list is the author's statement; vth does not enforce it."],
+      ["vi", "Đã rút", "Chưa cài", "Các phiên bản của kimnt93/old-split", "Không nêu máy chủ nào. Danh sách này là lời khai của tác giả; vth không bắt buộc gói tuân theo."],
+    ] as const) {
+      await page.goto(`${own.at}/plugins/marketplace?kind=execution`);
+      await page.evaluate((value) => localStorage.setItem("vt-locale", value), locale);
+      await page.reload();
+      const card = row(page, "Old split orders");
+      await expect(card.getByText(badge, { exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(card.getByText(note, { exact: true })).toBeVisible();
+      await expect(row(page, "TWAP orders").getByText(badge, { exact: true })).toHaveCount(0);
+      await expect(card).toContainText("vth plugins install kimnt93/old-split --version 1.0.0 --allow-yanked");
+      await page.screenshot({ path: `${SHOTS}/withdrawn-card-${locale}.png` });
+      await page.goto(`${own.at}/plugins/marketplace?item=kimnt93.old-split`);
+      await expect(page.getByRole("heading", { level: 1, name: "kimnt93/old-split", exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(badge, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(needs)).toBeVisible({ timeout: 30_000 }); // the entry was read
+      await expect.poll(async () => (await pictures(page)).every((one) => one.loaded)).toBe(true);
+      await page.screenshot({ path: `${SHOTS}/withdrawn-page-${locale}.png` });
+      const table = page.getByRole("table", { name: versions });
+      await expect(table.getByRole("row").filter({ hasText: "1.0.0" })).toContainText(badge);
+      await table.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/withdrawn-versions-${locale}.png` });
+    }
+    await page.evaluate(() => localStorage.setItem("vt-locale", "en"));
+    await page.reload();
+    const line = (await page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true }).innerText()).trim();
+    expect(line).toBe("vth plugins install kimnt93/old-split --version 1.0.0 --allow-yanked");
+    const answer = runIn(folder, releases, line, "--dry-run");
+    expect(answer.data, answer.stderr).toMatchObject({ status: "dry_run", name: "kimnt93.old-split" });
+    // Without the option of the page's command the terminal refuses it.
+    expect(runIn(folder, releases, line.replace(" --allow-yanked", ""), "--dry-run").data).toEqual({});
+    await page.close();
+  } finally {
+    await stop(own.child);
+    rmSync(folder, { recursive: true, force: true });
   }
 });

@@ -46,12 +46,20 @@ All paths are under `/api/v1/plugins`.
 reads the files of the version with git, at the commit of its release (at the head of the repository
 when the catalog names no commit), runs every install check and installs nothing. The `review` names
 the plugin, `from_version` and `to_version`, the full `commit` the files were read at, the
-repository (`source_url`), the manifest, what an update adds (`widened`: new permissions and
-`connect` origins), `yanked`, the file count and size. `runs_code` is false for a JS plugin (it runs
+repository (`source_url`), the manifest, what the version adds (`widened` and `compared`, below),
+`yanked`, the file count and size. `runs_code` is false for a JS plugin (it runs
 in the page's sandbox), a profile and a dataset, and true for a Python package. For a package,
 profile or dataset, `manifest` is the dry run's (`[tool.vth]`, the profile's `market_id`, the
-dataset's `hosts`), `widened` lists every host and credential of the new version, and `files` and
-`size_bytes` are 0.
+dataset's `hosts`), and `files` and `size_bytes` are 0.
+
+`widened` names the permissions, hosts (the `connect` origins of a JS plugin) and credentials that the
+new version asks for and the installed one does not. An update, or a way back, that adds nothing has
+three empty lists; a first install lists all of them. For a package or a dataset, the manifest of the
+installed version is the copy that vth keeps with it, taken only when its version and commit are
+those that are installed: the package is not imported and nothing more is downloaded. When it cannot
+be read (a version installed before vth kept it, or changed with another tool), `compared` is false
+and `widened` lists all that the new version asks for, which does not mean that it is new. In every
+other review `compared` is true.
 
 The review of a package's `remove` also has `accounts`: the connector accounts (`<connector>:<account>`)
 that become unavailable, the ones `vth plugins remove` names. Their stored credentials stay until

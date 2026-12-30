@@ -76,10 +76,10 @@ function watch(page: Page) {
   };
 }
 
-async function plugins(browser: Browser, at = "/plugins") {
+async function plugins(browser: Browser) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const seen = watch(page);
-  await page.goto(`${base}${at}`);
+  await page.goto(`${base}/plugins`);
   await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
   // The left bar lists the installed plugin by its title too: the catalog is in the page.
   await expect(page.getByRole("main").getByText("Yahoo chart", { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -87,6 +87,20 @@ async function plugins(browser: Browser, at = "/plugins") {
 }
 
 const row = (page: Page, title: string) => page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
+
+/** The Marketplace: a plugin that is not installed is there, not on the Plugins page (FINAL-7402). */
+async function market(browser: Browser) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const seen = watch(page);
+  await page.goto(`${base}/plugins/marketplace`);
+  await expect(card(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
+  return { page, seen };
+}
+
+const card = (page: Page, title: string) => page.getByRole("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+
+/** The list of what is installed, in the same tab: the requests of `page` stay counted. */
+const toInstalled = (page: Page) => page.goto(`${base}/plugins`);
 
 /** The installed versions in the plugin folder of the fixture: `<owner>/<name>/<version>`. */
 function folder(owner: string, name: string): string[] {
@@ -108,18 +122,18 @@ async function confirm(page: Page, main: RegExp, done: string) {
 }
 
 test("install at the latest: the review shows the hosts, what it sends and the commit, and only its button applies", async ({ browser }) => {
-  // Nothing is installed yet, so the plain address opens the marketplace; one that asks for more keeps the list.
+  // Nothing is installed yet, so the plain address opens the marketplace.
   const first = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await first.goto(`${base}/plugins`);
   await expect(first).toHaveURL(/\/plugins\/marketplace$/, { timeout: 30_000 });
   await first.close();
-  const { page, seen } = await plugins(browser, "/plugins?show=yanked");
+  const { page, seen } = await market(browser);
   // Where the plugins come from, and when the catalog was checked.
   await expect(page.getByText(/^Checked (just now|\d+ (min|h|days) ago) from$/)).toBeVisible();
   await expect(page.getByText("https://github.com/test/community", { exact: true }).first()).toBeVisible();
   // The server gives the hash of the index file and no commit, so none is named.
   await expect(page.getByText("at commit", { exact: true })).toHaveCount(0);
-  await row(page, "Yahoo chart").getByRole("button", { name: "Install yahoo-chart" }).click();
+  await card(page, "Yahoo chart").getByRole("button", { name: "Install yahoo-chart" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Install yahoo-chart 1.1.0" })).toBeVisible();
   await expect(dialog.getByText("Official - EquitySI").first()).toBeVisible();
@@ -130,6 +144,7 @@ test("install at the latest: the review shows the hosts, what it sends and the c
   expect(seen.applies()).toBe(0);
   await confirm(page, /^Install yahoo-chart 1\.1\.0 \([0-9a-f]{7}\)$/, "Installed yahoo-chart 1.1.0");
   expect(seen.applies()).toBe(1);
+  await toInstalled(page);
   await expect(row(page, "Yahoo chart").getByText("Up to date")).toBeVisible({ timeout: 30_000 });
   expect(folder("equitysi", "yahoo-chart")).toEqual(["1.1.0"]);
   expect(seen.outside()).toEqual([]);
@@ -154,27 +169,28 @@ test("a JS plugin that does not load reads Does not load, with Install again", a
 });
 
 test("Cancel changes nothing", async ({ browser }) => {
-  const { page, seen } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" }).click();
+  const { page, seen } = await market(browser);
+  await card(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/^[0-9a-f]{40}$/)).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/\/plugins$/);
+  await expect(page).toHaveURL(/\/plugins\/marketplace$/);
   expect(seen.applies()).toBe(0);
   expect(folder("kimnt93", "dnse-data")).toEqual([]);
   await page.reload();
-  await expect(row(page, "DNSE data").getByText("Not installed").first()).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, "DNSE data").getByText("Not installed").first()).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
 
 test("install another plugin at a chosen version", async ({ browser }) => {
-  const { page, seen } = await plugins(browser);
-  await row(page, "DNSE data").getByRole("button", { name: "Version of kimnt93/dnse-data" }).click();
+  const { page, seen } = await market(browser);
+  await card(page, "DNSE data").getByRole("button", { name: "Version of kimnt93/dnse-data" }).click();
   await page.getByRole("menuitem", { name: /^1\.1\.0/ }).click();
   await confirm(page, /^Install kimnt93\/dnse-data 1\.1\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/dnse-data 1.1.0");
   expect(seen.applies()).toBe(1);
   expect(folder("kimnt93", "dnse-data")).toEqual(["1.1.0"]);
+  await toInstalled(page);
   await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
@@ -200,7 +216,7 @@ test("roll back to the version in the plugin folder, with no download", async ({
   await page.getByRole("menuitem", { name: /^1\.1\.0/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/^No download: this version is in the plugin folder already/)).toBeVisible({ timeout: 30_000 });
-  await confirm(page, /^Use kimnt93\/dnse-data 1\.1\.0/, "Now using kimnt93/dnse-data 1.1.0");
+  await confirm(page, /^Roll back kimnt93\/dnse-data to 1\.1\.0/, "Now using kimnt93/dnse-data 1.1.0");
   await expect(row(page, "DNSE data").getByRole("button", { name: "Update to 1.2.0 kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
@@ -212,8 +228,10 @@ test("remove", async ({ browser }) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 30_000 });
   await confirm(page, /^Remove kimnt93\/dnse-data$/, "Removed kimnt93/dnse-data");
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "DNSE data")).toHaveCount(0, { timeout: 30_000 });
   expect(folder("kimnt93", "dnse-data")).toEqual([]);
+  await page.goto(`${base}/plugins/marketplace`);
+  await expect(card(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });
 
@@ -254,7 +272,7 @@ test("the starter groups are one button, and a plugin the catalog does not list 
 
 test("a PC with a mouse at 1024 px keeps the install control", async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
-  await page.goto(`${base}/plugins`);
-  await expect(row(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
+  await page.goto(`${base}/plugins/marketplace`);
+  await expect(card(page, "DNSE data").getByRole("button", { name: "Install kimnt93/dnse-data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });

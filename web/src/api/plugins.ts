@@ -228,6 +228,8 @@ export interface ChangeReview {
   source_url: string | null;
   manifest: { permissions?: string[]; connect?: string[]; hosts?: string[]; sends?: string; host_api?: number; credentials?: string[] } | null;
   widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
+  /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
+  compared?: boolean | undefined;
   yanked: boolean;
   runs_code: boolean;
   files: number;

@@ -2,21 +2,13 @@ import type { ReactNode } from "react";
 import type { CatalogItem, EntryNeeds } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { Heading, Stack, Text } from "../../design/primitives";
-import { permissionText } from "./change";
+import { permissionText, reachOf } from "./change";
 import { familyOf } from "./model";
-import { HostChips, IconLine, Quote } from "./parts/Hosts";
+import { HostList, IconLine, Quote } from "./parts/Hosts";
 
 // What a plugin needs (FINAL-6703): the hosts, the permissions, the credentials and what it sends, from the manifest of the
 // version on the page. `needs` is null when that manifest is not known; then the hosts and the permissions of the catalog
 // line stand here, which are those of the latest version, and the page says so.
-
-/** "Connects to" with no host. Only a page is held back by its sandbox; the list of a package is what its author says. */
-const NO_HOST = {
-  js: "Nothing: it cannot reach the internet.",
-  python: "It names no host. The list is the author's statement; vth does not enforce it.",
-  dataset: "It names no host.",
-  profile: "Nothing: it is a file of settings.",
-} as const;
 
 export function Needs({ item, needs }: { item: CatalogItem; needs: EntryNeeds | null }) {
   const family = familyOf(item.kind);
@@ -31,7 +23,7 @@ export function Needs({ item, needs }: { item: CatalogItem; needs: EntryNeeds | 
         </Text>
       )}
       <Part title="Connects to">
-        {hosts.length === 0 ? <Text>{known ? NO_HOST[family] : "The catalog lists no host."}</Text> : <HostChips label={`${shownName(item.id, item.tier)} connects to`} origins={hosts} stacked />}
+        <HostList label={`${shownName(item.id, item.tier)} connects to`} hosts={hosts} reach={known ? reachOf(item.kind) : { ...reachOf(item.kind), none: "The catalog lists no host." }} />
       </Part>
       {family === "js" ? (
         <Part title="Permissions">

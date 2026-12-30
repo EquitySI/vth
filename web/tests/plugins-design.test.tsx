@@ -136,11 +136,11 @@ describe("the list", () => {
   });
 
   it("strikes a withdrawn version in the version menu", async () => {
-    view(fakeApi(), "/plugins?show=yanked");
+    view(fakeApi({ catalog: listing([{ ...DNSE, installed: true, current: "1.2.0" }]) }), "/plugins?show=yanked");
     fireEvent.click(await screen.findByRole("button", { name: "Version of kimnt93/dnse-data" }));
     const old = screen.getByRole("menuitem", { name: /^1\.0\.0/ });
     expect(old.querySelector("[data-struck]")).toHaveTextContent("1.0.0");
-    expect(screen.getByRole("menuitem", { name: /^1\.2\.0/ }).querySelector("[data-struck]")).toBeNull();
+    expect(screen.getByRole("menuitemcheckbox", { name: /^1\.2\.0/ }).querySelector("[data-struck]")).toBeNull();
   });
 
   it("names the repository in its line", async () => {
