@@ -321,7 +321,7 @@ describe("the rules of the change flow", () => {
 describe("the Run card", () => {
   it("loading: a loading part with its name until `live slot` answers", async () => {
     open("/live/accounts?account=fake:main");
-    expect(await screen.findByRole("status", { name: /Loading what runs/ })).toBeInTheDocument();
+    await screen.findByRole("status", { name: /Loading what runs/ });
     await runCard();
   });
 

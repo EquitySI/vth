@@ -120,8 +120,8 @@ describe("the system menu (SH-11)", () => {
     expect(pages).toEqual(["Settings", "Devices", "Workers", "Plugin manager", "Tutorial"]);
   });
 
-  it("SH-17: the app's menu is the theme and the language only", () => {
-    expect(systemMenu(VIEW, "auto", "en", "app").groups.map((group) => group.id)).toEqual(["theme", "language"]);
+  it("has the theme and the language beside the pages: the app has them in its Settings", () => {
+    expect(systemMenu(VIEW, "auto", "en", "pc").groups.map((group) => group.id)).toEqual(["pages", "find", "theme", "language"]);
   });
 });
 

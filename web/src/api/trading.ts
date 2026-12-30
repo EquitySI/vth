@@ -5,7 +5,7 @@
  *  an account in status `needs_auth` is never read. Money stays the string the command wrote, and the sums are
  *  exact: `BigInt` over the decimal strings, never a float. */
 import { ApiError as DesignError } from "../design/contract/common";
-import type { AccountHead } from "../design/contract/connectors";
+import type { AccountHead, UnknownFigures } from "../design/contract/connectors";
 import type {
   AccountAnswer,
   AccountLog,
@@ -34,6 +34,7 @@ import {
   accountOrders,
   accountSnapshot,
   accountStatus,
+  accountWithDay,
   listAccounts,
   ordersApi,
 } from "./connectors";
@@ -278,7 +279,8 @@ export async function accountReads(key: string, parts: ReadParts = ALL_PARTS, st
     return NOT_READ(key, known);
   }
   const [snapshot, orders, fills] = await Promise.all([
-    parts.snapshot ? viewed(() => accountSnapshot(key), "connectors account") : null,
+    // Live alone reads the snapshot and the orders, and it alone shows the day: the day costs more reads of the venue.
+    parts.snapshot ? viewed(() => (parts.orders ? accountWithDay(key) : accountSnapshot(key)), "connectors account") : null,
     parts.orders ? viewed(() => accountOrders(key), "connectors orders") : null,
     parts.fills ? viewed(() => accountFills(key), "connectors fills") : null,
   ]);
@@ -300,6 +302,11 @@ const positionOf = (account: string, position: Snapshot["positions"][number]): T
   avg_price: position.avg_price,
   market_price: position.market_price,
   market_value: position.market_value,
+  notional: position.notional,
+  unrealized_pnl: position.unrealized_pnl,
+  mark_at: position.mark_at,
+  average_source: position.average_source,
+  unknown: position.unknown,
 });
 
 /** What one account's reads mean for the three views. A part that was not read leaves its figures null. */
@@ -308,6 +315,7 @@ export function answerOf(key: string, reads: AccountReads): AccountAnswer {
   return {
     currency: reads.snapshot?.currency ?? null,
     equity: reads.snapshot?.equity ?? null,
+    day: reads.snapshot?.day ?? null,
     positions: reads.snapshot ? reads.snapshot.positions.map((position) => positionOf(key, position)) : null,
     orders,
     last_order: reads.history ? lastOrderOf(reads.history as AuditRow[]) : null,
@@ -381,6 +389,11 @@ export interface SymbolPosition {
   qty: string;
   avg_price: string | null;
   market_value: string | null;
+  // The mark and the profit over the accounts (Spec 33 section 10.3); an older vth leaves them out.
+  market_price?: string | null | undefined;
+  mark_at?: string | null | undefined;
+  unrealized_pnl?: string | null | undefined;
+  unknown?: UnknownFigures | undefined;
   accounts: string[];
 }
 

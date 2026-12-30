@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 export type Pref = "auto" | "light" | "dark";
 const KEY = "vt-theme";
 
+/** What was picked and the browser did not keep (its storage is blocked or full): it counts until the page closes. */
+let unkept: Pref | null = null;
+
 const read = (): Pref => {
+  if (unkept !== null) return unkept;
   try {
     const v = localStorage.getItem(KEY);
     return v === "light" || v === "dark" ? v : "auto";
@@ -19,8 +23,9 @@ export function applyTheme(pref: Pref): void {
   try {
     if (pref === "auto") localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, pref);
+    unkept = null;
   } catch {
-    /* private window: the choice lasts for this page only */
+    unkept = pref;
   }
   window.dispatchEvent(new Event("vt-theme"));
 }

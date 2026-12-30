@@ -4,8 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 // Command palette, and a link to `/plugins` or `/plugins/js/<name>` opens Home. A touch-only device (a coarse pointer,
 // no fine one, nothing that hovers) is a phone or a tablet at any width, an iPad at 1 024 px too (PLG-46). At 1280 px,
 // and at 1 024 px with a mouse, both are there (the plugin pages themselves are in system-pages.spec.ts and
-// plugins-js.spec.ts). Below 1 024 px the web is the app (SH-13, SH-14): Chat and Agents and a menu of the theme and
-// the language, every other address landing on Chat.
+// plugins-js.spec.ts). Below 1 024 px the web is the app (SH-13): Chat, Agents and Settings, with no menu, every other
+// address landing on Chat.
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
 const systemMenu = (page: Page) => page.getByRole("button", { name: /^System/ });
@@ -39,10 +39,14 @@ for (const [device, width, height, touch] of [
         await expect(page).toHaveURL(/\/chat$/);
         await expect(sidebar(page).getByRole("button", { name: "Agents" })).toBeVisible();
         await expect(page.getByRole("link", { name: /Plugins/ })).toHaveCount(0);
-        await sidebar(page).getByRole("button", { name: /Menu/ }).click();
-        await expect(page.getByRole("menuitemcheckbox", { name: "Dark" })).toBeVisible();
-        await expect(page.getByRole("menuitem", { name: /^Plugin/ })).toHaveCount(0);
-        await page.keyboard.press("Escape");
+        // More of a phone and Arrange of a tablet list every place, and Settings every page of its own: neither has Plugins.
+        await sidebar(page).getByRole("button", { name: width < 700 ? "More" : "Arrange" }).click();
+        const sheet = page.getByRole("dialog", { name: width < 700 ? "More" : "Arrange" });
+        await expect(sheet.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+        await expect(page.getByText(/Plugin/)).toHaveCount(0);
+        await sheet.getByRole("button", { name: "Settings", exact: true }).click();
+        await expect(page.getByRole("button", { name: /^Appearance/ })).toBeVisible();
+        await expect(page.getByText(/Plugin/)).toHaveCount(0);
         await page.keyboard.press("Control+k");
         await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
         return;

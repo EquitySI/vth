@@ -8,6 +8,11 @@ everything in one SQLite file. The file is also the control channel: ``pause``, 
 A session of a saved strategy version (Spec 40 section 10.1) is the same loop with the members'
 netted target in place of the alpha's weights; it also keeps each member's weighted target.
 
+A bar of a symbol with a bad price (NaN, infinite, zero or negative; :func:`bad_prices`) is not
+taken: it is not stored, the alpha and the simulator do not see it, and the symbol counts as
+without a bar at that time (Spec 08 section 4.2, REC-R4). The other symbols trade on, and the event
+``BAD_PRICE`` names the prices.
+
 Restart works by replay: the file keeps every processed bar and every decision, so a new
 process steps a fresh simulator through them (no alpha calls) and arrives at the same account,
 risk state and order ids. A bar that was already processed is never decided twice.
@@ -24,12 +29,13 @@ single bar; ``vth signal`` and ``vth live run`` both use it.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import time as _time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -40,7 +46,7 @@ import polars as pl
 
 from vector_trading import _core
 from vector_trading.cli import metrics_line
-from vector_trading.errors import CancelledError, ConfigError, PaperError
+from vector_trading.errors import CancelledError, ConfigError, DataError, PaperError
 from vector_trading.host import evaluate
 from vector_trading.services import alerts as alerts_service
 from vector_trading.services import backtest as backtest_service
@@ -265,6 +271,37 @@ class Batch:
     rows: list[tuple[str, float, float, float, float, float]]
 
 
+#: The prices of a bar, in the order of a row.
+PRICES = ("open", "high", "low", "close")
+
+
+def bad_prices(prices: Iterable[float]) -> dict[str, str]:
+    """The bad ones of the ``open, high, low, close`` of a bar, as text (JSON has no NaN): a price
+    has to be finite and above zero. An order fills at the open, a stop reads the high and the
+    low, and a decision is made at the close, so one bad price makes the bar unusable."""
+    return {
+        name: str(price)
+        for name, price in zip(PRICES, prices, strict=True)
+        # A price that is not there at all is a fault of the data, which the panel check names.
+        if price is not None and not (math.isfinite(price) and price > 0)
+    }
+
+
+def _stored_good(row: sqlite3.Row) -> bool:
+    """Whether a row of ``bars`` has good prices. A state file from before bad prices were left out
+    can hold one, and SQLite keeps a NaN as NULL."""
+    prices = [row[name] for name in PRICES]
+    return None not in prices and not bad_prices(prices)
+
+
+def _without_bad(batch: Batch) -> tuple[Batch, dict[str, dict[str, str]]]:
+    """The batch without the bars that have a bad price, and those prices by symbol."""
+    bad = {row[0]: found for row in batch.rows if (found := bad_prices(row[1:5]))}
+    if not bad:
+        return batch, bad
+    return Batch(batch.time, [row for row in batch.rows if row[0] not in bad]), bad
+
+
 class DatasetFeed:
     """Bars of a dataset file: the history before ``start``, then the later bars in order.
 
@@ -478,6 +515,85 @@ class PaperOptions:
     strategy: str | None = None
 
 
+#: The time of a bar and its bad prices, as :func:`bad_prices` names them.
+BadBar = tuple[datetime, dict[str, str]]
+
+
+def load_priced(
+    settings: Settings, dataset_id: str, profile: Any = None
+) -> tuple[Any, dict[str, list[BadBar]]]:
+    """The panel of a dataset without the bars that have a bad price, and those bars by symbol,
+    oldest first. A dataset with good prices is read by ``load_panel`` alone. Every other fault is
+    refused as ``load_panel`` refuses it, also when it is in a bar that is left out."""
+    market = {} if profile is None else {"profile": profile}
+    try:
+        return data_service.load_panel(settings, dataset_id, **market), {}
+    except DataError:
+        frame = data_service.read_frame(settings, dataset_id)
+        if not _only_prices_can_be_bad(frame):
+            raise
+        good = pl.all_horizontal(
+            pl.col(name).cast(pl.Float64).is_between(0, math.inf, closed="none") for name in PRICES
+        )
+        left_out = frame.filter(~good).sort("datetime")
+        if left_out.is_empty():
+            raise
+        bad: dict[str, list[BadBar]] = defaultdict(list)
+        for when, symbol, *prices in left_out.select("datetime", "symbol", *PRICES).iter_rows():
+            at = when if when.tzinfo else when.replace(tzinfo=UTC)
+            bad[symbol].append((at.astimezone(UTC), bad_prices(prices)))
+        return data_service.to_panel(frame.filter(good), None, profile), dict(bad)
+
+
+def _only_prices_can_be_bad(frame: pl.DataFrame) -> bool:
+    """Whether every row has a time, a symbol and prices that are numbers, and no bar is there
+    twice. Taking a row out would hide such a fault; ``to_panel`` checks the rows that stay."""
+    needed = ["datetime", "symbol", *PRICES]
+    return (
+        set(needed) <= set(frame.columns)
+        and isinstance(frame["datetime"].dtype, pl.Datetime)
+        and frame["symbol"].dtype == pl.String
+        and all(frame[name].dtype.is_numeric() for name in PRICES)
+        and not any(frame[name].null_count() for name in needed)
+        and not (frame["symbol"] == "").any()
+        and not frame.select("symbol", "datetime").is_duplicated().any()
+    )
+
+
+def newest_bar(panel: Any, bad: Mapping[str, list[BadBar]]) -> datetime | None:
+    """The newest bar time of a dataset, also when no symbol has a good price there."""
+    times = [when for bars in bad.values() for when, _ in bars]
+    return max([panel.end, *times], default=None) if panel.end is not None else None
+
+
+def only_bad(panel: Any, bad: Mapping[str, list[BadBar]], bar: datetime) -> list[str]:
+    """The bad prices at ``bar`` when no symbol has a good price there, so that nothing can be
+    decided. Empty when some symbol has a good one, and when ``bar`` is not in the dataset."""
+    here = [
+        f"{symbol} {name} {price}"
+        for symbol, bars in sorted(bad.items())
+        for when, prices in bars
+        if when == bar
+        for name, price in prices.items()
+    ]
+    return here if here and panel.slice_time(None, bar).end != bar else []
+
+
+def bad_until(bad: Mapping[str, list[BadBar]], bar: datetime) -> dict[str, list[BadBar]]:
+    """The bars of ``bad`` that a decision at ``bar`` left out."""
+    found = {symbol: [one for one in bars if one[0] <= bar] for symbol, bars in bad.items()}
+    return {symbol: bars for symbol, bars in found.items() if bars}
+
+
+def undecided(
+    alpha: str, profile: str, bar: datetime, panel: Any, bad: Mapping[str, list[BadBar]]
+) -> SignalBar:
+    """The answer at a bar where no symbol has a good price: no target and no order."""
+    latest = newest_bar(panel, bad) or bar
+    left_out = bad_until(bad, bar)
+    return SignalBar(bar, alpha, profile, [], [], [], {}, panel.interval, latest, left_out)
+
+
 @dataclass(frozen=True)
 class SignalBar:
     """One closed bar of the signal path: the targets, the intents and the prices behind them."""
@@ -491,6 +607,8 @@ class SignalBar:
     closes: dict[str, float]
     interval: str
     latest: datetime
+    #: The bars up to this one that were left out for a bad price, by symbol, oldest first.
+    bad: dict[str, list[BadBar]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """The ``vt.signal.v1`` data: exactly the keys ``vth signal`` has always written."""
@@ -517,6 +635,7 @@ def signal_bar(
     bar: datetime | None = None,
     max_order_value: float | None = None,
     max_orders_per_bar: int | None = None,
+    leave_out_bad: bool = False,
 ) -> SignalBar:
     """Targets and order intents for one closed bar; shared by ``signal`` and ``live run``.
 
@@ -524,6 +643,10 @@ def signal_bar(
     bar's close. ``bar`` defaults to the newest bar and must name an existing bar end. The order
     limits are the Rust ``Simulator`` checks: ``vth signal`` passes neither and is unchanged,
     ``vth live run`` passes both.
+
+    A dataset with a bad price is refused, or with ``leave_out_bad`` (``vth live run``) read
+    without the bars that have one; ``SignalBar.bad`` names them. When no symbol has a good price
+    at the bar, nothing is decided there: an earlier bar never takes its place.
     """
     if not alpha:
         raise ConfigError("name an alpha with --alpha.")
@@ -538,10 +661,15 @@ def signal_bar(
     spec = backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     market = profile_service.get_profile(settings, profile)
-    panel = data_service.load_panel(settings, dataset_id, profile=market)
+    bad: dict[str, list[BadBar]] = {}
+    if leave_out_bad:
+        panel, bad = load_priced(settings, dataset_id, market)
+    else:
+        panel = data_service.load_panel(settings, dataset_id, profile=market)
     latest = panel.end
     if latest is None:
         raise ConfigError(f"dataset '{dataset_id}' has no bars.")
+    latest = newest_bar(panel, bad) or latest
     if bar is not None:
         if bar.tzinfo is None:
             bar = bar.replace(tzinfo=UTC)
@@ -550,6 +678,10 @@ def signal_bar(
             raise ConfigError(
                 f"bar {_iso(bar)} is after the newest bar {_iso(latest)} of '{dataset_id}'."
             )
+    decision = latest if bar is None else bar
+    if only_bad(panel, bad, decision):
+        return undecided(spec.name, profile, decision, panel, bad)
+    if bar is not None:
         panel = panel.slice_time(None, bar)
         if panel.end != bar:
             raise ConfigError(
@@ -612,6 +744,7 @@ def signal_bar(
         closes={symbol: row[3] for symbol, row in bars.items()},
         interval=panel.interval,
         latest=latest,
+        bad=bad_until(bad, last),
     )
 
 
@@ -628,6 +761,24 @@ def _log_event(
         "INSERT INTO events (at, code, details) VALUES (?, ?, ?)",
         (at or _iso(datetime.now(UTC)), code, json.dumps(details, default=str)),
     )
+
+
+def _say_bad_prices(say: Emit, when: datetime, bad: dict[str, dict[str, str]]) -> None:
+    named = "; ".join(
+        f"{symbol} ({', '.join(f'{name} {price}' for name, price in prices.items())})"
+        for symbol, prices in sorted(bad.items())
+    )
+    say("notice", {"message": f"bar {_iso(when)} has a bad price and counts as missing: {named}"})
+
+
+def _log_bad_prices(
+    conn: sqlite3.Connection, when: datetime, bad: dict[str, dict[str, str]]
+) -> None:
+    """Name the bad prices of one bar time, once: a restart may be given the same bar again."""
+    stamp = _iso(when)
+    asked = "SELECT 1 FROM events WHERE code = 'BAD_PRICE' AND at = ?"
+    if conn.execute(asked, (stamp,)).fetchone() is None:
+        _log_event(conn, "BAD_PRICE", {"datetime": stamp, "prices": bad}, stamp)
 
 
 def _fingerprint(opts: PaperOptions, feed: str, interval: str) -> dict[str, Any]:
@@ -833,7 +984,13 @@ def _run_session(
         past = feed.history()
         for first in range(0, len(past), HISTORY_BARS):
             _begin(conn)
-            for old in past[first : first + HISTORY_BARS]:
+            for given in past[first : first + HISTORY_BARS]:
+                old, bad = _without_bad(given)
+                if bad:
+                    _say_bad_prices(say, old.time, bad)
+                    _log_bad_prices(conn, old.time, bad)
+                if not old.rows:
+                    continue
                 _remember(buffer, old, opts.buffer_bars)
                 if _iso(old.time) not in processed:
                     _store_bar(conn, old)
@@ -845,19 +1002,23 @@ def _run_session(
         stopping = False
         waiting = _Waiting(conn, db_path, sim, clock, say)
         feed.over = waiting.over
-        for batch in feed.batches(cancel):
+        for given in feed.batches(cancel):
             cancel.check()
-            stamp = _iso(batch.time)
+            stamp = _iso(given.time)
             if stamp in processed or stamp <= last_seen:
                 continue  # already traded, or not newer than a bar already taken
             last_seen = stamp
-            _remember(buffer, batch, opts.buffer_bars)
+            batch, bad = _without_bad(given)
+            if bad:
+                _say_bad_prices(say, batch.time, bad)
+            if batch.rows:
+                _remember(buffer, batch, opts.buffer_bars)
             closes = {row[0]: row[4] for row in batch.rows}
             if tally is not None:
                 tally.settle(closes)
             # The alpha runs without the write lock: only a bar that may trade needs it.
             stale = opts.realtime and clock() - batch.time > timedelta(seconds=2 * interval_s)
-            ready = len(buffer) >= min_bars
+            ready = bool(batch.rows) and len(buffer) >= min_bars
             decides = ready and not stale and _control(conn, db_path).state == "running"
             weights: dict[str, float] = {}
             targets: dict[str, dict[str, float]] = {}
@@ -883,6 +1044,8 @@ def _run_session(
                 stopping, session.stopped_by = True, control.by
                 break
             _store_bar(conn, batch)
+            if bad:
+                _log_bad_prices(conn, batch.time, bad)
             if control.clear_breaker:
                 sim.clear_halt()
                 conn.execute("UPDATE control SET clear_breaker = 0 WHERE id = 1")
@@ -997,8 +1160,9 @@ def _persist_targets(
 def _replay_tally(conn: sqlite3.Connection, tally: Any) -> None:
     """Count the contributions of the stored bars again (no alpha calls)."""
     closes: dict[str, dict[str, float]] = defaultdict(dict)
-    for r in conn.execute("SELECT datetime, symbol, close FROM bars"):
-        closes[r["datetime"]][r["symbol"]] = r["close"]
+    for r in conn.execute("SELECT datetime, symbol, open, high, low, close FROM bars"):
+        if _stored_good(r):
+            closes[r["datetime"]][r["symbol"]] = r["close"]
     equity = dict(conn.execute("SELECT datetime, equity FROM equity").fetchall())
     targets: dict[str, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
     for r in conn.execute("SELECT datetime, member, symbol, target FROM member_targets"):
@@ -1089,7 +1253,8 @@ def _replay(
     rows = conn.execute("SELECT * FROM bars ORDER BY datetime, symbol").fetchall()
     by_time: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for r in rows:
-        by_time[r["datetime"]].append(r)
+        if _stored_good(r):
+            by_time[r["datetime"]].append(r)
     decided = {
         r["datetime"]: bool(r["decided"])
         for r in conn.execute("SELECT datetime, decided FROM equity").fetchall()

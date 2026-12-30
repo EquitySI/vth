@@ -1,12 +1,13 @@
 import type { PositionsBySymbol } from "../../api/trading";
 import type { ScreenState } from "../../design/contract/common";
-import type { TradingPosition, TradingRows } from "../../design/contract/trading";
-import { CellIndent, CellLine, CellLink, CellText, CellToggle, DataTable, EmptyState, ListToolbar, Notice, Segmented, Skeleton, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
+import type { TradingAccount, TradingPosition, TradingRows } from "../../design/contract/trading";
+import { CellIndent, CellLine, CellLink, CellText, CellToggle, DataTable, EmptyState, HintButton, ListToolbar, Notice, Segmented, Skeleton, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TradingPage } from "../trading-shared/Page";
 import { positionRowKey } from "../trading-shared/changes";
 import { NothingRead, Unread, coverage, waitingFor } from "../trading-shared/Unread";
-import { NOT_YET, NOT_YET_WHY, amount, withCurrency } from "../trading-shared/words";
+import { PnlFigure } from "../trading-live/TradingLiveView";
+import { NOT_ALL_READ, NO_AVERAGE, amount, answered, markLines, signed, sumReason, sumsText, withCurrency } from "../trading-shared/words";
 import {
   NO_POSITION_FILTERS,
   accountRows,
@@ -14,6 +15,7 @@ import {
   filterSymbols,
   isMixed,
   nextSort,
+  pnlTotals,
   sideOf,
   sortAsc,
   sortKey,
@@ -31,7 +33,8 @@ import {
 // (one row for a symbol, its quantity summed over the accounts that hold it by `connectors positions --by symbol`, each
 // account's own position under it). Money of two currencies is never added: a total is one for each currency, and a symbol
 // held in two says "mixed currencies" and has no value. A value is in the currency of its account; a position's own prices
-// carry no label. Unrealized P&L and the mark of a symbol over its accounts read "Not available yet": no command gives them.
+// carry no label. The mark, the average and the unrealized P&L are the PC's (Spec 33 section 10.3): one that cannot be known
+// is a dash that says why.
 // A position whose quantity or mark moved since its account was last read is marked.
 
 export { NO_POSITION_FILTERS, type PositionFilters, type PositionsBy };
@@ -95,8 +98,23 @@ const mixedWhy = (row: SymbolRow): string | undefined =>
 
 const totalText = (totals: readonly Total[]): string => (totals.length === 0 ? "-" : totals.map(({ total, currency }) => withCurrency(total, currency)).join(" · "));
 
+/** The line over the table: the value and the unrealized P&L of the positions shown. It is a total over accounts, so it needs
+ * every one of them; the reason of a dash is beside it. */
+function totalLine(positions: readonly TradingPosition[], accounts: readonly TradingAccount[]): string {
+  if (answered(accounts) !== "all") {
+    return `Value and unrealized P&L: ${NOT_ALL_READ}`;
+  }
+  const value = valueTotals(positions, accounts);
+  const pnl = pnlTotals(positions, accounts);
+  const why = sumReason(pnl);
+  return `Value ${totalText(value)} · Unrealized P&L ${sumsText(pnl, signed)}${why ? ` (${why})` : ""}${pnl.length > 1 ? ". Each currency has its own total; they are never added." : ""}`;
+}
+
 /** The account's own position of a row, when it has one. */
 const ownOf = (row: PositionRow): TradingPosition | null => (row.kind === "position" || row.kind === "child" ? row.position : null);
+
+/** Whether the venue gives no average price: a symbol's own is then no price either. */
+const noAverage = (row: PositionRow): boolean => (row.kind === "symbol" ? row.row.unknown?.unrealized_pnl === "no_average_price" : ownOf(row)?.average_source === null);
 
 function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onToggle" | "onOpenAccount">): DataColumn<PositionRow>[] {
   const lead = (row: PositionRow, tab: 0 | -1) => {
@@ -166,26 +184,53 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
       },
     },
     { id: "qty", label: "Net quantity", hint: "Negative is short", align: "end", priority: 1, width: 120, sortable: true, render: (row) => figure(row, (p) => p.qty, (r) => r.qty) },
-    { id: "avg", label: "Average price", align: "end", priority: 2, width: 124, render: (row) => figure(row, (p) => p.avg_price, (r) => r.avg_price) },
+    {
+      id: "avg",
+      label: "Average price",
+      align: "end",
+      priority: 2,
+      width: 148,
+      render: (row) => (noAverage(row) ? <CellText tone="muted">{NO_AVERAGE}</CellText> : figure(row, (p) => p.avg_price, (r) => r.avg_price)),
+    },
   ];
   columns.push({
     id: "mark",
     label: "Mark price",
-    hint: by === "symbol" ? NOT_YET_WHY : "The last price the venue gave",
+    hint: by === "symbol" ? "The newest price of its accounts" : "The last price the venue gave",
     align: "end",
     priority: 2,
     width: 132,
-    sortable: by === "account",
-    render: (row) => (row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : figure(row, (p) => p.market_price, () => null)),
+    sortable: true,
+    render: (row) => {
+      const mark = row.kind === "symbol" ? row.row : ownOf(row);
+      if (row.kind === "symbol" && isMixed(row.row)) {
+        return <CellText tone="muted">{MIXED}</CellText>;
+      }
+      const price = figure(row, (p) => p.market_price, (r) => r.market_price);
+      const lines = mark ? markLines(mark) : [];
+      return lines.length === 0 ? price : <HintButton lines={lines}>{price}</HintButton>;
+    },
   });
   columns.push({
     id: "pnl",
     label: "Unrealized P&L",
-    hint: NOT_YET_WHY,
+    hint: "Profit or loss on what is still held",
     align: "end",
     priority: 2,
     width: 140,
-    render: () => <CellText tone="muted">{NOT_YET}</CellText>,
+    title: (row) => (row.kind === "symbol" ? mixedWhy(row.row) : undefined),
+    render: (row) => {
+      switch (row.kind) {
+        case "group":
+          return row.pnl.map((sum) => <PnlFigure key={sum.currency} value={sum.total} why={sum.why} currency={sum.currency} strong />);
+        case "symbol":
+          return isMixed(row.row) ? <CellText tone="muted">{MIXED}</CellText> : <PnlFigure value={row.row.unrealized_pnl} why={row.row.unknown?.unrealized_pnl} currency={row.row.currency} />;
+        case "child":
+          return row.position ? <PnlFigure value={row.position.unrealized_pnl} why={row.position.unknown?.unrealized_pnl} currency={row.currency} /> : <CellText number>{amount(null)}</CellText>;
+        case "position":
+          return <PnlFigure value={row.position.unrealized_pnl} why={row.position.unknown?.unrealized_pnl} />;
+      }
+    },
   });
   columns.push({
     id: "value",
@@ -246,7 +291,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
           by === "account" ? filterPositions(book.positions, filters) : book.positions.filter((position) => shown.has(position.symbol) && (filters.account === "" || position.account === filters.account));
         const rows = by === "account" ? accountRows(book.accounts, matching, filters.sort, props.toggled) : symbolRows(bySymbol, book.positions, book.accounts, filters.sort, props.toggled);
         const holders = by === "account" ? matching.map((position) => position.account) : bySymbol.flatMap((row) => row.accounts);
-        const totals = valueTotals(matching, book.accounts);
+        const inTotal = book.accounts.filter((account) => filters.account === "" || account.key === filters.account);
         const flat = book.accounts.filter((account) => account.read === "read" && account.positions === 0);
         // An account that has not answered yet may hold something: with nothing to show, the list is still loading.
         const waiting = by === "account" && held === 0 && waitingFor(book.accounts, "positions").length > 0;
@@ -350,9 +395,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
                 onReset: choice.reset,
               }}
             />
-            {totals.length > 0 ? (
-              <Text size="sm" tone="muted">{`Value ${totalText(totals)}${totals.length > 1 ? ". Each currency has its own total; they are never added." : ""}`}</Text>
-            ) : null}
+            {matching.length > 0 && answered(inTotal) !== "reading" ? <Text size="sm" tone="muted">{totalLine(matching, inTotal)}</Text> : null}
             {table}
             {flat.length > 0 ? <Text size="sm" tone="muted">{`No position: ${flat.map((account) => account.key).join(", ")}`}</Text> : null}
           </Stack>

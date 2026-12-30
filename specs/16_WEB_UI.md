@@ -290,8 +290,8 @@ Desktop and web are one build with one feature set and one layout. A narrow brow
 PC feature set and changes only its layout (section 14.6). The tablet has the phone's feature set on
 a larger layout (section 15). "PC" below means desktop and web together.
 
-The welcome page and Settings, setup of the examples included, need a window of 1024 px or more: a
-narrower one opens Chat.
+The welcome page and the PC's Settings, with the harnesses and the setup of the examples, need a window of 1024 px or
+more. Below that the web has Chat, Agents and a Settings of its own (section 15, [D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 12.2 Feature table
 
@@ -341,7 +341,7 @@ app is built so, but for Usage (row 58): its place says "Not available yet".
 | 31 | Devices: pair a phone, list, revoke | Yes | Yes | No | No | Pairing starts at the PC the phone will trust ([Spec 30](30_MOBILE_REMOTE.md) section 12) |
 | 32 | Pair with a PC, with several one after the other, each its own pairing; unpair from one | No | No | Yes | Yes | The app side of pairing ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 33 | Update the PC: check and install | Yes | Yes | Yes | Yes | The newest published release only (CCR PHN-01) |
-| 34 | Settings: theme and language, English or Vietnamese, also in the PC's system menu (13.1); quant terms such as Sharpe ratio and win rate stay in English | Yes | Yes | Yes | Yes | Display choices belong to each device; the owner asked for the whole UI in both languages (2026-12-08). The app also sets its accent, text size, list density, the order of its places and the cards of the Feed ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| 34 | Settings: theme and language, English or Vietnamese, also in the PC's system menu (13.1); quant terms such as Sharpe ratio and win rate stay in English | Yes | Yes | Yes | Yes | Display choices belong to each device; the owner asked for the whole UI in both languages (2026-12-08). The app also sets its accent, text size, list density, the order of its places and the cards of the Feed ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the web below 1024 px sets the theme, the language and the order of its places ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
 | 36 | Jobs list, command palette, shortcuts (the tabs and panes were removed by [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md), the bottom panel by [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
 | 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
@@ -355,7 +355,7 @@ app is built so, but for Usage (row 58): its place says "Not available yet".
 | 45 | Data cache: memory used, the budget, the entries; set the budget and the SQL limits; clear | Yes | Yes | No | No | It is the PC's memory, and a setting of the PC |
 | 46 | One metrics line: return, Sharpe, MDD, fee rate and turnover, win rate (section 17.5) | Yes | Yes | Yes | Yes | Every result reads the same way on every device |
 | 47 | The value under the pointer on every chart (section 17.4) | Yes | Yes | Yes, press and hold | Yes, press and hold | A chart that hides its values cannot be checked |
-| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, eight places on the side rail of section 15 | Yes, the bottom bar of section 15: the first four places and More | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the app has the eight places of [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), and it sends no page context (row 25) |
+| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, eight places on the side rail of section 15 | Yes, the bottom bar of section 15: the first four places and More | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the app has the eight places of [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), and it sends no page context (row 25); the web below 1024 px has three of them, Chat, Agents and Settings ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 49 | Strategies: the list, a version's results, members and versions, where each version runs, compare two versions ([Spec 40](40_STRATEGIES.md)) | Yes | Yes | No | No | A strategy is read where it is built and assigned; the account and paper rows already tell a person away from the PC which version runs (row 52) |
 | 50 | Strategy builder: candidates, correlation, combine, results, the look at the holdout, save; reproduce and refit | Yes | Yes | No | No | It runs a backtest per candidate and a walk-forward: heavy work that starts at the PC (row 5) |
 | 51 | Switch an account's version, roll back, unassign, each with its gates | Yes | Yes | No | No | It changes what an account trades, and the phone only halts ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `strategies assign` is not in the `mobile` scope |
@@ -669,8 +669,9 @@ lacks is not served until a spec adds it. The rounds of 2026-12-07 (datasets) an
 | Home (D-128) | the metrics of each latest run | the keys of the metrics line (17.5) on each row of `runs list` | holds | 18.3 |
 | Home (D-128) | the shortcuts ("Go to") | a fixed list in the client | added | 18.3 |
 | Live (D-128) | `TradingBook`, one read of every account's orders, positions and logs | none: each account loads on its own, so one slow venue holds back only its own rows | rejected | 18.40 to 18.43 |
-| Live (D-128) | `profit_today` and the total "Real profit today" | none: no equity is stored at the start of a day | rejected | 18.40 |
-| Live (D-128) | a position's `profit` and `weight` | none: a position's prices are in the instrument's quote currency, which nothing names or converts | rejected | 18.42 |
+| Live (D-128) | `profit_today` and the total "Real profit today" | `day.total_pnl` of `connectors account KEY --day`, from the day's fills: no equity is stored at the start of a day. The total is only in the kept `trading-live` screen | renamed | 18.40 |
+| Live (D-128) | a position's `profit` | `unrealized_pnl` of `connectors account`, null with its reason | renamed | 18.42 |
+| Live (D-128) | a position's `weight` | none: a position's prices are in the instrument's quote currency, which nothing names or converts | rejected | 18.42 |
 | Live (D-128) | `currency`, `equity`, `open_orders`, `positions`, and money totals over the live accounts | the same: from `connectors account` and `connectors orders --open`; a total adds amounts of one currency only | holds | 18.40 |
 | Live (D-128) | `last_order` | the newest row of the order audit that was sent (`history` of `connectors orders KEY`) | renamed | 18.40 |
 | Orders (D-128) | `TradingOrder.open` | the order is in `open_orders`; the other orders come from the audit's `history` | renamed | 18.41 |
@@ -889,6 +890,12 @@ layout; the feature set is the same on both (12.1).
 - **Loading** follows 17.6 on the app as on the PC: the launch screen and the shell's shape before
   the first screen, a loading part shaped like the content, "Updating" on a second read and busy
   controls.
+
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) is this shell with the three places that it serves: Chat, Agents and Settings, in
+the person's own order and with none that is always first. Under 700 px they stand in a bottom bar with More; from 700 px in
+a side rail with Arrange at its foot. It starts on `/chat`, whatever the order, and every address that it does not have is
+replaced by `/chat` in the history. Nothing of it changes a window of 1024 px or more. One table,
+`web/src/screens/app-shell/places.ts`, names the places for the bar, the rail, More, Settings and the addresses.
 
 ## 16. Light and dark
 
@@ -1120,7 +1127,8 @@ and Stop and flatten keep their words and confirmations: Halt shows "Halting..."
 **The first load on the PC** (`web/index.html`, the same file in the browser and the desktop app):
 
 - `index.html` draws the shape of the shell at once, from its own styles and with no request: the
-  top bar and the sidebar from 900 px, the top bar alone below (14.6). It follows the kept theme
+  top bar and the sidebar from 1024 px; below that the side rail with its three places and Arrange at the foot, and under
+  700 px the bottom bar with its three places and More (section 15). It follows the kept theme
   (`vt-theme`) or the system's, and the kept language (`vt-locale`), and says "Loading" to a screen
   reader. The app replaces it when it draws.
 - The stylesheet does not hold back the first paint: the build turns the built
@@ -1297,6 +1305,13 @@ Under each large title stand `computer` and `connection` as a dot with a word ("
 those of the bar and those under More. A name opens its place. A place is dragged by its handle, or moved with its
 buttons up and down; Reset the order puts the first order back and Done closes. Feed has no buttons and nothing goes above it. The bar follows at once and the order is there after a restart. What was
 stored before never loses or doubles a place (Spec 30 section 13.1).
+
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has the places `chat`, `agents` and `settings`, and its source is the shell's reads of 18.1.
+The name of the server and its state stand under a large title as a line, not a button: a browser has one server. The
+banners are "Reconnecting", then "Cannot reach" with Retry, and "No network", on every place. More and Arrange are the sheet
+above; "Under More" is written only when a place is under it. The order is in this browser's `localStorage` (`vt-app`) and
+goes to no server. A stored order that is damaged, doubled or unknown gives each place once, and where storage is blocked a
+change lasts until the page closes.
 
 ### 18.3 Overview and Home (S-03)
 
@@ -2309,9 +2324,9 @@ because they already read `connectors accounts`.
 
 ### 18.19 Account detail with halt (S-19)
 
-Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
-`["connectors", "orders", KEY, "--open"]`, `["connectors", "fills", KEY]`, `["connectors", "doctor",
-KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
+Source: `["connectors", "account", KEY, "--day"]` (`vt.connectors.account.v1`: balances, positions and the
+profit and loss; the app reads it without `--day`), `["connectors", "orders", KEY, "--open"]`,
+`["connectors", "fills", KEY]`, `["connectors", "doctor", KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`; the app only), and the action `["connectors", "halt", KEY]`
 (PC, tablet and phone; [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Resume, enable and caps are PC
 only.
 
@@ -2353,6 +2368,9 @@ calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" 
 blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+**Profit and loss** (PC). Under the balances stand Unrealized P&L, Realized P&L (day), Day P&L and Notional total
+(`totals` and `day` of the answer), and the table of the positions has the column P&L. They read as 18.40 says.
 
 **Sign-in.** Connect sends `connectors auth KEY`, except while a code step waits (`pending`, not
 expired): it then opens the code dialog and sends nothing. A field with `options` is a choice with the
@@ -2959,6 +2977,19 @@ size, density; a row is never below 44 points), Tabs (the order of the places), 
 chats (the agent and model one starts with), Voice, Notifications, Troubleshooting and About. A tenth page names the Example
 fund. The choices are kept on the device and take effect at once. The computers have a list of their own, each with its state, its page, Pair it again and
 Forget. A setting nothing serves yet is named, says "Not available yet" and cannot be pressed.
+
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has a list with four pages, each with what is chosen now, and no entry for anything else:
+
+| Page | Address | What it has |
+|---|---|---|
+| Appearance | `/settings/appearance` | the theme and the language, in the same storage as the PC's (`vt-theme`, `vt-locale`), at work at once and at every width |
+| Tabs | `/settings/tabs` | the order of the places, the same list as More, with Reset the order |
+| Troubleshooting | `/settings/troubleshooting` | the server's name, address and state; Check the connection, which repeats the reads of Retry; Copy diagnostics: the versions, the name, the address and the state as text, with no key, no pairing code, no text of a chat and no path |
+| About | `/settings/about` | the version, and the update card of the PC with the same commands and the same question before an install |
+
+There `/settings?tab=theme` and `?tab=language` open Appearance, `?tab=general` opens About, and the PC's other tabs and an
+unknown `/settings/<name>` open the list. From 1024 px up `/settings/appearance` becomes `/settings?tab=theme` and the other
+three become `/settings`.
 
 On the PC, Settings sends no check of its own when it opens: it shows the answer of the shell's one
 check per page load (section 18.1, `useUpdateCheck`, without `--force`). Check for updates sends
@@ -3630,7 +3661,7 @@ The dialog shows, from top to bottom:
 Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), `web/src/screens/live-home/`). Sources: `["connectors", "accounts"]` (every
 account with its key, environment, status and `strategy`, 18.18; read every 30 s, as the shell does),
 then, for each account on its own and never for one in status `needs_auth`, `["connectors", "account",
-KEY]` (the snapshot's `currency`, `equity` and positions) and `["connectors", "orders", KEY]`
+KEY, "--day"]` (the snapshot's `currency`, `equity`, positions and trading day) and `["connectors", "orders", KEY]`
 (`open_orders` and the order audit's `history`). The action is `["connectors", "halt", KEY]` after the
 sheet of 18.19. No read covers every account at once: a slow venue holds back only its own row. The
 **Paper** card reads `["paper", "status"]`, with the equity of its newest bars from `["paper",
@@ -3674,9 +3705,25 @@ answer, and the account shows a notice above the table until dismissed. A null f
 `needs_auth`, "Sign in on the PC"; for a failed read, its error and Retry on that row. Empty: "No
 accounts yet. Add one in Accounts."
 
+**Profit and loss.** The pages show the figures of [Spec 33](33_LIVE_CONNECTORS.md) section 10.3 and work out none but a
+sum over accounts. Live has the Day P&L of each account (`day.total_pnl`), the P&L of the largest positions
+(`unrealized_pnl`) and, under Open positions, "Notional total: 19,500 USDT". These rules hold here, on Positions (18.42)
+and on the account page (18.19):
+
+- A gain has a plus sign and the tone of a gain, a loss a minus sign and the tone of a loss, zero neither.
+- A figure that is null is a dash. Its reason, in words, shows on hover and on focus and is read out; under a figure
+  that is itself a button it stands in brackets. An average price the venue does not give reads "Not given by the venue".
+- The hint of a day figure names the day and its zone, and says "Before fees" when `fees_included` is false. The hint of a
+  mark says when it was read.
+- A sum is exact, one figure for each currency, and a dash when a part of it is null. A total over accounts needs every
+  account: when one was not read (it needs a sign-in, or its read failed) the place says "Not all accounts could be read"
+  and shows no number.
+- An older vth, and a paired computer, refuse `--day`: the account is then read without it, the page does not ask that
+  server again until it is loaded anew, and the figures it does not get say "The PC did not give this figure".
+
 **The app** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Live is one row an account, read only but for Halt, and is always there;
 without an account it says "No account yet". A row says the state and Sandbox or Live in words and opens the account's
-page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown, because nothing stores it. With several
+page (18.19) in Live, `/live?account=KEY`. No total "Real profit today" is shown: the app does not read the day. With several
 computers paired the Halt question names the computer, and the halt goes only there ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 18.41 Orders (S-44, PC)
@@ -3734,10 +3781,11 @@ total is one figure for each currency and is never added across currencies.
   over the accounts that hold it, and each account's own position under it. A symbol held in two
   currencies says "mixed currencies" and has no value.
 
-**Unrealized P&L**, and the mark of a symbol over its accounts, read "Not available yet" with the
-reason: no command gives them. An account that was not read (it needs a sign-in, or its read failed) is
-named, and the page never says that there are no positions while an account is unread. Empty, with
-every account read: "No open positions."
+**Unrealized P&L** and the marks are those of the PC and read as 18.40 says: by account on each position, with their sum
+on the account's own row; by symbol over the accounts, with the newest mark, when the symbol is held in one currency. The
+line above the table has the value and the unrealized P&L of the positions shown. An account that was not read
+(it needs a sign-in, or its read failed) is named, and the page never says that there are no positions while an account
+is unread. Empty, with every account read: "No open positions."
 
 ### 18.43 Logs (S-46, PC)
 
