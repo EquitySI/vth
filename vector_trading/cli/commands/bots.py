@@ -157,6 +157,7 @@ def _avatar_text(data: dict[str, Any]) -> str:
             ("bot", data["bot_id"]),
             ("style", data["style"]),
             ("tint", data["tint"]),
+            ("custom", data["custom"]),
             ("picture", picture.get("mime")),
             ("bytes", picture.get("bytes")),
         ]
@@ -424,6 +425,12 @@ def add(app: typer.Typer) -> None:
             int | None,
             typer.Option("--tint", help="Colour behind the mark, 0 to 5 (drops a picture)."),
         ] = None,
+        custom: Annotated[
+            str | None,
+            typer.Option(
+                "--custom", help="Your own colour behind the mark, as '#2f6f9f' (drops a picture)."
+            ),
+        ] = None,
         picture: Annotated[
             str | None,
             typer.Option(
@@ -440,19 +447,22 @@ def add(app: typer.Typer) -> None:
 
         store = _services(env).store
         store.get(bot_id)
-        if picture is not None and (style is not None or tint is not None):
-            raise BotInvalid("use either --file or --style and --tint", reason="options")
+        marked = style is not None or tint is not None or custom is not None
+        if picture is not None and marked:
+            raise BotInvalid("use either --file or a mark (--style, a colour)", reason="options")
+        if tint is not None and custom is not None:
+            raise BotInvalid("use either --tint or --custom, not both", reason="options")
         if picture is not None and picture != "-":
             raise BotInvalid(
                 "--file takes '-': the picture comes on standard input", reason="stdin"
             )
-        if picture is not None or style is not None or tint is not None:
+        if picture is not None or marked:
             with authorized(env.settings.home, "bots avatar", bot_id, "self-or-member"):
                 if picture is not None:
                     raw = _stdin_bytes(env, 2 * avatar.MAX_PICTURE_BYTES)
                     avatar.set_picture(store.root, bot_id, raw)
                 else:
-                    avatar.set_mark(store.root, bot_id, style=style, tint=tint)
+                    avatar.set_mark(store.root, bot_id, style=style, tint=tint, custom=custom)
             store.audit.write(
                 kind="mutation",
                 actor=store.actor,

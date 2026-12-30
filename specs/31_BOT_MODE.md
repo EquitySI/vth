@@ -884,8 +884,12 @@ Times are UTC `YYYY-MM-DDTHH:MM:SSZ`. Paths in JSON are relative to the home (ne
 The Father: `"kind": "father"`, `"department": null`, `"is_head": false`. `stats.files` counts
 regular files below `files/` (no links), recursively.
 
-`bots list` and `bots show` add `"avatar": {"style": 3, "tint": 2, "picture": null}`, the data of `bots avatar`
-without a call for each agent. `tint` and `picture` may be null; a picture is `{"mime", "bytes", "sha256"}`, never its
+`bots list` and `bots show` add `"avatar": {"style": 3, "tint": 2, "custom": null, "picture": null}`, the data of
+`bots avatar` without a call for each agent. `custom` is a colour of the person's own, `#` and six hex digits in lower
+case (`bots avatar <bot_id> --custom '#2f6f9f'`; anything else is `BOT_INVALID`, reason `custom`). It stands in the
+tint's place: `--custom` clears the tint and `--tint` the colour, both together are refused (reason `options`), and
+`--style` alone keeps either. Each of the three drops a picture. `tint`, `custom` and `picture` may be null, and an
+`avatar.json` without `custom` reads as null; a picture is `{"mime", "bytes", "sha256"}`, never its
 content, which `bots avatar --read` gives. A client that does not know the field ignores it.
 
 `bots needs <bot_id>` (`vt.bots.needs.v1`) lists what the bot needs from the person, newest first: rows of the kinds
