@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -359,6 +360,19 @@ def test_a_refusal_counts_also_when_its_thread_gets_no_processor(
         assert "refused" in {event.what for event in world.book.events}
 
 
+@pytest.mark.parametrize("port", ["account", "find", "submit"])
+def test_a_call_that_is_meant_to_hang_is_cut_off(port: str) -> None:
+    """The session leaves it and goes on by itself, so the wait for a slow thread hides no hang."""
+    plan = {("submit", 1): "lost", (port, 1): "hangs"}
+    began = time.monotonic()
+    with played(Story(plan)) as world:
+        every_rule(world)
+        waits = {event.said[2] for event in world.book.events if event.what == "state"}
+        assert ("VENUE" if port == "account" else "SETTLING") in waits, told(world)
+        assert world.stop is not None and world.stop["code"] == "LIVE_SESSION_STOPPED"
+    assert time.monotonic() - began < live_world.PATIENCE
+
+
 # -- more cases with their numbers -------------------------------------------------------------------
 
 
@@ -479,9 +493,7 @@ def test_a_process_that_dies_at_any_step_keeps_every_rule(base: str) -> None:
                 story._replace(plan={**story.plan, (port, number): what, **again})
             ) as world:
                 every_rule(world)
-                died = "crash" in {event.what for event in world.book.events}
-                # A slow PC writes one state more while a read runs, so the last step may not come.
-                assert died or world.book.calls[port] < number, told(world)
+                assert "crash" in {event.what for event in world.book.events}, told(world)
 
 
 # -- the world is like the real one ----------------------------------------------------------------
@@ -670,6 +682,22 @@ def test_the_parts_of_a_rule_draw_other_cases(monkeypatch: pytest.MonkeyPatch) -
     assert fixed == [-1]
     assert (len(first), len(second)) == (1 + 1000, 1 + 1000 + AT_ONCE)
     assert set(first) & set(second) == {-1, 0}
+
+
+def test_a_part_that_fails_names_the_command_that_repeats_it() -> None:
+    """Without the stack print, which can crash pytest when the part takes more than 120 s."""
+
+    def test_probe() -> None:
+        raise ValueError("a rule is broken")
+
+    run = splitting.in_parts(test_probe, {"part-1-of-2": test_probe})
+    node = SimpleNamespace(nodeid="test_file.py::test_probe[part-1-of-2]")
+    with pytest.raises(ValueError, match="a rule is broken") as failed:
+        run(SimpleNamespace(node=node), "part-1-of-2")
+    assert failed.value.__notes__ == [
+        f"Repeat it: LOGIC_SEED={splitting.SEED} LOGIC_CASES={splitting.CASES} "
+        "pytest -o faulthandler_timeout=0 'test_file.py::test_probe[part-1-of-2]'"
+    ]
 
 
 @pytest.mark.parametrize("left_out", [None, "part-1-of-2", "part-2-of-2", "fixed-cases-1"])

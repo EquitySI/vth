@@ -16,7 +16,9 @@ its own, which kills itself with SIGKILL at that moment: the recorded runs are m
 ``python3 -m logic.live_world <dir>`` records them, one event of ``proofs/tla/LiveSessionRun.tla``
 per line.
 
-Time is a number: it moves when somebody sleeps or asks the venue, never by itself.
+Time is a number: it moves when somebody sleeps or asks the venue, never by itself. A call moves it
+too, on a thread of its own. The session looks at the clock only when that call has ended or hangs, so
+a busy computer that holds up the thread never makes a deadline pass (:meth:`World.call`).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ import signal
 import sys
 import tempfile
 import threading
+import time
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -60,10 +63,12 @@ from vector_trading.services import (
     live,
     live_session,
     live_session_base,
+    live_wait,
     paper,
 )
 from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_session_base import EMPTY, Files, Options, Plan
+from vector_trading.services.live_wait import Call
 from vector_trading.services.live_want import Want
 
 KEY = "dnse-sandbox:main"  # its sign-in ends, and a person must renew it
@@ -95,6 +100,9 @@ READS = ("account", "find")
 #: How often a session may ask whether it should stop before time moves: far more than any story needs.
 #: A session that goes round without a pause is stopped then, and :meth:`World.play` fails.
 SPINS = 20_000
+#: How long the session waits, in seconds of real time, for a call that is not meant to hang. After it
+#: the session goes by its clock, as it does for a call that hangs.
+PATIENCE = 60.0
 
 
 class Died(BaseException):
@@ -172,6 +180,7 @@ class World:
         self.stop: dict[str, Any] | None = None
         self._asked = (0.0, 0)  # how often the session asked for a stop at that time
         self.spins = False
+        self.hangs = threading.Event()  # the last call of the session hangs, as the story says
 
     # -- time --
 
@@ -237,11 +246,30 @@ class World:
         if what == "dies after":
             self.die()
 
+    def call(self, work: Any, name: str) -> Call:
+        """A call of the session. On a calm computer it ends within the 50 ms that the session waits
+        before it looks at the clock. Here the wait goes on until the call has ended, however busy the
+        computer is, unless the story means it to hang."""
+        self.hangs = hangs = threading.Event()
+        call = Call(work, name)
+        ended = call.done.wait
+
+        def wait(timeout: float | None = None) -> bool:
+            until = time.monotonic() + PATIENCE
+            found = ended(timeout)
+            while not found and not hangs.is_set() and time.monotonic() < until:
+                found = ended(0.05)
+            return found
+
+        call.done.wait = wait  # type: ignore[method-assign]
+        return call
+
     async def ask(self, name: str, what: str) -> None:
         """What every request meets: a venue that is away, a sign-in that ended, a call that hangs."""
         self.book.now += 1
         if what == "hangs" or what == "lost and hangs":
             self.book.now += 1200  # longer than any call may take
+            self.hangs.set()
             await asyncio.Event().wait()
         if not self.reached() or what in ("no answer", "lost"):
             raise VenueUnavailable("DNSE could not be reached; retry later.")
@@ -525,6 +553,8 @@ def ports_of(world: World) -> Iterator[None]:
         (follows, "listing", lambda settings: rows),
         (os, "fsync", lambda number: None),
         (asyncio, "run", asyncio.run if world.killed else run_again),
+        (live_wait, "Call", world.call),
+        (live_session, "Call", world.call),
         (registry, "resolve_account", resolved),
         (demo_guard, "_url_problem", url_problem),
     ]
