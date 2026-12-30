@@ -8,6 +8,7 @@ import type { ChatSession } from "../src/design/contract/chat";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 import { DockView } from "../src/screens/dock/DockView";
 import type { DockData } from "../src/screens/dock/useDock";
+import { translate } from "../src/i18n/translate";
 import { STOPPED, itemOfEvent, replyLine, storedItems, toolKindOf, transcriptOf, withItem, type ChatItem, type ItemMessage, type StoredItem } from "../src/screens/chat/items";
 import { FOLD_FROM, announceOf, rowsOf } from "../src/screens/chat/rows";
 import { TAB_LIMIT, tabsOf } from "../src/screens/chat/tabs";
@@ -120,6 +121,33 @@ describe("the rows of a turn", () => {
     const rows = transcriptOf({ messages: [question("m1", "look"), answer("m2", "b"), question("m3", "look")], stored: [], sent: [{ at: 0, text: "look", files }], author: AUTHOR, bots: BOTS });
     expect(rows[0]).toMatchObject({ files });
     expect(rows[2]).not.toHaveProperty("files");
+  });
+
+  it("shows the files the PC stored with a question, and says which one is gone", () => {
+    const asked = (attachments: ItemMessage["attachments"]): ItemMessage => ({ ...question("m1", "look"), attachments });
+    const filesOf = (message: ItemMessage, sent: Parameters<typeof transcriptOf>[0]["sent"] = []) => {
+      const row = transcriptOf({ messages: [message, answer("m2", "b")], stored: [], sent, author: AUTHOR, bots: BOTS })[0];
+      return row && "files" in row ? row.files : undefined;
+    };
+    const stored = [
+      { name: "chart.png", kind: "image", bytes: 2_048, present: true },
+      { name: "notes.txt", kind: "text", bytes: 10, present: false },
+      { name: "odd.bin", kind: "new-kind", bytes: 10, present: true },
+    ];
+    expect(filesOf(asked(stored))).toEqual([
+      { id: "chart.png", name: "chart.png", kind: "image", size: "2 KB" },
+      { id: "notes.txt", name: "notes.txt", kind: "text", size: "The file is gone" },
+      { id: "odd.bin", name: "odd.bin", kind: "text", size: "10 B" },
+    ]);
+    // The window that sent it also knows the run that went along, which is no file; the files are those of the PC.
+    const run = { id: "/research/runs/r_1", name: "r_1", kind: "run" as const, size: "Run of this app" };
+    const chart = { id: "chart.png", name: "my chart.png", kind: "image" as const, size: "2 KB" };
+    const sent = [{ at: 0, text: "look", files: [run, chart] }];
+    expect(filesOf(asked(stored.slice(0, 1)), sent)).toEqual([run, { ...chart, name: "chart.png" }]);
+    // A message from before, and an older server: what this window knows of it.
+    expect(filesOf(asked(null), sent)).toEqual([run, chart]);
+    expect(filesOf(question("m1", "look"))).toBeUndefined();
+    expect(filesOf(asked([]))).toBeUndefined();
   });
 
   it("the line under a reply: the time, the harness, the model's name, the level and the tokens", () => {
@@ -328,6 +356,20 @@ afterEach(() => {
 });
 
 describe("the Chat page", () => {
+  it("draws the files of a question after a reload, as another window does", async () => {
+    shows.s_home = {
+      messages: [
+        { id: "m1", session_id: "s_home", role: "user", content: "Look at these", created_at: AT, attachments: [{ name: "chart.png", kind: "image", mime: "image/png", bytes: 2_048, sha256: "0".repeat(64), present: true }, { name: "notes.txt", kind: "text", mime: "text/plain", bytes: 10, sha256: "1".repeat(64), present: false }] },
+        { id: "m2", session_id: "s_home", role: "assistant", content: "Seen.", created_at: AT, attachments: null },
+      ],
+    };
+    setTransport(transport());
+    renderChat("/chat?session=s_home");
+    const files = await screen.findByRole("list", { name: "Files" });
+    expect(within(files).getAllByRole("listitem").map((entry) => entry.textContent)).toEqual(["chart.png2 KB", "notes.txtThe file is gone"]);
+    expect(translate("The file is gone", "vi")).toBe("Tệp không còn nữa");
+  });
+
   it("draws the stored rows of each turn between its question and its answer", async () => {
     shows.s_home = {
       messages: [

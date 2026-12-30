@@ -1,6 +1,7 @@
-import type { ChatBotChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
+import type { ChatAttachment, ChatBotChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
 import type { SentFile } from "../../design/primitives";
+import { bytesText } from "./composerModel";
 import { clockText, failedReply, tokensOf, tokensText, type TurnReceipt } from "./format";
 
 export type { StoredItem } from "../../design/contract/chat";
@@ -33,7 +34,8 @@ export function withNotice(notices: readonly LocalNotice[], notice: NewNotice, c
   return [...notices, { ...notice, id: `local-${notices.length + 1}`, count }];
 }
 
-/** What went with a message this window sent: `at` is its place in the chat. The PC names no file in a stored message. */
+/** What went with a message this window sent: `at` is its place in the chat. The PC names the files of a stored message,
+ * and not the run or dataset that went along. */
 export interface SentWith {
   at: number;
   text: string;
@@ -57,6 +59,7 @@ export interface ItemMessage {
   harness?: string | null | undefined;
   model?: string | null | undefined;
   usage?: TurnUsage | null | undefined;
+  attachments?: readonly ChatAttachment[] | null | undefined;
 }
 
 /** The turn this window runs or ran last: what it streamed so far. */
@@ -224,6 +227,24 @@ export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | 
 /** The name of a model as the picker says it. */
 export type ModelName = (harness: string, model: string) => string;
 
+const FILE_KINDS: readonly string[] = ["image", "text", "pdf", "data"] satisfies SentFile["kind"][];
+
+/** The files under a question: those the PC stored with it, and before them the run or dataset this window sent along. A
+ * message the PC has no list for shows what this window knows of it. */
+function filesOf(message: ItemMessage, sent: readonly SentFile[] = []): readonly SentFile[] {
+  return message.attachments
+    ? [
+        ...sent.filter((file) => file.kind === "run" || file.kind === "dataset"),
+        ...message.attachments.map((file): SentFile => ({
+          id: file.name,
+          name: file.name,
+          kind: FILE_KINDS.includes(file.kind) ? (file.kind as SentFile["kind"]) : "text",
+          size: file.present ? bytesText(file.bytes) : "The file is gone",
+        })),
+      ]
+    : sent;
+}
+
 export interface TranscriptInput {
   messages: readonly ItemMessage[];
   /** The rows the PC stored, each with the question it answers. */
@@ -286,8 +307,8 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
     addNotices(at);
     if (message.role === "user") {
       question = message.id;
-      const files = input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files;
-      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, ...(files ? { files } : {}) });
+      const files = filesOf(message, input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files);
+      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, ...(files.length > 0 ? { files } : {}) });
       add(timed(byQuestion.get(message.id) ?? [], kept[list[at + 1]?.id ?? ""] ?? []), message.id);
       continue;
     }

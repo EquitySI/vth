@@ -44,6 +44,18 @@ export interface ChatMessageRow {
   context: ChatContext | null;
   /** The usage stored with an answer; null for a question and for a harness that did not say. */
   usage?: TurnUsage | null | undefined;
+  /** The files sent with a question; null for an answer and for a message from before the PC kept them. */
+  attachments?: ChatAttachment[] | null | undefined;
+}
+
+/** A file of a stored question (Spec 29 section 5.4). The PC gives no path and no content. */
+export interface ChatAttachment {
+  name: string;
+  /** `image`, `text`, `pdf` or `data`. */
+  kind: string;
+  bytes: number;
+  /** The session still holds this file. */
+  present: boolean;
 }
 
 /** One row of a turn as `chat send` streams it and `chat sessions show` returns it. The id is the row's place in its

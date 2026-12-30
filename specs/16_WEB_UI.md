@@ -2770,6 +2770,9 @@ turn began at its read of the chats, every 15 s. A row is known by its `message_
 also after a lost connection, a reload or a double read. A read that fails keeps the rows and is done again after 2 s.
 A tool call shows its `ms`; one without it shows no time.
 
+**The files of a question** (the web) are the `attachments` of its stored message, so they are there after a reload and in
+another window: the name and the size of each, or "The file is gone" for one with `present: false`.
+
 **A line for a live session** (`web/src/screens/chat/SessionNotice.tsx`, the web). When the agent of the open chat
 started a session of a demo account (`started_by` is `bot:<its id>`) and that session waits, or stopped without being
 asked, one line for each such account stands above the message box: "binance-demo:main waits: the venue does not

@@ -60,6 +60,8 @@ export interface ChatMessage {
   content: string;
   created_at: string;
   usage?: Record<string, unknown> | null;
+  /** The files of a question; null for an answer, absent from an older server. */
+  attachments?: { name: string; kind: string; mime: string; bytes: number; sha256: string; present: boolean }[] | null;
 }
 
 export interface ChatSearchResult {

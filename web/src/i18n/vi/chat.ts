@@ -27,6 +27,7 @@ export const chat: Readonly<Record<string, string>> = {
   "This chat has {n} files already": "Chat này đã có {} tệp",
   "Too large (max {n} MB)": "Quá lớn (tối đa {} MB)",
   "Image": "Ảnh",
+  "The file is gone": "Tệp không còn nữa",
   "The file could not be read.": "Không đọc được tệp.",
   "{} of {} tokens used": "Đã dùng {1} trên {2} token",
   "{} tokens": "{} token",
