@@ -190,9 +190,7 @@ async def _plan(
             conn, key, (version["strategy"], version["version"]), dry_run=dry_run
         )
     fresh = not any(row["bar"] >= active["effective_from"] for row in done)
-    if fresh:
-        deferred = bool(await service.open_orders(key))
-    if deferred:
+    if fresh and await service.open_orders(key):
         old = None if before is None or before["strategy"] is None else before
         if old is None:
             return _Plan(deferred=True, idle=True, pending=name, bar=at)

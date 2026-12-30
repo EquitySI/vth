@@ -705,3 +705,18 @@ def test_method_templates_are_text_that_passes_the_check(pbt: Callable[..., Any]
         assert method_check.check(item["source"])["ok"], item["id"]
     text = pbt("strategies", "method-templates")
     assert text.code == 0 and "Not run: text to start from." in text.stdout
+
+
+def test_a_version_decides_again_on_the_next_run(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    """A plain ``live run`` of a version that has a decision already: it ended in a Python error
+    before it decided, so an account that ran without a session decided one bar only."""
+    pbt = account
+    confirmed(pbt, "assign", "fake:main", "core@1")
+    clock.assign = LAST + timedelta(hours=1)
+
+    first, second = ok_run(live_dry(pbt)), ok_run(live_dry(pbt))
+
+    assert first["intents"] == second["intents"] and second["switch_deferred"] is False
+    assert second["dry_run"] is True
