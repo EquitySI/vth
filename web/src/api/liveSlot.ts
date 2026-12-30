@@ -3,7 +3,7 @@
  *  numbers. It only reads. A change goes through `strategies assign` (preview, then `--confirm`), a stop through
  *  `strategies unassign`: `change.no_gates` is always false and no option skips a gate. */
 import { run } from "./cli";
-import type { Environment } from "../design/contract/strategies";
+import type { Environment, RunMode } from "../design/contract/strategies";
 
 export type SlotSource = "alpha" | "strategy";
 export type SlotGateName = "reproduce" | "paper" | "bars" | "sandbox" | "holdout";
@@ -49,6 +49,10 @@ export interface SlotRun {
   symbols: string[];
   /** The account's own environment in the engine's words: "paper" is a sandbox account, whose orders go to the venue's sandbox. */
   mode: "live" | "paper";
+  /** What a person chose: Paper sends no order. Absent from a vth without the choice. */
+  run_mode?: RunMode;
+  /** The chosen symbols; null: every symbol of the version. */
+  picked?: string[] | null;
   since: string;
   last_signal: { at: string; text: string } | null;
   record: SlotRecord | null;
@@ -81,14 +85,32 @@ export interface SlotSourceRow {
   reason: string | null;
 }
 
+export interface SlotPending {
+  strategy: string | null;
+  version: number | null;
+  effective_from: string;
+  /** Null for the stop. */
+  run_mode?: RunMode | null;
+  picked?: string[] | null;
+}
+
+/** Paper or Live on this account; `reason` says why it is not available. */
+export interface SlotMode {
+  mode: RunMode;
+  available: boolean;
+  reason: string | null;
+}
+
 export interface LiveSlot {
   account: string;
   environment: Environment;
   halted: boolean;
   slot: SlotRun | null;
   /** A change confirmed for a later bar; `strategy` null: the stop. */
-  pending: { strategy: string | null; version: number | null; effective_from: string } | null;
+  pending: SlotPending | null;
   sources: SlotSourceRow[];
+  /** What the account allows; the gates of a pick are with its choice. Absent from a vth without the choice. */
+  modes?: SlotMode[];
   source: SlotSource | null;
   choices: SlotChoice[];
   change: { assign: string; stop: string; no_gates: false };

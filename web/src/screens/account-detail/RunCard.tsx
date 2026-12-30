@@ -10,6 +10,7 @@ import {
   modeSentence,
   pendingText,
   recordText,
+  runModeSentence,
   signalTimeText,
   sinceText,
   slotName,
@@ -51,11 +52,14 @@ function Members({ slot }: { slot: SlotRun }) {
 }
 
 function Running({ slot, environment, fresh }: { slot: SlotRun; environment: LiveSlot["environment"]; fresh: boolean }) {
+  // The chosen symbols; else those of the last decided bar.
+  const targets = slot.picked ?? slot.symbols;
   return (
     <Stack gap={3}>
       <Stack direction="row" gap={2} align="center" wrap>
         <Badge label={SOURCE_WORD[slot.source]} tone="info" />
         <Text variant="mono" weight="bold">{slotName(slot)}</Text>
+        {slot.run_mode === "paper" ? <Badge label="Paper" tone="info" /> : null}
         <Badge label={environment === "LIVE" ? "Live" : "Sandbox"} tone={environment === "LIVE" ? "danger" : "info"} dot />
         {slot.later ? <Badge label="Not available yet" tone="warning" icon="clock" /> : null}
         {slot.later ? <Badge label="Example" tone="muted" quiet /> : null}
@@ -63,8 +67,8 @@ function Running({ slot, environment, fresh }: { slot: SlotRun; environment: Liv
       <KeyValue
         columns="auto"
         items={[
-          { label: slot.symbols.length === 1 ? "Target" : "Targets", value: symbolsText(slot.symbols), mono: slot.symbols.length > 0 },
-          { label: "Mode", value: modeSentence(environment) },
+          { label: targets.length === 1 ? "Target" : "Targets", value: symbolsText(targets), mono: targets.length > 0 },
+          { label: "Mode", value: slot.run_mode ? runModeSentence(slot.run_mode, environment) : modeSentence(environment) },
           { label: "Since", value: sinceText(slot.since) },
           {
             label: "Last signal",
@@ -136,7 +140,7 @@ export function RunCard({ account, slot: state, fresh = false, stopping = false,
       actions={
         slot ? (
           <Stack direction="row" gap={2} align="center" wrap>
-            <Button variant="secondary" label="Change" context={account} popup="dialog" disabled={stopping} onPress={onChange} />
+            <Button variant="secondary" label="Change" context={account} popup="dialog" disabled={slot.later || stopping} onPress={onChange} />
             <Button variant="secondary" label="Roll back" context={account} popup="dialog" disabled={!slot.can_roll_back || slot.later || found.pending !== null || stopping} onPress={onRollBack} />
             <Button variant="secondary" label={stopping ? "Stopping..." : "Stop"} context={account} busy={stopping} disabled={slot.later || stopping} popup="dialog" onPress={onStop} />
           </Stack>

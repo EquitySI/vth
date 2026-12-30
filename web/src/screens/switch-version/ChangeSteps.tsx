@@ -1,6 +1,6 @@
 import type { SlotChoice } from "../../api/liveSlot";
 import type { ScreenState } from "../../design/contract/common";
-import type { AssignPreview } from "../../design/contract/strategies";
+import type { AssignPreview, RunMode } from "../../design/contract/strategies";
 import { Badge, Heading, KeyValue, Notice, ProgressBar, Segmented, Select, Skeleton, Stack, Steps, Text, TextField, type Option } from "../../design/primitives";
 import { ModeBadge } from "../connectors/badges";
 import { formatDecimalString, plural } from "../shared/format";
@@ -9,6 +9,7 @@ import { GateTable } from "./GateTable";
 import {
   ALONE_NOTE,
   GATE_NAME,
+  RUN_MODE_WORD,
   SOURCE_WORD,
   choiceMetricsText,
   choiceName,
@@ -17,10 +18,13 @@ import {
   gatesReady,
   gatesText,
   membersWord,
+  modeLock,
   modeSentence,
   modeWord,
   needsAccountTyped,
+  picksSymbol,
   reviewSentence,
+  runModeSentence,
   type ChangeUi,
   type RunAccount,
   type RunSource,
@@ -122,10 +126,50 @@ function PickSummary({ choice }: { choice: SlotChoice }) {
   );
 }
 
-/** Where the choice trades: the symbols of the dataset its version pins (`live slot --choices`), read only. */
-export function TargetStep({ choice }: { choice: SlotChoice }) {
+export interface TargetStepProps {
+  ui: ChangeUi;
+  choice: SlotChoice;
+  account: RunAccount;
+  open: boolean;
+  onQuery: (value: string) => void;
+  onSymbol: (symbol: string) => void;
+}
+
+/** The one symbol of a version that leaves it open. The search is over the symbols of its dataset, which are all here. */
+function SymbolPick({ ui, choice, open, onQuery, onSymbol }: Omit<TargetStepProps, "account">) {
+  const words = ui.symbolQuery.trim().toLowerCase();
+  const found = choice.targets.symbols.filter((symbol) => symbol.toLowerCase().includes(words));
+  return (
+    <Stack gap={3}>
+      <Select
+        label="Choose the symbol"
+        value={ui.symbol ?? ""}
+        placeholder="Search symbols"
+        options={found.map((symbol) => ({ value: symbol, label: symbol, hint: choice.targets.futures ? "Futures" : undefined }))}
+        search={{ query: ui.symbolQuery, onQuery }}
+        defaultOpen={open}
+        onChange={onSymbol}
+      />
+      {found.length === 0 ? <Text tone="muted">{`Nothing matches "${ui.symbolQuery.trim()}".`}</Text> : null}
+      {ui.symbol ? (
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Text variant="mono" weight="bold">{ui.symbol}</Text>
+          {choice.targets.futures ? <Badge label="Futures" tone="info" /> : null}
+        </Stack>
+      ) : null}
+      <Text size="sm" tone="muted">It decides on every symbol of its dataset and trades the chosen one only, with its weight as it is. A position in another symbol is sold.</Text>
+    </Stack>
+  );
+}
+
+/** Where the choice trades: one symbol the person picks, or the symbols of the dataset its version pins, read only. */
+export function TargetStep({ account, ...pick }: TargetStepProps) {
+  const { choice } = pick;
   const { symbols } = choice.targets;
   const alpha = choice.source === "alpha";
+  if (picksSymbol(choice, account)) {
+    return <SymbolPick {...pick} />;
+  }
   if (symbols.length === 0) {
     return (
       <Stack gap={2}>
@@ -155,9 +199,72 @@ export function TargetStep({ choice }: { choice: SlotChoice }) {
   );
 }
 
-export function ModeStep({ choice, account }: { choice: SlotChoice; account: RunAccount }) {
+interface ModeStepProps {
+  ui: ChangeUi;
+  choice: SlotChoice;
+  account: RunAccount;
+  onMode: (mode: RunMode) => void;
+}
+
+const MODES: readonly RunMode[] = ["paper", "live"];
+
+/** Paper or Live. Each says what it does; the one that is off says why, whichever is chosen. */
+function ModePick({ ui, choice, account, onMode }: ModeStepProps) {
   const { gates } = choice;
-  const open = gates.filter((gate) => !gate.ok);
+  const paper = modeLock("paper", choice, account);
+  const live = modeLock("live", choice, account);
+  const refused = account.modes?.find((row) => row.mode === "live" && !row.available)?.reason ?? null;
+  return (
+    <Stack gap={3}>
+      <Segmented
+        label="Mode"
+        value={ui.mode}
+        options={MODES.map((mode) => ({ value: mode, label: RUN_MODE_WORD[mode], disabled: (mode === "paper" ? paper : live) !== null }))}
+        onChange={(value) => onMode(value as RunMode)}
+      />
+      {ui.mode === "paper" ? (
+        <Text>It decides on every bar and sends no order. The Paper gate counts a session of vth paper start, not this run.</Text>
+      ) : (
+        <Text>{`Live sends orders to ${account.key}, within its limits. This is a demo account: no real money.`}</Text>
+      )}
+      {live === null ? null : (
+        <Notice tone="warning" icon="lock" title="Live is locked">
+          {refused !== null ? (
+            refused
+          ) : (
+            <Stack gap={1}>
+              <Text>Every gate must pass first. Still open:</Text>
+              <OpenGates choice={choice} />
+            </Stack>
+          )}
+        </Notice>
+      )}
+      <GatesOfPick gates={gates} />
+      <AccountFacts account={account} />
+    </Stack>
+  );
+}
+
+const OpenGates = ({ choice }: { choice: SlotChoice }) => (
+  <KeyValue columns={1} items={choice.gates.filter((gate) => !gate.ok).map((gate) => ({ label: GATE_NAME[gate.gate], value: gateProgress(gate) }))} />
+);
+
+const GatesOfPick = ({ gates }: { gates: SlotChoice["gates"] }) => (
+  <Stack gap={2}>
+    <Stack direction="row" gap={2} align="baseline" wrap>
+      <Heading level={3}>Gates</Heading>
+      <Text size="sm" tone="muted">{`${gatesText(gates)} passed`}</Text>
+    </Stack>
+    <GateTable gates={gates} label="Gates of the pick" />
+  </Stack>
+);
+
+export function ModeStep(props: ModeStepProps) {
+  const { choice, account } = props;
+  const { gates } = choice;
+  if (account.modes !== undefined) {
+    return <ModePick {...props} />;
+  }
   return (
     <Stack gap={3}>
       <Stack direction="row" gap={2} align="center" wrap>
@@ -174,17 +281,11 @@ export function ModeStep({ choice, account }: { choice: SlotChoice; account: Run
         <Notice tone="warning" icon="lock" title={`${modeWord(account.environment)} is locked`}>
           <Stack gap={1}>
             <Text>Every gate must pass first. Still open:</Text>
-            <KeyValue columns={1} items={open.map((gate) => ({ label: GATE_NAME[gate.gate], value: gateProgress(gate) }))} />
+            <OpenGates choice={choice} />
           </Stack>
         </Notice>
       )}
-      <Stack gap={2}>
-        <Stack direction="row" gap={2} align="baseline" wrap>
-          <Heading level={3}>Gates</Heading>
-          <Text size="sm" tone="muted">{`${gatesText(gates)} passed`}</Text>
-        </Stack>
-        <GateTable gates={gates} label="Gates of the pick" />
-      </Stack>
+      <GatesOfPick gates={gates} />
       <AccountFacts account={account} />
     </Stack>
   );
@@ -223,6 +324,12 @@ export function ReviewStep({ ui, choice, account, preview, shownOrders, onMoreOr
   return (
     <Stack gap={3}>
       <Heading level={3}>{reviewSentence(choice, account)}</Heading>
+      {account.modes !== undefined ? (
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Text weight="medium">{runModeSentence(ui.mode, account.environment)}</Text>
+          {ui.symbol ? <Text variant="mono">{ui.symbol}</Text> : null}
+        </Stack>
+      ) : null}
       {preview.status === "loading" || (!found && preview.status !== "error") ? (
         <Skeleton label="Previewing the change" shape="rows" rows={4} slow={preview.slow} />
       ) : !found ? (
@@ -234,6 +341,7 @@ export function ReviewStep({ ui, choice, account, preview, shownOrders, onMoreOr
           <Summary preview={found} halted={account.halted} />
           <Gates preview={found} />
           <Orders preview={found} shown={shownOrders} onMore={onMoreOrders} />
+          {found.to?.run_mode === "paper" && found.trades.length > 0 ? <Text>These are the orders it would send. On paper none of them is sent.</Text> : null}
         </>
       )}
       <Text size="sm" tone="muted">Nothing changes until you press Assign: it records the change with this preview's id, and the gates are checked again first.</Text>
@@ -265,6 +373,7 @@ export function Assigned({ preview }: { preview: AssignPreview }) {
     <Notice tone="success" title="Assigned">
       <Stack gap={1}>
         <Text>{doneSentence(preview)}</Text>
+        {preview.to?.run_mode ? <Text>{runModeSentence(preview.to.run_mode, preview.environment)}</Text> : null}
         <Text size="sm" tone="muted">{`Preview ${preview.preview_id}, recorded by ${preview.confirmed?.by ?? "you"}.`}</Text>
       </Stack>
     </Notice>

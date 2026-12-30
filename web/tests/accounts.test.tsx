@@ -535,6 +535,30 @@ describe("the account page", () => {
     expect(await screen.findByText("A portfolio is not available yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop fake:main" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Roll back fake:main" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Change fake:main" })).toBeDisabled();
+  });
+
+  it("an address that asks to change a portfolio in the slot opens no change flow", async () => {
+    open("/live/accounts?account=fake:main&run=change", { slot: { ...RUNNING("2026-12-10T00:00:00Z"), later: true } });
+    expect(await screen.findByText("A portfolio is not available yet")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the Run card says Paper or Live with the chosen symbol, and keeps the words of today without a choice", async () => {
+    const running = { ...RUNNING("2026-12-10T00:00:00Z"), symbols: ["BTCUSDT", "ETHUSDT"] };
+    open("/live/accounts?account=fake:main", { slot: { ...running, run_mode: "paper", picked: ["ETHUSDT"] } });
+    expect(await screen.findByText("Paper: no order is sent")).toBeInTheDocument();
+    expect(screen.getByText("Paper")).toBeInTheDocument();
+    expect(screen.getByText("Target")).toBeInTheDocument();
+    expect(screen.queryByText("BTCUSDT, ETHUSDT")).toBeNull();
+    cleanup();
+    open("/live/accounts?account=fake:main", { slot: { ...running, run_mode: "live", picked: null } });
+    expect(await screen.findByText("Live: orders go to the demo venue")).toBeInTheDocument();
+    expect(screen.getByText("BTCUSDT, ETHUSDT")).toBeInTheDocument();
+    cleanup();
+    open("/live/accounts?account=fake:main", { slot: running });
+    expect(await screen.findByText("Sandbox: orders go to the venue's sandbox, no real money")).toBeInTheDocument();
+    expect(screen.queryByText(/no order is sent|demo venue/)).toBeNull();
   });
 
   it("Stop asks first, with the first action focused", async () => {

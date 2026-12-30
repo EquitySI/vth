@@ -1,6 +1,6 @@
 // Where an alert's `link` goes (Spec 30 section 14.9). `link` is the address of the screen that shows the object. The screen
-// never builds an address by itself: it asks this table. A link of an older alert ("/paper", "/runs/<id>") still opens: the
-// router leads it to the page's address of today.
+// never builds an address by itself: it asks this table. An alert keeps the link it was stored with, so a link of an older one
+// ("/connectors?account=<key>", "/runs/<id>", "/paper") still opens: the router leads it to the page's address of today.
 
 /** What the detail says when the link opens nothing here. */
 export const OPEN_ON_PC = "Open this on the PC";

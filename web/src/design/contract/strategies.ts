@@ -387,6 +387,9 @@ export interface AssignmentRow {
   /** null for an unassign. */
   strategy: string | null;
   version: number | null;
+  /** What was chosen with it (Spec 40 section 10.6); a vth from before has neither. */
+  run_mode?: RunMode | null;
+  symbols?: string[] | null;
   effective_from: IsoTime;
   preview_id: string;
   /** As at the confirm. */
@@ -403,9 +406,22 @@ export interface AssignHistory {
 
 // ---------------------------------------------------------------------------------------- assign (11.5)
 
+/** Paper decides on every bar and sends no order; Live sends (Spec 40 section 10.6). */
+export type RunMode = "paper" | "live";
+
+/** What a person chooses with an assign: the mode and, where the version leaves it open, the symbol. */
+export interface AssignChoice {
+  mode: RunMode;
+  symbol: string | null;
+}
+
 export interface VersionRef {
   strategy: string;
   version: number;
+  /** Null when it was not chosen: it runs live. */
+  run_mode?: RunMode | null;
+  /** Null: every symbol of the version. */
+  symbols?: string[] | null;
 }
 
 export interface SwitchTrade {
@@ -606,9 +622,9 @@ export interface StrategiesApi {
   /** `strategies fit --from-version NAME@V --end DATE`, a job. */
   refit(version: string, end: string, signal?: AbortSignal): Promise<StrategyJob>;
   /** `strategies assign ACCOUNT NAME@V | --rollback`, or `strategies unassign ACCOUNT`: nothing changes. */
-  assignPreview(account: string, target: AssignTarget, signal?: AbortSignal): Promise<AssignPreview>;
+  assignPreview(account: string, target: AssignTarget, signal?: AbortSignal, choice?: AssignChoice): Promise<AssignPreview>;
   /** The same with `--confirm PREVIEW_ID`; rejects with STRATEGY_GATE when a gate fails or the preview is stale. */
-  assignConfirm(account: string, target: AssignTarget, previewId: string, signal?: AbortSignal): Promise<AssignPreview>;
+  assignConfirm(account: string, target: AssignTarget, previewId: string, signal?: AbortSignal, choice?: AssignChoice): Promise<AssignPreview>;
   /** `connectors accounts`: each account with the version it runs. */
   accounts(signal?: AbortSignal): Promise<StrategyAccount[]>;
   /** A new paper session of a version; rejects with STRATEGY_GATE when a paper gate of 10.3 fails. */

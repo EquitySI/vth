@@ -1,6 +1,6 @@
-import type { SlotChoice, SlotGate, SlotGateName, SlotGatePart, SlotRecord, SlotRun, SlotSource } from "../../api/liveSlot";
+import type { SlotChoice, SlotGate, SlotGateName, SlotGatePart, SlotMode, SlotPending, SlotRecord, SlotRun, SlotSource } from "../../api/liveSlot";
 import type { ErrorView } from "../../design/contract/common";
-import type { AssignPreview, Environment } from "../../design/contract/strategies";
+import type { AssignChoice, AssignPreview, Environment, RunMode } from "../../design/contract/strategies";
 import { plural } from "../shared/format";
 import { dayText } from "../strategy-shared/words";
 import { shortBarTime } from "./versions";
@@ -59,6 +59,13 @@ export const modeWord = (environment: Environment) => (environment === "LIVE" ? 
 export const modeSentence = (environment: Environment) =>
   environment === "LIVE" ? "Live: real orders, within the account's limits" : "Sandbox: orders go to the venue's sandbox, no real money";
 
+/** Paper or Live as a person chose it (Spec 40 section 10.6). */
+export const RUN_MODE_WORD: Record<RunMode, string> = { paper: "Paper", live: "Live" };
+
+/** What the chosen mode does with orders. Live on a live account is a version from before the choice: today's words. */
+export const runModeSentence = (mode: RunMode, environment: Environment) =>
+  mode === "paper" ? "Paper: no order is sent" : environment === "LIVE" ? modeSentence("LIVE") : "Live: orders go to the demo venue";
+
 /** Why the account cannot take the pick yet, in words; null when every gate passed. */
 export function lockText(gates: readonly SlotGate[], environment: Environment): string | null {
   if (gatesReady(gates)) {
@@ -98,11 +105,13 @@ export const ALONE_NOTE = "An alpha runs on its own, as a saved strategy of one 
 export const slotSentence = (slot: Pick<SlotRun, "source" | "name" | "strategy">) => `Runs ${SOURCE_WORD[slot.source].toLowerCase()} ${slotName(slot)}`;
 
 /** "Next: nothing, from 18 Dec 07:00" or "Next: crypto_core@4, from ...": a change confirmed for a later bar. */
-export function pendingText(pending: { strategy: string | null; version: number | null; effective_from: string } | null): string | null {
+export function pendingText(pending: SlotPending | null): string | null {
   if (!pending) {
     return null;
   }
-  const what = pending.strategy === null ? "nothing (stopped)" : `${pending.strategy}@${pending.version ?? ""}`;
+  const picked = pending.picked ? ` ${pending.picked.join(", ")}` : "";
+  const mode = pending.run_mode ? ` (${RUN_MODE_WORD[pending.run_mode]}${picked})` : "";
+  const what = pending.strategy === null ? "nothing (stopped)" : `${pending.strategy}@${pending.version ?? ""}${mode}`;
   return `Next: ${what}, from the bar that closes at ${shortBarTime(pending.effective_from)}`;
 }
 
@@ -127,6 +136,11 @@ export interface ChangeUi {
   query: string;
   /** The name of the pick. */
   picked: string | null;
+  /** The symbol, for a pick that leaves it open. */
+  symbol: string | null;
+  /** The words of the symbol search. */
+  symbolQuery: string;
+  mode: RunMode;
   typed: string;
   phase: ChangePhase;
   failure: ErrorView | null;
@@ -138,6 +152,9 @@ export type ChangeAction =
   | { type: "source"; source: RunSource }
   | { type: "query"; value: string }
   | { type: "pick"; name: string }
+  | { type: "symbolQuery"; value: string }
+  | { type: "symbol"; symbol: string }
+  | { type: "mode"; mode: RunMode }
   | { type: "typed"; value: string }
   | { type: "go"; step: ChangeStep }
   | { type: "assign" }
@@ -150,11 +167,17 @@ export const initialChange = (source: RunSource = "alpha"): ChangeUi => ({
   source,
   query: "",
   picked: null,
+  symbol: null,
+  symbolQuery: "",
+  mode: "paper",
   typed: "",
   phase: "editing",
   failure: null,
   done: null,
 });
+
+/** Another pick is another question: its symbol and its mode are chosen again. */
+const NOT_CHOSEN = { symbol: null, symbolQuery: "", mode: "paper", typed: "" } as const;
 
 export function changeReducer(ui: ChangeUi, action: ChangeAction): ChangeUi {
   if (ui.phase === "assigning" || ui.phase === "assigned") {
@@ -167,11 +190,17 @@ export function changeReducer(ui: ChangeUi, action: ChangeAction): ChangeUi {
   }
   switch (action.type) {
     case "source":
-      return action.source === ui.source ? ui : { ...ui, source: action.source, picked: null, query: "", typed: "" };
+      return action.source === ui.source ? ui : { ...ui, ...NOT_CHOSEN, source: action.source, picked: null, query: "" };
     case "query":
       return { ...ui, query: action.value };
     case "pick":
-      return action.name === ui.picked ? ui : { ...ui, picked: action.name, typed: "" };
+      return action.name === ui.picked ? ui : { ...ui, ...NOT_CHOSEN, picked: action.name };
+    case "symbolQuery":
+      return { ...ui, symbolQuery: action.value };
+    case "symbol":
+      return { ...ui, symbol: action.symbol, typed: "" };
+    case "mode":
+      return { ...ui, mode: action.mode, typed: "" };
     case "typed":
       return { ...ui, typed: action.value };
     case "go":
@@ -199,6 +228,8 @@ export interface RunAccount {
   buying_power: string;
   /** "Order 500 USDT", "Day 5,000 USDT, 20 orders". */
   limits: string[];
+  /** Paper and Live as `live slot` allows them; none from a vth without the choice, which gets the steps without it. */
+  modes?: SlotMode[] | undefined;
 }
 
 /** A live account is typed in full before a change is confirmed on it. */
@@ -206,6 +237,33 @@ export const needsAccountTyped = (account: Pick<RunAccount, "environment">) => a
 
 /** Whether a pick can be taken at all: it names a saved version and is not research only. */
 export const choosable = (choice: SlotChoice) => choice.assign !== null && !choice.research_only;
+
+/** Whether the person chooses the symbol: the version leaves it open, and this vth takes a choice. */
+export const picksSymbol = (choice: SlotChoice, account: Pick<RunAccount, "modes">) => account.modes !== undefined && choice.targets.mode === "pick";
+
+/** What the assign sends besides the version; none for a vth without the choice. */
+export function assignChoice(ui: Pick<ChangeUi, "mode" | "symbol">, choice: SlotChoice, account: Pick<RunAccount, "modes">): AssignChoice | undefined {
+  return account.modes === undefined ? undefined : { mode: ui.mode, symbol: picksSymbol(choice, account) ? ui.symbol : null };
+}
+
+/** Why `mode` cannot be chosen for the pick, in words; null when it can. Paper needs a version that is reproduced, Live every
+ * gate and an account that allows it. */
+export function modeLock(mode: RunMode, choice: SlotChoice, account: Pick<RunAccount, "environment" | "modes">): string | null {
+  const allowed = account.modes?.find((row) => row.mode === mode);
+  if (!allowed?.available) {
+    return allowed?.reason ?? `${RUN_MODE_WORD[mode]} is not available on this account.`;
+  }
+  if (mode === "paper") {
+    return choice.gates.some((gate) => gate.gate === "reproduce" && gate.ok) ? null : "Paper is off until the version reproduces its result.";
+  }
+  return gatesReady(choice.gates) ? null : `Live is locked until every gate has passed: ${openGatesText(choice.gates)}.`;
+}
+
+/** Whether the gates of what is chosen let it go on: the gates of the mode, or of the account without the choice. */
+const modeOpen = (ui: ChangeUi, choice: SlotChoice, account: RunAccount) =>
+  account.modes === undefined ? gatesReady(choice.gates) : modeLock(ui.mode, choice, account) === null;
+const symbolReady = (ui: ChangeUi, choice: SlotChoice, account: RunAccount) =>
+  !picksSymbol(choice, account) || (ui.symbol !== null && choice.targets.symbols.includes(ui.symbol));
 
 /** Whether the step is done, so Next is on. The review also needs its preview: `previewOk`. */
 export function stepReady(step: ChangeStep, ui: ChangeUi, choice: SlotChoice | null, account: RunAccount, previewOk = false): boolean {
@@ -216,15 +274,16 @@ export function stepReady(step: ChangeStep, ui: ChangeUi, choice: SlotChoice | n
     case "pick":
       return choice !== null && choosable(choice);
     case "target":
-      return choice !== null && choosable(choice);
+      return choice !== null && choosable(choice) && symbolReady(ui, choice, account);
     case "mode":
-      return choice !== null && choosable(choice) && gatesReady(choice.gates);
+      return choice !== null && choosable(choice) && modeOpen(ui, choice, account);
     case "review":
       return (
         choice !== null &&
         choosable(choice) &&
         !account.halted &&
-        gatesReady(choice.gates) &&
+        symbolReady(ui, choice, account) &&
+        modeOpen(ui, choice, account) &&
         previewOk &&
         (!needsAccountTyped(account) || ui.typed === account.key)
       );
@@ -239,9 +298,9 @@ export function stepBlockedText(step: ChangeStep, ui: ChangeUi, choice: SlotChoi
     case "pick":
       return choice === null ? "Choose one to go on." : choice.research_only ? "Research only: cannot run on an account." : choice.assign === null ? "No saved version of it alone: fit and save one first." : null;
     case "target":
-      return null;
+      return choice === null || symbolReady(ui, choice, account) ? null : "Choose the symbol it trades.";
     case "mode":
-      return choice === null ? null : lockText(choice.gates, account.environment);
+      return choice === null ? null : account.modes === undefined ? lockText(choice.gates, account.environment) : modeLock(ui.mode, choice, account);
     case "review":
       return account.halted ? `${account.key} is halted: resume it before you change what it runs.` : null;
   }
