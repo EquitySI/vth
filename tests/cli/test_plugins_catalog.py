@@ -60,15 +60,22 @@ LINES: list[dict[str, Any]] = [
 ]  # fmt: skip
 
 
+INDEX, RELEASES = "/test/community/main/index.json", "/test/community/main/releases.json"
+
+
 class Memory:
-    """The raw host: ``index.json`` of the repository, and nothing else."""
+    """The raw host: ``index.json`` and ``releases.json`` of the repository, and nothing else."""
 
     def __init__(self) -> None:
         self.paths: list[str] = []
+        self.released: dict[str, Any] = {"kimnt93/vn30-1d": {"1.1.0": "2026-12-18T08:00:00Z"}}
 
     def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
         self.paths.append(path)
-        if path != "/test/community/main/index.json":
+        if path == RELEASES:
+            times = {"schema": "vth.plugin.releases.v1", "released": self.released}
+            return Reply(200, '"r1"', json.dumps(times).encode())
+        if path != INDEX:
             return Reply(404, None, b"")
         document = {
             "schema": "vth.plugin.catalog.v1", "revision": 7,
@@ -121,7 +128,32 @@ def test_the_catalog_lists_every_kind_with_installed_tier_and_hosts(host: Memory
     assert (dataset["current"], dataset["latest"], dataset["update_available"]) == (
         "1.0.0", "1.1.0", True,
     )  # fmt: skip
-    assert host.paths == ["/test/community/main/index.json"], "one read of the one host"
+    assert host.paths == [INDEX, RELEASES], "one read of the one host"
+
+
+def test_the_command_and_the_route_say_when_each_version_was_released(
+    host: Memory, tmp_path: Path
+) -> None:
+    from vector_trading.extensions import manifest
+
+    code, document = _run()
+    assert code == 0, document
+    rows = {row["id"]: row["versions"] for row in document["data"]["entries"]}
+    assert [(v["version"], v["released_at"]) for v in rows["kimnt93/vn30-1d"]] == [
+        ("1.0.0", None),
+        ("1.1.0", "2026-12-18T08:00:00Z"),
+    ]
+    assert {v["released_at"] for v in rows["equitysi/demo"]} == {None}, "no time, never today"
+    settings = load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure()
+    with TestClient(create_app(settings, web_dist=None, scheduler=False)) as client:
+        answer = client.get("/api/v1/plugins/catalog", params={"kind": "all"})
+    assert answer.status_code == 200, answer.text
+    assert {row["id"]: row["versions"] for row in answer.json()["entries"]} == rows
+    check = jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/catalogListing", "$defs": manifest.load_plugin_schema()["$defs"]}
+    )
+    check.validate(document["data"])
+    assert host.paths == [INDEX, RELEASES], "the same two files, read once"
 
 
 def test_kind_connector_keeps_the_brokers_alone(host: Memory) -> None:
@@ -187,7 +219,7 @@ def test_entries_say_what_they_add_their_icon_and_a_pending_restart(
     monkeypatch.setattr(views, "restart_pending", lambda name: name == "vector-trading-connectors")
     code, document = _run("--kind", "connector")
     assert [row["restart_pending"] for row in document["data"]["entries"]] == [True]
-    assert host.paths == ["/test/community/main/index.json"], "no file of the source is read"
+    assert host.paths == [INDEX, RELEASES], "no file of the source is read"
 
 
 def test_a_connector_package_with_one_venue_adds_it_and_a_built_in_profile_its_market(
@@ -400,7 +432,7 @@ def test_a_package_installed_from_a_former_catalog_wheel_still_lists_as_other(
         {"$ref": "#/$defs/catalogListing", "$defs": manifest.load_plugin_schema()["$defs"]}
     )
     check.validate(document["data"])
-    assert host.paths == ["/test/community/main/index.json"], "no other read"
+    assert host.paths == [INDEX, RELEASES], "no other read"
 
 
 def test_the_route_gives_the_same_field_and_null_once_the_package_is_gone(

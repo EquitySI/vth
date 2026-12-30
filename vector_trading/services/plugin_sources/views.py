@@ -287,6 +287,7 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
         pinned = _python_pinned(entry.name)
     shown = entry.listing
     cover = listing.cover
+    released = catalog.released.get(listing.id, {})
     return {
         "id": listing.id, "owner": entry.owner, "tier": entry.tier,
         "display_name": names.line_of(entry).display_name,
@@ -309,6 +310,7 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
             {
                 "version": v.version, "yanked": v.yanked, "folder": v.folder,
                 "commit": v.commit, "built_in": v.built_in, "installed": v.version in have,
+                "released_at": released.get(v.version),
             }
             for v in entry.versions
         ],
@@ -325,6 +327,8 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     what is installed, with the id, the owner, the tier and the entry fields, as the Plugins page
     lists them, and what the place that installs it needs (CCR-41-14): ``adds``, ``icon`` and
     ``restart_pending``; ``installed_from`` says how an installed package came here (CCR-41-15).
+    ``released_at`` of a version is when it came out, or null when the source does not say
+    (CCR-41-32).
     ``kind`` of an item is its catalog kind under the version 1 names (``js``, ``source``,
     ``execution``, ``connector``, ``profile``, ``dataset``) and ``plugin_kind`` one of the five
     kinds; ``wheels`` is always empty (no package installs from a prebuilt wheel).

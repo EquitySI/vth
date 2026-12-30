@@ -4,6 +4,8 @@ The catalog is the root ``index.json`` of the repository. It, the entry texts an
 read by a GET from ``raw.githubusercontent.com`` with ``If-None-Match`` (``raw_http.py``): a ``304``
 costs no body. The copy on disk keeps the body and its ETag. A copy checked less than ten minutes
 ago is not checked again, and the host is asked at most once per minute, also after a failure.
+Each read of the catalog that the host answers also reads the root ``releases.json``, the time of
+every release (``release_times.py``), in the same way; without it the versions have no date.
 Nothing runs in the background or at start-up.
 
 When the host cannot be read, the last good copy is served and marked offline; a document with a
@@ -47,6 +49,11 @@ from vector_trading.services.plugin_sources.raw_http import (
     RawHttp,
     RawTransport,
     raw_path,
+)
+from vector_trading.services.plugin_sources.release_times import (
+    RELEASES_BYTES,
+    RELEASES_PATH,
+    release_times,
 )
 from vector_trading.services.plugin_sources.stage_git import stage_folder
 
@@ -110,8 +117,9 @@ class RawSource:
         git_host = urlsplit(url).hostname or "github.com"
         self.hosts: tuple[str, ...] = (RAW_HOST, git_host)
         self.sends = (
-            f"{RAW_HOST}: an HTTPS GET of {base} and of the entry and image paths that "
-            "file lists, also at the commit of a release: a plugin's README.md and the pictures it "
+            f"{RAW_HOST}: an HTTPS GET of {base}, of {raw_path(url, RELEASES_PATH)} (when each "
+            "version was released) and of the entry and image paths that the first of them lists, "
+            "also at the commit of a release: a plugin's README.md and the pictures it "
             "names when you open the plugin, and the manifest of a version of which this machine "
             "has no copy (the request line, the standard HTTP headers and If-None-Match; no "
             "credential, cookie or identifier of this machine, you or the installed items; "
@@ -136,7 +144,8 @@ class RawSource:
 
     def _load(self) -> dict[str, Any]:
         """The state of the cache: ``text``, ``etag``, ``digest``, ``checked``, ``attempted``,
-        ``error``; empty when there is none or it is not a state of this repository."""
+        ``error``, ``releases``, ``releases_etag``; empty when there is none or it is not a state
+        of this repository."""
         try:
             state = json.loads(self._state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -163,7 +172,7 @@ class RawSource:
         return SourceCatalog(
             self.id, digest, index.revision, index.generated_at,
             _stamp(float(state.get("checked", 0.0))), offline, error, index.entries,
-            index.schema,
+            index.schema, release_times(state.get("releases")),
         )  # fmt: skip
 
     def _cached(self, state: dict[str, Any]) -> bool:
@@ -186,7 +195,9 @@ class RawSource:
             limit=CATALOG_BYTES,
         )
         if reply.status == 304 and have:
-            return {**state, "checked": now, "attempted": now, "error": None}
+            return {
+                **state, **self._releases(state), "checked": now, "attempted": now, "error": None,
+            }  # fmt: skip
         if reply.status != 200:
             raise DataError(f"{self.url} has no readable {CATALOG_PATH}")
         try:
@@ -204,12 +215,39 @@ class RawSource:
                 )
         return {
             "text": text, "etag": reply.etag, "digest": digest, "checked": now,
-            "attempted": now, "error": None,
+            "attempted": now, "error": None, **self._releases(state),
         }  # fmt: skip
+
+    def _releases(self, state: dict[str, Any]) -> dict[str, Any]:
+        """``releases`` and ``releases_etag`` of the state after one read of ``releases.json``, with
+        its own ETag. It never raises: without a readable file the text is ``None``, and the copy
+        that is there stays when the host does not answer."""
+        held = state.get("releases")
+        kept = {
+            "releases": held if isinstance(held, str) else None,
+            "releases_etag": state.get("releases_etag") if isinstance(held, str) else None,
+        }
+        none = {"releases": None, "releases_etag": None}
+        try:
+            reply = self._http.get(
+                raw_path(self.url, RELEASES_PATH), etag=kept["releases_etag"], limit=RELEASES_BYTES
+            )
+        except DataError:
+            return kept
+        except ConfigError:  # over the limit, or a redirect
+            return none
+        if reply.status == 304:
+            return kept
+        if reply.status != 200:
+            return none
+        try:
+            return {"releases": reply.body.decode("utf-8"), "releases_etag": reply.etag}
+        except UnicodeDecodeError:
+            return none
 
     def catalog(self, *, refresh: bool = False) -> SourceCatalog:
         """The catalog, from the local copy when it is younger than ten minutes, else after one
-        request to the host (at most one per minute). ``refresh`` skips the ten minutes, never the
+        read of the host (at most one per minute). ``refresh`` skips the ten minutes, never the
         minute. A failed read serves the last good copy marked offline; with none,
         ``CatalogUnavailable``."""
         with self._lock:

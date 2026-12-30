@@ -50,6 +50,9 @@ export interface CatalogVersion {
   built_in: string | null;
   /** A JS plugin: this version is in the plugin folder (a roll back to it downloads nothing). */
   installed: boolean;
+  /** When the repository's `releases.json` says this version came out (UTC), or null (CCR-41-32). A server before it
+   * leaves it out. */
+  released_at?: string | null | undefined;
 }
 
 /** One item of `vt.plugins.catalog.v1`: the catalog line, its entry fields and what this machine has of it. */

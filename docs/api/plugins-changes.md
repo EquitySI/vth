@@ -212,7 +212,8 @@ Each entry keeps `kind`, the catalog kind the page has always read (`js`, `sourc
 is a `page`, and a `source` package and a dataset recipe are both a `dataset`. `wheels` is always
 an empty list: every package is built from its source. The core reads a version 1 and a version
 2 catalog alike ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §15.6), so the listing is the
-same for both.
+same for both. Each version has `released_at`, when it was released (UTC, `YYYY-MM-DDTHH:MM:SSZ`), or
+`null` when the repository does not say.
 
 ## What this machine offers
 
@@ -255,7 +256,8 @@ to `audit.jsonl.1` at 5 MiB.
 ## What leaves the machine
 
 The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET of
-the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
+the catalog and one of its `releases.json` from `raw.githubusercontent.com` (each at most once a
+minute) and git over HTTPS to
 `github.com` for the files of the version and, when the catalog names no commit, the head commit; a
 dataset's download job to the hosts its recipe lists, which the review shows. The git session of an
 install or an update also reads the `README.md` of the plugin and at most 12 pictures it names, from

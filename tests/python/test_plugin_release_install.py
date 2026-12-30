@@ -109,7 +109,8 @@ SHAPES = {
 
 
 class Raw:
-    """The raw host: ``index`` at ``main``, and any file of the repository at a commit."""
+    """The raw host: ``index`` at ``main`` (which has no ``releases.json``), and any file of the
+    repository at a commit."""
 
     def __init__(self, repo: Path) -> None:
         self.repo, self.index = repo, ""
@@ -118,6 +119,8 @@ class Raw:
     def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
         self.asked.append((path, etag))
         ref, _, file = path.removeprefix("/test/community/").partition("/")
+        if (ref, file) == ("main", "releases.json"):
+            return Reply(404, None, b"")
         if ref == "main":
             assert file == "index.json", path
             body = self.index.encode()
@@ -133,8 +136,9 @@ class Raw:
         return Reply(304, tag, b"") if etag == tag else Reply(200, tag, body)
 
     def files(self) -> list[str]:
-        """The paths asked for that are not the catalog."""
-        return [path for path, _etag in self.asked if not path.endswith("/main/index.json")]
+        """The paths asked for that are not the catalog or the times of its releases."""
+        catalog = ("/main/index.json", "/main/releases.json")
+        return [path for path, _etag in self.asked if not path.endswith(catalog)]
 
 
 @dataclass

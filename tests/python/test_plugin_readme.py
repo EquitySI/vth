@@ -149,7 +149,8 @@ class Machine:
         return self.client.get(f"/api/v1/plugins/assets/{source}/{commit}/{path}")
 
     def files_asked(self) -> list[tuple[str, str | None]]:
-        return [(p, etag) for p, etag in self.host.asked if not p.endswith("/main/index.json")]
+        catalog = ("/main/index.json", "/main/releases.json")
+        return [(p, etag) for p, etag in self.host.asked if not p.endswith(catalog)]
 
 
 @pytest.fixture

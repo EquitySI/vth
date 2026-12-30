@@ -9,7 +9,7 @@ import { BROKER_NOTE, REMOVES_NOTE, WRITES_NOTE } from "../src/screens/plugins/c
 import { Detail } from "../src/screens/plugins/Detail";
 import { NEWS_POLL_MS, RESTART_TEXT } from "../src/screens/plugins/news";
 import { Plugins } from "../src/screens/plugins/Plugins";
-import { DNSE, EXEC, fakeApi, item, listing, offers, prepared, refused, TIGHT, VN30, YAHOO } from "../src/screens/plugins/testing";
+import { BUILT_IN, DNSE, EXEC, fakeApi, item, listing, offers, prepared, refused, TIGHT, VN30, YAHOO } from "../src/screens/plugins/testing";
 
 // What the accepted design of the plugin pages shows and the web did not (FINAL-25): the list's row, the card, the review
 // of each kind, and the detail as the marketplace opens it. Each case fails when its element is taken away.
@@ -324,6 +324,29 @@ describe("the detail, opened from the marketplace", () => {
     cleanup();
     view(fakeApi(), at(YAHOO.id));
     expect(await screen.findByRole("button", { name: "Install yahoo-chart 1.0.0" })).toBeInTheDocument();
+  });
+
+  it("says when each version came out, and nothing where the repository does not say", async () => {
+    const dated = { ...HELD, versions: [version("0.9.0"), version("1.0.0", { released_at: "2026-11-02T08:00:00Z" }), version("1.1.0", { installed: true, released_at: "2026-12-10T08:00:00Z" })] };
+    view(fakeApi({ catalog: listing([dated]) }), at(YAHOO.id));
+    const table = await screen.findByRole("table", { name: "Versions of yahoo-chart" });
+    expect(within(table).getAllByRole("columnheader").map((one) => one.textContent)).toEqual(["Version", "State", "Released", "Action"]);
+    const cells = () => within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").at(-2)!.textContent);
+    expect(cells()).toEqual(["2026-12-10", "2026-11-02", ""]);
+    expect(screen.getByText("Released 2026-12-10")).toBeInTheDocument();
+    cleanup();
+    // The list's detail says it of the version its menu shows.
+    view(fakeApi({ catalog: listing([dated]) }), `/plugins?item=${YAHOO.id}&version=1.0.0`);
+    expect(await screen.findByText("Released 2026-11-02")).toBeInTheDocument();
+    cleanup();
+    view(fakeApi({ catalog: listing([dated]) }), `/plugins?item=${YAHOO.id}&version=0.9.0`);
+    await screen.findByText("Install this entry");
+    expect(screen.queryByText(/^Released/)).toBeNull();
+    cleanup();
+    // An older server sends no field, and a built-in profile stays part of vth.
+    view(fakeApi(), at(BUILT_IN.id));
+    expect(await screen.findByText("Part of vth")).toBeInTheDocument();
+    expect(screen.queryByText(/^Released \d/)).toBeNull();
   });
 
   it("says what it adds and who stands behind it", async () => {

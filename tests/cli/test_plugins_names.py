@@ -79,6 +79,8 @@ class Shop:
 
     def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
         ref, _, file = path.removeprefix("/test/community/").partition("/")
+        if file == "releases.json":
+            return Reply(404, None, b"")
         if file == "index.json":
             document = {
                 "schema": "vth.plugin.catalog.v3", "revision": 7,
