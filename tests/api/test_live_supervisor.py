@@ -17,11 +17,13 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
+import psutil
 import pytest
 from fastapi.testclient import TestClient
 
@@ -175,7 +177,8 @@ def desk(tmp_path: Path) -> Iterator[Desk]:
         if one.child.poll() is None:
             one.kill()
     for process in processes(made.home):  # none, unless the test failed
-        process.kill()
+        with suppress(psutil.NoSuchProcess):  # it ended by itself since the list was made
+            process.kill()
 
 
 def started(desk: Desk) -> Any:
@@ -183,6 +186,14 @@ def started(desk: Desk) -> Any:
     launch(desk, command=lambda key: program("runner", key))
     (process,) = processes(desk.home)
     return process
+
+
+def ended(process: psutil.Process) -> bool:
+    """Also when it is gone between the two questions: the second one then raises."""
+    try:
+        return not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
 
 
 def back(desk: Desk, gone: int, seconds: float = 60.0) -> Any:
@@ -275,7 +286,7 @@ def test_a_runner_killed_right_after_a_send_sends_that_id_once(
     if repeats:
         (desk.home / REPEATS).touch()
     desk.tick(1)
-    until(lambda: not first.is_running() or first.status() == "zombie")
+    until(lambda: ended(first))
     assert not (desk.home / moment).exists()
     (order,) = desk.arrivals()
     back(desk, first.pid)
