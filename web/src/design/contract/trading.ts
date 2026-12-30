@@ -1,5 +1,5 @@
 import type { Decimal, ErrorView, IsoTime } from "./common";
-import type { AccountHead, AccountPosition, OpenOrder } from "./connectors";
+import type { AccountDay, AccountHead, AccountPosition, OpenOrder } from "./connectors";
 import type { PriceSource } from "./orders";
 
 // The data of the live trading views (Live, Orders, Positions, Logs): every account of `connectors accounts`
@@ -22,6 +22,8 @@ export interface TradingAccount extends AccountHead {
   error: ErrorView | null;
   currency: string | null;
   equity: Decimal | null;
+  /** The trading day; null when it was not read, or the PC gave none. */
+  day: AccountDay | null;
   open_orders: number | null;
   positions: number | null;
   /** The newest sent line of the account's order audit. */
@@ -38,8 +40,8 @@ export interface TradingOrder extends Omit<OpenOrder, "venue_order_id"> {
   bare?: true;
 }
 
-/** A position as the venue gives it. No profit and no weight: its prices are in the instrument's quote currency,
- * which nothing names or converts (Spec 16 section 13.4). */
+/** A position as the venue gives it, with the figures of Spec 33 section 10.3. No weight: its prices are in the
+ * instrument's quote currency, which nothing names or converts (Spec 16 section 13.4). */
 export interface TradingPosition extends AccountPosition {
   account: string;
 }
@@ -117,7 +119,7 @@ export interface TradingRows {
 }
 
 /** Which of an account's reads a view needs: Live the snapshot and the orders, Orders the orders and the fills,
- * Positions the snapshot. */
+ * Positions the snapshot. The snapshot of Live, the view that reads both, is read with the trading day. */
 export interface ReadParts {
   snapshot: boolean;
   orders: boolean;
@@ -128,6 +130,7 @@ export interface ReadParts {
 export interface AccountAnswer {
   currency: string | null;
   equity: Decimal | null;
+  day: AccountDay | null;
   positions: TradingPosition[] | null;
   /** Open orders first, then the past orders of the audit, newest first. */
   orders: TradingOrder[] | null;

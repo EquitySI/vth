@@ -14,6 +14,7 @@ import {
 import type { Fill, OrderState, UnknownOrder } from "../src/api/connectors";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import type { AccountHead } from "../src/design/contract/connectors";
+import { NOT_GIVEN, pnlTone, reasonWords, signed, wholeSums } from "../src/screens/trading-shared/words";
 
 // Live trading's reads and the money path under them, on recorded answers only: nothing reaches a venue, and the only
 // connectors named are the bundled `fake` and `fake-otp`.
@@ -284,6 +285,29 @@ describe("the orders of an account", () => {
   });
 });
 
+// -- profit and loss --------------------------------------------------------------------------------------------------
+
+describe("a profit", () => {
+  it.each([
+    ["500", "+500", "success"], ["1234567.5", "+1,234,567.5", "success"], ["0.000000000001", "+0.000000000001", "success"],
+    ["-20.25", "-20.25", "danger"], ["-0.01", "-0.01", "danger"], ["-1000", "-1,000", "danger"], ["0", "0", undefined], ["0.00", "0", undefined], ["-0.0", "0", undefined],
+  ])("%s reads %s", (value, text, tone) => {
+    expect([signed(value), pnlTone(value)]).toEqual([text, tone]);
+  });
+
+  it("sums each currency by itself, and has no sum when a part is missing", () => {
+    const sums = (...rows: [string | null, string][]) => wholeSums(rows, ([value]) => ({ value, why: value === null ? "no_mark" : undefined }), ([, unit]) => unit);
+    expect(sums(["0.5", "USDT"], ["0.5", "USDT"], ["40000", "VND"])).toEqual([{ currency: "USDT", total: "1" }, { currency: "VND", total: "40000" }]);
+    expect(sums(["700", "USDT"], [null, "USDT"], ["100", "VND"])).toEqual([{ currency: "USDT", total: null, why: "no_mark" }, { currency: "VND", total: "100" }]);
+    expect(sums(["100", "USDT"], ["-100.0", "USDT"])).toEqual([{ currency: "USDT", total: "0" }]);
+    expect(sums()).toEqual([]);
+  });
+
+  it("names a reason it does not know, or none at all, as a figure the PC did not give", () => {
+    expect(["no_mark", "a_new_reason", "constructor", undefined].map(reasonWords)).toEqual(["The venue gave no price", NOT_GIVEN, NOT_GIVEN, NOT_GIVEN]);
+  });
+});
+
 // -- the reads -------------------------------------------------------------------------------------------------------
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "x", data });
@@ -345,6 +369,33 @@ describe("accountReads", () => {
     expect(calls.map((argv) => argv.slice(0, 3).join(" ")).sort()).toEqual([`connectors fills ${KEY}`, `connectors orders ${KEY}`]);
   });
 
+  it("asks for the trading day only for the view that reads the snapshot and the orders", async () => {
+    await accountReads(KEY, { snapshot: true, orders: true, fills: false }, "live");
+    expect(calls).toContainEqual(["connectors", "account", KEY, "--day", "--json"]);
+    calls = [];
+    await accountReads(KEY, { snapshot: true, orders: false, fills: false }, "live");
+    expect(calls).toEqual([["connectors", "account", KEY, "--json"]]);
+  });
+
+  it.each([
+    ["an older vth that does not know the option", (): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code: "USAGE", message: "No such option: --day" } })],
+    ["a paired computer that may not use it", (): Envelope => { throw new Error("the gateway failed (403)"); }],
+  ])("reads the account without its day from %s, and asks that server once", async (_who, refuse) => {
+    setTransport({ ...transport, run: async (argv) => (argv.includes("--day") ? (calls.push(argv), refuse()) : transport.run(argv)) });
+    const parts = { snapshot: true, orders: true, fills: false };
+    const first = await tradingApi.read(HEAD, parts);
+    expect([first.equity, first.day]).toEqual(["250.20", null]);
+    await tradingApi.read(HEAD, parts);
+    expect(calls.filter((argv) => argv.includes("--day"))).toHaveLength(1);
+    expect(calls.filter((argv) => argv[1] === "account")).toHaveLength(3);
+  });
+
+  it("a day read that fails for another reason fails, and is not tried without the day", async () => {
+    answers[`connectors account ${KEY}`] = () => ({ ok: false, schema: "vt.error.v1", error: { code: "CONNECTOR_UNAVAILABLE", message: "the venue did not answer" } });
+    await expect(tradingApi.read(HEAD, { snapshot: true, orders: true, fills: false })).rejects.toMatchObject({ view: { code: "CONNECTOR_UNAVAILABLE" } });
+    expect(calls.filter((argv) => argv[1] === "account")).toHaveLength(1);
+  });
+
   it("builds the account's figures, orders and positions from its reads", async () => {
     const reads = await accountReads(KEY, undefined, "live");
     const answer = answerOf(KEY, reads);
@@ -373,7 +424,7 @@ describe("accountReads", () => {
 
   it("tradingApi.read of a needs_auth account is empty and sends no command", async () => {
     const answer = await tradingApi.read({ ...HEAD, status: "needs_auth" }, { snapshot: true, orders: true, fills: true });
-    expect(answer).toEqual({ currency: null, equity: null, positions: null, orders: null, last_order: null });
+    expect(answer).toEqual({ currency: null, equity: null, day: null, positions: null, orders: null, last_order: null });
     expect(calls).toEqual([]);
   });
 

@@ -4,10 +4,11 @@ import type { TradingAccount, TradingOrder, TradingPosition, TradingRows } from 
 import { ATTENTION_LIMIT, criticalAlerts, criticalItem, haltedItem, signInItem, type AttentionItem } from "../overview/attention";
 import { formatAgo, formatCount } from "../shared/format";
 import { moreThan } from "../trading-shared/changes";
+import { NOT_ALL_READ, amount, answered, sumReason, sumsText, wholeSums } from "../trading-shared/words";
 
 // The Live summary's figures and rules, as pure functions of what the page read: the accounts, positions and orders of
-// the per-account reads of the trading views, and `alerts list`. No profit is read or worked out: the figures no command
-// gives (day P&L, unrealized P&L, a total of notional across accounts) read "Not available yet".
+// the per-account reads of the trading views, and `alerts list`. The profits are the PC's own figures (Spec 33 section
+// 10.3); the one sum made here is the notional over the accounts, exact and for each currency.
 
 /** The alerts the summary reads, newest first, read or not: the card shows five, the strip counts the unread by severity. */
 export const ALERTS_READ = 50;
@@ -41,7 +42,8 @@ export function accountsNote(accounts: readonly TradingAccount[]): string {
 
 // --- the positions ----------------------------------------------------------------------------------------------------
 
-const magnitude = (value: Decimal): Decimal => (value.startsWith("-") ? value.slice(1) : value);
+/** The size of a value; one the venue did not give goes last. */
+const magnitude = (value: Decimal | null): Decimal => (value === null ? "-1" : value.startsWith("-") ? value.slice(1) : value);
 
 /** The positions largest first by notional (the venue's `market_value`, short or long alike), compared exactly. */
 export function largestPositions(positions: readonly TradingPosition[], limit = CARD_ROWS): TradingPosition[] {
@@ -52,6 +54,19 @@ export function largestPositions(positions: readonly TradingPosition[], limit = 
       return moreThan(x, y) ? -1 : moreThan(y, x) ? 1 : a.symbol.localeCompare(b.symbol) || a.account.localeCompare(b.account);
     })
     .slice(0, limit);
+}
+
+/** "Notional total: 19,500 USDT", one figure for each currency. It needs every account: with one that was not read there is
+ * no number, and a dash has its reason beside it, since the figure of the strip is itself a button. */
+export function notionalNote(rows: TradingRows): string {
+  const state = answered(rows.accounts);
+  if (state !== "all") {
+    return `Notional total: ${state === "reading" ? "Reading..." : NOT_ALL_READ}`;
+  }
+  const currencies = new Map(rows.accounts.map((account) => [account.key, account.currency]));
+  const totals = wholeSums(rows.positions, (p) => ({ value: p.notional, why: p.unknown?.notional }), (p) => currencies.get(p.account) ?? null);
+  const why = sumReason(totals);
+  return `Notional total: ${totals.length === 0 ? "0" : sumsText(totals, amount)}${why ? ` (${why})` : ""}`;
 }
 
 // --- the orders -------------------------------------------------------------------------------------------------------

@@ -11,12 +11,12 @@ import { PAPER_STATE } from "../overview/Cards";
 import { OpenLink, Strip, figure, opens } from "../research-home/parts";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, formatMoney, formatPercent } from "../shared/format";
-import { Actions, gap } from "../trading-live/TradingLiveView";
-import { NOT_YET, NOT_YET_WHY, amount, sideWord, withCurrency } from "../trading-shared/words";
-import { accountCounts, accountsNote, newestAlerts, ordersToday, ordersTotal, severityNote, type LiveAlerts } from "./liveHome";
+import { Actions, DayPnl, PnlFigure, gap } from "../trading-live/TradingLiveView";
+import { amount, sideWord, withCurrency } from "../trading-shared/words";
+import { accountCounts, accountsNote, newestAlerts, notionalNote, ordersToday, ordersTotal, severityNote, type LiveAlerts } from "./liveHome";
 
 // The strip and the cards of the Live summary. Each card says what failed on its own and has its own Try again; a row
-// opens the view that has the rest of it. Profit figures read "Not available yet": no command gives them.
+// opens the view that has the rest of it. A profit that cannot be known is a dash that says why.
 
 interface CardProps<T> {
   state: ScreenState<T>;
@@ -54,7 +54,7 @@ export function LiveStrip({ book, paper, alerts, now, onOpen }: { book: ScreenSt
       "Open Paper",
     ),
     opens(
-      figure("Open positions", book, (rows) => ({ value: formatCount(rows.positions.length), note: `Notional total: ${NOT_YET}` })),
+      figure("Open positions", book, (rows) => ({ value: formatCount(rows.positions.length), note: notionalNote(rows) })),
       onOpen,
       "/trading/positions",
       "Open Positions",
@@ -113,12 +113,12 @@ export function AccountsCard({ state, onRetry, onOpen, updated, onRetryAccount, 
     {
       key: "pnl",
       header: "Day P&L",
-      means: "profit or loss today",
-      hint: NOT_YET_WHY,
+      means: "profit or loss of the trading day",
       align: "end",
       drop: 1,
+      control: true,
       share: 14,
-      cell: () => <Text size="sm" tone="muted">{NOT_YET}</Text>,
+      cell: (a) => <DayPnl account={a} />,
     },
     { key: "halt", header: "Action", control: true, share: 18, cell: (a) => <Actions account={a} onHaltAsk={onHalt} onRetryAccount={onRetryAccount} /> },
   ];
@@ -146,7 +146,7 @@ export function PositionsCard({ state, onRetry, onOpen, updated }: CardProps<Tra
     { key: "symbol", header: "Symbol", primary: true, share: 24, cell: (p) => p.symbol },
     { key: "account", header: "Account", clip: true, drop: 1, share: 32, full: (p) => p.account, cell: (p) => <Text size="sm">{p.account}</Text> },
     { key: "notional", header: "Notional", hint: "Quantity times mark price, as the venue gives it", align: "end", share: 22, cell: (p) => <Text variant="number">{amount(p.market_value)}</Text> },
-    { key: "pnl", header: "P&L", means: "profit or loss", hint: NOT_YET_WHY, align: "end", share: 22, cell: () => <Text size="sm" tone="muted">{NOT_YET}</Text> },
+    { key: "pnl", header: "P&L", means: "profit or loss", hint: "Profit or loss on what is still held", align: "end", control: true, share: 22, cell: (p) => <PnlFigure value={p.unrealized_pnl} why={p.unknown?.unrealized_pnl} /> },
   ];
   return (
     <CardFrame

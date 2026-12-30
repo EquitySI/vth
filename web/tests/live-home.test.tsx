@@ -10,7 +10,7 @@ import { TERMS } from "../src/i18n/terms";
 import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { tradingRoutes } from "../src/routes/trading";
-import { largestPositions, liveAlertsOf, ordersToday, severityNote } from "../src/screens/live-home/liveHome";
+import { largestPositions, liveAlertsOf, notionalNote, ordersToday, severityNote } from "../src/screens/live-home/liveHome";
 import { changesOf, moreThan } from "../src/screens/trading-shared/changes";
 
 // The Live summary (`/live` on the PC, UX11-37) on a fake PC that answers the `connectors` and `alerts` commands with
@@ -45,6 +45,15 @@ const account = (key: string, environment: "SANDBOX" | "LIVE", over: Record<stri
 const position = (symbol: string, value: string) => ({ symbol, qty: value.startsWith("-") ? "-1" : "1", avg_price: "1", market_price: "1", market_value: value });
 const snapshot = (key: string, currency: string, equity: string, positions: unknown[] = []) => ({
   key, account_id: key.split(":")[1], environment: "LIVE", currency, cash: "1", equity, buying_power: "1", at: ago(1), positions,
+});
+
+// The figures of Spec 33 section 10.3, as the PC writes them.
+const figures = (unrealized: string | null, why?: string) => ({
+  mark_at: "2026-12-10T09:00:00Z", mark_source: "venue", average_source: why === "no_average_price" ? null : "venue", unrealized_pnl: unrealized, unknown: why ? { unrealized_pnl: why } : {},
+});
+const known = (symbol: string, value: string, unrealized: string | null, why?: string) => ({ ...position(symbol, value), notional: value.replace("-", ""), ...figures(unrealized, why) });
+const day = (total: string | null, over: Record<string, unknown> = {}) => ({
+  date: "2026-12-10", timezone: "UTC", start: "2026-12-10T00:00:00Z", read_through: "2026-12-10T09:00:01Z", realized_pnl: "0", fees: "0", fees_included: true, total_pnl: total, symbols: [], unknown: {}, ...over,
 });
 
 const submit = (id: string, at: string, request: Record<string, unknown>, result: Record<string, unknown> = { status: "NEW" }) => ({
@@ -84,6 +93,8 @@ interface Pc {
   equity: () => Envelope;
   /** `connectors accounts` failing, when set. */
   heads?: (() => Envelope) | undefined;
+  /** An older vth: it does not know `--day` and gives no figure. */
+  old?: boolean;
 }
 
 const A = account("fake:a", "LIVE");
@@ -122,7 +133,7 @@ const transport: Transport = {
       case "connectors accounts":
         return pc.heads?.() ?? ok({ accounts: pc.accounts });
       case "connectors account":
-        return pc.snapshots[key]?.() ?? fail("CONNECTOR_UNAVAILABLE", `no snapshot for ${key}`);
+        return pc.old && argv.includes("--day") ? fail("USAGE", "No such option: --day") : pc.snapshots[key]?.() ?? fail("CONNECTOR_UNAVAILABLE", `no snapshot for ${key}`);
       case "connectors orders":
         return pc.orders[key]?.() ?? ok({ key, open_orders: [], history: [] });
       case "connectors fills":
@@ -160,7 +171,8 @@ const PC: Device = { platform: "pc", widthClass: "tabletWide" };
 
 function open(partial: Partial<Pc> = {}, { device = PC, blocked = null }: { device?: Device; blocked?: string | null } = {}) {
   pc = freshPc(partial);
-  setTransport(transport);
+  // An object of its own: the page remembers a server that refused the day.
+  setTransport({ ...transport });
   const router = createMemoryRouter([{ element: <Probe />, children: [...tradingRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: ["/live"] });
   return render(
     <I18nProvider>
@@ -230,6 +242,7 @@ describe("the Live summary's rules", () => {
     const answer = (filled: string, qty: string) => ({
       currency: "USD",
       equity: "1",
+      day: null,
       last_order: null,
       positions: [{ account: "a", symbol: "X", qty, avg_price: "1", market_price: "1", market_value: "1" }],
       orders: [{ account: "a", client_order_id: "o1", symbol: "X", side: "BUY" as const, type: "LIMIT" as const, qty: "2", filled_qty: filled, limit_price: "1", status: "PARTIALLY_FILLED", updated_at: ago(1), open: true, price: "1" }],
@@ -262,16 +275,90 @@ describe("the Live summary", () => {
     expect(screen.getByTestId("address")).toHaveTextContent("/alerts");
   });
 
-  it("reads no profit: Day P&L, P&L and the notional total read Not available yet", async () => {
-    open();
+  it("shows the day's profit of each account with its sign and tone, or a dash that says why", async () => {
+    open({
+      snapshots: {
+        "fake:a": () => ok({ ...snapshot("fake:a", "USD", "0.1"), day: day("40480.5") }),
+        "fake:b": () => ok({ ...snapshot("fake:b", "USD", "0.2"), day: day("-12.5", { timezone: "Asia/Ho_Chi_Minh", fees: null, fees_included: false, unknown: { fees: "other_currency" } }) }),
+        "fake:sb": () => ok({ ...snapshot("fake:sb", "USD", "999"), day: day("0") }),
+        "fake:stopped": () => ok({ ...snapshot("fake:stopped", "USD", "0"), day: day(null, { unknown: { total_pnl: "open_at_day_start" } }) }),
+      },
+    });
     await settled();
     expect(accountsTable().getByRole("columnheader", { name: /^Day P&L/ })).toBeInTheDocument();
-    for (const key of ["fake:a", "fake:b", "fake:sb", "fake-otp:desk", "fake:stopped"]) {
-      expect(within(rowOf(key)).getByText("Not available yet")).toBeInTheDocument();
+    const figure = (key: string, name: string) => within(rowOf(key)).getByRole("button", { name });
+    const gain = figure("fake:a", "+40,480.5 USD");
+    expect(gain).toHaveAccessibleDescription("Trading day 2026-12-10, UTC");
+    expect(within(gain).getByText("+40,480.5 USD")).toHaveAttribute("data-tone", "success");
+    // The row is one press target: a figure that can be asked stands above it.
+    expect(gain.closest("td")).toHaveAttribute("data-control");
+    const loss = figure("fake:b", "-12.5 USD");
+    expect(loss).toHaveAccessibleDescription("Trading day 2026-12-10, Asia/Ho_Chi_Minh. Before fees");
+    expect(within(loss).getByText("-12.5 USD")).toHaveAttribute("data-tone", "danger");
+    expect(within(figure("fake:sb", "0 USD")).getByText("0 USD")).toHaveAttribute("data-tone", "default");
+    const dash = figure("fake:stopped", "-");
+    expect(dash).toHaveAccessibleDescription("It was already held when the day began, and the price of that moment is not known. Trading day 2026-12-10, UTC");
+    expect(figure("fake-otp:desk", "-")).toHaveAccessibleDescription("The account was not read");
+    fireEvent.focus(dash);
+    expect(await screen.findByRole("tooltip", { hidden: true })).toHaveTextContent("the price of that moment is not known");
+    expect(screen.queryByText("Not available yet")).toBeNull();
+  });
+
+  it("shows the unrealized profit of each position, or a dash that says why", async () => {
+    const rows = [known("BTCUSDT", "50", "500"), known("ETHUSDT", "40", "-20.25"), known("SOLUSDT", "-30", "0"), known("XRPUSDT", "20", null, "no_average_price"), known("ADAUSDT", "10", null, "stale_mark")];
+    open({ accounts: [A], snapshots: { "fake:a": () => ok({ ...snapshot("fake:a", "USD", "0.1", rows), day: day("0") }) } });
+    await screen.findByText("+500");
+    const cell = (symbol: string) => within(within(screen.getByRole("table", { name: "Largest positions" })).getByRole("rowheader", { name: new RegExp(`^${symbol}`) }).closest("tr") as HTMLElement);
+    expect(cell("BTCUSDT").getByText("+500")).toHaveAttribute("data-tone", "success");
+    expect(cell("ETHUSDT").getByText("-20.25")).toHaveAttribute("data-tone", "danger");
+    expect(cell("SOLUSDT").getByText("0")).toHaveAttribute("data-tone", "default");
+    expect(cell("XRPUSDT").getByRole("button", { name: "-" })).toHaveAccessibleDescription("The venue gives no average price");
+    expect(cell("ADAUSDT").getByRole("button", { name: "-" })).toHaveAccessibleDescription("The price is too old");
+    expect(within(figureOf("Open positions")).getByText("Notional total: 150 USD")).toBeInTheDocument();
+  });
+
+  it("gives the notional total for each currency only when every account was read and gave its part", async () => {
+    const holds = (key: string, currency: string, rows: unknown[]) => () => ok(snapshot(key, currency, "0.1", rows));
+    const two = { "fake:a": holds("fake:a", "USDT", [known("BTCUSDT", "12000", "0"), known("ETHUSDT", "-7500", "0")]), "fake:b": holds("fake:b", "VND", [known("VIC", "40000", "0")]) };
+    const note = (text: string) => waitFor(() => expect(within(figureOf("Open positions")).getByText(text)).toBeInTheDocument());
+    open({ accounts: [A, B], snapshots: two });
+    await note("Notional total: 19,500 USDT · 40,000 VND");
+    cleanup();
+    open({ accounts: [A, B], snapshots: { ...two, "fake:b": holds("fake:b", "VND", [{ ...known("VIC", "40000", null, "no_mark"), notional: null, unknown: { notional: "no_mark" } }]) } });
+    await note("Notional total: 19,500 USDT · - VND (The venue gave no price)");
+    cleanup();
+    open({ accounts: [A, B], snapshots: { "fake:a": two["fake:a"] } });
+    await note("Notional total: Not all accounts could be read");
+    cleanup();
+    open({ accounts: [A, NEEDS], snapshots: two });
+    await note("Notional total: Not all accounts could be read");
+    cleanup();
+    open({ accounts: [SB] });
+    await note("Notional total: 0");
+  });
+
+  it("says that a total is on its way while an account is read for the first time", () => {
+    const row = { ...A, status: "live", read: "reading", error: null, currency: null, equity: null, day: null, open_orders: null, positions: null, last_order: null };
+    expect(notionalNote({ accounts: [row] as never, orders: [], positions: [] })).toBe("Notional total: Reading...");
+  });
+
+  it("reads the day of every account from an older vth as a dash, and asks it for the day once", async () => {
+    open({ accounts: [A, B], old: true });
+    await waitFor(() => expect(within(rowOf("fake:b")).getByText("0.2 USD")).toBeInTheDocument());
+    await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
+    for (const key of ["fake:a", "fake:b"]) {
+      expect(within(rowOf(key)).getByRole("button", { name: "-" })).toHaveAccessibleDescription("The PC did not give this figure");
     }
     const positions = within(screen.getByRole("table", { name: "Largest positions" }));
-    expect(positions.getAllByText("Not available yet")).toHaveLength(5);
-    expect(within(figureOf("Open positions")).getByText("Notional total: Not available yet")).toBeInTheDocument();
+    for (const dash of positions.getAllByRole("button", { name: "-" })) {
+      expect(dash).toHaveAccessibleDescription("The PC did not give this figure");
+    }
+    expect(within(figureOf("Open positions")).getByText("Notional total: - USD (The PC did not give this figure)")).toBeInTheDocument();
+    const asked = () => pc.calls.filter((argv) => argv.includes("--day")).length;
+    const before = asked();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(count("connectors account")).toBeGreaterThan(before + 3));
+    expect(asked()).toBe(before);
   });
 
   it("lists the five largest positions by notional, and Open has the rest", async () => {
@@ -508,6 +595,22 @@ describe("every text of the Live summary has a Vietnamese entry", () => {
     pc.orders["fake:a"] = () => ok({ key: "fake:a", open_orders: [openOrder("1.5")], history: HISTORY });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByText("Updated: Latest orders");
+    expect(own(missing(textsOf(document.body)))).toEqual([]);
+  });
+
+  it("with the profits, and every reason of a dash", async () => {
+    const reasons = ["no_mark", "bad_mark", "stale_mark", "no_average_price", "other_value", "fills_not_complete", "older_position", "open_at_day_start", "fee_in_asset", "other_currency", "moving", "different_venues"];
+    const accounts = reasons.map((_, n) => account(`fake:r${n}`, n === 0 ? "LIVE" : "SANDBOX"));
+    open({
+      accounts,
+      snapshots: Object.fromEntries(
+        reasons.map((why, n) => [
+          `fake:r${n}`,
+          () => ok({ ...snapshot(`fake:r${n}`, "USD", "1", [known("BTCUSDT", "5", null, why)]), day: day(null, { fees_included: n % 2 === 0, unknown: { total_pnl: why } }) }),
+        ]),
+      ),
+    });
+    await waitFor(() => expect(screen.getAllByText(/^(?!The PC did not).*Trading day 2026-12-10, UTC/)).toHaveLength(reasons.length));
     expect(own(missing(textsOf(document.body)))).toEqual([]);
   });
 });
