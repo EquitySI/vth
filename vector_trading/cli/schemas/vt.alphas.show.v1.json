@@ -79,6 +79,36 @@
             "object",
             "null"
           ]
+        },
+        "owner": {
+          "description": "Who first saved a source under this name; null when that is not known.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "kind",
+            "id",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "person",
+                "agent"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true

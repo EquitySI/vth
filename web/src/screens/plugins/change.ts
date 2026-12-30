@@ -88,7 +88,7 @@ const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
   follow: (name) => `The updates of the followed dataset ${name}`,
   alpha: (name) => `The alpha ${name}, which names it`,
   strategy: (name) => `The saved strategy ${name}, which names it`,
-  bot: (name) => `The bot command ${name}, which uses it`,
+  bot: (name) => `The agent command ${name}, which uses it`,
   schedule: (name) => `The schedule ${name}, which uses it`,
   unread: (name) => `Could not be checked: ${name}`,
 };

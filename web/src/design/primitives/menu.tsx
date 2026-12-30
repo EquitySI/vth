@@ -432,9 +432,8 @@ export interface MenuProps {
   text?: string | undefined;
   icon?: IconName | undefined;
   iconOnly?: boolean | undefined;
-  /** button: bordered; ghost: no border; row: a full-width row of the sidebar; danger: stops something;
-   * tab: an icon over its label, in the app's navigation. */
-  look?: "button" | "ghost" | "row" | "danger" | "tab" | undefined;
+  /** button: bordered; ghost: no border; row: a full-width row of the sidebar; danger: stops something. */
+  look?: "button" | "ghost" | "row" | "danger" | undefined;
   /** A muted line at the top of the popup: where you are signed in, which PC. */
   header?: string | undefined;
   side?: "top" | "bottom" | undefined;
@@ -471,9 +470,7 @@ export function Menu(props: MenuProps) {
   const usable = items.flatMap((item, index) => (item.disabled ? [] : [index]));
   const [active, setActive] = useState(usable[0] ?? -1);
   const close = useCallback(() => setOpen(false), []);
-  // The app's Menu is a sheet at every width of the app, with a title of its own.
-  const appMenu = platform === "app" && look === "tab";
-  const { popup, style, sheet } = usePopup(open, close, trigger, side, align, appMenu);
+  const { popup, style, sheet } = usePopup(open, close, trigger, side, align);
   const back = () => {
     close();
     trigger?.focus();
@@ -548,12 +545,12 @@ export function Menu(props: MenuProps) {
           }
         }}
       >
-        {working && icon ? <Spinner /> : icon ? <Icon name={icon} size={look === "tab" ? 24 : 16} /> : null}
+        {working && icon ? <Spinner /> : icon ? <Icon name={icon} size={16} /> : null}
         {iconOnly ? null : <span className={css.triggerText}>{text ?? label}</span>}
         {/* The space keeps the badge a word of its own in the button's name. */}
         {badge ? " " : null}
         {badge ? <span className={css.badge}>{badge}</span> : null}
-        {iconOnly || look === "tab" ? null : working && !icon ? <Spinner /> : <Icon name={side === "top" ? "chevronUp" : "chevronDown"} size={14} />}
+        {iconOnly ? null : working && !icon ? <Spinner /> : <Icon name={side === "top" ? "chevronUp" : "chevronDown"} size={14} />}
       </button>
       {open ? (
         <Portal anchor={trigger}>

@@ -228,14 +228,72 @@ describe("sort, filters and page live in the address", () => {
     expect(listCalls().at(-1)).toEqual(["runs", "list", "--sort", "alpha", "--asc", "--page", "1", "--page-size", "20"]);
   });
 
-  it("offers no sort on a figure the command cannot sort", async () => {
+  it("offers no sort on a column the command cannot sort", async () => {
     open();
     const region = await table();
-    for (const header of ["Return", "Sharpe", "MDD", "Status", "Trades"]) {
+    for (const header of ["Run", "Kind", "Status", "Fee rate / Turnover", "Win rate"]) {
       const cell = within(region).getAllByRole("columnheader").find((node) => node.textContent?.startsWith(header));
       expect(cell, header).toBeTruthy();
-      expect(cell?.querySelector("button[aria-sort], button")?.getAttribute("aria-label") ?? "").not.toMatch(/sort/i);
+      expect(cell, header).not.toHaveAttribute("aria-sort");
+      expect(cell?.querySelector("button") ?? null, header).toBeNull();
     }
+  });
+
+  // The first press goes to the end a person looks for (the highest figure, the deepest drawdown), the second turns it.
+  it.each([
+    ["Return", "total_return", false],
+    ["Sharpe", "sharpe_ratio", false],
+    ["MDD", "max_drawdown", true],
+    ["Trades", "trades", false],
+  ])("the heading %s sorts by its figure, and the address keeps the sort", async (header, sort, ascending) => {
+    open();
+    const region = await table();
+    const cell = () => within(region).getAllByRole("columnheader").find((node) => node.textContent?.startsWith(header)) as HTMLElement;
+    const asked = (asc: boolean) => ["runs", "list", "--sort", sort, ...(asc ? ["--asc"] : []), "--page", "1", "--page-size", "20"];
+    const kept = (asc: boolean) => `/research/runs?sort=${sort}${asc ? "" : "&dir=desc"}`;
+    expect(cell()).toHaveAttribute("aria-sort", "none");
+    for (const asc of [ascending, !ascending]) {
+      fireEvent.click(within(cell()).getByRole("button"));
+      await waitFor(() => expect(address()).toBe(kept(asc)), { timeout: 4000 });
+      await waitFor(() => expect(listCalls().at(-1)).toEqual(asked(asc)));
+      await waitFor(() => expect(cell()).toHaveAttribute("aria-sort", asc ? "ascending" : "descending"));
+    }
+  });
+
+  it.each([
+    ["Best total return", "total_return", false],
+    ["Worst total return", "total_return", true],
+    ["Best Sharpe", "sharpe_ratio", false],
+    ["Deepest drawdown", "max_drawdown", true],
+  ])("the Sort menu has %s, and an address with it opens sorted", async (choice, sort, asc) => {
+    open();
+    await table();
+    // Shown on a card narrower than the headings need; its style hides it here.
+    fireEvent.click(screen.getByRole("button", { name: /^Sort/, hidden: true }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: choice, hidden: true }));
+    const kept = `/research/runs?sort=${sort}${asc ? "" : "&dir=desc"}`;
+    await waitFor(() => expect(address()).toBe(kept), { timeout: 4000 });
+    const asked = ["runs", "list", "--sort", sort, ...(asc ? ["--asc"] : []), "--page", "1", "--page-size", "20"];
+    await waitFor(() => expect(listCalls().at(-1)).toEqual(asked));
+    cleanup();
+    open(kept);
+    await table();
+    expect(listCalls()[0]).toEqual(asked);
+  });
+
+  it("draws a run without the figures as dashes, where the server put it", async () => {
+    open("/research/runs?sort=trades&dir=desc", [
+      run("r_aaaaaaaa"),
+      run("r_bbbbbbbb", { request: { book: {} }, book: { name: "b", legs: 2 }, metrics: { ...LINE } }),
+      run("r_cccccccc", { state: "failed", metrics: null }),
+    ]);
+    const region = await table();
+    const ids = [...region.querySelectorAll("tbody tr")].map((row) => /r_[a-c]{8}/.exec(row.textContent ?? "")?.[0]).filter(Boolean);
+    expect(ids).toEqual(["r_aaaaaaaa", "r_bbbbbbbb", "r_cccccccc"]);
+    expect(figures(await rowOf("r_aaaaaaaa"))[5]).toBe("214");
+    expect(figures(await rowOf("r_bbbbbbbb"))[5]).toBe("-");
+    const failed = figures(await rowOf("r_cccccccc"));
+    expect([failed[0], failed[1], failed[2], failed[5]]).toEqual(["-", "-", "-", "-"]);
   });
 
   it("opens an address of today as it was: alpha, dataset, state and page", async () => {
@@ -290,7 +348,8 @@ describe("sort, filters and page live in the address", () => {
     const place = runsPlaceOf(new URLSearchParams("alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=3&kind=optimization&query=mom&size=50"));
     expect(runsAddressOf(place)).toBe("/research/runs?query=mom&alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3&size=50");
     expect(runsPlaceOf(new URLSearchParams("size=7")).page_size).toBe(20);
-    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=total_return")))).toBe("/research/runs");
+    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=win_rate")))).toBe("/research/runs");
+    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=sharpe_ratio&dir=desc")))).toBe("/research/runs?sort=sharpe_ratio&dir=desc");
     // The paper kind is an address too: Paper in an alpha's header and `/paper` open it.
     expect(runsAddressOf(runsPlaceOf(new URLSearchParams("kind=paper")))).toBe("/research/runs?kind=paper");
     expect(pathOf("/research/runs?a=1")).toBe("/research/runs");
