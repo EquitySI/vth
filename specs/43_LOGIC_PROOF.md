@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610), the rules of a run by an execution profile and of a step of an algorithm (FINAL-7611) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610), the rules of a run by an execution profile and of a step of an algorithm (FINAL-7611), the rules of what an update asks for in addition (FINAL-7623) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -881,6 +881,38 @@ answer.
 
 Not covered: the holidays, which the file does not know; whether the caller hands over every order and fill that counts; what a run
 does with a refused step or an order without a result; whether a venue fills an order.
+
+### 3.23 What an update asks for in addition, and the second yes
+
+| ID | Rule |
+|---|---|
+| `WID-R1` | All that a new version asks for and the installed one does not is named, as a person reads it: permissions, hosts and credentials, and of a chat harness also programs, variables, each file with its field, and other words on what is sent. |
+| `WID-R2` | Nothing else is named. Less, another order, or only other white space in the words on what is sent is not new. |
+| `WID-R3` | A manifest of the installed version that cannot be read, or is that of another version or commit, is never taken as compared: `compared` is false and all is listed. |
+| `WID-R4` | Over an installed version of a chat harness the terminal builds and installs nothing while there is something to name or nothing to compare with, unless `--accept-changes` is given. A first install, a dry run, less or the same, and every other kind go on. |
+
+The code is `widened` in `services/plugin_change_rules.py`, `needs_of_installed` in `services/plugin_readme_store.py`,
+`refuse_more` in `services/plugin_review_facts.py` and the stop in `services/plugin_manager.py`
+([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1, [Spec 37](37_PLUGIN_PACKAGES.md) section 4.1). The tests are in
+`tests/logic/test_widened_rules.py`.
+
+**WID-R1 and WID-R2** draw the manifests of two versions of a harness, a page or a package, from names that are easily taken for
+each other: a part of another one, another capital letter, the same field in another file. The test makes a set
+of what each version asks for, with a list and a name for each thing, and the answer must hold exactly the difference. One
+draw in four, and every draw of a second test, makes the new version from the old one with things left out, in another
+order, with the two files exchanged or with other white space: nothing may be named.
+
+**WID-R3** writes the manifest of the installed version to a file, whole or in one of nine states that leave nothing to
+compare with (no file, an empty one, cut, no text, without the table, of another kind, version or commit, no copy at
+all), and reads the review that the page gets.
+
+**WID-R4** draws the change itself: an update or an install, over nothing, a harness or another kind, with or without the yes,
+as a dry run, from the same place or another. It runs the real steps of the install with git and pip replaced,
+and looks whether the stage was reached. A refusal must name each new thing, and the command that takes it only when
+that command reads the same place.
+
+Not covered: whether a program does what its manifest says; a change of what a program itself sends; the box on the page, which the page's
+own tests cover.
 
 ## 4. The gate
 
