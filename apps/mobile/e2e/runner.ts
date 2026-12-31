@@ -18,6 +18,7 @@ import { haltOfTwoSteps } from "./live";
 import { pairSteps, secondComputerSteps } from "./pair";
 import { forbiddenStep, runsStep } from "./research";
 import { auditStep, revokeSteps, revokedOfTwoSteps } from "./revoke";
+import { usageStep } from "./usage";
 
 async function main(): Promise<void> {
   const phone = await pairSteps();
@@ -42,6 +43,8 @@ async function main(): Promise<void> {
     await agentOfTwoSteps(two);
     await homeStep(phone, bot);
   }
+
+  await usageStep(phone);
 
   const audit = auditStep(phone);
   await revokeSteps(phone, await heldStep(phone), audit);
