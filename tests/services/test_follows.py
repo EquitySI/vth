@@ -119,6 +119,8 @@ class Desk:
     started: list[tuple[str, float]] = field(default_factory=list)
     jobs: list[Job] = field(default_factory=list)
     refuse: str | None = None
+    #: What a new feed says of its source: it answers, unless a test says otherwise.
+    trouble: str | None = None
 
     def __post_init__(self) -> None:
         self.supervisor = follows.FollowSupervisor(
@@ -134,6 +136,7 @@ class Desk:
             raise DataError(self.refuse)
         job = Job("live", f"live {dataset_id}")
         job.set_state("running")
+        job.trouble = self.trouble
         self.jobs.append(job)
         return job
 
@@ -195,6 +198,37 @@ def test_a_dead_feed_is_started_again_after_a_pause(desk: Desk) -> None:
         "dataset": "demo", "since": "2026-12-22T08:00:00Z", "state": "running",
         "restarts": 1, "error": None, "next_try": None,
     }  # fmt: skip
+
+
+def test_a_feed_runs_only_while_its_source_answers(desk: Desk) -> None:
+    """A job that runs is not enough: the words of its last failure stay until the next answer."""
+
+    def shown() -> tuple[str, str | None, str | None]:
+        item = desk.item()
+        return item["state"], item["error"], item["next_try"]
+
+    desk.trouble = ""
+    desk.run(2)
+    assert shown() == ("starting", None, None)  # no answer yet, and nothing went wrong
+    desk.jobs[-1].trouble = "no route to the venue"
+    desk.run(1)
+    assert shown() == ("starting", "no route to the venue", None)
+    desk.jobs[-1].trouble = None
+    desk.run(1)
+    assert shown() == ("running", None, None)
+    desk.jobs[-1].trouble = "x" * 600
+    desk.run(1)
+    assert shown() == ("starting", "x" * 500, None)
+    desk.dies("the fifth failure")
+    desk.run(1)
+    waiting, error, next_try = shown()
+    assert (waiting, error) == ("waiting", "the fifth failure") and next_try is not None
+    desk.run(16)
+    assert len(desk.jobs) == 2 and desk.jobs[-1].state == "running"
+    assert shown() == ("starting", "the fifth failure", None) and desk.item()["restarts"] == 1
+    desk.jobs[-1].trouble = None
+    desk.run(1)
+    assert shown() == ("running", None, None)
 
 
 def test_the_pause_grows_to_five_minutes_and_never_spins(desk: Desk) -> None:

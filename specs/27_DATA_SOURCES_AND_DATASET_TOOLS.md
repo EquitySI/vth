@@ -248,6 +248,12 @@ one a command changed. `state` is `starting`, `running`, `waiting` (the feed end
 at `next_try`), `missing` (the dataset is not downloaded) or `stopped` (no server runs). The commands
 change a file and need no server.
 
+A feed is `running` only while the last question to its source was answered (`LIV-R32`,
+[Spec 43](43_LOGIC_PROOF.md) section 3.11). It is `starting` while its job has no answer yet or its last
+question failed; `error` holds the words of that failure until the next answer. `run_live` tells its job after
+each poll (`Job.trouble`), and a source that pushes its bars after each load that comes before a connection. A push
+that says nothing, as at night, is no error.
+
 The list is `<data dir>/.follows/list.json` (`vt.follows.v1`), written by a rename under a lock.
 `services/follows.py` holds it, and `FollowSupervisor` runs inside `vth serve`. It runs
 with or without the scheduler, and a compute worker (`vth serve --node`) runs none. Once a second it compares the list with its feeds:
@@ -258,7 +264,8 @@ with or without the scheduler, and a compute worker (`vth serve --node`) runs no
 3. a dataset taken off the list has its feed cancelled;
 4. a followed dataset whose feed a person cancelled (the jobs list, `DELETE /datasets/{id}/live`, a
    deleted dataset) leaves the list, so that nothing starts it again;
-5. what changed goes to `status.json` beside the list, which `--list` reads.
+5. whether the source of a feed answers comes from `Job.trouble`, and what changed goes to `status.json`
+   beside the list, which `--list` reads.
 
 One server at a time supervises a home (`supervisor.lock`, freed by the system when the server
 dies). After a restart or a kill the next server reads the list and starts the same feeds. Each feed

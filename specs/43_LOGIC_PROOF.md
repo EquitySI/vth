@@ -426,14 +426,25 @@ of the decision; infinite weights and weights above a million.
 | `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. |
+| `LIV-R32` | A feed is shown as `running` only while the last question to its source was answered. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9. The tests of LIV-R6 and LIV-R16 are in
 `tests/cli/test_live_process.py`, those of LIV-R17 and LIV-R18 in `tests/logic/test_live_comeback_rules.py`, that of
-LIV-R20 in `tests/python/test_live_alerts.py`, the others in `tests/logic/test_live_session_rules.py`.
+LIV-R20 in `tests/python/test_live_alerts.py`, that of LIV-R32 in
+`tests/logic/test_live_feed_rules.py`, the others in `tests/logic/test_live_session_rules.py`.
 
 LIV-R20 draws the story of one session: waits of every reason and length, returns, restarts and an end, asked for or
 not, with a look at the clock at any moment between them. The real alert store then holds exactly the alerts that the
 table of [Spec 30](30_MOBILE_REMOTE.md) section 14.2 allows for that story, in its order.
+
+**The feed.** The class `Feeds` in `live_world.py` runs the real supervisor of the follow list, the real job of a feed
+and the real loop of `run_live` on the clock of the test, second by second. Only the source is scripted: it answers,
+fails at once or after a dead line, or ends the job with an error that nobody knows. What LIV-R32 expects is
+worked out from the questions that this source got.
+
+- A case of LIV-R32 is up to 1,800 looks, so it takes one case for 20 of `LOGIC_CASES`.
+- Not covered: a push connection that hangs without an error. Its last question was answered, so its feed stays
+  `running`, as in a quiet market.
 
 **The world.** `tests/logic/live_world.py` runs the real runner with its real state file, session journal, standing
 request and lock. The connector service, the decision, the dataset, the clock and the feed list are ports. A story

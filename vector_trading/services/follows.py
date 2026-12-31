@@ -224,6 +224,7 @@ class FollowSupervisor:
         job = entry.job
         if job is not None:
             if job.state not in TERMINAL:
+                self._hear(entry, job)
                 return True
             if job.state == "cancelled":
                 return False
@@ -240,8 +241,17 @@ class FollowSupervisor:
                 self._failed(dataset_id, entry, str(exc))
             else:
                 entry.began = self._clock()
-                entry.show("running")
+                self._hear(entry, entry.job)
         return True
+
+    @staticmethod
+    def _hear(entry: _Entry, job: Job) -> None:
+        """A feed is at work only while its source answers. What went wrong last stays in the list
+        until the next answer (LIV-R32)."""
+        if job.trouble is None:
+            entry.show("running")
+        else:
+            entry.show("starting", error=job.trouble[:500] or entry.view["error"])
 
     def _failed(self, dataset_id: str, entry: _Entry, error: str) -> None:
         pause = min(MAX_PAUSE, FIRST_PAUSE * 2.0 ** min(entry.failures, 10))

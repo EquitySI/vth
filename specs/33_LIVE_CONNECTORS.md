@@ -1717,7 +1717,8 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 `LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, those of `LIV-R21` to `LIV-R23` in
 `tests/logic/test_live_limit_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
 `LIV-R19` in `tests/logic/test_live_session_rules.py`, those of `LIV-R17` and `LIV-R18` in
-`tests/logic/test_live_comeback_rules.py`, and that of `LIV-R20` in `tests/python/test_live_alerts.py`
+`tests/logic/test_live_comeback_rules.py`, that of `LIV-R20` in `tests/python/test_live_alerts.py`, and that of
+`LIV-R32` in `tests/logic/test_live_feed_rules.py`
 ([Spec 43](43_LOGIC_PROOF.md) sections 3.8, 3.11 and 3.17).
 
 | ID | Rule | Allowed | Refused | Check | State |
@@ -1739,6 +1740,7 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | built, FINAL-5708 (#1212) |
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | built, FINAL-5708 (#1212) |
 | `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | built, FINAL-5708 (#1212) |
+| `LIV-R32` | A feed is shown as `running` only while the last question to its source was answered. | started again at 00:06:54, no answer until 00:27:10: `starting` or `waiting` all the time | `running` at 00:06:54 | property over polls, failures, ends and restarts: `test_liv_r32_a_feed_without_an_answer_is_not_at_work` | built, FINAL-7506 (#1393) |
 
 `LIV-R13` was the rule for a venue that keeps no client id. It holds for the connector, which is a plugin:
 such a venue is asked by content (symbol, side, quantity, price, not older than the send), one match is the
