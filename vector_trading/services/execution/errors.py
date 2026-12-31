@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from vector_trading.errors import VectorTradingError
+from vector_trading.errors import ConfigError, VectorTradingError
 
 __all__ = [
     "ExecutionError",
@@ -17,6 +17,7 @@ __all__ = [
     "ExecutionParam",
     "ExecutionParentConflict",
     "ExecutionPluginError",
+    "ExecutionProfileInvalid",
     "ExecutionSliceTooSmall",
     "ExecutionUnfilled",
 ]
@@ -76,6 +77,14 @@ class ExecutionPluginError(ExecutionError):
     """An external algorithm failed the seam (Spec 35 section 12); EXE-04 owns discovery."""
 
     code = "EXEC_PLUGIN"
+
+
+class ExecutionProfileInvalid(ExecutionError, ConfigError):  # type: ignore[misc]
+    """An execution profile that is incomplete, contradicts itself or was changed after it was
+    stored (Spec 44); ``details.field`` names the field and ``details.allowed`` what it may be. It
+    is a ``ConfigError`` too, so an install, a check and a page treat it as any other bad file."""
+
+    code = "EXEC_PROFILE_INVALID"
 
 
 class ExecutionUnfilled(ExecutionError):
