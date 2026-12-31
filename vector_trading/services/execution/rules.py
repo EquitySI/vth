@@ -226,9 +226,14 @@ def largest(profile: ExecutionProfile, plan: Schedule, work: Work, price: Decima
         (_volume_room(profile, work), "size.volume_share"),
         (Fraction(work.constraints.max_qty) or _ENDLESS, "venue"),
     ]
-    room, rule = min(rooms, key=lambda item: item[0])
-    qty = times(step, max(0, room // Fraction(step)))
+    steps, rule = min(((room // Fraction(step), rule) for room, rule in rooms), key=_steps)
+    qty = times(step, max(0, steps))
     return Allowed(qty if qty >= smallest_order(work.constraints, price) else _NONE, rule)
+
+
+def _steps(room: tuple[int, HardRule]) -> int:
+    """Whole steps are compared, and of two rules that give the same the first one is named."""
+    return room[0]
 
 
 #: More than any order, for a rule that the file does not set.
