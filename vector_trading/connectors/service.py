@@ -25,10 +25,14 @@ Valuation (D8). The service values every order itself (``valuation``): a BUY LIM
 SELL LIMIT at ``max(limit, bid)`` and a MARKET order at the ask (BUY) or the bid (SELL), read from
 the venue after the account lock is held. The caller's ``reference_price`` is a floor: it can raise
 a MARKET order's value, never lower it. That one price feeds the MARKET ``min_notional`` check,
-``max_order_value``, the daily caps and the check right before the send. An order that needs a touch
-and has none that is usable is refused as ``CONNECTOR_CONFIG`` with ``details.field = "valuation"``
-and a ``details.reason``; a dry run shows check ``valuation`` false. A BUY MARKET can still cost
-more than its value (depth, movement), a SELL can fill above it, and fees are not in it.
+``max_order_value``, the daily caps and the check right before the send, which reads the caps again
+and never the touch. An order that needs a touch and has none that is usable is refused as
+``CONNECTOR_CONFIG`` with ``details.field = "valuation"`` and a ``details.reason``; a dry run shows
+check ``valuation`` false. A BUY MARKET can still cost more than its value (depth, movement), a SELL
+can fill above it, and fees are not in it.
+
+Limits of the caller (``caller_limits``). ``submit(..., limits=...)`` compares the order with the
+smaller one of the caller's ``max_order_value`` and the account's; the refusal says whose it was.
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl`` (0600;
 ``account_files.account_stem``). One lock per account serializes ``submit`` and ``cancel``: a file
@@ -128,6 +132,18 @@ from vector_trading.connectors.audit_scan import (
 from vector_trading.connectors.auth import AccountAlert, AuthMachine, OnAlert, notify
 from vector_trading.connectors.base import Connector, one_sentence
 from vector_trading.connectors.caller import Gone, caller_left, queue
+from vector_trading.connectors.caller_limits import (
+    REFUSED_BY,
+    RUN,
+    RUN_CAP,
+    SMALLEST_ORDER,
+    CallerLimits,
+    OrderCap,
+    OverCap,
+    name_guard,
+    smaller_cap,
+    too_small,
+)
 from vector_trading.connectors.credentials import (
     AccountDocument,
     CredentialStore,
@@ -449,6 +465,20 @@ class _Attempt:
         }
     )
     sent: bool = False
+    #: The refusal by the caller's own cap. It counts only when no other guard refuses the order.
+    over: OverCap | None = None
+    #: The first other guard that refused.
+    guard: str | None = None
+    #: Nothing but the smallest order of the instrument is against the request.
+    small: bool = False
+
+    def refused_by(self) -> str | None:
+        """The guard that refused before the send journal line (``caller_limits``), or ``None``."""
+        if self.sent:
+            return None
+        if self.guard is None:
+            return None if self.over is None else RUN_CAP
+        return SMALLEST_ORDER if self.guard == "constraints" and self.small else self.guard
 
 
 @dataclass(frozen=True)
@@ -2208,6 +2238,7 @@ class ConnectorService:
         dry_run: bool = True,
         reference_price: Decimal | str | None = None,
         abandoned: Gone | None = None,
+        limits: CallerLimits | None = None,
     ) -> dict[str, Any]:
         """Check the live guard and, only with ``dry_run=False``, send the order.
 
@@ -2222,6 +2253,11 @@ class ConnectorService:
         ``abandoned`` (default: the service's own) tells whether the caller has left: such a
         submit is refused as ``CANCELLED`` and audited, with nothing sent and the id not used, up
         to its last read right before the send journal line (``connectors.caller``).
+
+        ``limits`` can only tighten the caps of the account (``connectors.caller_limits``). With it
+        a refusal has ``details.refused_by`` and a dry run ``refused_by``, both the guard that
+        refused; an order above the caller's cap is refused by that cap only when no other guard
+        refuses it.
         """
         ref = AccountRef.parse(target)
         request, order_price = _order_and_reference(order)
@@ -2241,17 +2277,19 @@ class ConnectorService:
                 raise busy
             try:
                 result = await self._submit_locked(
-                    ref, document, request, dry_run, price_hint, attempt, gone
+                    ref, document, request, dry_run, price_hint, attempt, gone, limits
                 )
             except _GuardFailed as stop:
                 self._audit_row(
                     ref, document, "submit", dry_run, request, attempt, started, error=stop.error
                 )
+                name_guard(stop.error, limits, attempt.refused_by())
                 raise stop.error from None
             except ConnectorError as error:
                 self._audit_row(
                     ref, document, "submit", dry_run, request, attempt, started, error=error
                 )
+                name_guard(error, limits, None)
                 raise
             except BaseException:
                 # Cancelled or interrupted, possibly after the venue write: the row must land
@@ -2282,15 +2320,23 @@ class ConnectorService:
         price_hint: Decimal | None,
         attempt: _Attempt,
         gone: Gone | None = None,
+        limits: CallerLimits | None = None,
     ) -> dict[str, Any]:
         checks: list[dict[str, Any]] = attempt.risk["checks"]
         cap = document.max_order_value
+        smaller = smaller_cap(limits, cap)
         currency = document.caps_currency
-        attempt.risk["cap"] = None if cap is None else str(cap)
+        attempt.risk["cap"] = None if smaller is None else str(smaller.value)
         attempt.risk["currency"] = currency
 
         def check(name: str, ok: bool, detail: str, error: ConnectorError | None = None) -> None:
             checks.append({"name": name, "ok": ok, "detail": detail})
+            if not ok and isinstance(error, OverCap) and error.of == RUN:
+                error.details["guard"] = name
+                attempt.over = error  # every other guard comes first
+                return
+            if not ok and attempt.guard is None:
+                attempt.guard = name
             if not ok and not dry_run and error is not None:
                 if "guard" not in error.details and not isinstance(error, AuthRequired):
                     error.details["guard"] = name
@@ -2464,6 +2510,7 @@ class ConnectorService:
         not_applicable = constraints.not_applicable(request, market_price=price)
         violations = constraints.ok(request, market_price=price)
         problems = [item for violation in violations for item in violation.problems]
+        attempt.small = limits is not None and too_small(constraints, request, price)
         meets = "the request meets the instrument constraints"
         detail = one_sentence(problems).removesuffix(".") if problems else meets
         if price is not None:
@@ -2511,7 +2558,7 @@ class ConnectorService:
                 return None
 
         holdings = run_exactly(
-            lambda: self._check_caps(ref, document, request, order_value, cap, check)
+            lambda: self._check_caps(ref, document, request, order_value, price, smaller, check)
         )
         #: The first send of this id, when this home used it. Without the files nobody can say.
         first = None if holdings is None else holdings.held.get(request.client_order_id)
@@ -2525,19 +2572,24 @@ class ConnectorService:
 
         # The last look, with no await from here to ``connector.submit``. A dry run takes it too.
         def once(name: str, ok: bool, detail: str, error: ConnectorError | None = None) -> None:
-            """Only a dry run gets here with a failed guard: it names each one once."""
-            if not any(item["name"] == name and not item["ok"] for item in checks):
+            """Name each guard that failed once. A dry run gets here with one, and so does an order
+            above the caller's cap: the account's cap may refuse it now, and that comes first."""
+            mine = attempt.over is not None and attempt.guard is None
+            changed = mine and isinstance(error, OverCap) and error.of != RUN
+            if changed or not any(item["name"] == name and not item["ok"] for item in checks):
                 check(name, ok, detail, error)
 
         run_exactly(
-            lambda: self._recheck_at_send(ref, request, order_value, quoted_in, once, connector)
+            lambda: self._recheck_at_send(
+                ref, request, order_value, price, quoted_in, once, connector, limits
+            )
         )
         try:
             require_order_session(connector)
         except AuthRequired as error:
             once("authenticated", False, "the order session lapsed before the send", error)
         repeated: dict[str, Any] | None = None
-        if dry_run and holdings is not None:
+        if dry_run and holdings is not None and attempt.over is None:
             repeated = self._foresee_line(ref, request, first, once)
 
         ok = all(item["ok"] for item in checks)
@@ -2554,10 +2606,16 @@ class ConnectorService:
         if dry_run:
             if repeated is not None:
                 result["ack"] = {**repeated, "duplicate": True}
+            if limits is not None:
+                result[REFUSED_BY] = attempt.refused_by()
+                over = [] if attempt.over is None else attempt.over.problems
+                result["problems"] = [*problems, *over]
             return result
         # The point of no return: no await from this read to ``connector.submit``.
         if gone is not None and gone():
             raise _GuardFailed(caller_left(ref.key, request.client_order_id))
+        if attempt.over is not None:
+            raise _GuardFailed(attempt.over)
         stored = self._reserve(ref, request, order_value, check, attempt)
         if stored is not None:
             result["ack"] = {**stored, "duplicate": True}
@@ -2642,32 +2700,23 @@ class ConnectorService:
         document: AccountDocument,
         request: OrderRequest,
         order_value: Decimal | None,
-        cap: Decimal | None,
+        price: Decimal | None,
+        cap: OrderCap | None,
         check: Callable[[str, bool, str, ConnectorError | None], None],
     ) -> _Holdings | None:
-        """``max_order_value`` and the daily caps on the trusted ``order_value``.
+        """``max_order_value`` (``cap``: the smaller one of the caller's and the account's) and the
+        daily caps on the trusted ``order_value``, the quantity at ``price``.
 
         The caller runs it in ``valuation.exactly()``: the sums and the differences are exact. It
         returns what the files hold, or ``None`` when they cannot be read.
         """
-        if order_value is not None and cap is not None:
+        if order_value is not None and price is not None and cap is not None:
+            whose = "the cap of the run" if cap.of == RUN else "cap"
             check(
                 "order_value",
-                order_value <= cap,
-                f"order value {order_value} against cap {cap}",
-                ConstraintViolation(
-                    f"order {request.client_order_id} is worth {order_value}, above the "
-                    f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
-                    problems=[
-                        {
-                            "field": "max_order_value",
-                            "message": (
-                                f"order {request.client_order_id} is worth {order_value}, above "
-                                f"max_order_value {cap} by {order_value - cap}"
-                            ),
-                        }
-                    ],
-                ),
+                order_value <= cap.value,
+                f"order value {order_value} against {whose} {cap.value}",
+                OverCap(request, order_value, price, cap, ref.key),
             )
 
         try:
@@ -2866,9 +2915,11 @@ class ConnectorService:
         ref: AccountRef,
         request: OrderRequest,
         order_value: Decimal | None,
+        price: Decimal | None,
         quoted_in: str,
         check: Callable[[str, bool, str, ConnectorError | None], None],
         connector: Connector,
+        limits: CallerLimits | None = None,
     ) -> None:
         """Read the kill switch and the guard limits again right before the venue write.
 
@@ -2877,6 +2928,9 @@ class ConnectorService:
         failure is recorded, so the risk checks are not listed twice. The order right of the stored
         account and the open connector (its class and its base URL as it resolves now) is asked
         again first. Then, for an agent and in demo-only mode, both are proved demo again.
+
+        The smaller cap is read again and compared with ``order_value``, the value that the first
+        check used. The touch is not read again: that would be a venue call after this look.
         """
         right: demo_guard.OrderRight | None = None
         stored = self.store.load(ref.connector, ref.account)
@@ -2927,7 +2981,7 @@ class ConnectorService:
                 f"caps_currency changed to {latest.caps_currency} before the send",
                 _other_currency(request, quoted_in, latest.caps_currency),
             )
-        cap = latest.max_order_value
+        cap = smaller_cap(limits, latest.max_order_value)
         if cap is None:
             check(
                 "max_order_value",
@@ -2939,24 +2993,12 @@ class ConnectorService:
                     field="max_order_value",
                 ),
             )
-        elif order_value is not None and order_value > cap:
+        elif order_value is not None and price is not None and order_value > cap.value:
             check(
                 "order_value",
                 False,
-                f"order value {order_value} is above the new cap {cap}",
-                ConstraintViolation(
-                    f"order {request.client_order_id} is worth {order_value}, above the "
-                    f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
-                    problems=[
-                        {
-                            "field": "max_order_value",
-                            "message": (
-                                f"order {request.client_order_id} is worth {order_value}, above "
-                                f"max_order_value {cap} by {order_value - cap}"
-                            ),
-                        }
-                    ],
-                ),
+                f"order value {order_value} is above the new cap {cap.value}",
+                OverCap(request, order_value, price, cap, ref.key),
             )
 
     def _recheck_agent(

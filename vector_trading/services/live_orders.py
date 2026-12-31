@@ -1,5 +1,9 @@
-"""The orders of a live session on a venue without MARKET orders (Spec 33 sections 10.1 and 14.9).
+"""How the orders of a run are handed over, and those of a live session on a venue without MARKET
+orders (Spec 33 sections 10.1 and 14.9).
 
+- CAP-R6: :func:`hand_over` cuts a MARKET order that only the cap of the run refuses, and hands it
+  over once more under the same id. The first try ended before the send journal line, so nothing of
+  it reached the venue (SEND-R4). There is no third try.
 - LIV-R21: :func:`at_the_close` makes an intent a LIMIT day order at the close of the decision bar,
   a BUY rounded up to the tick and a SELL down, and refuses one whose value is above the limit.
 - LIV-R22: :func:`clear` lets a bar be decided only when every earlier order of the runner is final.
@@ -17,6 +21,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
 from vector_trading.connectors import registry
+from vector_trading.connectors.caller_limits import (
+    REFUSED_BY,
+    RUN_CAP,
+    SMALLEST_ORDER,
+    CallerLimits,
+)
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorConfigError, ConnectorError
 from vector_trading.connectors.models import (
@@ -30,6 +40,7 @@ from vector_trading.connectors.models import (
 from vector_trading.connectors.send_journal import NOT_PLACED, acknowledged, stored_ack
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.valuation import exactly, order_value
+from vector_trading.services import live_cut
 from vector_trading.services.live_journal import of_a_session
 from vector_trading.services.live_settle import READ_SECONDS
 from vector_trading.services.live_wait import Call, meaning
@@ -39,10 +50,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "STILL_OPEN",
+    "Handed",
     "OrderStyle",
     "at_the_close",
     "clear",
     "close_price",
+    "hand_over",
     "instruments_of",
     "limit_price",
     "resting",
@@ -103,6 +116,69 @@ def at_the_close(
         said = f"the order is worth {value} at its limit {price}, above --max-order-value {most}."
         problems.append({"field": "max_order_value", "message": said})
     return order, problems
+
+
+# -- the hand-over (CAP-R5, CAP-R6) ----------------------------------------------------------------
+
+
+class Handed(NamedTuple):
+    """What became of an order: the service's ``outcome``, or why it is refused and not sent."""
+
+    request: OrderRequest
+    outcome: dict[str, Any] | None
+    problems: list[Problem]
+    #: The quantity that was asked for and the price it was too dear at, when it was cut.
+    reduced: dict[str, Any] | None = None
+
+
+async def hand_over(
+    service: ConnectorService,
+    key: str,
+    request: OrderRequest,
+    close: Decimal,
+    rules: Constraints,
+    limits: CallerLimits,
+    dry_run: bool,
+) -> Handed:
+    """Submit one order of a run. The service compares it with ``limits`` at the trusted price.
+
+    A MARKET order that only the cap of the run refuses goes out once more with the quantity that
+    fits. The order is refused, and the run goes on, when the cap refuses that one too, when it is
+    below the smallest order of the venue, and when a LIMIT order is above the cap (LIV-R21).
+    Every other error is raised.
+    """
+
+    async def submit(
+        order: OrderRequest, *ends: str
+    ) -> tuple[dict[str, Any], list[Problem] | None]:
+        """The answer, and why ``order`` is refused when one of the guards ``ends`` refused it. The
+        guard names itself: an error of the venue or after the journal line names none."""
+        try:
+            outcome = await service.submit(
+                key, order, dry_run=dry_run, reference_price=close, limits=limits
+            )
+        except ConnectorError as error:
+            if error.details.get(REFUSED_BY) not in ends:
+                raise
+            return {}, list(error.details["problems"])
+        refused = outcome.get(REFUSED_BY) in ends
+        return outcome, list(outcome["problems"]) if refused else None
+
+    outcome, problems = await submit(request, RUN_CAP)
+    if problems is None:
+        return Handed(request, outcome, [])
+    most = limits.max_order_value
+    if request.type is not OrderType.MARKET or most is None:
+        return Handed(request, None, problems)
+    price = Decimal(str(problems[0]["price"]))
+    order, small = live_cut.reduced(request, most, price, rules)
+    if small:
+        return Handed(order, None, [*problems, *small])
+    outcome, again = await submit(order, RUN_CAP, SMALLEST_ORDER)
+    if again is not None:
+        return Handed(order, None, [*problems, *again])
+    cut = {"code": live_cut.ORDER_REDUCED, "asked_qty": str(request.qty)}
+    return Handed(order, outcome, [], cut | {"trusted_price": str(price)})
 
 
 async def instruments_of(
