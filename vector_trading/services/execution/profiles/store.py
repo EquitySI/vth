@@ -75,7 +75,8 @@ _PIN: Final = "pin.json"
 _RECORD_BYTES: Final = 20_000
 _LOCK_SECONDS: Final = 10.0
 _HASH = re.compile(r"[0-9a-f]{64}")
-_NOFOLLOW: Final = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+#: Each byte as it is, no link followed, no wait at a pipe; not every system has each of them.
+_PLAIN: Final = sum(getattr(os, flag, 0) for flag in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"))
 
 _HOME: ContextVar[Path | None] = ContextVar("vth_execution_profiles", default=None)
 
@@ -189,12 +190,13 @@ def _bytes(path: Path, limit: int) -> bytes | None:
     """The bytes of a plain file, at most ``limit`` + 1 of them; ``None`` when there is none. A
     link is not followed."""
     try:
-        fd = os.open(path, os.O_RDONLY | _NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | _PLAIN)
     except OSError:
         return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
     with os.fdopen(fd, "rb") as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            return None
         return file.read(limit + 1)
 
 
