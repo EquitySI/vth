@@ -352,13 +352,14 @@ def update(
     settings: Settings,
     commit: str | None = None,
     allow_yanked: bool = False,
+    accept_changes: bool = False,
     notice: Notice,
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
 ) -> dict[str, Any]:
     """Update what is installed under ``text`` to the catalog's latest or ``version``. A plugin
-    whose id is a former one of a line of the catalog is refused: the new id is another plugin
-    (``names.renamed_text``)."""
+    whose id is a former one of a line of the catalog is refused (``names.renamed_text``), and a
+    chat harness that asks for more than the installed one without ``accept_changes``."""
     kind, key = _typed_kind(text, "update", notice)
     renamed = lookup.renamed(plugin_packages.identity(key).id if kind == "python" else key)
     if renamed is not None:
@@ -366,7 +367,7 @@ def update(
     with plugin_readme_store.reading():
         doc = _update(
             kind, key, version, settings=settings, commit=commit, allow_yanked=allow_yanked,
-            notice=notice, progress=progress, sources=sources,
+            accept_changes=accept_changes, notice=notice, progress=progress, sources=sources,
         )  # fmt: skip
         plugin_readme_store.keep_change(doc, notice)
     return doc if kind == "js" else {**doc, "display_name": shown_installed(kind, key)}
@@ -380,14 +381,15 @@ def _update(
     settings: Settings,
     commit: str | None,
     allow_yanked: bool,
+    accept_changes: bool,
     notice: Notice,
     progress: Progress,
     sources: Sequence[PluginSource] | None,
 ) -> dict[str, Any]:
     if kind == "python":
         return plugin_packages.update_package(
-            key, version=version, commit=commit, allow_yanked=allow_yanked, notice=notice,
-            progress=progress, sources=sources,
+            key, version=version, commit=commit, allow_yanked=allow_yanked,
+            accept_changes=accept_changes, notice=notice, progress=progress, sources=sources,
         )  # fmt: skip
     if kind == "js":
         from vector_trading.services import plugin_js_update

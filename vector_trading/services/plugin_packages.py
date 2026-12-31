@@ -218,6 +218,7 @@ def _change(
     chosen: CatalogVersion,
     *,
     dry_run: bool,
+    accept_changes: bool,
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
@@ -237,6 +238,7 @@ def _change(
             dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
             notice=notice, progress=progress, expect_version=chosen.version,
             release=entry.id if package.catalog.schema in RELEASE_SCHEMAS else None,
+            accept_changes=accept_changes,
         )  # fmt: skip
         pinned = plugin_pins.pinned(key)
         if result["status"] == "changed" and pinned not in (None, chosen.version):
@@ -265,10 +267,20 @@ def install_from_catalog(
 
 
 def install_package(
-    package: Package, chosen: CatalogVersion, *, dry_run: bool, notice: Notice, progress: Progress
+    package: Package,
+    chosen: CatalogVersion,
+    *,
+    dry_run: bool,
+    accept_changes: bool = False,
+    notice: Notice,
+    progress: Progress,
 ) -> dict[str, Any]:
-    """Install ``chosen`` of a package already found in a catalog (the install front's call)."""
-    return _change("install", package, chosen, dry_run=dry_run, notice=notice, progress=progress)
+    """Install ``chosen`` of a package already found in a catalog (the install front's call).
+    ``accept_changes``: the person said yes to what a chat harness asks for in addition."""
+    return _change(
+        "install", package, chosen, dry_run=dry_run, accept_changes=accept_changes, notice=notice,
+        progress=progress,
+    )  # fmt: skip
 
 
 def _catalog_source(source: dict[str, Any] | None) -> PluginSource | None:
@@ -295,6 +307,7 @@ def update_package(
     version: str | None,
     commit: str | None,
     allow_yanked: bool = False,
+    accept_changes: bool = False,
     notice: Notice,
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
@@ -302,7 +315,7 @@ def update_package(
     """``vth plugins update``. A package installed from a shipped source's repository moves to
     the catalog's latest version or ``version`` (a pinned one only with ``version``); any other,
     and one that ``commit`` names, is read again from its recorded address or folder
-    (``update_from_source``)."""
+    (``update_from_source``). A chat harness that asks for more needs ``accept_changes``."""
     pm = _pm()
     if version is not None and commit is not None:
         raise ConfigError("give --version or --commit, not both")
@@ -313,8 +326,8 @@ def update_package(
     full = identity(spec.name).display
     if source is None:
         return update_from_source(
-            spec.name, version=version, commit=commit, allow_yanked=allow_yanked, notice=notice,
-            progress=progress,
+            spec.name, version=version, commit=commit, allow_yanked=allow_yanked,
+            accept_changes=accept_changes, notice=notice, progress=progress,
         )  # fmt: skip
     progress("resolve", 2.0, "reading the catalog")
     package = find_package(spec.name, sources or [source])
@@ -331,7 +344,10 @@ def update_package(
             f"{full}, or name the version with --version"
         )
     chosen = choose(package.entry, version, allow_yanked)
-    return _change("update", package, chosen, dry_run=False, notice=notice, progress=progress)
+    return _change(
+        "update", package, chosen, dry_run=False, accept_changes=accept_changes, notice=notice,
+        progress=progress,
+    )  # fmt: skip
 
 
 def place_package(
@@ -340,6 +356,7 @@ def place_package(
     name: str,
     *,
     dry_run: bool,
+    accept_changes: bool = False,
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
@@ -358,6 +375,7 @@ def place_package(
         folder=folder if found.url is not None else None, dry_run=dry_run,
         installed=pm._source(dist) if dist is not None else None, notice=notice, progress=progress,
         expect_version=found.version if release else None, release=name if release else None,
+        accept_changes=accept_changes,
     )  # fmt: skip
     key = identity(name).id
     pinned = plugin_pins.pinned(key)
@@ -375,6 +393,7 @@ def update_from_source(
     version: str | None = None,
     commit: str | None = None,
     allow_yanked: bool = False,
+    accept_changes: bool = False,
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
@@ -424,8 +443,9 @@ def update_from_source(
             raise ConfigError(f"{found.where} holds the package {found.name}, not {spec.name}")
         plugin_address.announce(found, spec.name, notice)
         return place_package(
-            "update", found, spec.name, dry_run=False, notice=notice, progress=progress
-        )
+            "update", found, spec.name, dry_run=False, accept_changes=accept_changes,
+            notice=notice, progress=progress,
+        )  # fmt: skip
 
 
 def _pin_doc(

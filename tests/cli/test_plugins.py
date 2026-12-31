@@ -24,8 +24,19 @@ from typer.testing import CliRunner
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
+from vector_trading.errors import ConfigError
+from vector_trading.extensions.manifest import parse_package_manifest
 from vector_trading.services import plugin_manager as pm
+from vector_trading.services import plugin_review_facts
 from vector_trading.services.bots._lock import FileLock
+
+sys.path.append(str(Path(__file__).parents[1] / "python"))
+
+import test_plugin_harness_kind as harness
+import test_plugin_versions_python as packages
+from test_plugin_harness_kind import shelf  # noqa: F401
+from test_plugin_manager import git_home  # noqa: F401
+from test_plugin_versions_python import World, world  # noqa: F401
 
 SHA = "c" * 40
 URL = "https://git.example.test/owner/vector-trading-exec"
@@ -514,3 +525,194 @@ def test_list_items_carry_their_tier_and_the_text_starts_with_the_name_and_the_i
     header, first = result.stdout.splitlines()[:2]
     assert header.split()[:5] == ["Name", "Id", "Kind", "Tier", "Status"]
     assert first.split()[:4] == ["connectors", "equitysi.connectors", "connector", "official"]
+
+
+# ---------------------------------------------------------------- a chat harness that asks for more
+
+MORE = (
+    ('programs = ["demo-agent"]', 'programs = ["demo-agent", "other-agent"]'),
+    ('environment = ["DEMO_AGENT_CONFIG"]', 'environment = ["DEMO_AGENT_CONFIG", "OTHER_CONFIG"]'),
+    ('fields = ["model"]', 'fields = ["effort", "model"]'),
+    (harness.SENDS, "Your words, to example.test."),
+)
+
+
+@pytest.fixture
+def typed(shelf: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
+    """``vth plugins <argv>`` typed on a terminal where nobody answers; ``shelf`` holds the demo
+    harness 1.0.0, which is installed."""
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+
+    def run(*argv: str) -> tuple[int, str, str]:
+        shutil.rmtree(shelf.pip.tmp / "cache", ignore_errors=True)
+        return _vth(tmp_path / "home", "plugins", *argv)
+
+    _ok(run("install", harness.PLUGIN))
+    return run
+
+
+def _release(shelf: World, *changes: tuple[str, str]) -> None:  # noqa: F811
+    """The catalog also lists the demo harness 1.1.0, whose manifest has ``changes``."""
+    folder = f"harness/{harness.PLUGIN}/1.1.0"
+    first = str(packages._git(shelf.repo, "rev-parse", "HEAD").stdout.strip())
+    second = packages._commit(shelf.repo, harness.package_files("1.1.0", folder, *changes))
+    line = harness.catalog_line({"1.0.0": first, "1.1.0": second}, "1.1.0")
+    harness.publish(shelf, line, revision=2)
+
+
+def _here(shelf: World) -> str | None:  # noqa: F811
+    dist = shelf.pip.installed(harness.PACKAGE)
+    return None if dist is None else str(dist.version)
+
+
+def test_an_update_of_a_harness_that_adds_a_program_needs_a_second_yes(
+    typed: Any,
+    shelf: World,  # noqa: F811
+) -> None:
+    _release(shelf, MORE[0])
+    calls = list(shelf.pip.calls)
+    code, stdout, stderr = typed("update", harness.PLUGIN)
+    assert (code, _here(shelf)) == (1, "1.0.0"), stdout + stderr
+    error = json.loads(stdout)["error"]
+    assert error["code"] == "CONFIG_ERROR"
+    assert "kimnt93/demo 1.1.0 asks for more than the installed 1.0.0" in error["message"]
+    named = "vth plugins update kimnt93/demo --version 1.1.0 --accept-changes"
+    assert named in error["message"]
+    assert error["details"]["problems"] == ["starts the program, with your rights: other-agent"]
+    assert not {"stage", "install"} & set(shelf.pip.calls[len(calls) :]), "nothing was built"
+
+    _ok(typed(*named.split()[2:]))
+    assert _here(shelf) == "1.1.0"
+
+
+@pytest.mark.parametrize("words", [("update",), ("install",)], ids=["update", "install"])
+def test_a_harness_that_asks_for_more_is_refused_by_name_and_never_waits(
+    typed: Any,
+    shelf: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    words: tuple[str, ...],
+) -> None:
+    def ask(*_args: Any, **_kwargs: Any) -> str:
+        raise AssertionError("the terminal waits for an answer")
+
+    for place in ("builtins.input", "typer.confirm", "typer.prompt"):
+        monkeypatch.setattr(place, ask)
+    _release(shelf, *MORE)
+    code, stdout, stderr = typed(*words, harness.PLUGIN)
+    assert (code, _here(shelf)) == (1, "1.0.0"), stdout + stderr
+    error = json.loads(stdout)["error"]
+    assert "vth plugins update kimnt93/demo --version 1.1.0 --accept-changes" in error["message"]
+    assert error["details"]["problems"] == [
+        "starts the program, with your rights: other-agent",
+        "sets for its program: OTHER_CONFIG",
+        "reads: ~/.demo-agent/settings.json: effort",
+        f"what is sent, until now: {harness.SENDS}",
+        "what is sent: Your words, to example.test.",
+    ]
+
+
+def test_a_harness_that_asks_for_less_or_the_same_goes_on(
+    typed: Any,
+    shelf: World,  # noqa: F811
+) -> None:
+    _release(shelf, *MORE[:3])
+    _ok(typed("update", harness.PLUGIN, "--accept-changes"))
+    _ok(typed("update", harness.PLUGIN, "--version", "1.0.0"))
+    assert _here(shelf) == "1.0.0", "the way back asks for less"
+    _ok(typed("install", harness.PLUGIN, "--version", "1.0.0"))
+
+
+def test_other_words_on_what_is_sent_need_the_yes_too(
+    typed: Any,
+    shelf: World,  # noqa: F811
+) -> None:
+    _release(shelf, MORE[3])
+    code, stdout, stderr = typed("update", harness.PLUGIN)
+    assert (code, _here(shelf)) == (1, "1.0.0"), stdout + stderr
+    assert json.loads(stdout)["error"]["details"]["problems"] == [
+        f"what is sent, until now: {harness.SENDS}",
+        "what is sent: Your words, to example.test.",
+    ]
+
+
+def test_a_harness_whose_installed_manifest_is_gone_needs_the_yes_for_all(
+    typed: Any,
+    shelf: World,  # noqa: F811
+) -> None:
+    _release(shelf)
+    shutil.rmtree(Path.home() / ".vector-trading" / "plugins" / "readme")
+    for words in ("update", "install"):
+        code, stdout, stderr = typed(words, harness.PLUGIN)
+        assert (code, _here(shelf)) == (1, "1.0.0"), stdout + stderr
+        error = json.loads(stdout)["error"]
+        assert "the manifest of the installed 1.0.0 cannot be read" in error["message"]
+        assert error["details"]["problems"] == [
+            "starts the program, with your rights: demo-agent",
+            "sets for its program: DEMO_AGENT_CONFIG",
+            "reads: ~/.demo-agent/settings.json: model",
+            f"what is sent: {harness.SENDS}",
+        ]
+    _ok(typed("update", harness.PLUGIN, "--accept-changes"))
+    assert _here(shelf) == "1.1.0"
+
+
+def _write(folder: Path, version: str, *changes: tuple[str, str]) -> None:
+    """The demo harness in a local folder, with its README."""
+    for name, text in harness.package_files(version, "demo/1", *changes).items():
+        path = folder / name.removeprefix("demo/").removeprefix("1/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_a_harness_from_another_place_is_not_taken_by_an_update(
+    typed: Any,
+    shelf: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """``update`` reads the place that the installed one came from, so the refusal of an install
+    from a folder does not name it."""
+    folder = tmp_path / "mine"
+    _write(folder, "1.2.0", MORE[0])
+    code, stdout, stderr = typed("install", "--path", str(folder))
+    assert (code, _here(shelf)) == (1, "1.0.0"), stdout + stderr
+    message = json.loads(stdout)["error"]["message"]
+    assert "vth plugins remove kimnt93/demo, then install it again" in message
+    assert "--accept-changes" not in message
+
+
+def test_a_harness_from_its_own_folder_or_address_names_the_update(
+    typed: Any,
+    shelf: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    url, folder = "https://github.com/test/community", tmp_path / "mine"
+    git, local = {"kind": "git", "url": url}, {"kind": "folder", "path": str(folder)}
+    assert pm._same_place(git, url, None) and pm._same_place(local, None, folder)
+    for installed, there, path in (
+        (git, f"{url}-2", None), (git, None, folder), (local, url, None), (None, url, None),
+        (local, None, tmp_path / "other"),
+    ):  # fmt: skip
+        assert not pm._same_place(installed, there, path), (installed, there, path)
+
+    before = pm._state(shelf.pip.installed(harness.PACKAGE))
+    text = harness.edited('["DEMO_AGENT_CONFIG"]', '["DEMO_AGENT_CONFIG", "OTHER_CONFIG"]')
+    manifest = parse_package_manifest(text).to_dict()
+    for commit, at in ((None, ""), (SHA, f" --commit {SHA}")):
+        with pytest.raises(ConfigError) as refused:
+            plugin_review_facts.refuse_more(
+                harness.PACKAGE, before, manifest, "1.1.0", release=None, commit=commit,
+                elsewhere=False,
+            )  # fmt: skip
+        assert f"vth plugins update kimnt93/demo{at} --accept-changes" in str(refused.value)
+        problems = refused.value.details["problems"]
+        assert problems == ["sets for its program: OTHER_CONFIG"]
+
+
+def test_the_words_of_a_harness_print_as_one_plain_line() -> None:
+    more = {what: [] for what in ("permissions", "hosts", "credentials", "environment", "reads")}
+    words = {"old": "", "new": "a\x1b[31m red\r\nyou agreed\u202e" + "x" * 900}
+    lines = plugin_review_facts._lines({**more, "programs": ["p\x07q"], "sends": words})
+    assert lines[0] == "starts the program, with your rights: p q"
+    assert lines[1] == "what is sent, until now: nothing was said"
+    assert lines[2].startswith("what is sent: a [31m red  you agreed") and len(lines[2]) < 330
+    assert all(line.isprintable() for line in lines)
