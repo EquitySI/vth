@@ -1046,7 +1046,6 @@ def test_after_its_removal_the_row_names_the_plugin_and_no_other_harness_answers
     rows = (*plugin_starter.rows(), listed)
     monkeypatch.setattr(plugin_starter, "rows", lambda: rows)
     monkeypatch.setattr(plugin_starter, "listed", lambda *_a, **_k: True)
-    monkeypatch.setattr(plugin_starter, "WORDS", {**plugin_starter.WORDS, "harness": "harness"})
     for path in sorted(site.folder.rglob("*"), reverse=True):
         path.unlink() if path.is_file() else path.rmdir()
     harness_registry.forget()

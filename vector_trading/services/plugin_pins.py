@@ -66,7 +66,7 @@ def _rows(table: object) -> dict[str, str]:
 
 
 def _read() -> tuple[str | None, Tables]:
-    """The schema of the file and its tables: the six kinds plus ``python`` (v1 rows)."""
+    """The schema of the file and its tables: five kinds plus ``python`` (v1 rows)."""
     try:
         document: Any = json.loads(pins_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):

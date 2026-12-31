@@ -118,7 +118,6 @@ def row(monkeypatch: pytest.MonkeyPatch, plugin: str, name: str) -> None:
     rows = (*plugin_starter.rows(), plugin_starter.Row(plugin, "harness", (name,), None, "A row."))
     monkeypatch.setattr(plugin_starter, "rows", lambda: rows)
     monkeypatch.setattr(plugin_starter, "listed", lambda *_a, **_k: True)
-    monkeypatch.setattr(plugin_starter, "WORDS", {**plugin_starter.WORDS, "harness": "harness"})
 
 
 # ------------------------------------------------------------------------------- one name, one owner
