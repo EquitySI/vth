@@ -30,7 +30,7 @@ export async function alertSteps({ transport }: Phone, haltKey: string): Promise
   check(newest !== undefined, "alerts list returned no alert");
   check(newest.kind === "live_halted", `the newest alert is ${newest.kind}, not live_halted`);
   check(newest.ref === haltKey, "the halt alert is about another account");
-  check(newest.link === `/connectors?account=${haltKey}`, "the halt alert has another link");
+  check(newest.link === `/live/accounts?account=${haltKey}`, "the halt alert has another link");
   check(newest.severity === "warning", "the halt of a sandbox account is not a warning");
   check(newest.read === false, "the halt alert is already read");
   check(
