@@ -1,13 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/cli";
 import { workerOf } from "../src/api/nodes-map";
 import type { Job } from "../src/api/jobs";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
+import { apiError } from "../src/design/contract/common";
 import type { DatasetRow } from "../src/design/contract/datasets";
-import type { PlacementOptions } from "../src/design/contract/workers";
+import type { JobAsk, PlacementOptions } from "../src/design/contract/workers";
 import type { MarketSymbols } from "../src/design/contract/universe";
 import { Download } from "../src/pages/Download";
 import { DownloadData, type DownloadApi } from "../src/screens/download-data/DownloadData";
@@ -90,7 +92,7 @@ function placementOptions(): PlacementOptions {
     needs: { kind: "data_download", datasets: [], plugins: [], needs_login: false },
     workers: rows,
     fits: rows.map((one) => ({ worker_id: one.id, checked: true, missing_dataset: null, missing_plugin: null })),
-    viewed_from: { from: "main", remote_name: null, linked: true, as_of: null },
+    refused: false,
   };
 }
 
@@ -108,10 +110,13 @@ const transport: Transport = {
   },
 };
 
-function Page({ f, placed }: { f: Fake; placed: boolean }) {
+type Read = (ask: JobAsk) => Promise<PlacementOptions>;
+
+function Page({ f, read }: { f: Fake; read: Read | undefined }) {
   const navigate = useNavigate();
   const here = new URLSearchParams(useLocation().search);
-  const wiring = placed ? { api: { options: async () => placementOptions() }, onOpenJob: () => undefined, copy: () => undefined } : undefined;
+  // One object for the page's life: a new `api` each render would read the workers again.
+  const [wiring] = useState(() => (read ? { api: { options: read }, onOpenJob: () => undefined, copy: () => undefined } : undefined));
   return (
     <DownloadData
       navigate={(to) => navigate(to)}
@@ -134,9 +139,9 @@ function Probe() {
   );
 }
 
-function open(address: string, f: Fake = fake(), placed = false) {
+function open(address: string, f: Fake = fake(), read?: Read) {
   router = createMemoryRouter(
-    [{ element: <Probe />, children: [{ path: "/research/datasets/download", element: <Page f={f} placed={placed} /> }, { path: "*", element: <p>elsewhere</p> }] }],
+    [{ element: <Probe />, children: [{ path: "/research/datasets/download", element: <Page f={f} read={read} /> }, { path: "*", element: <p>elsewhere</p> }] }],
     { initialEntries: [address] },
   );
   setTransport(transport);
@@ -332,12 +337,31 @@ describe("the job", () => {
 
 describe("the placement blocks Start", () => {
   it("keeps Start off and says why while Run on waits for a choice", async () => {
-    open("/research/datasets/download?dataset=binance_spot_1d", fake(), true);
+    open("/research/datasets/download?dataset=binance_spot_1d", fake(), async () => placementOptions());
     await screen.findByText("3 symbols of the list, 1 missing");
     press("Check");
     await screen.findByText("1 symbol, the missing ones");
     expect(await screen.findByText("Choose a worker under Run on first.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  });
+
+  it("asks for a download of the dataset the form writes; one that does not travel runs here with no --on", async () => {
+    const read = vi.fn(async (_ask: JobAsk): Promise<PlacementOptions> => Promise.reject(apiError("CONFIG_ERROR", "a broker market downloads on the main.")));
+    const f = open("/research/datasets/download?dataset=binance_spot_1d", fake(), read);
+    expect(await screen.findByText(/^The workers could not be read: a broker market downloads on the main\. It runs on this main\.$/)).toBeInTheDocument();
+    expect(read.mock.calls.map(([ask]) => ask)).toEqual([{ kind: "download", alpha: null, dataset: "binance_spot_1d" }]);
+    press("Check");
+    await screen.findByText("1 symbol, the missing ones");
+    press("Start");
+    expect(f.starts).toHaveLength(1);
+    expect(f.starts[0]).not.toContain("--on");
+  });
+
+  it("a download that needs a login stays on this main: the line, and no control", async () => {
+    const needs = { kind: "data_download" as const, datasets: [], plugins: [], needs_login: true };
+    open("/research/datasets/download?dataset=binance_spot_1d", fake(), async () => ({ ...placementOptions(), needs, workers: [], fits: [] }));
+    expect(await screen.findByText(/^Stays on this main: this download needs your broker login\./)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Run on/ })).toBeNull();
   });
 
   it("as pure functions", () => {

@@ -9,6 +9,7 @@ import type { AccountHead } from "../design/contract/connectors";
 import type { PaletteAction } from "../design/contract/palette";
 import { useViewportWidth } from "../design/primitives";
 import { breakpoint } from "../design/tokens/tokens";
+import { useDevicePrefs } from "../lib/appPrefsStore";
 import { useThemePref } from "../lib/theme";
 import { placeOf, sectionsOf } from "../screens/workspace/places";
 import { nextTheme } from "../screens/workspace/theme";
@@ -16,7 +17,9 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
 import { PeriodControl } from "../screens/research-home/PeriodControl";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
-import { AppShellView, appAddressOf, connectionOf } from "../screens/app-shell/AppShellView";
+import { AppShellView, connectionOf, type AppLink } from "../screens/app-shell/AppShellView";
+import { appAddressOf } from "../screens/app-shell/places";
+import { AppPrefsProvider } from "../screens/shared/appPrefs";
 import { useMainLinkWatch } from "../screens/workspace/mainLink";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
@@ -261,7 +264,7 @@ function useOnline(): boolean {
   return useSyncExternalStore(subscribeOnline, () => navigator.onLine !== false);
 }
 
-/** The app below 1 024 px (UX-06): Chat and Agents in a tab bar or a side rail, the theme and language menu, and the
+/** The app below 1 024 px (UX-12): Chat, Agents and Settings in the person's own order, in a tab bar or a side rail, and the
  * connection to the PC as a banner and the line under a large title. Any other address is replaced by Chat in the
  * history, so Back does not return to it. */
 function AppWorkspace() {
@@ -269,7 +272,7 @@ function AppWorkspace() {
   const navigate = useNavigate();
   const address = `${location.pathname}${location.search}`;
   const { shell, failures, retry } = useShell();
-  const [theme, setTheme] = useThemePref();
+  const prefs = useDevicePrefs();
   const online = useOnline();
   const clock = useMinuteClock();
   // When the server stopped answering: "Reconnecting" for a while, then "Cannot reach" with Retry.
@@ -291,21 +294,27 @@ function AppWorkspace() {
   if (lands !== address) {
     return <Navigate to={lands} replace />;
   }
+  const link: AppLink = {
+    connection,
+    serverName: shell.data?.server_name ?? window.location.hostname,
+    host: window.location.host,
+    version: shell.data?.server.version ?? null,
+    onRetry: retry,
+  };
   return (
     <NowProvider now={clock}>
-      <AppShellView
-        address={address}
-        onOpen={(to) => (to === address ? undefined : navigate(to))}
-        connection={connection}
-        serverName={shell.data?.server_name ?? window.location.hostname}
-        host={window.location.host}
-        onRetry={retry}
-        shell={shell.data}
-        theme={theme}
-        onTheme={setTheme}
-      >
-        <Outlet />
-      </AppShellView>
+      <AppPrefsProvider value={prefs}>
+        <AppShellView
+          address={address}
+          onOpen={(to) => (to === address ? undefined : navigate(to))}
+          connection={connection}
+          serverName={link.serverName}
+          host={link.host}
+          onRetry={retry}
+        >
+          <Outlet context={link} />
+        </AppShellView>
+      </AppPrefsProvider>
     </NowProvider>
   );
 }

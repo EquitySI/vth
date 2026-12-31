@@ -14,10 +14,10 @@ export const COPIED: ReadonlySet<string> = new Set([
   "MarkdownTable", "MarketCard", "MarketCell", "MarketGrid",
   "MarketKindChip", "MetricsLine", "MiniSpark", "ModelPicker", "MultiSelect", "NewSessionMenu", "NoticeLine",
   "NumberField", "OutputMessage", "OwnerBadge", "ParamChips", "PeriodPicker", "PictureMock", "PlainText", "PluginBar",
-  "PluginFrame", "PluginId", "ProviderSelect", "QueueList", "Quote", "ReasoningRow", "RowMenu", "RowSpark",
+  "PluginFrame", "PluginId", "ProviderSelect", "QueueList", "Quote", "ReasoningRow", "ReorderList", "RowIcon", "RowMenu", "RowSpark",
   "ScrollBox", "SectionHeader", "SectionNavProvider", "SectionTabs", "SessionChoices", "SessionSwitch", "SessionTabs",
   "ShotViewer", "SideChip", "SkillFile", "Slider", "SliderField", "StackedChart", "StatusChip", "Stepper",
-  "SymbolChips", "TableNote", "ToolCall", "ToolFold", "Transcript", "TypeChip", "UsageRing", "UserBubble", "Verbatim",
+  "SymbolChips", "TableNote", "ThemeArt", "TileChoice", "ToolCall", "ToolFold", "Transcript", "TypeChip", "UsageRing", "UserBubble", "Verbatim",
   "VersionLog", "ViewBars", "ViewCandles", "ViewFrame", "ViewGauge", "ViewLines", "ViewMetric", "ViewProgress",
   "ViewSpark", "ViewTable",
 ]);

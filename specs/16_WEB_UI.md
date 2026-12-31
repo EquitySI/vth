@@ -290,8 +290,8 @@ Desktop and web are one build with one feature set and one layout. A narrow brow
 PC feature set and changes only its layout (section 14.6). The tablet has the phone's feature set on
 a larger layout (section 15). "PC" below means desktop and web together.
 
-The welcome page and Settings, setup of the examples included, need a window of 1024 px or more: a
-narrower one opens Chat.
+The welcome page and the PC's Settings, with the harnesses and the setup of the examples, need a window of 1024 px or
+more. Below that the web has Chat, Agents and a Settings of its own (section 15, [D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 12.2 Feature table
 
@@ -341,7 +341,7 @@ app is built so, but for Usage (row 58): its place says "Not available yet".
 | 31 | Devices: pair a phone, list, revoke | Yes | Yes | No | No | Pairing starts at the PC the phone will trust ([Spec 30](30_MOBILE_REMOTE.md) section 12) |
 | 32 | Pair with a PC, with several one after the other, each its own pairing; unpair from one | No | No | Yes | Yes | The app side of pairing ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 33 | Update the PC: check and install | Yes | Yes | Yes | Yes | The newest published release only (CCR PHN-01) |
-| 34 | Settings: theme and language, English or Vietnamese, also in the PC's system menu (13.1); quant terms such as Sharpe ratio and win rate stay in English | Yes | Yes | Yes | Yes | Display choices belong to each device; the owner asked for the whole UI in both languages (2026-12-08). The app also sets its accent, text size, list density, the order of its places and the cards of the Feed ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| 34 | Settings: theme and language, English or Vietnamese, also in the PC's system menu (13.1); quant terms such as Sharpe ratio and win rate stay in English | Yes | Yes | Yes | Yes | Display choices belong to each device; the owner asked for the whole UI in both languages (2026-12-08). The app also sets its accent, text size, list density, the order of its places and the cards of the Feed ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the web below 1024 px sets the theme, the language and the order of its places ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
 | 36 | Jobs list, command palette, shortcuts (the tabs and panes were removed by [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md), the bottom panel by [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
 | 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
@@ -355,7 +355,7 @@ app is built so, but for Usage (row 58): its place says "Not available yet".
 | 45 | Data cache: memory used, the budget, the entries; set the budget and the SQL limits; clear | Yes | Yes | No | No | It is the PC's memory, and a setting of the PC |
 | 46 | One metrics line: return, Sharpe, MDD, fee rate and turnover, win rate (section 17.5) | Yes | Yes | Yes | Yes | Every result reads the same way on every device |
 | 47 | The value under the pointer on every chart (section 17.4) | Yes | Yes | Yes, press and hold | Yes, press and hold | A chart that hides its values cannot be checked |
-| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, eight places on the side rail of section 15 | Yes, the bottom bar of section 15: the first four places and More | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the app has the eight places of [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), and it sends no page context (row 25) |
+| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, eight places on the side rail of section 15 | Yes, the bottom bar of section 15: the first four places and More | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the app has the eight places of [D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md), and it sends no page context (row 25); the web below 1024 px has three of them, Chat, Agents and Settings ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 49 | Strategies: the list, a version's results, members and versions, where each version runs, compare two versions ([Spec 40](40_STRATEGIES.md)) | Yes | Yes | No | No | A strategy is read where it is built and assigned; the account and paper rows already tell a person away from the PC which version runs (row 52) |
 | 50 | Strategy builder: candidates, correlation, combine, results, the look at the holdout, save; reproduce and refit | Yes | Yes | No | No | It runs a backtest per candidate and a walk-forward: heavy work that starts at the PC (row 5) |
 | 51 | Switch an account's version, roll back, unassign, each with its gates | Yes | Yes | No | No | It changes what an account trades, and the phone only halts ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `strategies assign` is not in the `mobile` scope |
@@ -891,6 +891,12 @@ layout; the feature set is the same on both (12.1).
   the first screen, a loading part shaped like the content, "Updating" on a second read and busy
   controls.
 
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) is this shell with the three places that it serves: Chat, Agents and Settings, in
+the person's own order and with none that is always first. Under 700 px they stand in a bottom bar with More; from 700 px in
+a side rail with Arrange at its foot. It starts on `/chat`, whatever the order, and every address that it does not have is
+replaced by `/chat` in the history. Nothing of it changes a window of 1024 px or more. One table,
+`web/src/screens/app-shell/places.ts`, names the places for the bar, the rail, More, Settings and the addresses.
+
 ## 16. Light and dark
 
 - Three choices on every platform: **Auto** (follows the system, the default), **Light** and
@@ -1121,7 +1127,8 @@ and Stop and flatten keep their words and confirmations: Halt shows "Halting..."
 **The first load on the PC** (`web/index.html`, the same file in the browser and the desktop app):
 
 - `index.html` draws the shape of the shell at once, from its own styles and with no request: the
-  top bar and the sidebar from 900 px, the top bar alone below (14.6). It follows the kept theme
+  top bar and the sidebar from 1024 px; below that the side rail with its three places and Arrange at the foot, and under
+  700 px the bottom bar with its three places and More (section 15). It follows the kept theme
   (`vt-theme`) or the system's, and the kept language (`vt-locale`), and says "Loading" to a screen
   reader. The app replaces it when it draws.
 - The stylesheet does not hold back the first paint: the build turns the built
@@ -1299,6 +1306,13 @@ those of the bar and those under More. A name opens its place. A place is dragge
 buttons up and down; Reset the order puts the first order back and Done closes. Feed has no buttons and nothing goes above it. The bar follows at once and the order is there after a restart. What was
 stored before never loses or doubles a place (Spec 30 section 13.1).
 
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has the places `chat`, `agents` and `settings`, and its source is the shell's reads of 18.1.
+The name of the server and its state stand under a large title as a line, not a button: a browser has one server. The
+banners are "Reconnecting", then "Cannot reach" with Retry, and "No network", on every place. More and Arrange are the sheet
+above; "Under More" is written only when a place is under it. The order is in this browser's `localStorage` (`vt-app`) and
+goes to no server. A stored order that is damaged, doubled or unknown gives each place once, and where storage is blocked a
+change lasts until the page closes.
+
 ### 18.3 Overview and Home (S-03)
 
 PC source, a simple dashboard ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `["connectors",
@@ -1444,6 +1458,14 @@ section 4.2), as a streamed command that Stop cancels. The run bar says "Checkin
 off until the setup or the code changes; while it stands the tab reads the setup again every 5 seconds. A pass is kept
 for the same setup and the same code, so it is not asked again. A check that fails, is stopped or loses its connection
 is said in the run bar and nothing starts.
+
+Run on (the Setup and Optimize tabs, Download data) asks `jobs places` with the command, the alpha and the dataset that
+Start sends (Spec 28 section 3.3), again when one of them changes. A dataset a worker lacks and the main sends is a line,
+"NAME has no dataset ID: the main sends it when the job starts.", and the worker counts as ready. A dataset over the
+limit and a missing plugin (with the command to install it at the worker) are a notice and Start is off. A worker that
+gave no answer is "Unchecked: not asked". When the read fails, or the job cannot travel, the line says why, the job runs
+on this main and Start sends no `--on`. A broker market's dataset never travels, so Download data offers no worker for it.
+A paired laptop has the same control. A seat that may not run `jobs places` has none: the line says the job runs on the main.
 
 Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
 Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
@@ -2960,6 +2982,19 @@ size, density; a row is never below 44 points), Tabs (the order of the places), 
 chats (the agent and model one starts with), Voice, Notifications, Troubleshooting and About. A tenth page names the Example
 fund. The choices are kept on the device and take effect at once. The computers have a list of their own, each with its state, its page, Pair it again and
 Forget. A setting nothing serves yet is named, says "Not available yet" and cannot be pressed.
+
+**The web below 1024 px** ([D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has a list with four pages, each with what is chosen now, and no entry for anything else:
+
+| Page | Address | What it has |
+|---|---|---|
+| Appearance | `/settings/appearance` | the theme and the language, in the same storage as the PC's (`vt-theme`, `vt-locale`), at work at once and at every width |
+| Tabs | `/settings/tabs` | the order of the places, the same list as More, with Reset the order |
+| Troubleshooting | `/settings/troubleshooting` | the server's name, address and state; Check the connection, which repeats the reads of Retry; Copy diagnostics: the versions, the name, the address and the state as text, with no key, no pairing code, no text of a chat and no path |
+| About | `/settings/about` | the version, and the update card of the PC with the same commands and the same question before an install |
+
+There `/settings?tab=theme` and `?tab=language` open Appearance, `?tab=general` opens About, and the PC's other tabs and an
+unknown `/settings/<name>` open the list. From 1024 px up `/settings/appearance` becomes `/settings?tab=theme` and the other
+three become `/settings`.
 
 On the PC, Settings sends no check of its own when it opens: it shows the answer of the shell's one
 check per page load (section 18.1, `useUpdateCheck`, without `--force`). Check for updates sends

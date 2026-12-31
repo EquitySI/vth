@@ -21,6 +21,7 @@ import functools
 import shlex
 import threading
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from vector_trading.product import PROG
@@ -67,8 +68,14 @@ OPERATOR_COMMANDS: frozenset[str] = frozenset(
         "bots commands list",
         "connectors halt",
         "jobs list",
+        "jobs places",
         "jobs show",
         "jobs cancel",
+        # Run on of the Setup, Optimize and Download forms: a setup is a matrix of backtests, and
+        # the two reads are what the Optimize and Download forms open with.
+        "alphas setup",
+        "data list",
+        "metrics list",
     }
 )
 
@@ -112,6 +119,18 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
 )
 
 
+#: The options a laptop may give more than once, where the command itself takes them so: one value
+#: for each parameter. Each value is checked as a single one is; every other option is given once.
+OPERATOR_REPEATED: frozenset[str] = frozenset({"--param", "--grid"})
+
+
+@dataclass(frozen=True)
+class LaptopRule(Rule):
+    """A rule of the ``operator`` scope: the only one with options that may be repeated."""
+
+    repeated: frozenset[str] = frozenset()
+
+
 def _click_command(path: str, root: Any = None) -> Any:
     """The click command of ``path`` in ``root``, or in a tree built for this one call."""
     if root is None:
@@ -129,6 +148,7 @@ def _derived(path: str, root: Any) -> Rule:
 
     Typer ships its own copy of click, so parameters are read by their attributes."""
     options: dict[str, OptionKind] = {}
+    repeated: set[str] = set()
     low = high = 0
     for param in _click_command(path, root).params:
         kind_name = getattr(param, "param_type_name", "")
@@ -145,9 +165,11 @@ def _derived(path: str, root: Any) -> Rule:
         for name in (*param.opts, *secondary):
             if name.startswith("--") and name not in OPERATOR_DENIED_OPTIONS:
                 options[name] = "flag" if name in secondary else kind
+                if name in OPERATOR_REPEATED and getattr(param, "multiple", False):
+                    repeated.add(name)
     for name in ("--json", "--ndjson", "--quiet"):
         options.pop(name, None)
-    return Rule(path, low, high, options)
+    return LaptopRule(path, low, high, options, repeated=frozenset(repeated))
 
 
 _OPERATOR_LOCK = threading.Lock()
@@ -216,8 +238,10 @@ __all__ = [
     "OPERATOR_COMMANDS",
     "OPERATOR_DENIED_OPTIONS",
     "OPERATOR_NEVER",
+    "OPERATOR_REPEATED",
     "TERMINAL_ONLY",
     "WORKER",
+    "LaptopRule",
     "operator_rules",
     "rules_for",
     "terminal_only",

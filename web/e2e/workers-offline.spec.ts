@@ -7,7 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Failure handling of jobs placed on a worker (DIST-08), on two machines of one computer: the main (`vth serve`, its
-// own UI) and a worker served from its own process (workers_offline.py). The worker is killed mid-job: the job's page
+// own UI) and a worker served from its own process (workers_offline.py). Before a job starts, Run on says which dataset
+// or plugin the worker lacks (`jobs places`), and that a killed one was not asked. The worker is killed mid-job: the job's page
 // says it is unverifiable and may still run, then lost after the stop check fails, and Retry runs it on the main. A
 // cancel the dead worker cannot confirm is "Stop sent, not confirmed" until the person marks it lost after a confirm.
 // The main itself goes away: the shell keeps the page it read, drawn grey with its actions off, says on every page that
@@ -19,6 +20,7 @@ const root = resolve(here, "..", "..");
 const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
 const helper = join(here, "workers_offline.py");
 const NO_NETWORK = "http://127.0.0.1:9";
+const SHOTS = "test-results/workers";
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -156,6 +158,51 @@ async function openJob(page: Page, jobId: string) {
   await page.goto(`${mainUrl}/jobs/${jobId}`);
   await expect(page.getByRole("heading", { name: `Job ${jobId}` })).toBeVisible({ timeout: 30_000 });
 }
+
+/** The Setup tab of an alpha with the main's sample dataset picked, so Run on asks where it may run. */
+async function openSetup(page: Page) {
+  await page.goto(`${mainUrl}/research/alphas/sample_momentum?tab=setup`);
+  await page.getByRole("combobox", { name: "Dataset" }).click({ timeout: 60_000 });
+  await page.getByRole("option", { name: "sample_panel" }).click();
+}
+
+test("Run on says what the worker lacks before the job starts: a dataset the main sends, a plugin to install, no answer", async ({ page }) => {
+  test.setTimeout(180_000);
+  const mask = [page.getByText(mainHome, { exact: false })]; // the page names the alpha's file: no local path in a picture
+  await openSetup(page);
+  await expect(page.getByText("Auto: only ready worker, e2e-worker.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("e2e-worker has no dataset sample_panel: the main sends it when the job starts.")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/run-on-dataset.png`, mask, maskColor: "#e5e5e5" });
+
+  // An alpha may import no plugin today (the import check refuses it), so the lack is put into the main's own answer.
+  await page.route("**/api/v1/cli", async (route) => {
+    const { argv } = route.request().postDataJSON() as { argv: string[] };
+    if (argv[0] !== "jobs" || argv[1] !== "places") return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    const plugin = { name: "vth-e2e-extra", version: "1.2.0" };
+    body.data.needs.plugins = [plugin];
+    Object.assign(body.data.workers[0], { ok: false, reasons: ["plugin vth-e2e-extra 1.2.0 is not installed"], missing_plugin: { ...plugin, has: null } });
+    return route.fulfill({ response, json: body });
+  });
+  await openSetup(page);
+  await expect(page.getByText("e2e-worker: lacks plugin vth-e2e-extra.", { exact: false })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("combobox", { name: /Run on/ }).click();
+  await page.getByRole("option", { name: /e2e-worker/ }).click();
+  await expect(page.getByText("e2e-worker lacks plugin vth-e2e-extra 1.2.0. Install it at e2e-worker's own console:")).toBeVisible();
+  await expect(page.getByText("vth plugins install vth-e2e-extra")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/run-on-plugin.png`, mask, maskColor: "#e5e5e5" });
+  await page.unroute("**/api/v1/cli");
+  const answer = vth("jobs", "places", "setup", "--alpha", "sample_momentum", "--dataset", "sample_panel");
+  expect(JSON.stringify(answer)).not.toContain(String(workerPort));
+
+  await stop(workerServer, "SIGKILL");
+  await openSetup(page);
+  await expect(page.getByText("Main: no worker ready.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("e2e-worker: unchecked, not asked.")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/run-on-unchecked.png`, mask, maskColor: "#e5e5e5" });
+  await startWorker();
+});
 
 test("a killed worker: its job is unverifiable, then lost after the stop check, and Retry runs it on the main", async ({ page }) => {
   test.setTimeout(180_000);

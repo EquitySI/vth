@@ -122,10 +122,14 @@ def spool(home: Path) -> dict[str, Any]:
 def verdict(spec: dict[str, Any], ready: dict[str, Any] | None) -> dict[str, Any]:
     """Whether a worker with the ready report ``ready`` can take ``spec``, and why not.
 
-    Returns ``{ok, send, reasons}``: ``send`` are the datasets the main sends before submitting.
+    Returns ``{ok, send, reasons, missing_dataset, missing_plugin}``: ``send`` are the datasets the
+    main sends before submitting. The last two name the first dataset (``sent``: the main sends it
+    when the job starts; else it is over the limit) and the first plugin (``has``: the other version
+    found there) the worker lacks, None when it lacks none.
     """
+    lack: dict[str, Any] = {"missing_dataset": None, "missing_plugin": None}
     if not isinstance(ready, dict):
-        return {"ok": False, "send": [], "reasons": ["the worker gave no ready report"]}
+        return {"ok": False, "send": [], "reasons": ["the worker gave no ready report"], **lack}
     reasons = list(ready.get("reasons") or [])
     if spec["kind"] not in (ready.get("accepts") or []):
         flag = " --accept-commands" if spec["kind"] == COMMAND_KIND else ""
@@ -139,9 +143,17 @@ def verdict(spec: dict[str, Any], ready: dict[str, Any] | None) -> dict[str, Any
         found = have.get(wanted["id"])
         if found is not None and found.get("fingerprint") == wanted["fingerprint"]:
             continue
-        if int(wanted["size_bytes"]) > limit:
+        size = int(wanted["size_bytes"])
+        if lack["missing_dataset"] is None:
+            lack["missing_dataset"] = {
+                "id": wanted["id"],
+                "fingerprint": wanted["fingerprint"],
+                "size_bytes": size,
+                "sent": size <= limit,
+            }
+        if size > limit:
             reasons.append(
-                f"dataset {wanted['id']} is {int(wanted['size_bytes']) >> 20} MiB, over the "
+                f"dataset {wanted['id']} is {size >> 20} MiB, over the "
                 f"{limit >> 20} MiB a main sends; copy it to the worker by hand"
             )
             continue
@@ -151,6 +163,13 @@ def verdict(spec: dict[str, Any], ready: dict[str, Any] | None) -> dict[str, Any
     }
     for needed in spec.get("plugins") or []:
         found = plugins.get(needed["name"].lower())
+        has = None if found is None else str(found.get("version"))
+        if has != needed["version"] and lack["missing_plugin"] is None:
+            lack["missing_plugin"] = {
+                "name": needed["name"],
+                "version": needed["version"],
+                "has": has,
+            }
         if found is None:
             reasons.append(
                 f"plugin {needed['name']} {needed['version']} is not installed on the worker; "
@@ -161,7 +180,7 @@ def verdict(spec: dict[str, Any], ready: dict[str, Any] | None) -> dict[str, Any
                 f"plugin {needed['name']} is {found.get('version')} on the worker and "
                 f"{needed['version']} on the main; install {needed['version']} at the worker"
             )
-    return {"ok": not reasons, "send": send if not reasons else [], "reasons": reasons}
+    return {"ok": not reasons, "send": send if not reasons else [], "reasons": reasons, **lack}
 
 
 # -- sending (at the main) ------------------------------------------------------------------------

@@ -52,14 +52,15 @@
       #boot .w80 { width: 80%; }
       #boot .tabs, #boot .rail { display: none; }
       #boot .tabs i, #boot .rail i { width: 24px; height: 24px; border-radius: 8px; }
-      /* The app: a side rail from 700 px, a tab bar under it; no sidebar, top bar or figures. */
+      /* The app: a side rail from 700 px with Arrange at its foot, a tab bar with More under it; no sidebar, top bar or figures. */
       @media (max-width: 1023px) {
         #boot .side, #boot .top, #boot .figures { display: none; }
         #boot .page { padding-top: calc(20px + env(safe-area-inset-top)); }
         #boot .title { height: 28px; }
         #boot .card { border: 0; border-radius: 20px; }
         #boot .card span { height: 62px; }
-        #boot .rail { display: flex; width: 72px; flex: none; flex-direction: column; align-items: center; gap: 32px; padding-top: calc(24px + env(safe-area-inset-top)); background: var(--side); border-right: 1px solid var(--line); }
+        #boot .rail { display: flex; width: 72px; flex: none; flex-direction: column; align-items: center; gap: 32px; padding: calc(24px + env(safe-area-inset-top)) 0 calc(24px + env(safe-area-inset-bottom)); background: var(--side); border-right: 1px solid var(--line); }
+        #boot .rail i.foot { margin-top: auto; }
       }
       @media (max-width: 699px) {
         #boot .rail { display: none; }
@@ -142,7 +143,7 @@
       <div id="boot">
         <p class="word" role="status">Loading</p>
         <div class="side" aria-hidden="true"><i class="w60"></i><i class="w80"></i><i class="w50"></i><i class="w70"></i><i class="w65"></i><i class="w75"></i><i class="w45"></i></div>
-        <div class="rail" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="rail" aria-hidden="true"><i></i><i></i><i></i><i class="foot"></i></div>
         <div class="main" aria-hidden="true">
           <div class="top"><i class="w120"></i><i class="w24"></i><i class="w24"></i></div>
           <div class="page">
@@ -151,7 +152,7 @@
             <div class="card"><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span></div>
             <div class="card"><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span></div>
           </div>
-          <div class="tabs"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="tabs"><i></i><i></i><i></i><i></i></div>
         </div>
       </div>
     </div>

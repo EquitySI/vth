@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,6 +27,7 @@ from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.scopes import check_bot
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.bots.triggers import TriggerInput
+from vector_trading.services.remote import node_client, nodes
 from vector_trading.services.remote.scopes import MOBILE
 from vector_trading.services.settings import load_settings
 
@@ -596,3 +600,196 @@ def test_a_phone_sets_up_the_other_agents_and_not_the_chief_or_a_head(
 
     assert phone(*SET_SOUL, stdin="Brief.\n", route=route)["ok"] is True
     assert phone(*add, "scout", "-", stdin="Report.", route=route)["ok"] is True
+
+
+# -- "Run on" from a laptop: four rights, and none for a phone or an agent (Spec 28 section 3.2) ---
+
+WORKER_URL = "https://10.77.1.9:8799"
+RUN_ON = (
+    ["jobs", "places", "setup", "--alpha", "sample_momentum", "--dataset", "sample_panel"],
+    ["alphas", "setup", "sample_momentum", "--dataset", "sample_panel"],
+    ["data", "list", "--all"],
+    ["metrics", "list"],
+)
+
+
+@pytest.fixture
+def main_with_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A main with an alpha, a dataset and one worker that answers and lacks the dataset."""
+    alpha = Path(__file__).resolve().parents[2] / "alphas" / "sample_momentum.py"
+    (tmp_path / "alphas").mkdir()
+    shutil.copy(alpha, tmp_path / "alphas")
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    with TestClient(create_app(settings)) as console:
+        made = console.post("/api/v1/cli", json={"argv": ["data", "sample", "--bars", "50"]})
+        assert made.json()["ok"] is True, made.text
+    node_id = "n_0123456789abcdef"
+    nodes.node_store(tmp_path).add(
+        {
+            "id": node_id,
+            "name": "worker-box",
+            "url": WORKER_URL,
+            "fingerprint": "aa" * 32,
+            "public_key": "PUBLIC-KEY",
+            "device_id": "d_worker",
+            "version": "1.0.0",
+            "protocol": nodes.PROTOCOL,
+        },
+        "WORKER-TOKEN",
+    )
+    report = {
+        "node_id": node_id,
+        "protocol": nodes.PROTOCOL,
+        "reasons": [],
+        "accepts": ["alphas setup"],
+        "datasets": [{"id": "other_panel", "fingerprint": "vt1:ff", "size_bytes": 1}],
+        "plugins": [{"name": "vth-src-other", "version": "9.9.9"}],
+        "spool": {"running": 0},
+        "capacity": 1,
+    }
+    monkeypatch.setattr(node_client, "call", lambda *args: {"ok": True, "data": report})
+    return tmp_path
+
+
+@contextmanager
+def _seat(home: Path, scope: str, platform: str) -> Iterator[Call]:
+    """The gateway as a device of ``scope`` calls it."""
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    app = create_app(settings, remote=RemoteConfig("workstation", "127.0.0.1", 8765))
+    with TestClient(app) as client:
+        code = app.state.remote.store.create_code(ttl_seconds=300, scope=scope)
+        body = {"code": code.code, "device_name": "Device", "platform": platform}
+        token = client.post("/api/v1/remote/pair", json=body).json()["token"]
+
+        def call(argv: list[str], status: int = 200) -> dict[str, Any]:
+            headers = {"Authorization": f"Bearer {token}"}
+            answer = client.post("/api/v1/cli", headers=headers, json={"argv": argv})
+            assert answer.status_code == status, answer.text
+            found: dict[str, Any] = answer.json()
+            return found
+
+        yield call
+
+
+def test_a_laptop_gets_the_answers_of_run_on_that_the_console_gets(main_with_worker: Path) -> None:
+    settings = load_settings({"VT_HOME": str(main_with_worker)}).ensure()
+    console_answers = []
+    with TestClient(create_app(settings)) as console:
+        for argv in RUN_ON:
+            console_answers.append(console.post("/api/v1/cli", json={"argv": argv}).json())
+    with _seat(main_with_worker, "operator", "desktop") as laptop:
+        for argv, here in zip(RUN_ON, console_answers, strict=True):
+            there = laptop(argv)
+            assert there["ok"] is True, there
+            assert (there["schema"], there["data"]) == (here["schema"], here["data"]), argv
+        places = laptop(RUN_ON[0])
+        (worker,) = places["data"]["workers"]
+        assert worker["missing_dataset"]["sent"] is True
+        whole = json.dumps(places)
+        kept = (WORKER_URL, "10.77.1.9", "aa" * 32, "PUBLIC-KEY", "WORKER-TOKEN", "other_panel")
+        for word in (*kept, "vth-src-other", str(main_with_worker)):
+            assert word not in whole
+        # the laptop still may not touch the workers themselves
+        for argv in (["nodes", "list"], ["nodes", "ready"], ["jobs", "retry", "jb_000000000000"]):
+            assert laptop(argv, 403)["error"]["kind"] == "FORBIDDEN_COMMAND"
+
+
+def test_a_phone_gets_none_of_the_rights_of_run_on(main_with_worker: Path) -> None:
+    with _seat(main_with_worker, "mobile", "ios") as phone:
+        for argv in RUN_ON:
+            path = " ".join(argv[:2])
+            why = {"command": path, "reason": "command"}
+            if path == "data list":  # the phone reads the datasets it has, not every market
+                why = {"command": path, "reason": "option", "option": "--all"}
+            refused = phone(argv, 403)
+            assert refused["error"].pop("request_id").startswith("q_")
+            assert refused["error"] == {
+                "kind": "FORBIDDEN_COMMAND",
+                "message": f"'{path}' is not allowed from a phone ({why['reason']})",
+                "details": why,
+                "problems": [],
+            }
+            assert set(refused) == {"error"}
+
+
+OPTIMIZE = ["optimize", "--alpha", "sample_momentum", "--dataset", "sample_panel", "--preview"]
+SETUP = ["alphas", "setup", "sample_momentum", "--dataset", "sample_panel"]
+
+
+def _twice(argv: list[str], option: str, *values: str) -> list[str]:
+    return [*argv, *(word for value in values for word in (option, value))]
+
+
+def test_a_laptop_gives_one_param_and_one_grid_for_each_parameter(main_with_worker: Path) -> None:
+    with _seat(main_with_worker, "operator", "desktop") as laptop:
+        grids = _twice(OPTIMIZE, "--grid", "lookback=[10,20]", "ema_span=[30,50]", "top_pct=0.2")
+        assert laptop(grids)["data"]["combinations"] == 4
+        params = laptop(_twice(SETUP, "--param", "lookback=10", "ema_span=30"))
+        assert params["ok"] is True, params
+        # any other option given twice is refused as before
+        for argv in (
+            _twice(SETUP, "--symbol", "AAA", "BBB"),
+            _twice(SETUP, "--profile", "binance_spot", "binance_spot"),
+            _twice(SETUP, "--dataset", "other"),
+            _twice(OPTIMIZE, "--objective", "sharpe_ratio", "sharpe_ratio"),
+        ):
+            refused = laptop(argv, 403)["error"]
+            assert (refused["kind"], refused["details"]["reason"]) == (
+                "FORBIDDEN_COMMAND",
+                "repeated",
+            )
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+def test_no_place_of_a_repeated_option_reads_a_file_of_the_main(
+    main_with_worker: Path, place: int
+) -> None:
+    held = main_with_worker / "kept.json"
+    held.write_text('{"lookback": 4242424}', encoding="utf-8")
+    with _seat(main_with_worker, "operator", "desktop") as laptop:
+        for argv, option in ((SETUP, "--param"), (OPTIMIZE, "--grid")):
+            values = ["lookback=10", "ema_span=30", "top_pct=0.2"]
+            if argv is SETUP:
+                values[2] = "rsi_max=60"
+            values[place] = f"@{held}"
+            answer = laptop(_twice(argv, option, *values))
+            assert (answer["ok"], answer["error"]["code"]) == (False, "CONFIG_ERROR"), answer
+            assert "4242424" not in json.dumps(answer)
+            values[place] = "-x=1"
+            refused = laptop(_twice(argv, option, *values), 403)["error"]
+            assert refused["details"]["reason"] == "value"
+
+
+def test_a_phone_and_an_agent_still_may_not_repeat_an_option(main_with_worker: Path) -> None:
+    with _seat(main_with_worker, "mobile", "ios") as phone:
+        refused = phone(["runs", "list", "--page", "1", "--page", "2"], 403)["error"]
+        assert refused["details"] == {
+            "command": "runs list",
+            "reason": "repeated",
+            "option": "--page",
+        }
+        for argv in (
+            _twice(SETUP, "--param", "a=1", "b=2"),
+            _twice(OPTIMIZE, "--grid", "a=1", "b=2"),
+        ):
+            assert phone(argv, 403)["error"]["details"]["reason"] == "command"
+    bot = SimpleNamespace(id="analyst", platform_access="read")
+    with pytest.raises(BotForbidden) as agent:
+        check_bot(["runs", "list", "--page", "1", "--page", "2"], bot)
+    assert agent.value.details["reason"] == "repeated"
+
+
+def test_an_agent_gains_nothing_from_the_laptops_rights() -> None:
+    from vector_trading.services.bots import scopes
+
+    # The agents' own tables decide: `metrics list` was theirs, `data list` stays without `--all`.
+    assert dict(scopes.PLATFORM_READ["data list"].options) == {}
+    assert "jobs places" not in scopes.PLATFORM_READ and "alphas setup" not in scopes.PLATFORM_READ
+    assert (
+        "jobs places" not in scopes.REMOTE_ALLOWED and "alphas setup" not in scopes.REMOTE_ALLOWED
+    )
+    bot = SimpleNamespace(id="analyst", platform_access="read")
+    for argv in RUN_ON[:3]:
+        with pytest.raises(BotForbidden):
+            check_bot(argv, bot)
+    assert check_bot(["metrics", "list"], bot) == "metrics list"

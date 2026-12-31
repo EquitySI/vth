@@ -73,7 +73,7 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible();
   const row = rowOf(page);
   await expect(row).toBeVisible();
-  await expect(row.getByText("Trading")).toBeVisible();
+  await expect(row.getByText("Trading enabled")).toBeVisible();
   await expect(row.getByRole("button", { name: `Halt ${KEY}` })).toBeVisible();
   await expect(page.getByRole("list", { name: "Live now" })).toBeVisible();
   // The test connector holds 0.5 BTCUSDT (30,000, mark 31,000) and 2 ETHUSDT (1,900, mark 2,000).
