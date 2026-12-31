@@ -222,7 +222,7 @@ test.describe("Plugins", () => {
   test("Create a plugin has the template of each kind, and its kind in the address", async ({ page }) => {
     await page.goto("/plugins?create=1");
     const choice = page.getByRole("group", { name: "What will you create?" });
-    await expect(choice.getByRole("radio")).toHaveCount(5);
+    await expect(choice.getByRole("radio")).toHaveCount(7);
     await expect(choice.getByRole("radio", { name: /^Page/ })).toBeChecked();
     await expect(page.getByText("make new TYPE=page OWNER=your-login SLUG=my-page", { exact: true })).toBeVisible();
     // The address holds the choice, so the button is on once the address changed: `check()` looks before that.
