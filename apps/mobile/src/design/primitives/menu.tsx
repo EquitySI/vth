@@ -2,8 +2,10 @@ import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { useT } from "../i18n";
+import { useViewportWidth } from "./device";
 import { Icon, type IconName } from "./icons";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
+import { useTitleFit } from "./titlefit";
 import { AppWindow, WindowPanel } from "./window";
 
 // Every dropdown of the app has one look and one behaviour, from this file: Select (pick a value), Menu (pick an
@@ -36,6 +38,8 @@ export interface SelectSearch {
 /** The popup under every dropdown of the app: a sheet from the bottom edge in a native modal. */
 export function PopupSheet({ title, onClose, header, children }: { title: string; onClose: () => void; header?: ReactNode | undefined; children: ReactNode }) {
   const colors = useColors();
+  // Close stands beside it.
+  const fit = useTitleFit(title, app.sheetTitle, Math.min(useViewportWidth(), layout.sheet) - 2 * space[4] - target.touch);
   return (
     <AppWindow testID="popup-sheet" motion="slide" onRequestClose={onClose}>
       <View style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingTop: space[6] }}>
@@ -60,7 +64,7 @@ export function PopupSheet({ title, onClose, header, children }: { title: string
         >
           <View accessible={false} style={{ alignSelf: "center", backgroundColor: colors.text.faint, borderRadius: radius.pill, height: app.grabHeight, opacity: 0.5, width: app.grabWidth }} />
           <View style={{ alignItems: "center", flexDirection: "row", justifyContent: "space-between" }}>
-            <NativeText accessibilityRole="header" style={{ color: colors.text.default, flexShrink: 1, fontSize: app.sheetTitle, fontWeight: weights.bold }}>
+            <NativeText accessibilityRole="header" maxFontSizeMultiplier={fit.maxFontSizeMultiplier} style={{ color: colors.text.default, flexShrink: 1, fontSize: fit.fontSize, fontWeight: weights.bold }}>
               {title}
             </NativeText>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ alignItems: "center", justifyContent: "center", minHeight: target.touch, minWidth: target.touch }}>

@@ -78,8 +78,10 @@ describe.each(USUAL)("the head of a page at text %s in the app and %s in the pho
   it.each([["with", button], ["without", undefined]])("stays as it was, %s a button", async (_with, aside) => {
     await renderIn(page(size, aside));
     const { words, line } = head();
-    expect(style(line)).toEqual({ alignItems: "flex-start", flexDirection: "row", gap: 12, justifyContent: "space-between" });
-    expect(style(words)).toEqual({ flexShrink: 1, gap: 4, minWidth: 0 });
+    // A larger text keeps the button beside the title too, for as long as the longest word of the title has room there.
+    const larger = Boolean(aside) && size * phone > 1;
+    expect(style(line)).toEqual({ alignItems: "flex-start", flexDirection: "row", gap: 12, justifyContent: "space-between", ...(larger ? { flexWrap: "wrap" } : {}) });
+    expect(style(words)).toEqual({ flexShrink: 1, gap: 4, minWidth: 0, ...(larger ? { flexBasis: expect.any(Number), flexGrow: 1 } : {}) });
     expect(line.children).toHaveLength(aside ? 2 : 1);
     expect(screen.getByText("desk").props.numberOfLines).toBe(1);
   });
