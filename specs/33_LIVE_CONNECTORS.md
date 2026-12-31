@@ -1657,6 +1657,21 @@ the halt file and the paper evidence again. The bar on disk and every bar that e
 session keeps its id, its start and its counts, and `back.count` rises. A sign-in may be missing: it then
 waits for it.
 
+**The bars that nobody saw** (`LIV-R33`). At a comeback, the bars that are in the dataset by then and later than the
+start of the session, its last `bar` and the last bar counted this way were not seen. `counts.skipped` rises
+by their number, and the log of the process gets one line after the one that says the session runs:
+
+```text
+bar 2026-12-30T19:10:00Z skipped it closed while the process of the session was away
+bars 2026-12-30T19:10:00Z to 2026-12-30T19:12:00Z skipped 3 bars closed while the process of the session was away
+```
+
+The state file gets the count and, in the same write, the key `unseen_to`: the last bar counted this way, or null. It
+is private, as `cancels` is, and `live status` does not show it. The line comes before that write. A process that dies
+between the two names the bars again when it is back, and counts them once. `bar` does not move, and none of these bars
+is decided. A bar that comes into the dataset later goes the usual way: it is decided when it is the newest and at
+most two intervals old. A new `live start` begins at 0 and names nothing.
+
 **The supervisor** (`services/live_supervisor.py`) runs in `vth serve`, not on a worker. One server supervises a
 home: it holds `live-supervisor.lock`, and another one takes over when it is gone. Every 5 s it reads the standing
 requests. For one that says `running` while the runner lock is free it starts the process of 14.8, which makes the
@@ -1722,8 +1737,8 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 `LIV-R11` and `LIV-R12` in `tests/logic/test_live_settle_rules.py`, those of `LIV-R21` to `LIV-R23` in
 `tests/logic/test_live_limit_rules.py`, and those of `LIV-R10`, `LIV-R14`, `LIV-R15` and
 `LIV-R19` in `tests/logic/test_live_session_rules.py`, those of `LIV-R17` and `LIV-R18` in
-`tests/logic/test_live_comeback_rules.py`, that of `LIV-R20` in `tests/python/test_live_alerts.py`, and that of
-`LIV-R32` in `tests/logic/test_live_feed_rules.py`
+`tests/logic/test_live_comeback_rules.py`, that of `LIV-R20` in `tests/python/test_live_alerts.py`, and those of
+`LIV-R32` and `LIV-R33` in `tests/logic/test_live_feed_rules.py`
 ([Spec 43](43_LOGIC_PROOF.md) sections 3.8, 3.11 and 3.17).
 
 | ID | Rule | Allowed | Refused | Check | State |
@@ -1746,6 +1761,7 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | built, FINAL-5708 (#1212) |
 | `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | built, FINAL-5708 (#1212) |
 | `LIV-R32` | A feed is shown as `running` only while the last question to its source was answered. | started again at 00:06:54, no answer until 00:27:10: `starting` or `waiting` all the time | `running` at 00:06:54 | property over polls, failures, ends and restarts: `test_liv_r32_a_feed_without_an_answer_is_not_at_work` | built, FINAL-7506 (#1393) |
+| `LIV-R33` | A bar that closed while the process of a session was away is named in the log and counted once in `counts.skipped`, over every crash, and is never decided. | killed 00:03:01, back 00:06:01, bars 00:03 to 00:05 in the dataset: skipped 3, one line, 0 orders for them | skipped 0; or 6 after a second death; or an order for bar 00:05 | property with crashes: `test_liv_r33_a_bar_that_was_not_seen_is_counted_once` | built, FINAL-7506 (#1393) |
 
 `LIV-R13` was the rule for a venue that keeps no client id. It holds for the connector, which is a plugin:
 such a venue is asked by content (symbol, side, quantity, price, not older than the send), one match is the

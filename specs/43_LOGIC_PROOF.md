@@ -427,10 +427,11 @@ of the decision; infinite weights and weights above a million.
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. |
 | `LIV-R20` | Each change to waiting, back or stopped tells the person once. A feed that is tried again and gets no answer is no change. |
 | `LIV-R32` | A feed is shown as `running` only while the last question to its source was answered. |
+| `LIV-R33` | A bar that closed while the process of a session was away is named in the log and counted once in `counts.skipped`, over every crash, and is never decided. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) sections 14.8 and 14.9. The tests of LIV-R6 and LIV-R16 are in
 `tests/cli/test_live_process.py`, those of LIV-R17 and LIV-R18 in `tests/logic/test_live_comeback_rules.py`, that of
-LIV-R20 in `tests/python/test_live_alerts.py`, that of LIV-R32 in
+LIV-R20 in `tests/python/test_live_alerts.py`, those of LIV-R32 and LIV-R33 in
 `tests/logic/test_live_feed_rules.py`, the others in `tests/logic/test_live_session_rules.py`.
 
 LIV-R20 draws the story of one session: waits of every reason and length, returns, restarts and an end, asked for or
@@ -441,7 +442,10 @@ up to three outages of the network and runs a whole session of 45 minutes throug
 **The feed.** The class `Feeds` in `live_world.py` runs the real supervisor of the follow list, the real job of a feed
 and the real loop of `run_live` on the clock of the test, second by second. Only the source is scripted: it answers,
 fails at once or after a dead line, or ends the job with an error that nobody knows. What LIV-R20 and LIV-R32 expect is
-worked out from the questions that this source got.
+worked out from the questions that this source got. LIV-R33 draws up to four deaths in the world below, for seconds or
+for bars: at the end each bar since the start was dealt with or named, and `counts.skipped` holds each of those once.
+The line of the log comes before the count. So a process that dies between the two names its bars twice, and never
+leaves one without a name.
 
 - A case of LIV-R32 is up to 1,800 looks and one of the outages is 2,700 seconds of a session, so they take one case
   for 20 and for 40 of `LOGIC_CASES`.

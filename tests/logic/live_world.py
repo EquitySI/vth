@@ -170,6 +170,7 @@ class Book:
     calls: Counter[str] = field(default_factory=Counter)
     said: tuple[Any, ...] = ()  # what the state file says, and of which bar
     shown: int = -1
+    skipped: int = 0  # the number of skipped bars in the state file
     now: float = START
     start: int = 0
 
@@ -450,7 +451,15 @@ class World:
             monotonic=self.monotonic,
             sleep=self.sleep,
             comeback=comeback,
+            emit=self.emit,
         )
+
+    def emit(self, name: str, payload: Mapping[str, Any]) -> None:
+        """What the log of the process gets: here only the line of the bars that nobody saw."""
+        if self.dead:
+            raise Died
+        if name == "unseen":
+            self.note("unseen", said=payload["unseen"])
 
     def play(self, starts: int = 12) -> World:
         """Start the session, and again each time its process died."""
@@ -641,6 +650,9 @@ def ports_of(world: World) -> Iterator[None]:
             if said != world.book.said or number != world.book.shown:
                 world.note("state", number, said=said)
             world.book.said, world.book.shown = said, number
+            if (skipped := state["counts"]["skipped"]) != world.book.skipped:
+                world.note("skipped", said=skipped)
+                world.book.skipped = skipped
 
     def write_line(self: Journal, event: Mapping[str, Any]) -> dict[str, Any]:
         with world.port("line") as what:

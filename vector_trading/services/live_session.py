@@ -50,7 +50,7 @@ from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import live, live_choice, live_orders
+from vector_trading.services import live, live_choice, live_feed, live_orders
 from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     CLOCK,
@@ -266,6 +266,8 @@ class _Runner(Waiting):
             "back": back,
             # The orders that a session cancelled once: none of them is cancelled again (LIV-R22).
             "cancels": [] if before is None else list(before.get("cancels", [])),
+            # The last bar that closed while its process was away and is counted (LIV-R33).
+            "unseen_to": before.get("unseen_to") if before is not None and kept else None,
             **kept,
         }
         self.files.write(self.state)
@@ -279,6 +281,7 @@ class _Runner(Waiting):
             self.emit("session", self._shown())
             self._write_event("back" if self.comeback else "started")
             if self.comeback:
+                live_feed.name_unseen(self, feed)
                 self._tell("back", "the session came back by itself.", reason="RESTART")
             self.ready(account=False)  # what an earlier process left without an answer
             for batch in feed.batches(self):

@@ -112,9 +112,10 @@ follow btc_1h`. The session runs and waits for bars.
 under a service manager of your own. A bot cannot use it.
 
 **The log.** A session in a process of its own writes `<connector>.<account>.live.log` in the `connectors`
-folder of the vth home, readable by you only: when it started, its bars, and why it ended. It is at most 1 MB,
-with one older file beside it. The process gets the variables that say where the vth home is, those that
-restrict the venues (`VT_DEMO_ONLY`) and `VT_CONNECTORS_*`, and no other `VT_` variable of your shell.
+folder of the vth home, readable by you only: when it started, its bars, the bars that closed while its
+process was away (section 7), and why it ended. It is at most 1 MB, with one older file beside it. The
+process gets the variables that say where the vth home is, those that restrict the venues (`VT_DEMO_ONLY`)
+and `VT_CONNECTORS_*`, and no other `VT_` variable of your shell.
 
 With `--ndjson` the events are `start` and `result` with the document of section 5. With `--foreground`
 there are more between them: `session` when it waits for its first bar, `bar` twice for a decided bar
@@ -225,7 +226,13 @@ crash. vth adds nothing to the start of your PC: start `vth serve` there yoursel
 - It is the same session: the same account, alpha, parameters and limits. Every check of a start is made again.
 - An order without an answer is settled first (section 6). It is **never sent a second time**, and the rest of
   that bar's orders is dropped.
-- A bar that closed meanwhile is not decided. The next one is.
+- A bar that closed meanwhile is not decided. The next one is. `counts.skipped` goes up by the number of these bars,
+  and the log names them:
+
+```text
+bars 2026-12-30T19:10:00Z to 2026-12-30T19:12:00Z skipped 3 bars closed while the process of the session was away
+```
+
 - `live stop` holds: a session that you stopped, that was halted or that ended for one of the reasons below
   does not come back. Neither does one with `--foreground`.
 - Stopping `vth serve` leaves the sessions running.
