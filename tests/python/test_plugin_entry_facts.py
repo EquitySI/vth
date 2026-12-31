@@ -1,6 +1,9 @@
 """What the page of a plugin says of one version, from that version's own manifest (Spec 41 section
 15.6): ``needs``, ``recipe`` and ``changes`` of ``vt.plugins.entry.v1``.
 
+``execution_profile``, the values and the rules of an execution profile (Spec 44 section 8), is on
+every page, and null for every other kind.
+
 The host is the fake one of ``test_plugin_readme``; the installed plugins are those of
 ``test_plugin_readme_kept``: real git on local repositories, a fake pip, no network.
 """
@@ -14,6 +17,7 @@ from typing import Any
 
 import fake_vendor
 import pytest
+from test_exec_profile_file import FUTURES
 from test_plugin_datasets import HOST, _recipe, vendor  # noqa: F401
 from test_plugin_manager import git_home  # noqa: F401
 from test_plugin_readme import DEMO, FEED, NEW, OLD, OTHER, Machine, _line, _readme, machine  # noqa: F401
@@ -27,10 +31,15 @@ from test_plugin_release_install import (  # noqa: F401
 )
 from test_plugin_versions_python import world  # noqa: F401
 
+from vector_trading.services.execution.profiles import store, words
+from vector_trading.services.execution.profiles.model import KIND_OF
+from vector_trading.services.execution.profiles.read import read_profile
 from vector_trading.services.plugin_sources import entry_facts, readme
+from vector_trading.services.settings import load_settings
 
 VENUE, ALGO = "connector/kimnt93/venue", "execution/kimnt93/halves"
 MAJORS, SPOT = "dataset/equitysi/majors-1d", "profile/equitysi/spot"
+EVEN = "execution-profile/equitysi/futures-even"
 NOTHING: dict[str, Any] = {"hosts": [], "permissions": [], "credentials": [], "sends": ""}
 
 
@@ -98,6 +107,7 @@ def test_the_needs_of_each_kind_come_from_the_manifest_of_the_version(
     answer = machine.entry(package or entry.partition("/")[2])
     assert answer["needs"] == needs
     assert (answer["recipe"] is None) == (kind != "dataset recipe")
+    assert answer["execution_profile"] is None
     # one file more than the README, at the commit of the release, and nothing else
     assert _asked(machine) == [f"{NEW}/{entry}/README.md", f"{NEW}/{entry}/{name}"]
 
@@ -112,6 +122,7 @@ def test_a_profile_needs_nothing_and_no_file_of_it_is_read(
     machine.put(ref, f"{SPOT}/README.md", _readme("text\n"))
     entry = machine.entry("equitysi/spot")
     assert (entry["needs"], entry["recipe"]) == (NOTHING, None)
+    assert entry["execution_profile"] is None
     assert _asked(machine) == [f"{ref}/{SPOT}/README.md"]
 
 
@@ -339,6 +350,7 @@ def test_an_installed_version_says_its_needs_with_no_request(
         entry = _vth("entry", shape.id)[1]["data"]
         assert entry["needs"] == INSTALLED[shape.kind]
         assert (entry["recipe"] is None) == (shape.kind != "dataset")
+        assert "execution_profile" in entry and entry["execution_profile"] is None
         assert entry["changes"] == [{"version": "1.1.0", "text": "Note 1.1.0."}]
         assert released.raw.asked == []
         released.raw.get = get  # type: ignore[method-assign]
@@ -389,3 +401,119 @@ def test_a_link_kept_as_a_manifest_is_not_followed(tmp_path: Path) -> None:
 
     read = store._from_folder(tmp_path / "kept")
     assert entry_facts.kept_facts("js", read)["needs"] is None
+
+
+# -------------------------------------------------------------------- an execution profile
+
+
+def _even(version: str = "1.0.1", pace: str = "1m") -> str:
+    text = FUTURES.replace("version: 1.0.0", f"version: {version}")
+    return text.replace("pace: 1m", f"pace: {pace}")
+
+
+def _said(text: str) -> dict[str, Any]:
+    """The key as the page has it, also after a way through JSON."""
+    found: dict[str, Any] = json.loads(json.dumps(words.document(read_profile(text))))
+    return found
+
+
+@pytest.fixture
+def even(machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:  # noqa: F811
+    """1.0.0 and 1.0.1 of an execution profile in the catalog, each with its own pace, and a home
+    without one."""
+    monkeypatch.setenv("VT_HOME", str(tmp_path / "vt"))
+    versions = {"version": "1.0.0", "commit": OLD}, {"version": "1.0.1", "commit": NEW}
+    machine.publish(_line(EVEN, *versions), schema="v4")
+    _put(machine, EVEN, "src/execution-profile.yaml", _even("1.0.0", "2m"), OLD)
+    _put(machine, EVEN, "src/execution-profile.yaml", _even())
+    return machine
+
+
+def _store(text: str, commit: str) -> None:
+    source = {"id": "github", "url": "https://github.com/test/community"}
+    store.publish(load_settings().ensure(), "equitysi", text.encode(), source=source, commit=commit)
+
+
+def test_the_rules_of_a_version_that_is_not_installed_come_from_its_commit(even: Machine) -> None:
+    entry = even.entry("equitysi/futures-even")
+    assert (entry["version"], entry["needs"], entry["recipe"]) == ("1.0.1", NOTHING, None)
+    found = entry["execution_profile"]
+    assert found == _said(_even())
+    assert set(found) == {"file", "rules"}
+    assert found["file"]["timing"]["pace"] == "1m" and found["file"]["version"] == "1.0.1"
+    assert [(row["field"], row["kind"]) for row in found["rules"]] == list(KIND_OF.items())
+    # one file more than the README, at the commit of the release, and nothing else
+    path = f"{NEW}/{EVEN}"
+    assert _asked(even) == [f"{path}/README.md", f"{path}/src/execution-profile.yaml"]
+
+
+def test_an_older_version_has_its_own_values(even: Machine) -> None:
+    entry = even.entry("equitysi/futures-even", version="1.0.0")
+    assert entry["execution_profile"] == _said(_even("1.0.0", "2m"))
+    assert all(path.startswith(OLD) for path in _asked(even))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "",
+        b"\xff\xfe",
+        _even().replace("  at_end: last-order\n", ""),
+        _even().replace("after: 14m", "after: 10m"),
+        _even().replace("share_of_order: 0.2", "share_of_order: 1.1"),
+        _even("1.0.2"),
+        _even().replace("id: futures-even", "id: thin-market"),
+        _even() + "#" * 128_000,
+        "[" * 100_000,
+    ],
+    ids=["missing", "empty", "bytes", "point 3", "point 4", "range", "version", "id", "large", "deep"],
+)  # fmt: skip
+def test_a_file_that_is_missing_or_broken_gives_null_and_the_page_answers(
+    even: Machine, text: str | bytes | None
+) -> None:
+    file = f"{EVEN}/src/execution-profile.yaml"
+    if text is None:
+        del even.host.files[f"{NEW}/{file}"]
+    else:
+        even.put(NEW, file, text)
+    entry = even.entry("equitysi/futures-even")
+    assert "execution_profile" in entry and entry["execution_profile"] is None
+    assert (entry["readme"]["state"], entry["description"]) == ("ready", "text\n")
+    assert (entry["needs"], len(entry["changes"])) == (NOTHING, 1)
+
+
+@pytest.mark.parametrize("size", [128_000, 128_001])
+def test_the_file_is_read_up_to_128_000_bytes(even: Machine, size: int) -> None:
+    text = (_even() + "#").ljust(size, "x")
+    even.put(NEW, f"{EVEN}/src/execution-profile.yaml", text)
+    found = even.entry("equitysi/futures-even")["execution_profile"]
+    assert found == (_said(_even()) if size == 128_000 else None)
+
+
+def test_an_installed_version_answers_from_what_is_stored(even: Machine) -> None:
+    """The file is not asked for, also when no README was kept; the other version still is."""
+    _store(_even("1.0.0", "2m"), OLD)
+    del even.host.files[f"{OLD}/{EVEN}/src/execution-profile.yaml"]
+    entry = even.entry("equitysi/futures-even", version="1.0.0")
+    assert entry["execution_profile"] == _said(_even("1.0.0", "2m"))
+    assert _asked(even) == [f"{OLD}/{EVEN}/README.md"]
+    assert even.entry("equitysi/futures-even")["execution_profile"] == _said(_even())
+
+
+def test_a_stored_file_that_was_changed_gives_null_and_no_other(even: Machine) -> None:
+    _store(_even(), NEW)
+    path = store.root(load_settings()) / "equitysi" / "futures-even" / "1.0.1.yaml"
+    path.write_text(_even(pace="2m"))
+    assert even.entry("equitysi/futures-even")["execution_profile"] is None
+
+
+def test_a_host_that_is_down_shows_only_what_is_stored(even: Machine) -> None:
+    even.host.down = True
+    entry = even.entry("equitysi/futures-even")
+    assert (entry["readme"]["state"], entry["execution_profile"]) == ("offline", None)
+    _store(_even(), NEW)
+    assert even.entry("equitysi/futures-even")["execution_profile"] == _said(_even())
+    # and never the rules of another version
+    old = even.entry("equitysi/futures-even", version="1.0.0")
+    assert (old["version"], old["execution_profile"]) == ("1.0.0", None)

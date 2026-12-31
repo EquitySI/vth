@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from fake_vendor import HOST, serve
+from test_exec_profile_file import FUTURES
 from test_plugin_manager import _git, git_home  # noqa: F401
 from test_plugin_versions_python import EXEC, _commit, _exec_files
 
@@ -74,6 +75,7 @@ def _source(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         ("js", "page", "src/vth-plugin.json"),
         ("profile", "profile", "src/profile.yaml"),
+        ("execution-profile", "execution-profile", "src/execution-profile.yaml"),
         ("dataset", "recipe", "src/dataset.json"),
         ("source", "package", "pyproject.toml"),
         ("execution", "package", "pyproject.toml"),
@@ -98,6 +100,8 @@ def test_a_text_that_is_no_catalog_kind_has_no_shape(kind: str) -> None:
         ("page/a1/x", "page", None, "page/a1/x/src", "page/a1/x/src/vth-plugin.json"),
         ("", "page", None, "src", "src/vth-plugin.json"),
         ("profile/a1/x", "profile", None, "profile/a1/x/src", "profile/a1/x/src/profile.yaml"),
+        ("execution-profile/a1/x", "execution-profile", None, "execution-profile/a1/x/src",
+         "execution-profile/a1/x/src/execution-profile.yaml"),
         ("dataset/a1/x", "recipe", None, "dataset/a1/x/src", "dataset/a1/x/src/dataset.json"),
         ("dataset/a1/x", "package", None, "dataset/a1/x", "dataset/a1/x/pyproject.toml"),
         ("dataset/a1/x", "package", "dataset/a1/x/1.0.0", "dataset/a1/x/1.0.0",
@@ -126,6 +130,7 @@ def test_the_tag_of_a_release() -> None:
     [
         ("page", PAGE),
         ("profile", PROFILE),
+        ("execution-profile", FUTURES.replace("version: 1.0.0", "version: 1.0.1")),
         ("recipe", json.dumps(RECIPE)),
         ("package", '[project]\nname = "x"\nversion = "1.0.1"\n'),
     ],
@@ -144,6 +149,9 @@ def test_the_manifest_of_each_shape_states_its_version(shape: release.Shape, tex
         ("profile", "a: ["),
         ("profile", "schema: vth.profile.v1"),
         ("profile", "version: 1.0"),
+        ("execution-profile", "a: ["),
+        ("execution-profile", FUTURES.replace("version: 1.0.0\n", "")),
+        ("execution-profile", FUTURES.replace("version: 1.0.0", "version: 1.0")),
         ("recipe", '{"schema": "vth.dataset.v1"}'),
         ("package", "= x"),
         ("package", "project = 3"),
