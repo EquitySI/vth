@@ -12,12 +12,13 @@ import { NowProvider } from "../../shared/clock";
 import { SchedulesScreen } from "../../schedules/SchedulesScreen";
 import { AgentsScreen } from "../AgentsScreen";
 import { LiveScreen } from "../../trading-live/LiveScreen";
+import { Usage } from "../../usage/Usage";
 import type { World } from "./world";
 
 /** The computer the app is on: all a page needs of it is the way to it. */
 type Computer = Pick<World, "transport">;
 
-// The real screens of the Agents, the Schedules, the Live and the Activity place over a computer in memory, with an address that the screens change themselves, and a
+// The real screens of the Agents, the Schedules, the Live, the Activity and the Usage place over a computer in memory, with an address that the screens change themselves, and a
 // second computer to turn to while something is open.
 
 const mockPlace = { go: (_address: string): void => undefined, link: null as unknown, redraw: (): void => undefined };
@@ -49,6 +50,9 @@ function Place({ start, gone }: { start: string; gone: string[] }) {
   }
   if (place === "live") {
     return <LiveScreen account={query["account"]} />;
+  }
+  if (place === "usage") {
+    return <Usage />;
   }
   // Another place of the app: it is not what these tests are about.
   if (place !== "agents") {

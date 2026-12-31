@@ -760,6 +760,28 @@ export interface ActivityListResult {
   items: (AgentEventInfo | ActivityAlertInfo)[];
 }
 
+/** One row of `usage summary`. A figure that no turn of the row reported is null, never 0. */
+export interface UsageRowInfo {
+  key: string;
+  turns: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_tokens: number | null;
+  /** The sum of the turns whose cost is known; null when none is. */
+  cost_usd: number | null;
+  /** Every turn of the row has a cost. */
+  cost_known: boolean;
+}
+
+export interface UsageSummaryResult {
+  by: "harness" | "model" | "day";
+  since: string | null;
+  until: string | null;
+  rows: UsageRowInfo[];
+  /** Stored answers of the same time that reported no use at all: they are in no row. */
+  unknown_turns: number;
+}
+
 /** `bots schedules preview`. */
 export interface SchedulePreviewInfo {
   trigger: ScheduleTrigger;

@@ -8,6 +8,7 @@ import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { Heading, Text, type Tone } from "./text";
 import { InkContext, SCRIM, shadow, size as scale, useColors, weight as weights } from "./theme";
+import { useTitleFit } from "./titlefit";
 import { AsText } from "./words";
 import { AppWindow, ChangesWait, WindowPanel } from "./window";
 
@@ -192,8 +193,13 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
   const colors = useColors();
   const edges = useEdges();
   // By the window and not by the pane that asks: a question is over all of it.
-  const sheet = widthClassOf(useViewportWidth()) === "phone";
+  const width = useViewportWidth();
+  const sheet = widthClassOf(width) === "phone";
   const around = sheet ? 0 : space[4];
+  const widest = size === "wide" ? layout.dialog * 1.8 : layout.dialog;
+  const room = Math.min(width - 2 * around - edges.left - edges.right, widest) - 2 * space[5];
+  // Close, and the mark before the title, stand beside it.
+  const fit = useTitleFit(title, app.sheetTitle, room - target.touch - space[3] - (icon ? target.control + space[3] : 0));
   return (
     <AppWindow testID="dialog" motion={sheet ? "slide" : "fade"} onRequestClose={dismissible ? onClose : undefined} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1 }}>
@@ -218,7 +224,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
               borderTopRightRadius: app.sheetRadius,
               gap: space[3],
               maxHeight: "100%",
-              maxWidth: size === "wide" ? layout.dialog * 1.8 : layout.dialog,
+              maxWidth: widest,
               paddingBottom: space[5] + (sheet ? edges.bottom : 0),
               paddingHorizontal: space[5],
               paddingTop: space[4],
@@ -235,7 +241,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
                   </InkContext.Provider>
                 </View>
               ) : null}
-              <NativeText accessibilityRole="header" style={{ color: colors.text.default, flex: 1, fontSize: app.sheetTitle, fontWeight: weights.bold, textAlign: "center" }}>
+              <NativeText accessibilityRole="header" maxFontSizeMultiplier={fit.maxFontSizeMultiplier} style={{ color: colors.text.default, flex: 1, fontSize: fit.fontSize, fontWeight: weights.bold, textAlign: "center" }}>
                 {title}
               </NativeText>
               <Button label="Close" iconOnly icon="close" variant="ghost" disabled={!dismissible} onPress={onClose} />

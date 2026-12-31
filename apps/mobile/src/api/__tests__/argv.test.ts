@@ -166,6 +166,10 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
     expect(argv.activityRead(["ev_31", "al_7"], true)).toEqual(["activity", "read", "--through", "--", "ev_31", "al_7"]);
   });
 
+  it("builds the read of the usage (Spec 41 Section 8.6)", () => {
+    expect(argv.usageSummary("2026-12-05T17:00:00.000Z")).toEqual(["usage", "summary", "--by", "harness", "--since", "2026-12-05T17:00:00.000Z"]);
+  });
+
   it("builds the one connectors write the phone has: halt (Spec 30 section 13.2, D-111)", () => {
     expect(argv.connectorsHalt("binance:main", "Work phone")).toEqual([
       "connectors",
