@@ -192,8 +192,8 @@ def _python_pinned(name: str) -> bool:
     return plugin_pins.pinned(plugin_packages.identity(name).id) is not None
 
 
-#: The kinds of ``GET /api/v1/plugins/catalog?kind=`` (Spec 41 section 16.1): one of the five
-#: plugin kinds (``dataset`` is source packages and dataset recipes alike, ``connector`` the
+#: The kinds of ``GET /api/v1/plugins/catalog?kind=`` (Spec 41 section 16.1): one of the plugin
+#: kinds (``dataset`` is source packages and dataset recipes alike, ``connector`` the
 #: connector packages alone, CCR-41-13), ``all`` every kind, and the former names that keep
 #: working: ``js`` is ``page``, ``source`` the source packages alone and ``python`` every
 #: package kind.
@@ -235,6 +235,7 @@ KIND_ICONS = {
     "connector": "plug",
     "profile": "sliders",
     "dataset": "grid",
+    "harness": "bot",
 }
 
 
@@ -330,8 +331,11 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     ``released_at`` of a version is when it came out, or null when the source does not say
     (CCR-41-32).
     ``kind`` of an item is its catalog kind under the version 1 names (``js``, ``source``,
-    ``execution``, ``connector``, ``profile``, ``dataset``) and ``plugin_kind`` one of the five
-    kinds; ``wheels`` is always empty (no package installs from a prebuilt wheel).
+    ``execution``, ``connector``, ``profile``, ``dataset``, ``harness``) and ``plugin_kind`` one of
+    ``PLUGIN_KINDS``; ``wheels`` is always empty (no package installs from a prebuilt wheel).
+
+    ``left_out`` counts the lines of the catalogs that were read whose kind this vth does not know:
+    an update of vth would show them.
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
@@ -340,6 +344,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     chosen = registry.sources() if sources is None else sources
     first: SourceCatalog | None = None
     failure: CatalogUnavailable | None = None
+    left_out = 0
     entries: list[dict[str, Any]] = []
     for source in chosen:
         try:
@@ -348,6 +353,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
             failure = exc
             continue
         first = first or catalog
+        left_out += catalog.left_out
         for listing in catalog.entries:
             if _wanted(listing.entry.kind, kind):
                 entries.append(_listed(source, catalog, listing))
@@ -362,4 +368,5 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
         "changes": pm._changes(pm._install_mode(), os.name),
         "reason": first.as_of if first.offline else None,
         "entries": entries,
+        "left_out": left_out,
     }

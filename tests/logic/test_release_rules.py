@@ -1,5 +1,6 @@
 """The rules of an install from an address, REL-R1 to REL-R6 (Spec 37 section 4.1), on the real
-functions of ``services/plugin_sources/releases.py``; a failure starts with the rule.
+functions of ``services/plugin_sources/releases.py``, and REL-R7, what a catalog with a kind of a
+later vth gives (Spec 41 section 15.7); a failure starts with the rule.
 
 A case is what a repository answers to ``git ls-remote``: a few versions, some yanked, some tags of
 other folders and other refs between them. What the rules expect is worked out here from the drawn
@@ -8,10 +9,12 @@ lists, never with the code under test.
 
 from __future__ import annotations
 
+import json
 from typing import NamedTuple
 
 from logic.every import Drawn, drawn, every
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions.catalog import parse_catalog
 from vector_trading.services.plugin_sources import releases
 from vector_trading.services.plugin_sources.releases import Chosen, Releases
 
@@ -313,3 +316,86 @@ def test_rel_r6_a_name_of_equitysi_comes_from_equitysi(case: Origin) -> None:
     own_page = case.login == "kimnt93" and not case.folder and not case.package
     if own_page and case.host == HOSTS[0] and case.typed is None and case.stated:
         assert found == "kimnt93/demo", f"REL-R6: {case} gave {found}"
+
+
+# ------------------------------------------------------------------------------ a later kind
+
+KNOWN = ("page", "profile", "dataset", "connector", "execution", "harness")
+#: Texts of the form of a kind that this vth does not have, the two reserved ones too.
+LATER = ("x", "execution-profile", "bot-template", "agent2")
+#: What a line of a known kind can have wrong, and what is wrong with a kind itself.
+FAULTS = ("commit", "package", "latest", "key", "owner", "name")
+NO_KIND = ("js", "source", "X", "", 4, None)
+
+
+class Listed(NamedTuple):
+    """The lines of a catalog by their kind; ``fault`` is ``(line, what is wrong with it)``."""
+
+    kinds: tuple[str, ...]
+    fault: tuple[int, object] | None = None
+
+
+def _listed(draw: Drawn) -> Listed:
+    kinds = tuple(
+        draw.choice(LATER) if draw.randint(0, 2) == 0 else draw.choice(KNOWN)
+        for _ in range(draw.randint(0, 12))
+    )
+    if not kinds or draw.randint(0, 1):
+        return Listed(kinds)
+    fault: object = draw.choice(FAULTS) if draw.randint(0, 2) else draw.choice(NO_KIND)
+    return Listed(kinds, (draw.randint(0, len(kinds) - 1), fault))
+
+
+def _row(number: int, kind: str) -> dict[str, object]:
+    row: dict[str, object] = {
+        "owner": "kimnt93", "name": f"p{number}", "title": "A plugin", "kind": kind,
+        "latest": "1.0.0", "versions": [{"version": "1.0.0", "commit": A}],
+    }  # fmt: skip
+    if kind in ("connector", "execution", "harness"):
+        row["package"] = f"kimnt93.p{number}"
+    return row
+
+
+def _spoiled(row: dict[str, object], fault: object) -> dict[str, object]:
+    changes: dict[object, dict[str, object]] = {
+        "commit": {"versions": [{"version": "1.0.0", "commit": "main"}]},
+        "package": {"package": "someone.else"},
+        "latest": {"latest": "1.0.1"},
+        "key": {"surprise": 1},
+        "owner": {"owner": "Not an owner"},
+        "name": {"name": "../x"},
+    }
+    return {**row, **(changes[fault] if fault in FAULTS else {"kind": fault})}
+
+
+@every(
+    drawn(_listed),
+    Listed(("connector",) * 49 + ("x", "x")),
+    Listed(("x", "connector", "x"), (1, "commit")),
+    Listed(("x", "harness"), (1, "commit")),
+    Listed(("x", "page"), (0, "commit")),
+    Listed(("x", "page"), (0, "js")),
+)
+def test_rel_r7_only_a_line_of_an_unknown_kind_is_left_out(case: Listed) -> None:
+    rows = [_row(number, kind) for number, kind in enumerate(case.kinds)]
+    refuses = False
+    if case.fault is not None:
+        number, fault = case.fault
+        rows[number] = _spoiled(rows[number], fault)
+        # Nobody here can judge a line of a later kind: only its kind is read.
+        refuses = fault not in FAULTS or case.kinds[number] in KNOWN
+    text = json.dumps(
+        {"schema": "vth.plugin.catalog.v4", "revision": 1,
+         "generated_at": "2026-12-31T00:00:00Z", "entries": rows}
+    )  # fmt: skip
+    try:
+        catalog = parse_catalog(text, source_id="github", revision=C)
+        said = ""
+    except ConfigError as error:
+        said = str(error)
+    assert bool(said) == refuses, f"REL-R7: {case}: {said or 'it is read'}"
+    if said:
+        return
+    want = [f"kimnt93/p{n}" for n, kind in enumerate(case.kinds) if kind in KNOWN]
+    assert [entry.display for entry in catalog.plugins] == want, f"REL-R7: {case}"
+    assert catalog.left_out == len(rows) - len(want), f"REL-R7: {case}: {catalog.left_out}"

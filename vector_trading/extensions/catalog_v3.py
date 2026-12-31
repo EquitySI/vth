@@ -1,6 +1,6 @@
 """The lines of a version 3 catalog (``vth.plugin.catalog.v3``, Spec 41 section 15.7).
 
-A version of a plugin is a release: one commit, for all five kinds. A line is a version 2 line with
+A version of a plugin is a release: one commit, for all kinds. A line is a version 2 line with
 two more optional keys, ``repository`` and ``former_names``, and another version object: ``commit``
 is required, and ``folder`` is there only for a release made from a version folder. Without it the
 code is in ``src/`` (``release.py``). ``CatalogVersion.folder`` is the folder an install reads at
@@ -35,7 +35,7 @@ from vector_trading.extensions.catalog_lines import (
     _v2_header,
     _versions,
 )
-from vector_trading.extensions.contracts import parse_dataset
+from vector_trading.extensions.contracts import KINDS_OF_CATALOG_V3, PluginKind, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.extensions.release import (
@@ -152,10 +152,16 @@ def _check_manifests(
     return runtimes
 
 
-def read_entry_v3(raw: Any, index: int, manifest_at: ManifestAt | None) -> CatalogEntry:
+def read_entry_v3(
+    raw: Any,
+    index: int,
+    manifest_at: ManifestAt | None,
+    kinds: tuple[PluginKind, ...] = KINDS_OF_CATALOG_V3,
+) -> CatalogEntry:
     """One line of ``entries`` of a version 3 catalog, or the rule it breaks. Without
-    ``manifest_at`` no manifest is read and a page's ``runtime`` is the one the line states."""
-    header = _v2_header(raw, index, _MORE_KEYS)
+    ``manifest_at`` no manifest is read and a page's ``runtime`` is the one the line states.
+    ``kinds`` are those the catalog may name: version 4 has more (``catalog_v4.py``)."""
+    header = _v2_header(raw, index, _MORE_KEYS, kinds)
     name, item = header.name, header.item
     latest = _version(f"plugin {name}", item["latest"], "latest")
     versions = _versions(header, _release, _repeats_commit)

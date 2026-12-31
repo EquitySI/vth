@@ -33,7 +33,7 @@ __all__ = [
 ]
 
 #: The catalog kinds that are Python packages.
-PACKAGE_KINDS = frozenset({"source", "execution", "connector"})
+PACKAGE_KINDS = frozenset({"source", "execution", "connector", "harness"})
 
 #: The two legacy packages whose module is not their distribution name with ``_`` for ``-``.
 _LEGACY_MODULES = {

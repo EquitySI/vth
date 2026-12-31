@@ -1,0 +1,6 @@
+{
+  "type": "harness",
+  "remove": [
+    "tests/harness_answers.json"
+  ]
+}

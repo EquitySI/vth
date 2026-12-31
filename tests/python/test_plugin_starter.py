@@ -32,6 +32,8 @@ from vector_trading.services.bots.commands import CommandRegistry
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.bots.triggers import TriggerInput
+from vector_trading.services.chat import harness_find
+from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 from vector_trading.services.execution.algos import BUILTIN_ALGOS, OFFICIAL_PACKAGES, get_algo
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.plugin_review_facts import distribution_of
@@ -51,7 +53,15 @@ GROUPS = {
     ],
     "global": ["equitysi/yahoo-market-data", "equitysi/tradingview-market-data"],
     "execution": ["equitysi/twap", "equitysi/vwap", "equitysi/best-bid-ask"],
+    "chat": ["equitysi/claude-code", "equitysi/codex", "equitysi/antigravity"],
 }  # fmt: skip
+#: The harness, the plugin and the program of each row of the group ``chat``.
+HARNESSES = [
+    ("claude", "equitysi/claude-code"), ("codex", "equitysi/codex"),
+    ("agy", "equitysi/antigravity"), ("devin", "kimnt93/devin"), ("grok", "kimnt93/grok"),
+    ("omp", "kimnt93/oh-my-pi"), ("opencode", "kimnt93/opencode"), ("pi", "kimnt93/pi"),
+    ("qwen", "kimnt93/qwen-code"),
+]  # fmt: skip
 
 
 def without(
@@ -76,8 +86,10 @@ def without(
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No socket, and no copy of the catalog on this machine unless a test gives one."""
+    """No socket, no copy of the catalog and no program of a harness on this machine unless a test
+    gives one."""
     no_sockets(monkeypatch)
+    monkeypatch.setattr(harness_find, "program_named", lambda _names: False)
     monkeypatch.setattr(lookup, "lines", lambda: ())
 
 
@@ -96,6 +108,29 @@ def test_the_groups_hold_the_plugins_of_the_spec_in_order() -> None:
     assert [r.plugin for r in plugin_starter.in_group()] == [p for g in GROUPS.values() for p in g]
     with pytest.raises(ConfigError, match="no starter group is called 'stocks'; known: crypto"):
         plugin_starter.in_group("stocks")
+
+
+def test_the_group_chat_offers_the_programs_of_this_computer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [row for row in plugin_starter.rows() if row.group == "chat"]
+    assert [(row.provides[0], row.plugin) for row in rows] == HARNESSES
+    assert [row.programs for row in rows] == [row.provides for row in rows]
+    assert {row.provides[0] for row in rows} == set(KNOWN_DRIVERS)
+    assert {row.kind for row in rows} == {"harness"}
+
+    def offered() -> list[str]:
+        return [row.plugin for row in plugin_starter.in_group("chat")]
+
+    assert offered() == GROUPS["chat"], "none is found: the official ones"
+    monkeypatch.setattr(harness_find, "program_named", lambda names: names in (("pi",), ("codex",)))
+    assert offered() == ["equitysi/codex", "kimnt93/pi"]
+    listed = {row["plugin"]: row.get("program_found") for row in plugin_starter.group_rows()}
+    assert [plugin for plugin, found in listed.items() if found] == offered()
+    assert [plugin for plugin, found in listed.items() if found is False] == [
+        plugin for _name, plugin in HARNESSES if plugin not in offered()
+    ]
+    assert listed["equitysi/twap"] is None, "only the group chat says it"
 
 
 def test_the_connector_rows_name_the_packages_of_the_order_table() -> None:

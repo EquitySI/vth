@@ -1,0 +1,46 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "kimnt93-demo",
+ "turns": [
+  {
+   "name": "an-answer",
+   "turn": {"message": "hello", "effort": "high"},
+   "output": [
+    {"session": "s-1"},
+    {"thinking": "First the data."},
+    {"tool": "c1", "name": "shell", "input": "vth data list"},
+    {"tool": "c1", "state": "done", "output": "3 rows"},
+    {"text": "Momentum is "},
+    {"text": "up."},
+    {"usage": {"input_tokens": 3, "output_tokens": 4}}
+   ],
+   "exit_code": 0,
+   "words": ["run", "--effort", "high", "--color", "never", "--quiet", "hello"],
+   "environment": {"DEMO_AGENT_CONFIG": "{}"},
+   "folder": null,
+   "opened": ["s-1"],
+   "events": [
+    {"event": "reasoning", "key": "t1", "text": "First the data."},
+    {"event": "tool", "key": "c1", "name": "shell", "input": "vth data list"},
+    {"event": "tool", "key": "c1", "state": "done", "output": "3 rows"},
+    {"event": "delta", "text": "Momentum is "},
+    {"event": "delta", "text": "up."},
+    {"event": "result", "conversation_id": "s-1", "response": "Momentum is up.", "usage": {"input_tokens": 3, "output_tokens": 4}, "status": "SUCCESS"}
+   ],
+   "failure": null
+  },
+  {
+   "name": "a-failure",
+   "turn": {"message": "hello", "conversation_id": "s-1"},
+   "output": [{"error": "the plan has no credit left"}],
+   "errors": ["see the log"],
+   "exit_code": 1,
+   "words": ["run", "--resume", "s-1", "--color", "never", "--quiet", "hello"],
+   "environment": {"DEMO_AGENT_CONFIG": "{}"},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {"error": "ConfigError", "message": "Harness 'kimnt93-demo' exited with code 1: the plan has no credit left"}
+  }
+ ]
+}

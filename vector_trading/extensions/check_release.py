@@ -59,7 +59,7 @@ _CATALOG_MAX_BYTES: Final = 1_000_000
 _FULL_HISTORY: Final = "fetch the full history and the tags"
 #: The most changed files a finding names.
 _NAMED_MAX: Final = 5
-#: The version 1 folder of each package form, whose entries are ``<owner>.<name>``.
+#: The version 1 folder of each package form that had one, whose entries are ``<owner>.<name>``.
 _TOP_FOLDER: Final = {"execution": "execution", "data": "data", "broker": "broker"}
 
 
@@ -82,7 +82,7 @@ def identity(form: Form, entry: Path) -> tuple[str, str]:
     owner, dot, slug = name.partition(".")
     if dot:
         return owner, slug
-    if parent == _TOP_FOLDER[form]:
+    if parent == _TOP_FOLDER.get(form):
         if not any(package.folder == f"{parent}/{name}" for package in ids.LEGACY.values()):
             raise ConfigError(
                 f"the folder must be <kind>/<owner>/<name>; found {parent}/{name}, which names no "
@@ -99,7 +99,7 @@ def listed_version(
     catalog: Path, form: Form, entry: Path, version: str
 ) -> tuple[Mapping[str, Any], str | None] | None:
     """The object of ``version`` on the entry's line of the catalog ``catalog`` (``index.json``,
-    version 1, 2 or 3) and the folder the line itself names (a version 1 package); ``None`` when no
+    version 1 to 4) and the folder the line itself names (a version 1 package); ``None`` when no
     line lists it. ``ConfigError`` when the file is no catalog."""
     try:
         with catalog.open("rb") as handle:

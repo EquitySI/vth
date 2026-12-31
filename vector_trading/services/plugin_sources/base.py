@@ -86,7 +86,7 @@ class SourceCatalog:
     failed and this is the last good copy; ``error`` then says why. ``schema`` is the version of the
     document. ``released`` is when each version came out, ``{id: {version: time}}`` in UTC, of what
     the source says it of (``release_times.py``): beside the lines, because a reviewed change is
-    recognised by its line."""
+    recognised by its line. ``left_out`` counts the lines whose kind this vth does not know."""
 
     source_id: str
     revision: str
@@ -98,6 +98,7 @@ class SourceCatalog:
     entries: tuple[Listing, ...]
     schema: str = CATALOG_SCHEMA
     released: Mapping[str, Mapping[str, str]] = field(default_factory=dict, hash=False)
+    left_out: int = 0
 
     @property
     def as_of(self) -> str:

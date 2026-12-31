@@ -1,0 +1,427 @@
+"""The plugin kind ``harness`` (Spec 41 sections 1, 5.4 and 16, Spec 37 sections 3 and 16.3): its
+manifest, the words of the review before the yes, the check command, who may change one, and what
+of a home uses one.
+
+The package is the base entry of the checker (``check_fixtures/_base/harness``). No program is
+started, pip is a fake (``test_plugin_versions_python``) and nothing opens a socket.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import shutil
+import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import test_plugin_versions_python as packages
+from fastapi.testclient import TestClient
+from test_harness_registry import demo_package, site  # noqa: F401
+from test_plugin_change_progress_paired import Clicks
+from test_plugin_manager import git_home  # noqa: F401
+from test_plugin_ui_session import APPLY, BASE, CONFIRM, PREPARE, pair, post
+from test_plugin_ui_session import refused as refused_change
+from test_plugin_versions_python import World, world  # noqa: F401
+
+from vector_trading.errors import ConfigError
+from vector_trading.extensions import check, check_repo
+from vector_trading.extensions.manifest import parse_package_manifest
+from vector_trading.services import plugin_needs, plugin_starter
+from vector_trading.services.bots.schedule_store import ScheduleStore
+from vector_trading.services.bots.store import BotStore
+from vector_trading.services.bots.triggers import TriggerInput
+from vector_trading.services.chat import harness_registry, harnesses
+from vector_trading.services.chat.harnesses import ChatConfig, HarnessConfig, save_config
+from vector_trading.services.chat.store import ChatStore
+from vector_trading.services.plugin_sources.removal import stops_of_removal, uses_of_removal
+from vector_trading.services.settings import Settings, load_settings
+
+BASE_ENTRY = check.FIXTURES / "_base" / "harness"
+PYPROJECT = (BASE_ENTRY / "pyproject.toml").read_text()
+CODE = "src/vth/community_kimnt93/demo/__init__.py"
+BUILD = '[build-system]\nrequires = ["setuptools>=77"]\nbuild-backend = "setuptools.build_meta"\n\n'
+NAME, PLUGIN, PACKAGE = "kimnt93-demo", "kimnt93/demo", "kimnt93.demo"
+SENTENCES = (
+    "starts: the program demo-agent on this PC, with your rights: it can do there what you can do",
+    "reads: ~/.demo-agent/settings.json, only the fields model",
+    "sets for that program: DEMO_AGENT_CONFIG",
+)
+SENDS = "Nothing: demo-agent is a made-up program."
+
+
+# ----------------------------------------------------------------------- a harness in a catalog
+
+
+def package_files(version: str, folder: str, *changes: tuple[str, str]) -> dict[str, str]:
+    """The files of the demo harness at ``version``; ``changes`` are made in its pyproject."""
+    text = BUILD + PYPROJECT.replace('version = "1.0.0"', f'version = "{version}"')
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new)
+    code = (BASE_ENTRY / CODE).read_text() + f'\nVERSION = "{version}"\n'
+    return {f"{folder}/pyproject.toml": text, f"{folder}/{CODE}": code}
+
+
+def catalog_line(versions: dict[str, str], latest: str, **more: Any) -> dict[str, Any]:
+    """The line of the demo harness: ``versions`` maps a version to its commit."""
+    rows = [
+        {"version": v, "commit": c, "folder": f"harness/{PLUGIN}/{v}"} for v, c in versions.items()
+    ]
+    return {
+        "owner": "kimnt93", "name": "demo", "title": "Demo harness", "kind": "harness",
+        "package": PACKAGE, "latest": latest, "versions": rows, **more,
+    }  # fmt: skip
+
+
+def publish(world: World, *lines: dict[str, Any], revision: int = 1) -> None:  # noqa: F811
+    world.raw.index = json.dumps(
+        {"schema": "vth.plugin.catalog.v4", "revision": revision, "generated_at": packages.STAMP,
+         "entries": list(lines)}
+    )  # fmt: skip
+
+
+def released(world: World, *versions: str) -> dict[str, str]:  # noqa: F811
+    """The demo harness at each of ``versions``, each in its folder at a commit of its own."""
+    return {
+        v: packages._commit(world.repo, package_files(v, f"harness/{PLUGIN}/{v}")) for v in versions
+    }
+
+
+@pytest.fixture
+def shelf(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[World]:
+    """The catalog holds the demo harness 1.0.0, and what is installed can be imported. As pip
+    does, the installed package has the ``pyproject.toml`` that ``license-files`` names."""
+    build = world.pip.build
+
+    def shipped(requirement: str, into: Path) -> None:
+        build(requirement, into)
+        folder = requirement.rpartition("subdirectory=")[2]
+        commit = requirement.rpartition("@")[2].partition("^")[0]
+        text = packages._git(world.repo, "show", f"{commit}:{folder}/pyproject.toml").stdout
+        if "license-files" not in text:
+            return
+        (info,) = into.glob("*.dist-info")
+        (info / "licenses").mkdir()
+        (info / "licenses" / "pyproject.toml").write_text(text)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest())
+        with (info / "RECORD").open("a") as record:
+            place = f"{info.name}/licenses/pyproject.toml"
+            record.write(f"{place},sha256={digest.rstrip(b'=').decode()},{len(text)}\n")
+
+    monkeypatch.setattr(world.pip, "build", shipped)
+    monkeypatch.syspath_prepend(str(world.site))
+    publish(world, catalog_line(released(world, "1.0.0"), "1.0.0"))
+    harness_registry.forget()
+    yield world
+    for name in [name for name in sys.modules if name.partition(".")[0] == "vth"]:
+        del sys.modules[name]
+    harness_registry.forget()
+
+
+# --------------------------------------------------------------------------------- the manifest
+
+
+def edited(old: str, new: str) -> str:
+    assert old in PYPROJECT, old
+    return PYPROJECT.replace(old, new)
+
+
+def test_the_manifest_of_a_harness_names_what_it_starts_reads_and_sets() -> None:
+    manifest = parse_package_manifest(PYPROJECT)
+    assert (manifest.kind, manifest.hosts, manifest.credentials) == ("harness", (), ())
+    assert manifest.sends == SENDS and manifest.harness is not None
+    assert manifest.to_dict()["harness"] == {
+        "programs": ["demo-agent"],
+        "environment": ["DEMO_AGENT_CONFIG"],
+        "settings": {"folder": ".demo-agent", "file": "settings.json", "fields": ["model"]},
+    }
+    assert tuple(manifest.harness.sentences()) == SENTENCES
+
+
+def test_a_harness_without_settings_or_variables_says_so() -> None:
+    text = PYPROJECT.partition("[tool.vth.harness.settings]")[0]
+    harness = parse_package_manifest(
+        text.replace('environment = ["DEMO_AGENT_CONFIG"]\n', "")
+    ).harness
+    assert harness is not None and "settings" not in harness.to_dict()
+    assert harness.sentences() == [SENTENCES[0], "reads: no settings file of that program"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        (f'sends = "{SENDS}"\n', "", "sends"),
+        ("hosts = []", 'hosts = ["api.example.com"]', "hosts"),
+        ("hosts = []", 'hosts = []\ncredentials = ["API_KEY"]', "credentials"),
+        ('"DEMO_AGENT_CONFIG"', '"VT_HOME"', "VT_HOME"),
+        ('"DEMO_AGENT_CONFIG"', '"PATH"', "PATH"),
+        ('folder = ".demo-agent"', 'folder = "../other"', "folder"),
+        ('folder = ".demo-agent"', 'folder = "/etc"', "folder"),
+        ('file = "settings.json"', 'file = "../../.ssh/id"', "file"),
+        ('fields = ["model"]', 'fields = ["api_key"]', "names a secret"),
+        ('programs = ["demo-agent"]', "programs = []", "programs"),
+        ('programs = ["demo-agent"]', 'programs = ["/usr/bin/env"]', "plain file names"),
+        ('programs = ["demo-agent"]', 'programs = ["demo-agent"]\nshell = true', "shell"),
+        ("[tool.vth.harness]", "[tool.vth.other]", "other"),
+        ("contract_revision = 1", "contract_revision = 9", "revision"),
+    ],
+)  # fmt: skip
+def test_a_manifest_that_asks_for_more_or_says_too_little_is_refused(
+    old: str, new: str, match: str
+) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_package_manifest(edited(old, new))
+
+
+def test_a_harness_without_its_table_and_another_kind_with_one_are_refused() -> None:
+    head = PYPROJECT.partition("[tool.vth.harness]")[0]
+    with pytest.raises(ConfigError, match="harness"):
+        parse_package_manifest(head)
+    other = edited('kind = "harness"', 'kind = "execution"').replace(
+        "vector_trading.harnesses", "vector_trading.execution"
+    )
+    with pytest.raises(ConfigError, match="harness"):
+        parse_package_manifest(other)
+
+
+# ------------------------------------------------------------------------------ the check command
+
+
+def test_the_check_command_takes_a_folder_of_the_kind(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entry = tmp_path / check_repo.FIXTURE_ENTRY["harness"]
+    shutil.copytree(BASE_ENTRY, entry)
+    words = ["--type", "harness", "--entry", str(entry)]
+    assert check.main(words) == 0, capsys.readouterr().out
+    (entry / CODE).write_text((entry / CODE).read_text() + "\nimport subprocess\n")
+    assert check.main([*words, "--only", "syntax"]) == 1
+    assert "SYN-LINT" in capsys.readouterr().out
+
+
+def test_an_answer_that_differs_and_a_class_that_asks_for_more_fail_the_check(
+    tmp_path: Path,
+) -> None:
+    entry = tmp_path / check_repo.FIXTURE_ENTRY["harness"]
+    shutil.copytree(BASE_ENTRY, entry)
+    code = (entry / CODE).read_text()
+    (entry / CODE).write_text(code.replace('"--quiet"', '"--loud"'))
+    found = check.run("harness", entry).findings
+    assert {item.rule for item in found} == {"CON-HARNESS"}
+    (entry / CODE).write_text(
+        code.replace('("DEMO_AGENT_CONFIG",)', '("DEMO_AGENT_CONFIG", "DEMO_MORE")')
+    )
+    found = check.run("harness", entry).findings
+    assert any("PKG-HAR-R3" in item.message and "DEMO_MORE" in item.message for item in found)
+
+
+# -------------------------------------------------------------------------- the review and the yes
+
+
+@pytest.fixture
+def clicks(shelf: World, tmp_path: Path) -> Iterator[Clicks]:
+    made = Clicks(load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure(), None)
+    with TestClient(made.app, base_url=BASE, client=("127.0.0.1", 50000)):
+        yield made
+
+
+CHANGE = {"kind": "harness", "action": "install", "name": PLUGIN}
+
+
+def test_only_the_paired_page_of_this_computer_changes_a_harness(
+    clicks: Clicks, shelf: World
+) -> None:
+    """A phone, a program and an agent are refused as for a connector; the person's page is not."""
+    for client, reason in ((("192.168.1.20", 50000), "not_local"), (None, "not_ui_session")):
+        with TestClient(clicks.app, base_url=BASE, client=client or ("127.0.0.1", 50001)) as other:
+            for kind in ("harness", "connector", "python"):
+                refused_change(post(other, PREPARE, {**CHANGE, "kind": kind}), reason)
+    with TestClient(clicks.app, base_url=BASE, client=("192.168.1.20", 50000)) as phone:
+        refused_change(post(phone, CONFIRM, {"code": "AAAA-AAAA"}), "not_local")
+    assert shelf.pip.installed(PACKAGE) is None
+
+    with clicks.client() as ui:
+        pair(ui, clicks.terminal)
+        answer = post(ui, PREPARE, CHANGE)
+        assert answer.status_code == 200, answer.text
+        review = answer.json()["review"]
+        assert (review["kind"], review["runs_code"]) == ("harness", True)
+        assert review["manifest"]["sends"] == SENDS
+        assert review["manifest"]["harness"]["programs"] == ["demo-agent"]
+        assert review["distribution"] == PACKAGE
+        assert shelf.pip.installed(PACKAGE) is None, "a review installs nothing"
+        applied = post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]})
+        assert applied.status_code == 200, applied.text
+        clicks.jobs.run()
+    done = shelf.pip.installed(PACKAGE)
+    assert done is not None and done.version == "1.0.0"
+
+
+def test_an_agent_cannot_change_a_harness(
+    clicks: Clicks, shelf: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also from the paired page's own session: a server that an agent started changes nothing."""
+    with clicks.client() as ui:
+        pair(ui, clicks.terminal)
+        monkeypatch.setenv("VT_BOT_ID", "b_chat")
+        monkeypatch.setenv("VT_BOT_ORIGIN", "local")
+        asked = post(ui, PREPARE, CHANGE)
+        assert asked.status_code != 200 and asked.json()["code"] == "FORBIDDEN"
+    assert shelf.pip.installed(PACKAGE) is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ([('license-files = ["LICENSE", "pyproject.toml"]\n', "")], "does not ship its pyproject"),
+        ([('environment = ["DEMO_AGENT_CONFIG"]\n', "")], "DEMO_AGENT_CONFIG"),
+        ([("kimnt93-demo = ", "claude = ")], "claude"),
+    ],
+)
+def test_the_check_before_the_install_refuses_what_the_review_could_not_show(
+    shelf: World, changes: list[tuple[str, str]], match: str
+) -> None:
+    folder = f"harness/{PLUGIN}/1.0.1"
+    commit = packages._commit(shelf.repo, package_files("1.0.1", folder, *changes))
+    publish(shelf, catalog_line({"1.0.1": commit}, "1.0.1"), revision=2)
+    result = packages._install(PACKAGE)
+    assert result["status"] == "check_failed" and match in result["error"], result
+    assert shelf.pip.installed(PACKAGE) is None
+
+
+# ---------------------------------------------------------------------------- what of a home uses it
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure()
+
+
+def _names(settings: Settings, name: str, **places: bool) -> None:
+    """A home whose ``places`` name the harness ``name``."""
+
+    def now() -> datetime:
+        return datetime(2026, 12, 31, tzinfo=UTC)
+
+    bots = BotStore(settings.home, now, departments=None)
+    bots.ensure_father()
+    bots.create("scout", name="Scout", harness=name if places.get("bot") else "claude")
+    if places.get("schedule"):
+        ScheduleStore(settings.home, now).add(
+            "scout", "daily", prompt="go", trigger=TriggerInput(every="1h"), harness=name
+        )
+    if places.get("words"):
+        ScheduleStore(settings.home, now).add(
+            "scout", "asks", trigger=TriggerInput(every="1h"),
+            prompt=f"Run `vth chat run --harness {name} hello`.",
+        )  # fmt: skip
+    if places.get("chat"):
+        store = ChatStore(harnesses.get_db_path(settings.home))
+        store.create_session(name, "m-1", "Morning notes")
+        store.create_session("claude", "m-1", "Another")
+    save_config(
+        harnesses.get_config_path(settings.home),
+        ChatConfig(
+            {name: HarnessConfig(default_model="m-1")}, name if places.get("default") else "claude"
+        ),
+    )
+
+
+USES = {
+    "bot": ("agent", "scout"),
+    "schedule": ("schedule", "scout/daily"),
+    "words": ("schedule", "scout/asks"),
+    "chat": ("chat", "Morning notes"),
+    "default": ("default", "demo-harness"),
+}
+PLACES = {
+    "bot": "bot scout", "schedule": "schedule scout/daily", "words": "schedule scout/asks",
+    "chat": "chat Morning notes", "default": "the saved chat default",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("place", USES)
+def test_each_place_that_names_a_harness_is_a_use_of_its_plugin(
+    site: Any,  # noqa: F811
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    place: str,
+) -> None:
+    demo_package(site)
+    _names(settings, "demo-harness", **{place: True})
+    kind, name = USES[place]
+    assert uses_of_removal(settings, "harness", "ann.demo") == [{"kind": kind, "name": name}]
+    assert plugin_needs.needs(settings).needs == (), "it is installed"
+    monkeypatch.setattr(harness_registry, "entry_points", list)
+    harness_registry.forget()
+    (need,) = plugin_needs.needs(settings).needs
+    assert (need.kind, need.id, need.places) == ("harness", "demo-harness", (PLACES[place],))
+
+
+def test_the_settings_of_a_harness_alone_do_not_count(
+    site: Any,  # noqa: F811
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    demo_package(site)
+    _names(settings, "demo-harness")
+    assert uses_of_removal(settings, "harness", "ann.demo") == []
+    assert stops_of_removal(settings, "harness", "ann.demo") == [
+        {"kind": "harness", "name": "demo-harness"}
+    ]
+    monkeypatch.setattr(harness_registry, "entry_points", list)
+    harness_registry.forget()
+    assert plugin_needs.needs(settings).needs == ()
+
+
+def test_the_page_names_all_that_stops_and_what_it_could_not_read(
+    site: Any,  # noqa: F811
+    settings: Settings,
+) -> None:
+    demo_package(site)
+    _names(settings, "demo-harness", bot=True, schedule=True, chat=True, default=True)
+    assert stops_of_removal(settings, "harness", "ann.demo") == [
+        {"kind": "agent", "name": "scout"},
+        {"kind": "chat", "name": "Morning notes"},
+        {"kind": "default", "name": "demo-harness"},
+        {"kind": "harness", "name": "demo-harness"},
+        {"kind": "schedule", "name": "scout/daily"},
+    ]
+    harnesses.get_db_path(settings.home).write_bytes(b"not a database, but long enough to be one")
+    found = uses_of_removal(settings, "harness", "ann.demo")
+    assert {"kind": "unread", "name": "the chats"} in found
+    assert {"kind": "agent", "name": "scout"} in found, "the others are still named"
+    assert any("the chats" in line for line in plugin_needs.needs(settings).unread)
+
+
+def test_a_core_harness_goes_on_after_the_removal_of_a_plugin_with_its_name(
+    site: Any,  # noqa: F811
+    settings: Settings,
+) -> None:
+    demo_package(site, "claude", "ann.demo")
+    _names(settings, "claude", bot=True, chat=True, default=True)
+    assert uses_of_removal(settings, "harness", "ann.demo") == []
+
+
+def test_a_home_that_names_a_harness_of_the_list_needs_its_plugin(
+    site: Any,  # noqa: F811
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(harnesses, "KNOWN_DRIVERS", {})
+    _names(settings, "pi", bot=True)
+    wanted = [need for need in plugin_needs.needs(settings).needs if need.id == "pi"]
+    assert [need.plugin for need in wanted] == ["kimnt93/pi"]
+    fine, said = plugin_needs.summary(settings)
+    assert not fine and "missing kimnt93/pi (bot scout)" in said
+    assert plugin_starter.sentence("harness", "pi") == (
+        "The chat harness 'pi' is in the plugin 'kimnt93/pi'. Run: vth plugins install kimnt93/pi"
+    )

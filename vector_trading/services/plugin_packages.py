@@ -13,8 +13,8 @@ moves with it. A rollback is an install of an older version. A yanked version in
 ``--allow-yanked``. ``pin`` and ``unpin`` write ``pins.json``. Nothing runs by itself. A package
 is Python only: a version is always built from its folder at its commit, never from a prebuilt
 wheel. A catalog v2 line names the folder of each version (``<kind>/<owner>/<name>/<version>``);
-a v1 line names one folder for all its versions; a v3 line names a version folder only for a release
-that has one.
+a v1 line names one folder for all its versions; a v3 or v4 line names a version folder only for a
+release that has one.
 
 ``list`` reads only the local copy of a catalog (``cached``): it sends nothing.
 """
@@ -30,7 +30,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids, names
 from vector_trading.extensions.catalog import (
-    CATALOG_SCHEMA_V3,
+    RELEASE_SCHEMAS,
     CatalogEntry,
     CatalogVersion,
     version_key,
@@ -70,7 +70,7 @@ __all__ = [
 ]
 
 #: The catalog kinds (v1 names, ``CatalogEntry.kind``) that are Python packages.
-PACKAGE_KINDS = frozenset({"source", "execution", "connector"})
+PACKAGE_KINDS = frozenset({"source", "execution", "connector", "harness"})
 _TEXT_MAX = 120
 
 Notice = Callable[[str], None]
@@ -236,7 +236,7 @@ def _change(
             url=git_url(package.source), commit=chosen.commit, path=None, folder=folder,
             dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
             notice=notice, progress=progress, expect_version=chosen.version,
-            release=entry.id if package.catalog.schema == CATALOG_SCHEMA_V3 else None,
+            release=entry.id if package.catalog.schema in RELEASE_SCHEMAS else None,
         )  # fmt: skip
         pinned = plugin_pins.pinned(key)
         if result["status"] == "changed" and pinned not in (None, chosen.version):

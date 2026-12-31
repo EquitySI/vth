@@ -25,6 +25,7 @@ _STOPS = {
     "vector_trading.connectors": "connector",
     "vector_trading.sources": "source",
     "vector_trading.execution": "execution",
+    "vector_trading.harnesses": "harness",
 }
 #: The most items a review of a removal names, and the longest name it shows.
 MAX_STOPS = 50
@@ -38,6 +39,7 @@ _SERVES = {
     "vector_trading.connectors": "connector",
     "vector_trading.sources": "dataset",
     "vector_trading.execution": "execution",
+    "vector_trading.harnesses": "harness",
 }
 
 
@@ -47,11 +49,12 @@ def stops_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict
     plain data in and out.
 
     ``kind`` is the kind of the change: ``js`` or ``page`` (its ``tab``, by the title of the
-    installed manifest), ``python``, ``connector``, ``source`` or ``execution`` (each entry point of
-    the package ``<owner>.<slug>``, which is **not** imported), ``profile`` (its ``market``) or
-    ``dataset`` (its ``dataset``). ``settings`` are those of the call, as for ``remove``. The items
-    of ``uses_of_removal`` follow the same order; an ``unread`` one is never left out for the limit.
-    A removal goes on when something cannot be read, because it is the way out."""
+    installed manifest), ``python``, ``connector``, ``source``, ``execution`` or ``harness`` (each
+    entry point of the package ``<owner>.<slug>``, which is **not** imported), ``profile`` (its
+    ``market``) or ``dataset`` (its ``dataset``). ``settings`` are those of the call, as for
+    ``remove``. The items of ``uses_of_removal`` follow the same order; an ``unread`` one is never
+    left out for the limit. A removal goes on when something cannot be read, because it is the way
+    out."""
     unread: list[str] = []
     try:
         added = _stops(kind, plugin_id)
@@ -83,11 +86,11 @@ def _items(found: Iterable[tuple[str, Any]]) -> list[dict[str, str]]:
 
 def uses_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict[str, str]]:
     """What of this home uses the installed ``plugin_id``: items as ``stops_of_removal`` gives them,
-    all of them. ``kind`` is an ``account``, ``alpha``, ``bot``, ``download``, ``follow``,
-    ``profile``, ``schedule`` or ``strategy`` (``plugin_needs.uses``), or ``unread``: a store or a
-    file that could not be checked. A plugin that is not installed is used by nothing, and a
-    package is not imported: what it serves is read from its entry points, from the list of the core
-    and from the names vth kept when an account was added."""
+    all of them. ``kind`` is an ``account``, ``agent``, ``alpha``, ``bot``, ``chat``, ``default``,
+    ``download``, ``follow``, ``profile``, ``schedule`` or ``strategy`` (``plugin_needs.uses``), or
+    ``unread``: a store or a file that could not be checked. A plugin that is not installed is used
+    by nothing, and a package is not imported: what it serves is read from its entry points, from
+    the list of the core and from the names vth kept when an account was added."""
     from vector_trading.services import plugin_needs
 
     unread: list[str] = []
@@ -171,6 +174,10 @@ def _core(what: str) -> set[str]:
         from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
         return set(BUILTIN_ALGOS)
+    if what == "harness":
+        from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+
+        return set(KNOWN_DRIVERS)
     return set()
 
 

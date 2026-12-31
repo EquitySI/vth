@@ -73,6 +73,7 @@ def offer(
         return True
     for line in _set_items_text(items).splitlines():
         env.notice(line)
+    _programs(env, found)
     if not yes:
         if not connectors._can_prompt(env):
             raise ConfigError("pass --yes to install these plugins without a question")
@@ -104,6 +105,13 @@ def offer(
     return True
 
 
+def _programs(env: Env, found: Sequence[plugin_starter.Reviewed]) -> None:
+    """Say what each chat harness starts and reads on this computer."""
+    for one in found:
+        for sentence in one.does if one.status == "ready" else ():
+            env.notice(f"{one.row.plugin} {sentence}")
+
+
 def _install(
     env: Env, one: plugin_starter.Reviewed, progress: plugins_cancel.Progress
 ) -> dict[str, Any]:
@@ -111,7 +119,7 @@ def _install(
 
 
 def run(env: Env, group: str | None, *, missing: bool, dry_run: bool, yes: bool) -> Result:
-    """The command: a starter ``group`` (``None``: all four), or what this home misses."""
+    """The command: a starter ``group`` (``None``: all five), or what this home misses."""
     unknown: list[dict[str, Any]] = []
     unread: tuple[str, ...] = ()
     used: dict[str, list[str]] = {}
@@ -130,7 +138,9 @@ def run(env: Env, group: str | None, *, missing: bool, dry_run: bool, yes: bool)
         wanted = plugin_starter.in_group(group)
     found = _review(env, wanted)
     items = [one.document(used.get(one.row.plugin, ())) for one in found]
-    if not dry_run and not offer(env, items, found, yes):
+    if dry_run:
+        _programs(env, found)
+    elif not offer(env, items, found, yes):
         raise CancelledError(plugins_cancel.CANCELLED)
     data = {
         "set": "missing" if missing else "starter",

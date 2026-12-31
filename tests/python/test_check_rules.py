@@ -118,8 +118,8 @@ def test_a_finding_reads_rule_path_line_message() -> None:
     assert rules.Finding("entry.json", 0, "ENT-TAG", "m.").text() == "ENT-TAG entry.json m."
 
 
-def test_the_two_release_rules_end_the_entry_step_and_make_54() -> None:
-    assert len(IDS) == 54
+def test_the_two_release_rules_end_the_entry_step_and_make_55() -> None:
+    assert len(IDS) == 55
     assert IDS[5:7] == ["ENT-VERSION-FOLDER", "ENT-RELEASED"]
     for rule_id in IDS[5:7]:
         item = rules.rule(rule_id)
@@ -164,8 +164,8 @@ def test_the_stream_and_iframe_rules_have_their_cases(rule_id: str, cases: set[s
     assert {p.name for p in (FIXTURES / rule_id).iterdir()} == cases
 
 
-def test_the_types_of_the_checker_are_the_five_kinds_and_the_former_names_map() -> None:
-    assert rules.TYPES == ("profile", "connector", "dataset", "execution", "page")
+def test_the_types_of_the_checker_are_the_six_kinds_and_the_former_names_map() -> None:
+    assert rules.TYPES == ("profile", "connector", "dataset", "execution", "page", "harness")
     assert rules.form_of("page", package=False) == "plugin"
     assert rules.form_of("plugin", package=False) == "plugin"
     assert rules.form_of("js", package=False) == "plugin"
@@ -174,6 +174,7 @@ def test_the_types_of_the_checker_are_the_five_kinds_and_the_former_names_map() 
     assert rules.form_of("dataset", package=True) == "data"
     assert rules.form_of("source", package=True) == "data"
     assert rules.form_of("dataset", package=False) == "dataset"
+    assert rules.form_of("harness", package=True) == "harness"
     for retired in ("NAT-LOCK", "NAT-DEPS", "NAT-BUILD", "HC-BUILDNET", "HC-NATIVE-NET"):
         with pytest.raises(KeyError):
             rules.rule(retired)

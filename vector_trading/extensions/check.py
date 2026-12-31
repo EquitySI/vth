@@ -4,8 +4,8 @@
                                               [--only STEP] [--catalog INDEX] [--yanked VERSION]
                                               [--repository DIR] [--place PATH]
 
-``<kind>`` is one of the five kinds, ``profile``, ``connector``, ``dataset``, ``execution`` or
-``page`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``, ``data`` and
+``<kind>`` is one of ``profile``, ``connector``, ``dataset``, ``execution``, ``page`` and
+``harness`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``, ``data`` and
 ``source`` are ``dataset``, ``broker`` is ``connector``). A ``dataset`` entry with a
 ``pyproject.toml`` is a Python package, else a recipe. ``<path>`` is the entry's folder in the
 community repository (``<kind>/<owner>/<name>``; a package may also be in ``<owner>.<name>``). The
@@ -54,8 +54,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.errors import ConfigError
+from vector_trading.extensions import check_harness, ids, scan
 from vector_trading.extensions import entry as entries
-from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
 from vector_trading.extensions.check_release import (
     clone_of,
@@ -484,7 +484,7 @@ def run(
     repository: Path | None = None,
     place: str | None = None,
 ) -> Report:
-    """Check the entry folder ``entry`` of the kind ``type_`` (one of the five, a former kind name
+    """Check the entry folder ``entry`` of the kind ``type_`` (one of the six, a former kind name
     or a form). ``static`` runs no author code; ``only`` runs one step (``frame`` is the data
     contract step); ``base`` adds the history scan. Only the secret scan reads an entry whose
     version ``yanked`` names or the catalog ``catalog`` marks yanked. ``repository`` is the git
@@ -506,7 +506,7 @@ def run(
     steps: dict[Step, Callable[[], list[Finding]]] = {
         "entry": lambda: _step_entry(subject),
         "manifest": lambda: step_manifest(subject) + scan.compiled_findings(subject.files.data),
-        "syntax": lambda: step_syntax(subject),
+        "syntax": lambda: step_syntax(subject) + check_harness.lint_findings(subject),
         "contract": lambda: [] if static else step_contract(subject) + worker_contract(subject),
         "hardcode": lambda: _step_hardcode(subject) + worker_hardcode(subject),
         "secret": lambda: _step_secret(subject, files, base),

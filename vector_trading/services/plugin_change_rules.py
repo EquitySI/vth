@@ -59,7 +59,7 @@ PIN_LIMIT, PIN_WINDOW = 6, 60.0
 REQUESTED_BY = "vth-ui"
 #: The environment of a bot, a worker of the scheduler or a chat turn's harness (Spec 32).
 BOT_ENV = ("VT_BOT_ID", "VT_BOT_DIR", "VT_BOT_ORIGIN")
-PYTHON_KINDS = frozenset({"python", "source", "execution", "connector"})
+PYTHON_KINDS = frozenset({"python", "source", "execution", "connector", "harness"})
 KINDS = frozenset({"js", "profile", "dataset"}) | PYTHON_KINDS
 ACTIONS = ("install", "update", "remove", "use")
 MAX_AUDIT_BYTES = 5 * 1024 * 1024

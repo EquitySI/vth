@@ -1,13 +1,15 @@
-"""The plugin kinds and the three extension contracts in one place (Spec 41).
+"""The plugin kinds and the extension contracts in one place (Spec 41).
 
-The core knows exactly five plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
-``dataset``, ``execution`` and ``page``. Every other spelling a former document used (``js``,
-``source``, ``broker``, ...) is read through ``plugin_kind`` and never written again.
+The core knows exactly six plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
+``dataset``, ``execution``, ``page`` and ``harness``. Every other spelling a former document used
+(``js``, ``source``, ``broker``, ...) is read through ``plugin_kind`` and never written again.
 
 A package that extends vth imports its types from here. The types are not defined here: the data
-types live in ``services/sources/base.py``, the execution types in ``services/execution`` and the
-connector types in ``connectors``. This module names them, fixes the entry-point groups and the
-contract revisions, and holds ``append_bars``, the one place where a realtime update is written.
+types live in ``services/sources/base.py``, the execution types in ``services/execution``, the
+connector types in ``connectors`` and those of a chat harness, which a package imports from there,
+in ``services/chat/harness_contract.py``. This module names them, fixes the entry-point groups and
+the contract revisions, and holds ``append_bars``, the one place where a realtime update is
+written.
 """
 
 from __future__ import annotations
@@ -34,9 +36,12 @@ from vector_trading.extensions.kinds import (
     FOLDER_PATTERN,
     FORMER_KINDS,
     GROUP_OF_KIND,
+    HARNESS_CONTRACT_REVISION,
+    HARNESS_GROUP,
     KIND_FOLDER_PATTERN,
     KIND_OF_GROUP,
     KINDS,
+    KINDS_OF_CATALOG_V3,
     NAMESPACED_FOLDER_PATTERN,
     PACKAGE_PLUGIN_KINDS,
     PLUGIN_KIND_LABELS,
@@ -45,6 +50,7 @@ from vector_trading.extensions.kinds import (
     SOURCE_GROUP,
     TIERS,
     V1_KIND_OF,
+    V1_KINDS,
     CatalogKind,
     Kind,
     PluginKind,
@@ -156,11 +162,14 @@ __all__ = [
     "FOLDER_PATTERN",
     "FORMER_KINDS",
     "GROUP_OF_KIND",
+    "HARNESS_CONTRACT_REVISION",
+    "HARNESS_GROUP",
     "IMAGE_EXTENSIONS",
     "IMAGE_HEIGHT",
     "IMAGE_WIDTH",
     "JS_LIST_ITEM_FIELDS",
     "KINDS",
+    "KINDS_OF_CATALOG_V3",
     "KIND_FOLDER_PATTERN",
     "KIND_OF_GROUP",
     "LICENSES",
@@ -180,6 +189,7 @@ __all__ = [
     "SOURCE_GROUP",
     "SOURCE_MIN_CONTRACT_REVISION",
     "TIERS",
+    "V1_KINDS",
     "V1_KIND_OF",
     "Bar",
     "CatalogKind",
@@ -223,30 +233,13 @@ __all__ = [
 #: (Spec 41 section 9).
 PLUGINS_LIST_FIELDS: Final = ("install_mode", "changes", "cli", "items")
 PLUGINS_LIST_ITEM_FIELDS: Final = (
-    "name",
-    "kind",
-    "group",
-    "package",
-    "installed",
-    "version",
-    "source",
-    "status",
-    "error",
-    "provides",
-    "latest",
-    "update_available",
-    "pinned",
-    "yanked",
-    "included",
-    "owner",
-    "slug",
-    "display",
-    "tier",
-    "display_name",
-)
+    "name", "kind", "group", "package", "installed", "version", "source", "status", "error",
+    "provides", "latest", "update_available", "pinned", "yanked", "included", "owner", "slug",
+    "display", "tier", "display_name",
+)  # fmt: skip
 #: The ``kind`` of a ``vth plugins list`` item: the kinds that install through ``vth plugins``
 #: (a page lists through ``vth plugins js-list``).
-PLUGINS_LIST_ITEM_KINDS: Final = ("connector", "execution", "dataset", "profile")
+PLUGINS_LIST_ITEM_KINDS: Final = ("connector", "execution", "dataset", "profile", "harness")
 PLUGINS_CHANGE_FIELDS: Final = (
     "action",
     "name",
@@ -260,22 +253,9 @@ PLUGINS_CHANGE_FIELDS: Final = (
 )
 #: The item of ``vth plugins js-list`` (``vt.plugins.js.list.v1``).
 JS_LIST_ITEM_FIELDS: Final = (
-    "name",
-    "title",
-    "version",
-    "commit",
-    "source",
-    "entry",
-    "icon",
-    "host_api",
-    "permissions",
-    "connect",
-    "sends",
-    "status",
-    "error",
-    "display_name",
-    "tier",
-)
+    "name", "title", "version", "commit", "source", "entry", "icon", "host_api", "permissions",
+    "connect", "sends", "status", "error", "display_name", "tier",
+)  # fmt: skip
 
 #: The execution contract this core implements (Spec 35 section 12); a package declares exactly it.
 #: Read from the execution engine on first use (``_LAZY``).
@@ -285,7 +265,8 @@ if TYPE_CHECKING:
 
 def supported_revisions(kind: str) -> tuple[int, int]:
     """The ``(lowest, highest)`` ``contract_revision`` this core accepts for the package kind
-    ``kind`` (``dataset``, ``execution`` or ``connector``; the former ``source`` is ``dataset``)."""
+    ``kind`` (``dataset``, ``execution``, ``connector`` or ``harness``; the former ``source`` is
+    ``dataset``)."""
     if kind in ("dataset", "source"):
         from vector_trading.services.sources import base as sources_base
 
@@ -293,6 +274,8 @@ def supported_revisions(kind: str) -> tuple[int, int]:
     if kind == "execution":
         revision: int = __getattr__("EXEC_CONTRACT_REVISION")
         return revision, revision
+    if kind == "harness":
+        return HARNESS_CONTRACT_REVISION, HARNESS_CONTRACT_REVISION
     from vector_trading.connectors import base as connectors_base
 
     return connectors_base.MIN_CONTRACT_REVISION, connectors_base.CONTRACT_REVISION

@@ -1864,7 +1864,8 @@
           "enum": [
             "connector",
             "dataset",
-            "execution"
+            "execution",
+            "harness"
           ]
         },
         "contract_revision": {
@@ -1886,6 +1887,64 @@
           "items": {
             "type": "string"
           }
+        },
+        "harness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "programs",
+            "environment"
+          ],
+          "properties": {
+            "programs": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              }
+            },
+            "environment": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+              }
+            },
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "folder",
+                "file",
+                "fields"
+              ],
+              "properties": {
+                "folder": {
+                  "type": "string",
+                  "pattern": "^\\."
+                },
+                "file": {
+                  "type": "string",
+                  "pattern": "\\.(json|toml)$"
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "description": "CCR-41-37: the [tool.vth.harness] table, of a chat harness only (Spec 41 section 5.4): the programs it starts, the variables it sets for them, and the one settings file of the program, below its own folder in the home, with the fields that are read. settings is absent when no file is read."
         }
       },
       "description": "PackageManifest.to_dict(): the [tool.vth] table the person reviews."
@@ -1996,7 +2055,8 @@
         "kind": {
           "enum": [
             "js",
-            "python"
+            "python",
+            "harness"
           ]
         },
         "name": {
@@ -2099,13 +2159,17 @@
               "kind": {
                 "enum": [
                   "account",
+                  "agent",
                   "alpha",
                   "bot",
+                  "chat",
                   "connector",
                   "dataset",
+                  "default",
                   "download",
                   "execution",
                   "follow",
+                  "harness",
                   "market",
                   "profile",
                   "schedule",
@@ -2456,6 +2520,7 @@
             "dataset",
             "execution",
             "page",
+            "harness",
             "all",
             "js",
             "source",
@@ -2482,6 +2547,11 @@
             "null"
           ],
           "maxLength": 500
+        },
+        "left_out": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "CCR-41-37: how many lines of the catalog are of a kind that this vth does not know; an update of vth would show them."
         },
         "entries": {
           "type": "array",
@@ -2575,17 +2645,19 @@
                   "execution",
                   "connector",
                   "profile",
-                  "dataset"
+                  "dataset",
+                  "harness"
                 ]
               },
               "plugin_kind": {
-                "description": "One of the five plugin kinds: js is page, source is dataset.",
+                "description": "One of the six plugin kinds: js is page, source is dataset.",
                 "enum": [
                   "profile",
                   "connector",
                   "dataset",
                   "execution",
-                  "page"
+                  "page",
+                  "harness"
                 ]
               },
               "summary": {
@@ -2827,7 +2899,7 @@
           }
         }
       },
-      "description": "GET /api/v1/plugins/catalog?kind=profile|connector|dataset|execution|page|all, or a former name: js (page), source (the source packages) or python (every package kind). An entry's kind is its catalog kind under the version 1 names and plugin_kind one of the five kinds. entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started). CCR-41-15: an entry gains installed_from (how an installed package came here, the source of its vt.plugins.list.v1 item; null for any other entry)."
+      "description": "GET /api/v1/plugins/catalog?kind=profile|connector|dataset|execution|page|harness|all, or a former name: js (page), source (the source packages) or python (every package kind). An entry's kind is its catalog kind under the version 1 names and plugin_kind one of the six kinds. entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started). CCR-41-15: an entry gains installed_from (how an installed package came here, the source of its vt.plugins.list.v1 item; null for any other entry)."
     },
     "auditLine": {
       "type": "object",

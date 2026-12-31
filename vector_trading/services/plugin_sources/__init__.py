@@ -48,12 +48,9 @@ _FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9.-]*")
 #: The kind of package each top folder of a community repository holds (Spec 41 section 5.3):
 #: the version 1 folder names and the version 2 kind names.
 _FOLDER_KIND = {
-    "data": "dataset",
-    "execution": "execution",
-    "broker": "connector",
-    "connector": "connector",
-    "dataset": "dataset",
-}
+    "data": "dataset", "execution": "execution", "broker": "connector",
+    "connector": "connector", "dataset": "dataset", "harness": "harness",
+}  # fmt: skip
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
 _REDIRECT = re.compile(r"returned error: 3\d\d\b")
 #: Spaces and tabs only, as pip's requirement parser allows: no line end can hide in a value.
@@ -547,6 +544,8 @@ def _announce(
         notice(f"sent as the Origin header, never contacted: {', '.join(m.origins)}")
     notice(f"sends: {m.sends}")
     notice(f"credentials: {', '.join(m.credentials) or 'none'}")
+    for line in () if m.harness is None else m.harness.sentences():
+        notice(line)
     notice(TRUST)
 
 

@@ -172,7 +172,7 @@ class RawSource:
         return SourceCatalog(
             self.id, digest, index.revision, index.generated_at,
             _stamp(float(state.get("checked", 0.0))), offline, error, index.entries,
-            index.schema, release_times(state.get("releases")),
+            index.schema, release_times(state.get("releases")), index.left_out,
         )  # fmt: skip
 
     def _cached(self, state: dict[str, Any]) -> bool:

@@ -463,6 +463,7 @@ def test_plugin_manager_a_pin_holds_update_and_moves_with_a_named_version(world:
         "dataset": {},
         "execution": {"equitysi.exec": "1.0.0"},
         "page": {},
+        "harness": {},
     }
     item = _exec_item()
     assert (item["pinned"], item["update_available"], item["latest"]) == (True, False, "1.1.0")

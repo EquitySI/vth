@@ -48,6 +48,7 @@ __all__ = [
     "offers",
     "plugin_of",
     "problems",
+    "read_class",
     "serving",
     "uses",
 ]
@@ -190,14 +191,15 @@ def _loaded(offer: Offer) -> type[ChatHarness] | str:
     key = (offer.name, offer.package, str(entry.value), str(getattr(dist, "version", "")))
     with _LOCK:
         if key not in _READ:
-            _READ[key] = _load(offer)
+            _READ[key] = read_class(offer)
             held = _READ[key]
             if isinstance(held, type):
                 install_proof.record_origin(held, dist)
         return _READ[key]
 
 
-def _load(offer: Offer) -> type[ChatHarness] | str:
+def read_class(offer: Offer) -> type[ChatHarness] | str:
+    """The class of an offer, or why it does not run. Its source is read before it is imported."""
     try:
         why = source_problem(offer.entry)
         if why is not None:

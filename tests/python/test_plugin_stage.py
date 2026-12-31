@@ -86,9 +86,9 @@ def test_a_normalized_name_cannot_skip_the_namespace_rule(tmp_path: Path) -> Non
     assert report.error is not None and "holds vth/, the namespace" in report.error
 
 
-def test_the_kind_is_one_of_the_three_manifest_kinds(tmp_path: Path) -> None:
+def test_the_kind_is_one_of_the_manifest_kinds(tmp_path: Path) -> None:
     with pytest.raises(
-        ConfigError, match="kind must be one of connector, dataset, execution, source"
+        ConfigError, match="kind must be one of connector, dataset, execution, harness, source"
     ):
         check_stage("kimnt93.demo", _stage(tmp_path), kind="connectors")
     wrong = check_stage("kimnt93.demo", _stage(tmp_path / "x"), kind="source")

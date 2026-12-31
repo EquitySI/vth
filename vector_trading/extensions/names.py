@@ -53,7 +53,7 @@ _ADDRESS: Final = re.compile(
 class Named:
     """A plugin as the name rule sees it: a line of the catalog or an installed plugin. ``id`` is
     the internal id (``<owner>/<name>``, ``<owner>.<slug>`` of a package, or the name of a package
-    without an owner), ``kind`` one of the five kinds, ``package`` the distribution name of a
+    without an owner), ``kind`` one of the six kinds, ``package`` the distribution name of a
     package, ``former`` its former names and ``repository`` its present address."""
 
     id: str

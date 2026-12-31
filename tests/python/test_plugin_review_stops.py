@@ -378,13 +378,20 @@ def test_the_limit_of_the_review_never_leaves_out_what_could_not_be_checked(
     assert len(uses_of_removal(settings, "source", PACKAGE)) == 30, "the terminal shows them all"
 
 
+#: What the removal of a chat harness stops. The terminal names it; the page, which skips a kind it
+#: does not know, learns the words with FINAL-7609, and then this is empty.
+NOT_ON_THE_PAGE_YET = {"agent", "chat", "default", "harness"}
+
+
 def test_the_contract_and_the_page_know_every_kind(copy_clicks: Clicks) -> None:  # noqa: F811
     review = host_validator("changeReview").schema["$defs"]["changeReview"]
     kinds = review["properties"]["stops"]["items"]["properties"]["kind"]["enum"]
     page = Path(__file__).parents[2] / "web" / "src" / "api" / "plugins.ts"
     line = next(row for row in page.read_text(encoding="utf-8").splitlines()
                 if row.startswith("export type StoppedKind"))  # fmt: skip
-    assert kinds == sorted(kinds) == re.findall(r'"([a-z]+)"', line)
+    page_kinds = re.findall(r'"([a-z]+)"', line)
+    assert kinds == sorted(kinds) and set(kinds) >= NOT_ON_THE_PAGE_YET
+    assert page_kinds == [kind for kind in kinds if kind not in NOT_ON_THE_PAGE_YET]
 
 
 def test_only_the_paired_page_of_this_computer_reads_the_names(copy_clicks: Clicks) -> None:  # noqa: F811

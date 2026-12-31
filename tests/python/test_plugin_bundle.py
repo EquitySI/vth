@@ -18,10 +18,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import test_plugin_harness_kind as harness
 from test_plugin_datasets import vendor  # noqa: F401
+from test_plugin_harness_kind import shelf  # noqa: F401
 from test_plugin_manager import ALGO, git_home  # noqa: F401
 from test_plugin_release_install import SHAPES, Community, _vth, community  # noqa: F401
-from test_plugin_versions_python import EXEC, Pip, world  # noqa: F401
+from test_plugin_versions_python import EXEC, Pip, World, world  # noqa: F401
 from typer.testing import CliRunner
 
 from vector_trading.cli.main import app
@@ -44,6 +46,18 @@ def _record_of_this_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     )
 
 
+def _hash(into: Path) -> None:
+    """Write the SHA-256 of every file below ``into`` to its ``RECORD``."""
+    info = next(into.glob("*.dist-info"))
+    lines = []
+    for path in sorted(into.rglob("*")):
+        if path.is_file() and path.name != "RECORD":
+            digest = base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest())
+            text = digest.rstrip(b"=").decode()
+            lines.append(f"{path.relative_to(into)},sha256={text},{path.stat().st_size}")
+    (info / "RECORD").write_text("\n".join([*lines, f"{info.name}/RECORD,,"]) + "\n")
+
+
 @pytest.fixture
 def shop(community: Community, monkeypatch: pytest.MonkeyPatch) -> Community:  # noqa: F811
     """The catalog lists both releases of every kind, and pip hashes the files it installs."""
@@ -51,14 +65,7 @@ def shop(community: Community, monkeypatch: pytest.MonkeyPatch) -> Community:  #
 
     def hashed(self: Pip, requirement: str, into: Path) -> None:
         built(self, requirement, into)
-        info = next(into.glob("*.dist-info"))
-        lines = []
-        for path in sorted(into.rglob("*")):
-            if path.is_file() and path.name != "RECORD":
-                digest = base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest())
-                text = digest.rstrip(b"=").decode()
-                lines.append(f"{path.relative_to(into)},sha256={text},{path.stat().st_size}")
-        (info / "RECORD").write_text("\n".join([*lines, f"{info.name}/RECORD,,"]) + "\n")
+        _hash(into)
 
     monkeypatch.setattr(Pip, "build", hashed)
     community.publish(
@@ -146,6 +153,27 @@ def test_a_bundle_holds_each_file_of_a_package_and_a_profile_at_their_commits(
     assert left == {plugin_bundle.RECORD, "vector_trading_exec-1.0.1.dist-info/RECORD"}
     assert all(on_disk[name] == digest for name, digest in recorded.items())
     assert "vector_trading_exec/__init__.py" in recorded
+
+
+def test_a_harness_is_included_as_any_package(
+    shelf: World,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built = shelf.pip.build
+
+    def hashed(requirement: str, into: Path) -> None:
+        built(requirement, into)
+        _hash(into)
+
+    monkeypatch.setattr(shelf.pip, "build", hashed)
+    commit = json.loads(shelf.raw.index)["entries"][0]["versions"][0]["commit"]
+    out = tmp_path / "out"
+    (line,) = plugin_bundle.build([Pinned(harness.PLUGIN, "1.0.0", commit)], out)
+    assert (line["package"], line["version"], line["commit"]) == (harness.PACKAGE, "1.0.0", commit)
+    assert {file["name"]: file["sha256"] for file in line["files"]}.items() <= _files(out).items()
+    (entry,) = metadata.distribution(harness.PACKAGE).entry_points
+    assert (entry.group, entry.name) == ("vector_trading.harnesses", harness.NAME)
 
 
 def test_the_record_is_what_the_proof_of_an_install_reads(shop: Community) -> None:

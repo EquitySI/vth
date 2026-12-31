@@ -167,7 +167,7 @@ def _same_kind(found: Any, kind: str) -> bool:
 
 
 def check_kind(kind: str) -> None:
-    """``ConfigError`` when ``kind`` is neither a catalog kind nor one of the five."""
+    """``ConfigError`` when ``kind`` is neither a catalog kind nor one of the six."""
     if kind not in CATALOG_KINDS and kind not in PLUGIN_KINDS:
         raise _entry_fail(f"kind must be one of {', '.join(PLUGIN_KINDS)}; found {kind!r}.")
 

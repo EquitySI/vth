@@ -19,13 +19,20 @@ from typing import Any
 import jsonschema
 import polars as pl
 import pytest
+import test_plugin_harness_kind as harness_kind
+import test_plugin_versions_python as versions
 from fake_vendor import Answers, FakeVendor
+from test_plugin_change_progress_paired import Clicks
+from test_plugin_harness_kind import clicks, shelf  # noqa: F401
+from test_plugin_manager import git_home  # noqa: F401
+from test_plugin_ui_session import PREPARE, pair, post
+from test_plugin_versions_python import World, world  # noqa: F401
 
 from vector_trading import _core
 from vector_trading.connectors import registry
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.extensions import contracts, manifest
+from vector_trading.extensions import check, contracts, manifest
 from vector_trading.extensions.check_stream import poll_problems
 from vector_trading.extensions.contracts import (
     CONNECTOR_GROUP,
@@ -50,7 +57,9 @@ from vector_trading.extensions.testing import (
     check_source,
 )
 from vector_trading.services import data as data_service
+from vector_trading.services.chat import harness_registry
 from vector_trading.services.execution import plugins as execution_plugins
+from vector_trading.services.plugin_sources import views
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import SOURCES
 from vector_trading.services.sources import base as sources_base
@@ -100,20 +109,34 @@ def test_the_entry_point_groups_are_the_ones_core_reads() -> None:
     assert EXECUTION_GROUP == execution_plugins.ENTRY_POINT_GROUP
     assert SOURCE_GROUP == "vector_trading.sources"
     assert set(KINDS) == {"source", "execution", "connector"}
-    assert set(GROUP_OF_KIND) == {"dataset", "source", "execution", "connector"}
+    assert set(GROUP_OF_KIND) == {"dataset", "source", "execution", "connector", "harness"}
     assert GROUP_OF_KIND["dataset"] == GROUP_OF_KIND["source"] == SOURCE_GROUP
     assert contracts.KIND_OF_GROUP == {
         SOURCE_GROUP: "dataset", EXECUTION_GROUP: "execution", CONNECTOR_GROUP: "connector",
+        contracts.HARNESS_GROUP: "harness",
     }  # fmt: skip
 
 
-# ------------------------------------------------------------------------- the five kinds
+# -------------------------------------------------------------------------- the six kinds
 
 
-def test_the_core_knows_exactly_five_plugin_kinds() -> None:
-    assert contracts.PLUGIN_KINDS == ("profile", "connector", "dataset", "execution", "page")
-    assert contracts.PACKAGE_PLUGIN_KINDS == ("connector", "dataset", "execution")
-    assert list(contracts.PLUGIN_KIND_LABELS) == list(contracts.PLUGIN_KINDS)
+def test_the_core_knows_exactly_six_plugin_kinds() -> None:
+    five = ("profile", "connector", "dataset", "execution", "page")
+    assert (*five, "harness") == contracts.PLUGIN_KINDS
+    assert five == contracts.KINDS_OF_CATALOG_V3
+    assert contracts.PACKAGE_PLUGIN_KINDS == ("connector", "dataset", "execution", "harness")
+    assert contracts.PLUGIN_KIND_LABELS == {
+        "profile": "Market profile", "connector": "Connector", "dataset": "Dataset",
+        "execution": "Execution algorithm", "page": "Page", "harness": "Chat harness",
+    }  # fmt: skip
+
+
+def test_the_group_and_the_revision_of_a_harness_are_the_ones_the_chat_reads() -> None:
+    from vector_trading.services.chat import harness_contract, harness_registry
+
+    assert contracts.HARNESS_GROUP == harness_registry.GROUP
+    revision = harness_contract.CONTRACT_REVISION
+    assert contracts.supported_revisions("harness") == (revision, revision)
 
 
 @pytest.mark.parametrize(
@@ -125,14 +148,17 @@ def test_the_core_knows_exactly_five_plugin_kinds() -> None:
         ("data", "dataset"),
         ("broker", "connector"),
         ("connectors", "connector"),
-        *[(kind, kind) for kind in ("profile", "connector", "dataset", "execution", "page")],
+        *[(kind, kind) for kind in contracts.PLUGIN_KINDS],
     ],
 )
-def test_every_former_kind_name_maps_to_one_of_the_five(name: str, kind: str) -> None:
+def test_every_former_kind_name_maps_to_one_of_the_six(name: str, kind: str) -> None:
     assert contracts.plugin_kind(name) == kind
 
 
-@pytest.mark.parametrize("name", ["", "python", "bot-template", "Page", "brokers", "wheel"])
+@pytest.mark.parametrize(
+    "name",
+    ["", "python", "bot-template", "execution-profile", "Page", "brokers", "wheel", "harnesses"],
+)
 def test_any_other_kind_name_is_refused(name: str) -> None:
     with pytest.raises(ConfigError, match="kind must be one of profile, connector, dataset"):
         contracts.plugin_kind(name)
@@ -142,6 +168,7 @@ def test_every_catalog_kind_of_version_1_has_one_plugin_kind() -> None:
     assert contracts.V1_KIND_OF == {
         "js": "page", "source": "dataset", "execution": "execution",
         "connector": "connector", "profile": "profile", "dataset": "dataset",
+        "harness": "harness",
     }  # fmt: skip
     assert set(contracts.V1_KIND_OF) == set(contracts.CATALOG_KINDS)
 
@@ -1233,6 +1260,12 @@ def test_the_catalog_listing_is_the_one_of_the_page() -> None:
     assert not listing.is_valid({**document, "changes": "click"})
     assert not listing.is_valid({**document, "kind": "ruby"})
     assert listing.is_valid({**document, "kind": "all"})
+    assert "left_out" not in document, "a document of before the field is still a valid one"
+    assert listing.is_valid({**document, "left_out": 0, "kind": "harness"})
+    assert not listing.is_valid({**document, "left_out": -1})
+    assert not listing.is_valid({**document, "left_over": 1}), "the object stays closed"
+    harness = {**entry, "kind": "harness", "plugin_kind": "harness"}
+    assert listing.is_valid({**document, "left_out": 2, "entries": [harness]})
     assert not listing.is_valid({**document, "entries": [{**entry, "tier": "gold"}]})
     assert not listing.is_valid(
         {
@@ -1245,6 +1278,78 @@ def test_the_catalog_listing_is_the_one_of_the_page() -> None:
         {**document, "entries": [{k: v for k, v in entry.items() if k != "pinned"}]}
     )
     assert not listing.is_valid({**document, "entries": [{**entry, "commit": COMMIT}]})
+
+
+HARNESS_MANIFEST = (check.FIXTURES / "_base" / "harness" / "pyproject.toml").read_text()
+
+
+def test_the_schema_holds_the_manifest_of_a_harness_and_that_of_every_other_package() -> None:
+    package = host_validator("packageManifest")
+    for form in ("broker", "execution"):
+        text = (check.FIXTURES / "_base" / form / "pyproject.toml").read_text()
+        written = manifest.parse_package_manifest(text).to_dict()
+        assert "harness" not in written and package.is_valid(written), form
+    written = manifest.parse_package_manifest(HARNESS_MANIFEST).to_dict()
+    package.validate(written)
+    bare = manifest.parse_package_manifest(
+        HARNESS_MANIFEST.partition("[tool.vth.harness.settings]")[0]
+    )
+    package.validate(bare.to_dict())
+    asked = written["harness"]
+    for broken in (
+        {**asked, "shell": True},
+        {**asked, "settings": {**asked["settings"], "text": "all of it"}},
+        {**asked, "programs": []},
+        {**asked, "programs": ["../demo-agent"]},
+        {**asked, "environment": ["not a name"]},
+        {**asked, "settings": {**asked["settings"], "folder": "Documents"}},
+        {**asked, "settings": {**asked["settings"], "file": "id_rsa"}},
+        {"programs": asked["programs"]},
+    ):
+        assert not package.is_valid({**written, "harness": broken}), broken
+    assert not package.is_valid({**written, "another": 1}), "the manifest stays closed"
+    needed = package.schema["$defs"]["packageManifest"]["required"]
+    assert "harness" not in needed
+
+
+def test_the_answers_of_the_code_about_a_harness_follow_the_schema(
+    clicks: Clicks,  # noqa: F811
+    shelf: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """A catalog with a harness and with what this vth does not know, the review of the install,
+    and the removal that stops an agent, a schedule, a chat and the default."""
+    listing, review = host_validator("catalogListing"), host_validator("changeReview")
+    unknown = {"kind": "x", "owner": "kimnt93", "name": "later"}
+    demo = json.loads(shelf.raw.index)["entries"]
+    harness_kind.publish(shelf, *demo, unknown)
+    settings = load_settings({"VT_HOME": str(tmp_path / "vt")})
+    for kind, installed in (("harness", False), ("all", False), ("harness", True)):
+        if installed:
+            versions._install(harness_kind.PACKAGE)
+        document = views.catalog_listing(kind)
+        listing.validate(document)
+        (row,) = document["entries"]
+        assert (row["kind"], row["plugin_kind"], row["installed"]) == (
+            "harness", "harness", installed,
+        )  # fmt: skip
+        assert document["left_out"] == 1
+
+    harness_registry.forget()
+    harness_kind._names(
+        settings, harness_kind.NAME, bot=True, schedule=True, chat=True, default=True
+    )
+    with clicks.client() as ui:
+        pair(ui, clicks.terminal)
+        for action in ("update", "remove"):
+            answer = post(ui, PREPARE, {**harness_kind.CHANGE, "action": action})
+            assert answer.status_code == 200, answer.text
+            # The pattern of ``name`` is that of a page; no package has ever matched it.
+            review.validate({**answer.json()["review"], "name": "demo"})
+    stops = answer.json()["review"]["stops"]
+    assert {item["kind"] for item in stops} == {
+        "agent", "chat", "default", "harness", "schedule",
+    }  # fmt: skip
 
 
 def test_spec_41_section_16_names_the_routes_the_refusals_and_the_guard() -> None:

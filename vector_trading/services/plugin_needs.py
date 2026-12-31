@@ -1,9 +1,9 @@
 """What this home names and nothing here serves (Spec 37 section 16.3).
 
 ``needs`` reads the accounts, the datasets, the follow list, the alphas, the strategies, the
-person's own profiles and the schedules of one home, and gives the ids that no installed code
-serves, each with the places that use it. It writes nothing and sends nothing; an account gives its
-connector and its environment, never a credential.
+person's own profiles, the schedules, the bots and the chats of one home, and gives the ids that no
+installed code serves, each with the places that use it. It writes nothing and sends nothing; an
+account gives its connector and its environment, never a credential.
 
 ``uses`` reads the same places for the other question: what of this home uses the ids that one
 plugin serves, before that plugin is removed. It imports no plugin, and what it cannot read is
@@ -26,6 +26,7 @@ from pathlib import Path, PurePath
 from typing import Any, Final
 
 from vector_trading.errors import ConfigError, VectorTradingError
+from vector_trading.services import plugin_needs_harness
 from vector_trading.services.plugin_starter import WORDS, Row, rows, serving
 from vector_trading.services.settings import Settings
 
@@ -222,6 +223,8 @@ def _command_uses(args: Sequence[str], place: str) -> Iterator[_Use]:
 
     if args[:1] == ["exec"] and (algo := _option(args, "--algo")) is not None:
         yield "execution", algo, place
+    if args[:1] == ["chat"] and (name := _option(args, "--harness", "-h")) is not None:
+        yield "harness", name, place
     if list(args[:2]) != ["data", "download"]:
         return
     if (source := _option(args, "--source", "-s")) is not None:
@@ -283,6 +286,7 @@ _READERS: Final[tuple[tuple[str, Callable[[Settings, _Skip], Iterator[_Use]]], .
     ("strategies", _strategies),
     ("profiles", _profiles),
     ("schedules", _schedules),
+    ("harnesses", plugin_needs_harness.places),
 )
 
 
@@ -299,6 +303,8 @@ def _here(settings: Settings) -> Callable[[str, str], bool]:
             from vector_trading.services import profiles
 
             return frozenset(profiles.profile_files(settings))
+        if kind == "harness":
+            return plugin_needs_harness.here()
         from vector_trading.services.execution.algos import BUILTIN_ALGOS
         from vector_trading.services.execution.plugins import discover_algos
 
@@ -317,7 +323,8 @@ def _here(settings: Settings) -> Callable[[str, str], bool]:
 def needs(settings: Settings) -> Home:
     """The ids this home names and nothing here serves: the connectors of its accounts, the data
     sources of its datasets, follows and download schedules, the market profiles of its alphas and
-    strategies and of ``extends`` in a person's own profile, and the algorithms of its schedules.
+    strategies and of ``extends`` in a person's own profile, the algorithms of its schedules, and
+    the chat harnesses of its bots, schedules, chats and saved default.
     It reads this home only and changes nothing."""
     here = _here(settings)
     found: dict[tuple[str, str], list[str]] = {}
@@ -440,11 +447,12 @@ def uses(
     """What of this home uses the ids that one plugin serves, and what could not be checked.
 
     ``served`` has the ids by kind: ``connector``, ``dataset`` (a data source), ``profile``,
-    ``execution``, and ``data`` (a dataset by its own id). A use is ``(kind, name)``: an
-    ``account``, a ``download`` (a dataset that came from the source), a ``follow``, an ``alpha``, a
-    ``strategy``, a ``profile`` (one that extends it), a command of a ``bot`` or a ``schedule``.
-    Both answers are names only: no path, no value and no text of an error. No plugin is imported,
-    nothing is written and nothing is sent."""
+    ``execution``, ``harness``, and ``data`` (a dataset by its own id). A use is ``(kind, name)``:
+    an ``account``, a ``download`` (a dataset that came from the source), a ``follow``, an
+    ``alpha``, a ``strategy``, a ``profile`` (one that extends it), a command of a ``bot``, a
+    ``schedule``, an ``agent`` (a bot that chats with the harness), a ``chat`` or the ``default`` of
+    the chat. Both answers are names only: no path, no value and no text of an error. No plugin is
+    imported, nothing is written and nothing is sent."""
     from vector_trading.services import follows, profiles
     from vector_trading.services.bots import paths
 
@@ -506,6 +514,11 @@ def uses(
         check("the market profiles", extending)
     if markets or data:
         check("the saved strategies", strategies)
+    if harnesses := ids.get("harness", none):
+        check(
+            "what uses the chat harness",
+            lambda: plugin_needs_harness.using(settings, harnesses, unread.append),
+        )
     if ids:
         root = paths.bots_root(settings.home)
         bots: list[str] = []
