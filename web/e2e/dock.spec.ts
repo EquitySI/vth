@@ -43,42 +43,87 @@ async function switchHarness(page: Page, harness: string) {
   await page.getByRole("menu", { name: "Switch harness for this chat" }).getByRole("menuitemradio", { name: new RegExp(harness, "i") }).click();
 }
 
-test("renew Home: the old Home goes to History, Home cannot be deleted", async ({ page, request }) => {
-  await page.goto("/");
-  const dock = await openBot(page);
-
+/** Sends "hello" in the dock and waits for the fake harness's reply. */
+async function say(dock: Locator) {
   await dock.getByLabel("Message", { exact: true }).fill("hello");
   await dock.getByRole("button", { name: "Send" }).click();
   await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(dock.getByRole("button", { name: "Send" })).toBeVisible();
+}
 
-  // Home is renewed from the agent's page (its New session menu), after asking; the dock follows.
-  await page.getByRole("main").getByRole("button", { name: "New session" }).click();
-  await page.getByRole("menuitem", { name: /Renew Home session/ }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Renew Home" }).click();
-  await expect(page.getByText("Home renewed", { exact: true })).toBeVisible();
-
-  // the feed is empty, and the old Home is listed under History with its message
+/** The dock has followed the agent to a Home with nothing in it. */
+async function expectNewHome(dock: Locator) {
+  await expect(dock.getByText(/^Ready to chat with /)).toBeVisible();
+  await expect(dock.getByRole("combobox", { name: "Session" })).toContainText("Home");
   await expect(dock.getByText("echo:", { exact: false })).toHaveCount(0);
-  const listed = await data<{ items: { id: string; title: string; home: boolean; home_until: string | null }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
-  const history = listed.items.filter((s) => s.home_until !== null);
-  expect(history).toHaveLength(1);
-  const old = history[0]!.id;
-  await dock.getByRole("combobox", { name: "Session" }).click();
-  const sessions = page.getByRole("listbox", { name: "Session" });
-  await sessions.locator(`[data-value="${old}"]`).click();
-  await expect(dock.getByText("hello").first()).toBeVisible();
+}
 
-  const list = await data<{ items: { id: string; home: boolean }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
-  const homes = list.items.filter((s) => s.home);
-  expect(homes).toHaveLength(1);
+// The dock reads a session again after each reply. The renewal is told to it all the same: right after the reply, when that
+// read is still on its way, and 3 seconds later, when it is long over.
+for (const [when, pause] of [["right after the reply", 0], ["3 seconds after the reply", 3_000]] as const) {
+  test(`renew Home ${when}: the old Home goes to History, Home cannot be deleted`, async ({ page, request }) => {
+    await page.goto("/");
+    const dock = await openBot(page);
 
-  // the current Home is never deleted; the old one is a normal session
-  const refused = await (await cli(request, ["chat", "sessions", "delete", homes[0]!.id])).json();
-  expect(refused.ok).toBe(false);
-  expect(refused.error.code).toBe("BOT_FORBIDDEN");
-  const removed = await (await cli(request, ["chat", "sessions", "delete", old])).json();
-  expect(removed.ok).toBe(true);
+    await say(dock);
+    await dock.getByLabel("Message", { exact: true }).fill("a draft");
+    await page.waitForTimeout(pause);
+
+    // Home is renewed from the agent's page (its New session menu), after asking; the dock follows and keeps the draft.
+    await page.getByRole("main").getByRole("button", { name: "New session" }).click();
+    await page.getByRole("menuitem", { name: /Renew Home session/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Renew Home" }).click();
+    await expect(page.getByText("Home renewed", { exact: true })).toBeVisible();
+
+    // the feed is empty, and the old Home is listed under History with its message
+    await expectNewHome(dock);
+    await expect(dock.getByLabel("Message", { exact: true })).toHaveValue("a draft");
+    const listed = await data<{ items: { id: string; title: string; home: boolean; home_until: string | null }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
+    const history = listed.items.filter((s) => s.home_until !== null);
+    expect(history).toHaveLength(1);
+    const old = history[0]!.id;
+    await dock.getByRole("combobox", { name: "Session" }).click();
+    const sessions = page.getByRole("listbox", { name: "Session" });
+    await sessions.locator(`[data-value="${old}"]`).click();
+    await expect(dock.getByText("hello").first()).toBeVisible();
+
+    const list = await data<{ items: { id: string; home: boolean }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
+    const homes = list.items.filter((s) => s.home);
+    expect(homes).toHaveLength(1);
+
+    // the current Home is never deleted; the old one is a normal session
+    const refused = await (await cli(request, ["chat", "sessions", "delete", homes[0]!.id])).json();
+    expect(refused.ok).toBe(false);
+    expect(refused.error.code).toBe("BOT_FORBIDDEN");
+    const removed = await (await cli(request, ["chat", "sessions", "delete", old])).json();
+    expect(removed.ok).toBe(true);
+  });
+}
+
+test("renew Home on the list of agents and on the Chat page: the dock shows the new Home", async ({ page, request }) => {
+  const homeId = async () => (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT])).session.id;
+  await page.goto("/agents");
+  const dock = await openBot(page, true);
+  const first = await homeId();
+  await say(dock);
+  await page.getByRole("button", { name: `Actions of ${BOT}` }).click();
+  await page.getByRole("menuitem", { name: /New session/ }).click();
+  await page.getByRole("dialog").getByRole("menuitem", { name: /Renew Home session/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Renew Home" }).click();
+  await expectNewHome(dock);
+
+  // The Chat page covers the dock: it is back, with the new Home, on the page before.
+  await say(dock);
+  const second = await homeId();
+  await dock.getByRole("button", { name: "Open in Chat" }).click();
+  await expect(page).toHaveURL(new RegExp(`/chat\\?session=${second}`));
+  await page.getByRole("button", { name: "Chat actions" }).click();
+  await page.getByRole("menuitem", { name: /Renew Home/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Renew Home" }).click();
+  await expect(page).not.toHaveURL(new RegExp(second));
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Agents", exact: true }).click();
+  await expectNewHome(dock);
+  for (const old of [first, second]) await data(request, ["chat", "sessions", "delete", old]);
 });
 
 test("ask from an alpha page: the page goes as context, the typed text stays as typed", async ({ page, request }) => {
