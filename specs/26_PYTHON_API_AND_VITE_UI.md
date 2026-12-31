@@ -801,7 +801,7 @@ parts that make it what it is (1 to 5 pairs of an ARIA role and its exact name),
 `web/e2e/screens.spec.ts` opens every entry at 1,024 x 800 and at 1,440 x 900: the parts are visible, nothing scrolls sideways, no
 error goes uncaught. `web/tests/screens.test.ts` fails when a route has no line. A new page adds its line in the pull request that
 adds the page. A part that goes on purpose changes its line, and the pull request says why. A row that gets built leaves `open`, and
-its part joins `screens`.
+its part joins `screens`. `open` is empty now: every row it held is built.
 
 ### 9.5 Directory layout
 

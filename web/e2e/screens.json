@@ -29,9 +29,10 @@
     {"screen": "dataset", "at": "/research/datasets/sample_panel", "parts": [["heading", "sample_panel"], ["table", "Rows of the dataset"], ["region", "About this dataset"], ["table", "Statistics per column"]]},
     {"screen": "dataset: SQL", "at": "/research/datasets/sample_panel?view=sql", "parts": [["radio", "SQL"], ["textbox", "Query"], ["list", "Example queries"]]},
     {"screen": "profiles", "at": "/research/profiles", "parts": [["heading", "Profiles"], ["table", "Profiles"], ["region", "Rules of binance_spot"], ["region", "Profile plugins"]]},
-    {"screen": "live", "at": "/live", "parts": [["heading", "Live"], ["list", "Live now"], ["table", "Accounts"], ["table", "Largest positions"], ["list", "Newest alerts"]]},
+    {"screen": "live", "at": "/live", "parts": [["heading", "Live"], ["list", "Live now"], ["table", "Accounts"], ["table", "Largest positions"], ["columnheader", "P&L (profit or loss)"]]},
     {"screen": "accounts", "at": "/live/accounts", "parts": [["heading", "Accounts"], ["button", "Add account"], ["table", "Accounts"], ["table", "Venues"]]},
-    {"screen": "account", "at": "/live/accounts?account=fake:screens", "parts": [["heading", "fake:screens"], ["heading", "Run"], ["table", "Positions"], ["heading", "Open orders"], ["table", "Health checks"]]},
+    {"screen": "account", "at": "/live/accounts?account=fake:screens", "parts": [["heading", "fake:screens"], ["heading", "Run"], ["group", "Profit and loss"], ["table", "Positions"], ["table", "Health checks"]]},
+    {"screen": "account: change what runs", "at": "/live/accounts?account=fake:screens&run=change", "parts": [["heading", "Change what runs on fake:screens"], ["navigation", "Steps of the change"], ["radiogroup", "What runs"], ["radio", "Portfolio (Not available yet)"]]},
     {"screen": "order ticket", "at": "/live/accounts?account=fake:screens&ticket=1", "parts": [["heading", "Order ticket"], ["radiogroup", "Side"], ["heading", "Dry run"], ["button", "Submit order"]]},
     {"screen": "connectors", "at": "/live/connectors", "parts": [["heading", "Connectors"], ["radio", "Venues"], ["table", "Venues"]]},
     {"screen": "connectors: export access", "at": "/live/connectors?view=export", "parts": [["heading", "Connections"], ["radio", "Export access"], ["tablist", "Connections"], ["button", "Create export key"]]},
@@ -86,18 +87,5 @@
     {"path": "/plugins/js/:name", "reason": "the earlier address of an installed plugin: it opens /plugins/:owner/:name; plugins-js.spec.ts opens it"},
     {"path": "/jobs/:id", "reason": "needs a job with a known id; workers.spec.ts opens it"}
   ],
-  "open": [
-    {"row": "LV-05", "issue": 1307, "what": "the Live page shows the profit and loss of the day and of a position"},
-    {"row": "LV-08", "issue": 1307, "what": "Positions shows the value and the unrealized profit and loss of each currency"},
-    {"row": "LV-10", "issue": 1307, "what": "Positions shows the unrealized profit and loss of each account"},
-    {"row": "LV-16", "issue": 1308, "what": "the run card of an account shows a portfolio as not available yet"},
-    {"row": "LV-17", "issue": 1308, "what": "the run card of an account says Paper or Live"},
-    {"row": "LV-24", "issue": 1308, "what": "a person picks the symbol when a version leaves it open"},
-    {"row": "LV-25", "issue": 1308, "what": "a person picks Paper or Live when a version is assigned"},
-    {"row": "LV-29", "issue": 1308, "what": "an alert links to the address of today's page"},
-    {"row": "RA-11", "issue": 1381, "what": "Run on names the dataset a worker lacks"},
-    {"row": "RA-12", "issue": 1381, "what": "Run on names the plugin a worker lacks"},
-    {"row": "RA-13", "issue": 1381, "what": "Run on works from a paired laptop"},
-    {"row": "SH-14", "issue": 1324, "what": "the shell below 1,024 px"}
-  ]
+  "open": []
 }
