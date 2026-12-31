@@ -157,6 +157,52 @@ describe("the plugins page", () => {
   });
 });
 
+// Where a person is after Done, whichever comes first: Done or the list read again after the change.
+describe("the page after a change that ended", () => {
+  /** Follows the change in `at` to its end. The list read after it is `after`: it waits for `answer()` when `held`. */
+  async function ended(at: string, main: RegExp, before: CatalogItem[], after: CatalogItem[], held: boolean) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = fakeApi({ catalog: listing(before) });
+    view(api, at);
+    const button = await screen.findByRole("button", { name: main });
+    let answer = () => undefined as void;
+    api.catalog.mockImplementation(held ? () => new Promise((done) => void (answer = () => done(listing(after)))) : async () => listing(after));
+    const read = api.catalog.mock.calls.length;
+    fireEvent.click(button);
+    await waitFor(() => expect(api.apply).toHaveBeenCalledTimes(1));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_100)));
+    await waitFor(() => expect(api.catalog.mock.calls.length).toBeGreaterThan(read));
+    return { done: () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Done" }))), answer: () => act(async () => answer()) };
+  }
+  const install = (held: boolean) => ended("/plugins?change=install:equitysi/yahoo-chart@1.1.0", /^Install yahoo-chart 1\.1\.0/, [YAHOO], [INSTALLED_YAHOO], held);
+  const remove = (held: boolean) => ended("/plugins?change=remove:equitysi/yahoo-chart", /^Remove yahoo-chart$/, [INSTALLED_YAHOO], [YAHOO], held);
+
+  it("stays on the list after the first install, also while the list is still read again", async () => {
+    const late = await install(true);
+    await late.done();
+    // The numbers of before the install say that nothing is installed: they do not count.
+    expect(where()).toBe("/plugins");
+    await late.answer();
+    expect(await screen.findByText("1 installed")).toBeInTheDocument();
+    expect(where()).toBe("/plugins");
+    cleanup();
+    await (await install(false)).done();
+    expect(await screen.findByText("1 installed")).toBeInTheDocument();
+    expect(where()).toBe("/plugins");
+  });
+
+  it("is the marketplace after the last plugin was removed, whichever comes first", async () => {
+    const late = await remove(true);
+    await late.done();
+    expect(where()).toBe("/plugins");
+    await late.answer();
+    await waitFor(() => expect(where()).toBe("/plugins/marketplace"));
+    cleanup();
+    await (await remove(false)).done();
+    await waitFor(() => expect(where()).toBe("/plugins/marketplace"));
+  });
+});
+
 // The hash of the index file, as the server gives it: 64 characters, where a commit has 40.
 const FILE_HASH = "92ba36a4".repeat(8);
 const row = (over: Partial<InstalledRow>): InstalledRow => ({ name: "kimnt93/vn-tight", installed: true, ...over });
