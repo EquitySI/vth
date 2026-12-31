@@ -422,9 +422,9 @@ def find(text: str, command: str | None = None) -> tuple[Kept, ...]:
 
 def needs_of_installed(plugin_id: str, state: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """What the installed package or dataset recipe ``plugin_id`` needs (``entry_facts.facts_of``),
-    from the manifest that was kept with it: nothing of it is imported or asked for. ``state`` is
-    its ``{version, commit}``. ``None`` when no manifest is kept, or it is that of another version
-    or commit, as after a change past vth."""
+    and of a chat harness its table ``harness``, from the manifest that was kept with it: nothing
+    of it is imported or asked for. ``state`` is its ``{version, commit}``. ``None`` when none is
+    kept, or it is that of another version or commit, as after a change past vth."""
     if not state or not state.get("version"):
         return None
     kept = next((one for one in find(plugin_id) if one.current), None)
@@ -432,9 +432,12 @@ def needs_of_installed(plugin_id: str, state: Mapping[str, Any] | None) -> dict[
         return None
     if kept.commit is None and (_source(kept.plugin) or {}).get("kind") != "folder":
         return None
-    facts = entry_facts.kept_facts(catalog_kind(kept.plugin), _from_folder(kept.folder))
-    needs: dict[str, Any] | None = facts["needs"]
-    return needs
+    read, kind = _from_folder(kept.folder), catalog_kind(kept.plugin)
+    needs: dict[str, Any] | None = entry_facts.kept_facts(kind, read)["needs"]
+    if needs is None or kind != "harness":
+        return needs
+    table = entry_facts.kept_harness(read)
+    return None if table is None else {**needs, "harness": table}
 
 
 def catalog_kind(plugin: names.Named) -> str:

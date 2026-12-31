@@ -26,6 +26,7 @@ __all__ = [
     "away_facts",
     "facts_of",
     "kept_facts",
+    "kept_harness",
     "manifests",
     "offline_facts",
     "read_facts",
@@ -165,14 +166,33 @@ def read_facts(source: PluginSource, listing: Listing, version: str) -> dict[str
     return facts_of(entry.kind, raw, src=release.in_src(folder))
 
 
-def kept_facts(kind: str, read: Callable[[str, int], bytes]) -> dict[str, Any]:
-    """The facts of an installed plugin from the files kept with it, which ``read`` reads.
-    ``execution_profile`` is no kept file: ``stored_facts`` gives it."""
+def _kept_manifest(kind: str, read: Callable[[str, int], bytes]) -> tuple[str, bytes] | None:
+    """The name and the bytes of the manifest that was kept with an installed plugin."""
     path = release.MANIFEST_OF[release.shape_of(kind)]
     for name in dict.fromkeys((path, path.rpartition("/")[2])):
         try:
-            raw = read(name, MANIFEST_BYTES)
+            return name, read(name, MANIFEST_BYTES)
         except (FileMissing, ConfigError, OSError):
             continue
-        return facts_of(kind, raw, src=name.startswith(f"{release.SRC}/"))
-    return offline_facts(kind)
+    return None
+
+
+def kept_facts(kind: str, read: Callable[[str, int], bytes]) -> dict[str, Any]:
+    """The facts of an installed plugin from the files kept with it, which ``read`` reads.
+    ``execution_profile`` is no kept file: ``stored_facts`` gives it."""
+    kept = _kept_manifest(kind, read)
+    if kept is None:
+        return offline_facts(kind)
+    return facts_of(kind, kept[1], src=kept[0].startswith(f"{release.SRC}/"))
+
+
+def kept_harness(read: Callable[[str, int], bytes]) -> dict[str, Any] | None:
+    """The table of a chat harness in the manifest kept with it, as a review has it
+    (``manifest.harness``); ``None`` when it cannot be read. It is for the comparison of an update:
+    the page of a plugin does not have it."""
+    kept = _kept_manifest("harness", read)
+    try:
+        table = None if kept is None else parse_package_manifest(kept[1].decode("utf-8")).harness
+    except (ConfigError, ValueError, TypeError, RecursionError):
+        return None
+    return None if table is None else table.to_dict()

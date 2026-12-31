@@ -64,7 +64,13 @@ def package_files(version: str, folder: str, *changes: tuple[str, str]) -> dict[
         assert old in text, old
         text = text.replace(old, new)
     code = (BASE_ENTRY / CODE).read_text() + f'\nVERSION = "{version}"\n'
-    return {f"{folder}/pyproject.toml": text, f"{folder}/{CODE}": code}
+    # the README.md of the plugin: vth keeps the manifest of an installed release only with one
+    readme = "---\ntitle: Demo harness\n---\nA made-up program.\n"
+    return {
+        f"{folder}/pyproject.toml": text,
+        f"{folder}/{CODE}": code,
+        f"{folder.rpartition('/')[0]}/README.md": readme,
+    }
 
 
 def catalog_line(versions: dict[str, str], latest: str, **more: Any) -> dict[str, Any]:

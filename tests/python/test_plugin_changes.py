@@ -183,7 +183,10 @@ def test_a_local_session_prepares_then_applies_a_js_plugin(
     assert (review["name"], review["from_version"], review["to_version"]) == (PLUGIN, None, "1.1.0")
     assert (review["commit"], review["source_url"], review["runs_code"]) == (head, REPO, False)
     assert review["manifest"]["sends"] and review["files"] == 2 and review["size_bytes"] > 0
-    assert review["widened"] == {"permissions": [], "hosts": [], "credentials": []}
+    assert review["widened"] == {
+        "permissions": [], "hosts": [], "credentials": [],
+        "programs": [], "environment": [], "reads": [], "sends": None,
+    }  # fmt: skip
     assert len(document["confirm_id"]) >= 16 and document["expires_at"].endswith("Z")
     assert _current(store) is None, "prepare installs nothing"
     applied = _apply(ui, document["confirm_id"])

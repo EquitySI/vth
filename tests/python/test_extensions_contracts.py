@@ -1141,6 +1141,18 @@ def test_a_prepare_response_carries_the_review_and_a_confirmation() -> None:
         {**document, "review": {**REVIEW, "source_url": "http://x.example/a/b"}}
     )
     assert not response.is_valid({**document, "review": {**REVIEW, "widened": {"permissions": []}}})
+    # CCR-41-40: what is new of a chat harness; a server without it is still valid (above)
+    words = {"old": "Nothing.", "new": "Your words."}
+    more = {**REVIEW["widened"], "programs": ["demo"], "environment": ["DEMO_HOME"],
+            "reads": ["~/.demo/settings.json: model"], "sends": words}  # fmt: skip
+    for sends in (words, {**words, "old": None}, None):
+        added = {**more, "sends": sends}
+        assert response.is_valid({**document, "review": {**REVIEW, "widened": added}})
+    for bad in ({"programs": [1]}, {"reads": "x"}, {"sends": "x"}, {"sends": {"new": "x"}},
+                {"sends": {**words, "new": None}}, {"other": []}):  # fmt: skip
+        assert not response.is_valid(
+            {**document, "review": {**REVIEW, "widened": {**more, **bad}}}
+        ), bad
     assert not response.is_valid({**document, "review": {**REVIEW, "secret": "x"}})
     assert not response.is_valid({**document, "expires_at": "tomorrow"})
     assert not response.is_valid({"confirm_id": CONFIRM, "review": REVIEW})
