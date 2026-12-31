@@ -1,6 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cli } from "./cli";
 
 // `make web-e2e` seeds this bot with the fake claude harness; the fake answers with "echo:" and the prompt word it got.
@@ -582,4 +586,164 @@ test("the composer: @ mentions an agent, the model popover searches, Page contex
   const said = chat(page).getByText("View cleared. The history is kept: the rows are only hidden here.");
   await expect(said).toBeVisible();
   await expect(said.locator("..").getByText("/clear", { exact: true })).toBeVisible();
+});
+
+// ---- a harness that a plugin brings (FINAL-7608), on a server of its own ----
+
+// The demo harness of the plugin checker: its package is on the server's import path (`site`) as pip would leave it, the
+// program it starts is a script that repeats its last word, and the catalog that lists it is a git repository on disk
+// (plugin_catalog.py). The server stands in the foreground of a terminal that is a file, so its page can be paired.
+const HARNESS_SERVER = `
+import importlib, json, os, sys
+from pathlib import Path
+here, work, port = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(here))
+import plugin_catalog as shelf
+from vector_trading.extensions.check import FIXTURES
+from vector_trading.services import plugin_starter
+entry = FIXTURES / "_base" / "harness"
+code = "src/vth/community_kimnt93/demo/__init__.py"
+if not (work / "site").exists():
+    module = work / "site" / code.removeprefix("src/")
+    info = work / "site" / "kimnt93_demo-1.0.0.dist-info"
+    module.parent.mkdir(parents=True)
+    info.mkdir()
+    module.write_text((entry / code).read_text())
+    (info / "METADATA").write_text("Metadata-Version: 2.1\\nName: kimnt93.demo\\nVersion: 1.0.0\\n")
+    (info / "entry_points.txt").write_text("[vector_trading.harnesses]\\nkimnt93-demo = vth.community_kimnt93.demo:DemoHarness\\n")
+    program = work / "bin" / "demo-agent"
+    program.parent.mkdir()
+    program.write_text(f"#!{sys.executable}\\nimport json, sys\\nprint(json.dumps({{'session': 's-1'}}))\\nprint(json.dumps({{'text': 'echo: ' + sys.argv[-1]}}))\\n")
+    program.chmod(0o755)
+    importlib.invalidate_caches()  # the folder was not there when Python started
+shelf._home(work)
+os.environ["PATH"] = f"{work / 'bin'}:/usr/bin:/bin"
+repo = work / "community"
+if not repo.exists():
+    repo.mkdir()
+    shelf._git(repo, "init", "-q")
+    build = '[build-system]\\nrequires = ["setuptools>=77"]\\nbuild-backend = "setuptools.build_meta"\\n\\n'
+    folder = "harness/kimnt93/demo/1.0.0"
+    shelf._write(repo, {f"{folder}/pyproject.toml": build + (entry / "pyproject.toml").read_text(), f"{folder}/{code}": (entry / code).read_text()})
+    version = {"version": "1.0.0", "folder": folder, "commit": shelf._commit(repo, "the harness")}
+    line = {"owner": "kimnt93", "name": "demo", "title": "Demo harness", "kind": "harness", "package": "kimnt93.demo", "latest": "1.0.0", "versions": [version]}
+    index = {"schema": "vth.plugin.catalog.v4", "revision": 1, "generated_at": shelf.STAMP, "entries": [line]}
+    shelf._write(repo, {"index.json": json.dumps(index)})
+    shelf._commit(repo, "the catalog")
+    for name in ("allowFilter", "allowAnySHA1InWant"):
+        shelf._git(repo, "config", f"uploadpack.{name}", "true")
+shelf._use(work, repo)
+shelf._pairable(work)
+known = plugin_starter.rows()
+mine = plugin_starter.Row("kimnt93/demo", "harness", ("kimnt93-demo",), "chat", "Demo Agent in the chat: starts the program demo-agent.", ("demo-agent",))
+plugin_starter.rows = lambda: (mine, *known)
+from vector_trading.cli import main as cli
+sys.argv = ["vth", "serve", "--host", "127.0.0.1", "--port", port, "--home", str(work / "home")]
+cli.main()
+`;
+
+test.describe("a harness plugin", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const root = resolve(here, "..", "..");
+  const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+  let work = "";
+  let server: ChildProcess | undefined;
+
+  async function start(): Promise<string> {
+    const port = await new Promise<number>((done, fail) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const address = probe.address();
+        probe.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+      });
+    });
+    const log = openSync(join(work, "server.log"), "a");
+    server = spawn(python, ["-c", HARNESS_SERVER, here, work, String(port)], { cwd: root, env: { ...process.env, PYTHONPATH: `${join(work, "site")}:${root}` }, stdio: ["ignore", log, log] });
+    closeSync(log);
+    const at = `http://127.0.0.1:${port}`;
+    for (let attempt = 0; attempt < 600 && server.exitCode === null; attempt += 1) {
+      if (await fetch(`${at}/healthz`).then((answer) => answer.ok, () => false)) return at;
+      await new Promise((wait) => setTimeout(wait, 100));
+    }
+    throw new Error(`the server did not answer /healthz: ${readFileSync(join(work, "server.log"), "utf8").slice(-2000)}`);
+  }
+
+  async function stop() {
+    if (server && server.exitCode === null) {
+      const gone = new Promise((done) => server?.once("exit", done));
+      server.kill("SIGTERM");
+      await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+      if (server.exitCode === null) server.kill("SIGKILL");
+    }
+  }
+
+  test.beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), "vth-chat-harness-"));
+  });
+  test.afterAll(async () => {
+    await stop();
+    if (work) rmSync(work, { recursive: true, force: true });
+  });
+
+  test("answers a chat under its own name; with the plugin gone the chat keeps that name and Install opens its review", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const shoot = async (page: Page, name: string) => {
+      if (process.env.VT_SHOTS) await page.screenshot({ path: `${process.env.VT_SHOTS}/${name}.png` });
+    };
+    const open = async (address: string) => {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      page.setDefaultTimeout(15_000);
+      const outside: string[] = [];
+      const thrown: string[] = [];
+      page.on("request", (request) => (/^(data|blob):/.test(request.url()) || request.url().startsWith(new URL(address).origin) ? undefined : outside.push(request.url())));
+      page.on("pageerror", (error) => thrown.push(error.message));
+      await page.goto(address);
+      return { page, clean: () => expect([...outside, ...thrown]).toEqual([]) };
+    };
+
+    const first = await start();
+    const { page, clean } = await open(`${first}/chat`);
+    await chat(page).getByRole("button", { name: "New chat" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New chat" });
+    await dialog.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "No agent (plain chat)" }).click();
+    await dialog.getByRole("combobox", { name: "Harness" }).click();
+    await page.getByRole("option", { name: "Demo Agent" }).click();
+    await dialog.getByRole("button", { name: "Start chat" }).click();
+    await expect(chat(page).getByRole("button", { name: "Harness: Demo Agent. Switch harness for this chat" })).toBeVisible({ timeout: 30_000 });
+    await chat(page).getByLabel("Message", { exact: true }).fill("ping the demo");
+    await chat(page).getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByText("echo: ping the demo").first()).toBeVisible({ timeout: 30_000 });
+    await expect(chat(page).getByText(/ · Demo Agent/).first()).toBeVisible();
+    await shoot(page, "chat-demo-harness");
+    clean();
+    const address = new URL(page.url());
+    await page.close();
+    await stop();
+
+    // The package is gone, as after `pip uninstall`.
+    rmSync(join(work, "site", "kimnt93_demo-1.0.0.dist-info"), { recursive: true });
+    rmSync(join(work, "site", "vth"), { recursive: true });
+    const again = await start();
+    const next = await open(`${again}${address.pathname}${address.search}`);
+    await expect(chat(next.page).getByText("This chat needs the plugin Demo harness")).toBeVisible({ timeout: 30_000 });
+    await expect(chat(next.page).getByText("echo: ping the demo").first()).toBeVisible();
+    await expect(chat(next.page).getByText(/ · kimnt93-demo/).first()).toBeVisible();
+    await expect(chat(next.page).getByRole("button", { name: "Send" })).toBeDisabled();
+    await shoot(next.page, "chat-missing-plugin");
+    await chat(next.page).getByRole("button", { name: "Install Demo harness" }).click();
+    const review = next.page.getByRole("dialog");
+    await expect(review.getByRole("heading", { name: "Install kimnt93/demo 1.0.0" })).toBeVisible();
+    // Nothing is prepared before the page is paired with the code on the terminal, and nothing is installed after it.
+    await expect(review.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
+    const code = () => [...(existsSync(join(work, "terminal.txt")) ? readFileSync(join(work, "terminal.txt"), "utf8") : "").matchAll(/type this code there: ([0-9A-Z]{4}-[0-9A-Z]{4})/g)].at(-1)?.[1] ?? "";
+    await expect.poll(code, { timeout: 10_000 }).not.toBe("");
+    await review.getByRole("textbox", { name: "Code from the terminal" }).fill(code());
+    await review.getByRole("button", { name: "Pair this page" }).click();
+    await expect(review.getByText("This runs code on this computer with your rights")).toBeVisible({ timeout: 60_000 });
+    await expect(review.getByRole("button", { name: /^Install kimnt93\/demo 1\.0\.0/ })).toBeDisabled();
+    await shoot(next.page, "chat-install-review");
+    next.clean();
+    await next.page.close();
+  });
 });

@@ -42,7 +42,7 @@ test.describe("the agent's page", () => {
     await page.goto(`/agents/${AGENT}`);
     await expect(page.getByRole("heading", { name: AGENT_NAME, level: 1 })).toBeVisible();
     await expect(tabs(page).getByRole("tab")).toHaveText([/^Home/, /^Sessions/, /^Schedules/, /^Skills/, /^Settings/]);
-    await expect(page.getByRole("button", { name: /^Harness: claude/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Harness: Claude Code/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Needs you", level: 2 })).toBeVisible();
 
     for (const [name, tab] of [["Schedules", "schedules"], ["Skills", "skills"], ["Sessions", "sessions"], ["Settings", "settings"]] as const) {
