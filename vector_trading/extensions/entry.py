@@ -72,7 +72,7 @@ from vector_trading.extensions.readme import (
     parse_readme,
     readme_images,
 )
-from vector_trading.extensions.release import MANIFEST_OF, SRC, Shape, stated_version
+from vector_trading.extensions.release import MANIFEST_OF, SRC, Shape, shape_of, stated_version
 
 __all__ = [
     "BUILT_IN_ID",
@@ -320,7 +320,7 @@ def check_entry(
 ) -> Checked:
     """Every file rule of one entry (Spec 41 section 17), or the first ``ConfigError``.
 
-    ``kind`` is the entry's kind (one of the six, or a version 1 name). ``files`` maps a path
+    ``kind`` is the entry's kind (one of the seven, or a version 1 name). ``files`` maps a path
     inside the entry's folder (``README.md``, ``assets/cover.webp``, ``src/profile.yaml``) to its
     bytes; ``versions`` are the versions the change log must tell of: the one the manifest states,
     or each version folder of an older entry; ``built_in`` marks a profile whose version is a
@@ -373,9 +373,11 @@ def check_entry(
 
 
 def _file_shape(kind: str, files: Mapping[str, bytes]) -> Shape | None:
-    """``profile`` or ``recipe`` for an entry that is one file, else ``None``."""
-    if plugin_kind(kind) == "profile":
-        return "profile"
+    """The shape of an entry that is one file (a profile of either kind or a recipe), else
+    ``None``."""
+    found = plugin_kind(kind)
+    if found in ("profile", "execution-profile"):
+        return shape_of(found)
     return "recipe" if kind == "dataset" and "pyproject.toml" not in files else None
 
 
@@ -397,6 +399,7 @@ def _check_versions(
     built_in: bool,
     shape: Shape | None,
 ) -> None:
+    from vector_trading.extensions.execution_profile_file import parse_execution_profile_file
     from vector_trading.extensions.profile_file import check_profile_version, parse_profile_file
 
     if shape is None:
@@ -411,11 +414,15 @@ def _check_versions(
         text = files[manifest].decode("utf-8", errors="replace")
         if shape == "profile":
             parse_profile_file(text, src=True)
+        elif shape == "execution-profile":
+            parse_execution_profile_file(files[manifest])
         else:
             parse_dataset(text, src=True)
         if stated_version(shape, text) not in versions:
             raise _entry_fail(f"{manifest} states another version than {', '.join(versions)}.")
         return
+    if shape == "execution-profile":  # the kind is younger than src/
+        raise _entry_fail(f"{manifest} is missing.")
     name = manifest.rpartition("/")[2]
     for number in versions:
         path = f"{number}/{name}"

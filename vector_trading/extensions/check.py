@@ -4,9 +4,9 @@
                                               [--only STEP] [--catalog INDEX] [--yanked VERSION]
                                               [--repository DIR] [--place PATH]
 
-``<kind>`` is one of ``profile``, ``connector``, ``dataset``, ``execution``, ``page`` and
-``harness`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``, ``data`` and
-``source`` are ``dataset``, ``broker`` is ``connector``). A ``dataset`` entry with a
+``<kind>`` is one of ``profile``, ``connector``, ``dataset``, ``execution``, ``page``, ``harness``
+and ``execution-profile`` (a former name is read as its kind: ``plugin`` and ``js`` are ``page``,
+``data`` and ``source`` are ``dataset``, ``broker`` is ``connector``). A ``dataset`` entry with a
 ``pyproject.toml`` is a Python package, else a recipe. ``<path>`` is the entry's folder in the
 community repository (``<kind>/<owner>/<name>``; a package may also be in ``<owner>.<name>``). The
 steps run in this order, each rule of ``rules.py`` in its step: (1) layout and the listing

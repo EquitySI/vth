@@ -36,6 +36,7 @@ from vector_trading.extensions.catalog_lines import (
     _versions,
 )
 from vector_trading.extensions.contracts import KINDS_OF_CATALOG_V3, PluginKind, parse_dataset
+from vector_trading.extensions.execution_profile_file import parse_execution_profile_file
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.extensions.release import (
@@ -107,9 +108,9 @@ def _same_package(found: str | None, name: str) -> bool:
 
 
 def _states(header: _Header, folder: str, text: str) -> tuple[str, str | None, str]:
-    """``(name, version, runtime)`` of a manifest: the name of a page or a package, else the
-    line's; ``None`` for the version of a profile or a recipe in a version folder, which states
-    none."""
+    """``(name, version, runtime)`` of a manifest: the name of a page, a package or an execution
+    profile, else the line's; ``None`` for the version of a profile or a recipe in a version folder,
+    which states none."""
     shape = shape_of(header.kind)
     if shape == "page":
         manifest = parse_js_manifest(text)
@@ -118,6 +119,9 @@ def _states(header: _Header, folder: str, text: str) -> tuple[str, str | None, s
         found = _package_name(text)
         name = header.name if _same_package(found, header.name) else str(found)
         return name, stated_version(shape, text) or "no version", ""
+    if shape == "execution-profile":
+        profile = parse_execution_profile_file(text)
+        return profile.id, profile.version, ""
     src = in_src(folder)
     parsed = (
         parse_profile_file(text, src=src) if shape == "profile" else parse_dataset(text, src=src)

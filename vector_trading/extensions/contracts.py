@@ -1,8 +1,9 @@
 """The plugin kinds and the extension contracts in one place (Spec 41).
 
-The core knows exactly six plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
-``dataset``, ``execution``, ``page`` and ``harness``. Every other spelling a former document used
-(``js``, ``source``, ``broker``, ...) is read through ``plugin_kind`` and never written again.
+The core knows exactly seven plugin kinds (``PLUGIN_KINDS``): ``profile``, ``connector``,
+``dataset``, ``execution``, ``page``, ``harness`` and ``execution-profile``. Every other spelling a
+former document used (``js``, ``source``, ``broker``, ...) is read through ``plugin_kind`` and never
+written again.
 
 A package that extends vth imports its types from here. The types are not defined here: the data
 types live in ``services/sources/base.py``, the execution types in ``services/execution``, the
@@ -239,7 +240,9 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
 )  # fmt: skip
 #: The ``kind`` of a ``vth plugins list`` item: the kinds that install through ``vth plugins``
 #: (a page lists through ``vth plugins js-list``).
-PLUGINS_LIST_ITEM_KINDS: Final = ("connector", "execution", "dataset", "profile", "harness")
+PLUGINS_LIST_ITEM_KINDS: Final = (
+    "connector", "execution", "dataset", "profile", "harness", "execution-profile",
+)  # fmt: skip
 PLUGINS_CHANGE_FIELDS: Final = (
     "action",
     "name",

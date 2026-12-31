@@ -1,6 +1,6 @@
 """The plugin kinds and the names a kind goes by (Spec 41 section 1.1).
 
-The core knows exactly six plugin kinds (``PLUGIN_KINDS``). This module holds them, the former
+The core knows exactly seven plugin kinds (``PLUGIN_KINDS``). This module holds them, the former
 names read as them, the entry-point group and folder of each package kind, the kinds of a version
 1 catalog line and the compiled code no plugin may hold. It is pure: no disk, no network, and it
 imports nothing of the core but ``errors``. ``contracts`` re-exports every name.
@@ -46,11 +46,14 @@ __all__ = [
     "plugin_kind",
 ]
 
-#: The six plugin kinds of the core (Spec 41 section 1), the one kind list: a market profile, a
+#: The seven plugin kinds of the core (Spec 41 section 1), the one kind list: a market profile, a
 #: connector to a broker, a dataset (a Python data source or a recipe the core downloads), an
-#: execution algorithm, a page (HTML and JS, and Python only when it needs a server) and a chat
-#: harness (how the program of a coding agent is called, Spec 29 section 10).
-PluginKind = Literal["profile", "connector", "dataset", "execution", "page", "harness"]
+#: execution algorithm, a page (HTML and JS, and Python only when it needs a server), a chat
+#: harness (how the program of a coding agent is called, Spec 29 section 10) and an execution
+#: profile (one file that says how an order is worked, Spec 44).
+PluginKind = Literal[
+    "profile", "connector", "dataset", "execution", "page", "harness", "execution-profile"
+]
 PLUGIN_KINDS: Final[tuple[PluginKind, ...]] = (
     "profile",
     "connector",
@@ -58,6 +61,7 @@ PLUGIN_KINDS: Final[tuple[PluginKind, ...]] = (
     "execution",
     "page",
     "harness",
+    "execution-profile",
 )
 #: The kinds of a version 2 or 3 catalog. A later kind stands in a version 4 catalog only, which an
 #: older vth refuses by its name and not for one of its lines (Spec 41 section 15.7).
@@ -78,11 +82,12 @@ PLUGIN_KIND_LABELS: Final[dict[PluginKind, str]] = {
     "execution": "Execution algorithm",
     "page": "Page",
     "harness": "Chat harness",
+    "execution-profile": "Execution profile",
 }
 #: Every name a former document gave a kind, read as the kind: the catalog kind ``js`` and the
 #: checker type ``plugin`` are pages; a ``source`` package, the checker type ``data`` and the folder
 #: ``data/`` are datasets; the folder ``broker/`` and the list kind ``connectors`` are connectors.
-#: Read only: the core writes the six names.
+#: Read only: the core writes the seven names.
 FORMER_KINDS: Final[dict[str, PluginKind]] = {
     "js": "page",
     "plugin": "page",
@@ -168,9 +173,19 @@ KIND_FOLDER_PATTERN: Final = (
 CATALOG_PATH: Final = "index.json"
 
 #: The ``kind`` the change API and the Plugins page read: a JS plugin (``js``), a Python package
-#: (``source``, ``execution``, ``connector``, ``harness``), a market profile and a dataset recipe.
-#: ``CatalogEntry.plugin_kind`` is the kind of ``PLUGIN_KINDS``; a version 2 line names only those.
-CatalogKind = Literal["js", "source", "execution", "connector", "profile", "dataset", "harness"]
+#: (``source``, ``execution``, ``connector``, ``harness``), a market profile, a dataset recipe and
+#: an execution profile. ``CatalogEntry.plugin_kind`` is the kind of ``PLUGIN_KINDS``; a version 2
+#: line names only those.
+CatalogKind = Literal[
+    "js",
+    "source",
+    "execution",
+    "connector",
+    "profile",
+    "dataset",
+    "harness",
+    "execution-profile",
+]
 CATALOG_KINDS: Final[tuple[CatalogKind, ...]] = (
     "js",
     "source",
@@ -179,15 +194,16 @@ CATALOG_KINDS: Final[tuple[CatalogKind, ...]] = (
     "profile",
     "dataset",
     "harness",
+    "execution-profile",
 )
 #: The kinds a line of a version 1 catalog may name (Spec 41 section 15, CCR-41-7).
 V1_KINDS: Final[tuple[CatalogKind, ...]] = CATALOG_KINDS[:6]
-#: The version 1 kinds whose versions are folders of plain files: a JS plugin, a profile (which may
-#: instead be built in) and a dataset recipe; never code that pip builds.
-COPY_KINDS: Final[tuple[CatalogKind, ...]] = ("js", "profile", "dataset")
-#: Names of kinds that are reserved until a card builds them: Bot Dock templates (Spec 39) and
-#: execution profiles. A catalog of version 1 to 3 that names one is refused.
-RESERVED_KINDS: Final = ("bot-template", "execution-profile")
+#: The kinds whose versions are plain files: a JS plugin, a profile (which may instead be built in),
+#: a dataset recipe and an execution profile; never code that pip builds.
+COPY_KINDS: Final[tuple[CatalogKind, ...]] = ("js", "profile", "dataset", "execution-profile")
+#: Names of kinds that are reserved until a card builds them: Bot Dock templates (Spec 39). A
+#: catalog of version 1 to 3 that names one is refused.
+RESERVED_KINDS: Final = ("bot-template",)
 #: The top folder of each version 1 catalog kind: ``plugins/<owner>/<name>/<version>`` for a copy
 #: kind and ``data|execution|broker/<owner>.<slug>`` for a package.
 CATALOG_KIND_FOLDER: Final[dict[CatalogKind, str]] = {
@@ -207,6 +223,7 @@ V1_KIND_OF: Final[dict[CatalogKind, PluginKind]] = {
     "profile": "profile",
     "dataset": "dataset",
     "harness": "harness",
+    "execution-profile": "execution-profile",
 }
 #: What the page writes on a kind chip, by version 1 catalog kind.
 CATALOG_KIND_LABELS: Final[dict[CatalogKind, str]] = {
