@@ -92,7 +92,7 @@ def _confirm(env: Env, kind: str, key: str, yes: bool) -> None:
     found = uses_of_removal(env.settings, kind, key)
     if not found:
         return
-    for line in _list(key, found):
+    for line in _list(kind, key, found):
         # The list is part of the question, so ``--quiet`` does not take it away.
         if env.call.quiet and env.call.mode != "ndjson" and env.call.emit is None:
             typer.echo(line, err=True)
@@ -108,13 +108,15 @@ def _confirm(env: Env, kind: str, key: str, yes: bool) -> None:
         raise CancelledError(plugins_cancel.CANCELLED)
 
 
-def _list(key: str, found: Sequence[Mapping[str, str]]) -> list[str]:
+def _list(kind: str, key: str, found: Sequence[Mapping[str, str]]) -> list[str]:
     """``found`` for a person, one line for each kind of use."""
-    named = {kind: [item["name"] for item in found if item["kind"] == kind] for kind in _LINES}
-    used = any(names for kind, names in named.items() if kind != "unread")
-    head = f"These use {key} and stop working without it:" if used else f"Before {key} is removed:"
-    lines = [f"  {_LINES[kind]}: {', '.join(names)}" for kind, names in named.items() if names]
-    if named["account"]:
+    named = {use: [item["name"] for item in found if item["kind"] == use] for use in _LINES}
+    used = any(names for use, names in named.items() if use != "unread")
+    orders = kind == "execution-profile"  # what it stops is the next order, not a connection
+    effect = "and their next order is refused" if orders else "and stop working"
+    head = f"These use {key} {effect} without it:" if used else f"Before {key} is removed:"
+    lines = [f"  {_LINES[use]}: {', '.join(names)}" for use, names in named.items() if names]
+    if named["account"] and not orders:
         lines.append(
             "  The stored credentials of the accounts stay until 'vth connectors remove <account>'."
         )

@@ -7,10 +7,10 @@ changes). It runs no code, asks no other host and needs no restart. An update st
 beside the old ones and changes no choice of an account or a strategy.
 
 The plugin is **at** the version it is pinned at, else at the highest one that is stored: what the
-list and the page call installed. ``remove_profile`` removes every version of the plugin. The
-functions have the names and the arguments of ``plugin_profiles``, which does the same for market
-profiles, so ``plugin_install`` calls either.
-"""
+list and the page call installed. A pinned one that goes to a version by its number stays pinned.
+``remove_profile`` removes every version of the plugin. The functions have the names and the
+arguments of ``plugin_profiles``, which does the same for market profiles, so ``plugin_install``
+calls either."""
 
 from __future__ import annotations
 
@@ -198,6 +198,9 @@ def place_profile(
         record, _profile, changes = store.publish(
             settings, owner, text.encode("utf-8"), source=source, commit=commit, dry_run=dry_run
         )
+        moves = store.pinned(settings, owner, name) not in (None, version)
+        if moves and not dry_run:  # a pinned plugin goes only to a version that was named
+            store.set_pin(settings, owner, name, version)
     notice(f"{item_id} {version}: execution profile")
     notice(f"writes: {record.path}")
     manifest: dict[str, Any] = {"kind": KIND, "file": FILENAME}
@@ -205,9 +208,11 @@ def place_profile(
     if dry_run:
         shown = {**manifest, "path": str(record.path), "text": text}
         return _doc(action, item_id, before, after, "dry_run", shown)
-    if not changes:
+    if not changes and not moves:
         notice(f"{item_id} {version} is stored already with this content")
         return _doc(action, item_id, before, before, "unchanged", manifest)
+    if moves:
+        notice(f"{item_id}: the pin moves to {version}")
     if beside:
         notice(f"{version} stands beside {', '.join(beside)}; no choice of a version changes")
     notice(f"read its rules with: vth exec profiles show {item_id}@{version}")
