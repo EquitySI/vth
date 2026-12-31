@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 // A Python package, a profile and a dataset are installed by click, each through the same review modal, after the page
 // was paired with the code; then each is removed. The package is built by pip from its source and installed into the
 // fixture's own Python environment. First, a second server reads the same entries from a catalog index of version 2:
-// the page shows the same cards with the same five kinds. No network.
+// the page shows the same cards with the same kinds. No network.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -185,13 +185,13 @@ test("a catalog index of version 2 and one of version 1 with the same entries sh
       await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible();
       const kinds = page.getByRole("group", { name: "Kind" }).getByRole("button");
       await expect(kinds).not.toHaveCount(0); // the heading is there before the catalog
-      expect((await kinds.allTextContents()).map((word) => word.replace(/\d+$/, ""))).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+      expect((await kinds.allTextContents()).map((word) => word.replace(/\d+$/, ""))).toEqual(["Market profile", "Connector", "Dataset", "Execution algorithm", "Chat harness", "Page"]);
       shown.push(await cards(page));
       await page.close();
     }
     expect(shown[0]!.length).toBe(6);
     expect(shown[1]).toEqual(shown[0]);
-    expect(shown[0]!.map((card) => card.split(" | ")[1])).toEqual(expect.arrayContaining(["Page", "Execution", "Profile", "Dataset"]));
+    expect(shown[0]!.map((card) => card.split(" | ")[1])).toEqual(expect.arrayContaining(["Page", "Execution algorithm", "Market profile", "Dataset"]));
   } finally {
     await stop(v2.child);
     rmSync(other, { recursive: true, force: true });
@@ -251,7 +251,7 @@ test("a profile and a dataset: one pairing, install each by click through the re
   await row(page, "Tight spot").getByRole("button", { name: "Install kimnt93/tight-spot" }).click();
   const code = await pair(dialog, before);
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
-  await expect(dialog.getByText("Profile", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Market profile", { exact: true })).toBeVisible();
   await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
   // Where the file goes and what it holds, before anything is written: the install writes those bytes.
   const file = join(work, "home", "profiles", "tight_spot.yaml");
@@ -448,7 +448,7 @@ test("the page lists what is installed, and a package is updated and rolled back
     await page.goto(`${own.at}/plugins`);
     await expect(page.getByText("3 installed", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("row")).toHaveCount(4); // the header, then the plugins
-    for (const [title, kind] of [["Yahoo chart", "Page"], ["TWAP orders", "Execution"], ["Tight spot", "Profile"]] as const) {
+    for (const [title, kind] of [["Yahoo chart", "Page"], ["TWAP orders", "Execution algorithm"], ["Tight spot", "Market profile"]] as const) {
       await expect(page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) }).getByText(kind, { exact: true })).toBeVisible();
     }
     const items = vth(folder, "list")["items"] as { name: string; installed: boolean }[];

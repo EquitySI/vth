@@ -384,8 +384,8 @@ test("the kind chips filter what is installed: the address keeps them over a rel
     const chart = table.getByRole("row").filter({ hasText: "Yahoo chart" });
     await expect(profile).toBeVisible({ timeout: 30_000 });
     await expect(chart).toBeVisible();
-    await expect(chips.getByRole("button")).toHaveCount(5);
-    await expect(chip("Profile")).toHaveText(/1$/);
+    await expect(chips.getByRole("button")).toHaveCount(6);
+    await expect(chip("Market profile")).toHaveText(/1$/);
     await expect(chip("Connector")).toHaveText(/0$/);
     // The line of each kind.
     await expect(chart).toContainText("Its own tab in the left bar");
@@ -393,15 +393,15 @@ test("the kind chips filter what is installed: the address keeps them over a rel
     await expect(profile).toContainText("Market");
     await page.screenshot({ path: `${KINDS}/list-en.png` });
 
-    await chip("Profile").click();
+    await chip("Market profile").click();
     await expect(page).toHaveURL(`${own.at}/plugins?kind=profile`);
-    await expect(page.getByRole("heading", { level: 2, name: "Profiles", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Market profiles", exact: true })).toBeVisible();
     await expect(chart).toHaveCount(0);
     await page.reload();
     await expect(profile).toBeVisible({ timeout: 30_000 });
-    await expect(chip("Profile")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("Market profile")).toHaveAttribute("aria-pressed", "true");
     await expect(chart).toHaveCount(0);
-    await expect(chip("Profile")).toHaveText(/1$/);
+    await expect(chip("Market profile")).toHaveText(/1$/);
     await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBe(1);
     await page.screenshot({ path: `${KINDS}/profiles-en.png` });
     await page.goBack();
