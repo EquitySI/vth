@@ -20,10 +20,6 @@ export const appshell: Readonly<Record<string, string>> = {
   "Opens a dialog": "Mở một hộp thoại",
   "Opens a menu": "Mở một menu",
 
-  // the place whose own screen is still to come
-  "Not available yet": "Chưa có",
-  "What your agents use will be here.": "Mức dùng của các agent sẽ hiện ở đây.",
-
   // the computer
   "Computers": "Máy tính",
   "Loading the paired computers": "Đang tải danh sách máy tính",

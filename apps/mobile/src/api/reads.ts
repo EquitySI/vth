@@ -36,6 +36,7 @@ const READS: ReadonlySet<string> = new Set([
   "departments list",
   "live drift",
   "runs list",
+  "usage summary",
   "version",
 ]);
 

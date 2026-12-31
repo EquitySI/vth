@@ -1,18 +1,20 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
-import { Keyboard, Platform, StyleSheet, View, type KeyboardEvent, type TextStyle, type ViewStyle } from "react-native";
+import { Dimensions, Keyboard, Platform, StyleSheet, View, type KeyboardEvent, type TextStyle, type ViewStyle } from "react-native";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { androidName, iosName } from "../../../design/primitives/__tests__/iosName";
 import { noop, renderIn } from "../../../design/primitives/__tests__/harness";
+import { drawnSize, wordWidth } from "../../../design/primitives/__tests__/letters";
 import { SafeTop } from "../../../design/primitives/safetop";
 import { app, appTextScale, radius, space, target, themes } from "../../../design/tokens/tokens";
+import type { ScreenState } from "../../../design/contract/common";
 import { vi } from "../../../design/i18n/vi";
+import { TextScaleContext } from "../../../theme/ThemeProvider";
 import { AboutPage } from "../../app-settings/AboutPage";
 import { TroubleshootingPage } from "../../app-settings/TroubleshootingPage";
 import { at as settingsAt } from "../../app-settings/__tests__/states";
-import { UsagePlace } from "../../app-shell/PlainPlaces";
 import { setWidth } from "../../app-shell/__tests__/width";
 import { ChatsView } from "../../chats/ChatsView";
 import { EMPTY_CHATS, READY_CHATS } from "../../chats/__tests__/entries";
@@ -38,8 +40,11 @@ import { rolesOf } from "../../agents/team";
 import { ComputerPage } from "../../computers/ComputerPage";
 import { BRIEF, Detail, FILLED, addingPicture, page as pageOf, listOf as schedulesOf, schedulePicture, schedulesPicture } from "../../schedules/__tests__/pictures";
 import { MAIN, accountPicture, haltOf, livePicture } from "../../trading-live/__tests__/pictures";
+import { UsageView } from "../../usage/UsageView";
+import { usageOf, type Usage } from "../../usage/usage";
+import { ANSWERS, answer } from "../../usage/__tests__/answers";
 import { BesideList } from "../BesideList";
-import { fullState } from "../state";
+import { emptyState, fullState } from "../state";
 import { COMPUTERS, EDGES, Frame, LANDSCAPE, LAPTOP, NOW_ISO, PHONE, type FrameProps } from "./states";
 
 // The rules that hold on every new screen and sheet of the app: clear of the four edges of the device, above the keyboard, rows
@@ -74,6 +79,7 @@ const activity = (props: Partial<ActivityViewProps> = {}) =>
     "/activity",
     <ActivityView state={fullState(READY_ACTIVITY, NOW_ISO)} filter="all" open={null} fresh={new Set()} pages={0} refusal={null} onRetry={noop} onFilter={noop} onOpen={noop} onReadAll={noop} onMore={noop} onDismiss={noop} {...props} />,
   );
+const usage = (state: ScreenState<Usage>) => framed("/usage", <UsageView state={state} period="today" onPeriod={noop} onRetry={noop} />);
 const newAgent = (ui: NewAgentUi) =>
   listPicture({
     team: <NewAgentSheet ui={ui} roles={fullState(TEMPLATES, NOW_ISO)} engines={{ harnesses: HARNESSES, loading: false }} taken={[]} onUi={noop} onRole={noop} onCreate={noop} onRetryRoles={noop} onClose={noop} />,
@@ -87,7 +93,7 @@ const SCREENS: [string, () => ReactElement][] = [
   ["Chats", () => framed("/chat", chats())],
   ["New chat", () => framed("/chat?new=1", newChat())],
   ["Schedules", () => schedulesPicture()],
-  ["Usage", () => framed("/usage", <UsagePlace />)],
+  ["Usage", () => usage(fullState(usageOf(ANSWERS), NOW_ISO))],
   ["a schedule", () => schedulePicture()],
   ["Agents", () => listPicture()],
   ["an agent", () => pagePicture()],
@@ -273,6 +279,24 @@ describe.each(["en", "vi"] as const)("the empty half beside a list (%s)", (local
         const wide = own.width === "100%" || (own.alignSelf ?? styleOf(node.parent as Node).alignItems ?? "stretch") === "stretch";
         expect([wide, own.width ?? "100%"]).toEqual([true, "100%"]);
       }
+    }
+  });
+});
+
+describe.each(["en", "vi"] as const)("at the largest text of the app and of the phone (%s)", (locale) => {
+  const large = (width: number) => {
+    const window = { width, height: 844, scale: 2, fontScale: 3.571 };
+    Dimensions.set({ window, screen: window });
+  };
+  it.each([...SCREENS, ...SHEETS])("no word of the title of %s breaks", async (_name, element) => {
+    for (const width of [320, 411]) {
+      large(width);
+      await renderIn(<TextScaleContext.Provider value={appTextScale.largest}>{element()}</TextScaleContext.Provider>, "light", locale);
+      const title = screen.getAllByRole("header")[0]!;
+      const words = title.children.filter((child) => typeof child === "string").join("");
+      expect(words).not.toBe("");
+      expect(wordWidth(words) * drawnSize(title, 3.571)).toBeLessThanOrEqual(width - kept(title, "Left") - kept(title, "Right"));
+      await cleanup();
     }
   });
 });
@@ -463,7 +487,7 @@ describe("a screen with nothing in it", () => {
     ["Schedules", () => schedulesPicture({ state: fullState(schedulesOf([]), NOW_ISO) }), true],
     ["Live", () => livePicture({ state: fullState([], NOW_ISO) }), true],
     ["Activity", () => activity({ state: fullState(activityOf([]), NOW_ISO) }), true],
-    ["Usage", SCREENS[4]![1], true],
+    ["Usage", () => usage(emptyState(usageOf({ today: answer([]), week: answer([]), month: answer([]) }), NOW_ISO)), true],
   ] as const)("says so in the one way the app has, in the middle: %s", async (_name, element, empty) => {
     await renderIn(element());
     const hints = screen.queryAllByTestId("pane-hint");

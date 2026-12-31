@@ -362,6 +362,12 @@ export const argv = {
     return ["activity", "read", ...(through ? ["--through"] : []), "--", ...ids];
   },
 
+  // Usage (Spec 41 Section 8.6): sums of the stored chats, never a text, a title or an id.
+  /** A row for each harness, of the turns from `since` on, a time in UTC. */
+  usageSummary(since: string): string[] {
+    return ["usage", "summary", "--by", "harness", ...optionsOf({ since })];
+  },
+
   // Version
   version(): string[] {
     return ["version"];
