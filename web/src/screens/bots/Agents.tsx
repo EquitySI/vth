@@ -6,6 +6,7 @@ import type { ScreenState } from "../../design/contract/common";
 import type { ProviderInfo } from "../../design/contract/providers";
 import { Notice, Text, base64Of, useDevice, type SessionHarness } from "../../design/primitives";
 import { availabilityOf, availabilityText, canAnswer, harnessNameIn, missingAmong, missingOf, providerRows, type HarnessRow } from "../chat/providers";
+import { homeRenewed } from "../../components/dock/homeRenewed";
 import { useHarnessRows } from "../chat/useSlash";
 import { formatDate } from "../shared/format";
 import { toErrorView, useResource } from "../shared/resource";
@@ -194,6 +195,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
     dispatch({ type: "renewing" });
     client.renewHome(target.id).then(
       () => {
+        homeRenewed(target.id);
         dispatch({ type: "closeRenew" });
         const name = data?.items.find((agent) => agent.id === target.id)?.name ?? target.id;
         setNote({ tone: "success", text: "Home renewed", detail: `${name} starts fresh. The old Home is kept as "Home until ${formatDate(now())}".` });

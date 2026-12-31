@@ -5,6 +5,7 @@ import { base64Of, useDevice, type AvatarValue } from "../../design/primitives";
 import type { SchedulesApi } from "../../design/contract/schedules";
 import { chatSessionNew } from "../../api/chat";
 import { askInDock } from "../../components/dock/dockAsk";
+import { homeRenewed } from "../../components/dock/homeRenewed";
 import { useHarnessRows } from "../chat/useSlash";
 import { guard } from "../runs/client";
 import { runsAddress, scheduleAddress } from "../schedules/addresses";
@@ -267,6 +268,7 @@ export function BotDetail({ api, schedules, now, navigate, id, place, onEnable, 
             setRenew({ id, phase: "renewing", message: null });
             page.renewHome().then(
               () => {
+                homeRenewed(id);
                 setRenew(null);
                 page.setNotice("Home renewed");
                 show.refresh();

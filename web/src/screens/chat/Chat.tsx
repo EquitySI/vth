@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { ChatApi, ChatMessageRow, ChatSession, PageContextChoice, StoredItem } from "../../design/contract/chat";
 import { copyText, useDevice, type SentFile } from "../../design/primitives";
 import { harnessSwitched } from "../../components/chat/harness";
+import { homeRenewed } from "../../components/dock/homeRenewed";
 import { toErrorView, useResource } from "../shared/resource";
 import type { ChatDialogHandlers } from "./ChatDialogs";
 import { ChatView, type ChatHandlers } from "./ChatView";
@@ -271,6 +272,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       }
       dispatch({ type: "dialogSending" });
       renew(form.bot, form.home).then((session) => {
+        homeRenewed(form.bot);
         patch((view) => withSession(withSession(view, session), { ...(view.sessions.find((entry) => entry.id === form.home) ?? session), home: false }));
         dispatch({ type: "closeDialog" });
         dispatch({ type: "notice", session: session.id, count: 0, notice: { at: now(), text: "Home renewed" } });
