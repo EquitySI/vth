@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -783,6 +783,36 @@ before an order leaves), a comeback to an account that runs something else, and 
 Not covered: a real venue; a clock of the PC that goes back between a confirm and a bar; and a store that somebody
 edits by hand.
 
+### 3.20 A chat harness, and a kind that this vth does not know
+
+| ID | Rule |
+|---|---|
+| `HAR-R1` | The key of a custom provider is in one variable of the child process and nowhere else: not in the words, another variable, an event, an error, a log line or a file. A plugin never gets it. |
+| `HAR-R2` | One package serves a harness name. A name with a row belongs to the package of its row, with a proved install while the core has a driver of that name. A missing or refused plugin is named, and no other harness takes the turn. |
+| `REL-R7` | A catalog line of a kind this vth does not know is left out and counted; every other line passes the checks of today, and a fault in a line of a known kind refuses as today. |
+
+The code of the first two is that of [Spec 29](29_CHAT_HARNESSES.md) section 10; the tests are in
+`tests/logic/test_harness_rules.py`. The code of the third is `extensions/catalog_v4.py`
+([Spec 41](41_EXTENSION_INTERFACES.md) section 15.7), and its test stands with the other rules of a release, which
+[Spec 37](37_PLUGIN_PACKAGES.md) section 4.1 words, in `tests/logic/test_release_rules.py`.
+
+**HAR-R1** draws a turn, one of three keys, one with a backslash and repeated parts, and a program that prints
+the key: whole, cut across reads and lines, in a word that only contains it, with colour codes, as JSON, in its
+output and in its error output. The plugin of the test says all it reads again, in the place the case
+names: a text, a tool, a sentence, an exception. What the plugin was given, every event, the error, the
+stored message and the log are read, and none may show the key. A second test runs one turn with a real process, a
+real home and a stored key, and reads every file of that home.
+
+**HAR-R2** has a small table of names, with and without a row and a driver of the core, and draws which packages are
+installed, what each offers, whether its install is proved and whether its class is broken. The test works out by
+itself who may serve a name, and asks for the driver of every name.
+
+**REL-R7** draws catalogs of good lines, lines of kinds that nobody knows and lines of known kinds with a fault, in
+any order. A document with a fault in a known kind must refuse, however many of its lines are left out.
+
+Not covered: what the program itself does with the key it is given; a plugin's code that leaves the contract on
+purpose, because Python is not isolated (Spec 29 section 10.6).
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -852,7 +882,7 @@ prints, unchanged.
 python -m vector_trading.extensions.logic --type <kind> --entry <folder>
 ```
 
-`<kind>` is `execution` (sections 5.1 to 5.5), `connector` (5.6) or `profile` (5.7). `<folder>` is a package folder with a
+`<kind>` is `execution` (sections 5.1 to 5.5), `connector` (5.6), `profile` (5.7) or `harness` (5.8). `<folder>` is a package folder with a
 `pyproject.toml`, or a folder of version folders; then every version is checked. The exit codes of section
 5.4 are those of every kind.
 
@@ -959,6 +989,29 @@ writes.
 - A number that no list knows, such as a new field of [Spec 07](07_MARKET_PROFILES.md), is not proved.
 
 `fixtures/profile/` holds `good` and `thirteen-places`, whose lot of 0.0000000000001 breaks the rule.
+
+### 5.8 A harness package
+
+| ID | Rule |
+|---|---|
+| `PKG-HAR-R1` | Pure: the same turn gives the same words, and the same lines give the same events, in two fresh processes. |
+| `PKG-HAR-R2` | Whatever the program prints, cut anywhere, the reader never raises, and the turn ends with exactly one answer or one error. |
+| `PKG-HAR-R3` | The class asks for nothing that its manifest does not state: program names, environment names, settings file and fields. |
+
+- The check needs the saved answers of the package, `tests/harness_answers.json`
+  ([Spec 29](29_CHAT_HARNESSES.md) section 10.7). Its cases are 1,000 turns (`--cases`) drawn around them: the saved
+  output with lines that are repeated, left out, changed, cut anywhere or of another program, and ends of several exit codes.
+  A package without saved answers is not proved.
+- The package's code runs in a child process, as in section 5.3, and for PKG-HAR-R1 a second one with another
+  `PYTHONHASHSEED` gets every question again, the last one first. **No program is started**: the output is a list of lines.
+- PKG-HAR-R3 compares the class with the table `[tool.vth.harness]` ([Spec 41](41_EXTENSION_INTERFACES.md)
+  section 5.4).
+
+`fixtures/harness/` holds `good`; `set-order`, whose words come in the order of a set and break PKG-HAR-R1; `raises` and
+`no-end`, which break PKG-HAR-R2; and `asks-more`, whose class names a program that its manifest does not,
+which breaks PKG-HAR-R3.
+
+Not covered: whether the saved output is what the real program prints today.
 
 ## 6. Acceptance checklist
 
