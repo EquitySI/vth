@@ -30,6 +30,11 @@ def _gates_text(gates: list[dict[str, Any]]) -> str:
     )  # fmt: skip
 
 
+def _mode(run_mode: str, picked: list[str] | None) -> str:
+    said = "paper: no order is sent" if run_mode == "paper" else "live"
+    return said if picked is None else f"{said}, {', '.join(picked)} only"
+
+
 def _text(document: dict[str, Any]) -> str:
     slot = document["slot"]
     head = [("account", f"{document['account']} ({document['environment']})")]
@@ -38,12 +43,14 @@ def _text(document: dict[str, Any]) -> str:
     else:
         head += [
             ("runs", f"{slot['source']} {slot['name']} ({slot['strategy']})"),
+            ("mode", _mode(slot["run_mode"], slot["picked"])),
             ("since", slot["since"]),
         ]
     if document["pending"] is not None:
         pending = document["pending"]
         to = "nothing" if pending["strategy"] is None else (
-            f"{pending['strategy']}@{pending['version']}"
+            f"{pending['strategy']}@{pending['version']}, "
+            f"{_mode(pending['run_mode'], pending['picked'])},"
         )  # fmt: skip
         head.append(("next", f"{to} from {pending['effective_from']}"))
     blocks = [render.record(head)]
@@ -56,7 +63,7 @@ def _text(document: dict[str, Any]) -> str:
         )
     blocks.append(
         "Change it with 'vth strategies assign ACCOUNT NAME@V', stop it with "
-        "'vth strategies unassign ACCOUNT'; both ask for every gate."
+        "'vth strategies unassign ACCOUNT'; both ask for the gates of the change."
     )
     return render.join(*blocks)
 
@@ -68,7 +75,10 @@ def add(live_app: typer.Typer) -> None:
         account: Annotated[str, typer.Argument(help="The account, written <connector>:<account>.")],
         choices: Annotated[
             str | None,
-            typer.Option("--choices", help="Also list the choices of: alpha or strategy."),
+            typer.Option(
+                "--choices",
+                help="Also list the choices of: alpha, strategy or portfolio (none yet).",
+            ),
         ] = None,
         query: Annotated[
             str, typer.Option("--query", help="Only choices whose name holds this text.")
@@ -82,9 +92,7 @@ def add(live_app: typer.Typer) -> None:
         from vector_trading.services.strategies import slot
 
         if choices is not None and choices not in slot.SOURCES:
-            raise ConfigError(
-                f"--choices takes {' or '.join(slot.SOURCES)}; a portfolio cannot be chosen yet."
-            )
+            raise ConfigError(f"--choices takes {' or '.join(slot.SOURCES)}.")
 
         def names() -> list[str]:
             return [str(a["name"]) for a in alpha_service.list_all(env.settings)]

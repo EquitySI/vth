@@ -15,7 +15,8 @@ from vector_trading.services.remote.scopes_rule import OptionKind, Rule
 
 @dataclass(frozen=True)
 class Parsed:
-    """The validated command path, positional arguments, and options of an argv."""
+    """The validated command path, positional arguments, and options of an argv; of an option a
+    laptop repeats, the last value."""
 
     path: str
     positionals: tuple[str, ...]
@@ -442,7 +443,7 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
     matched_path, k = resolved
 
     # 3. Scope; a terminal-only command names the command to type instead
-    from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY, terminal_only
+    from vector_trading.services.remote.scopes_nodes import TERMINAL_ONLY, LaptopRule, terminal_only
 
     if matched_path in TERMINAL_ONLY:
         raise terminal_only(matched_path, argv)
@@ -450,6 +451,7 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
         raise CommandForbidden(matched_path, "command")
 
     rule = rules[matched_path]
+    repeated = rule.repeated if isinstance(rule, LaptopRule) else frozenset()
 
     # 4. Arguments
     after_dd = False
@@ -484,7 +486,7 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
             if elem not in rule.options and elem not in GLOBAL_FLAGS:
                 raise CommandForbidden(matched_path, "option", option=elem)
 
-            if elem in seen_options:
+            if elem in seen_options and elem not in repeated:
                 raise CommandForbidden(matched_path, "repeated", option=elem)
 
             kind = rule.options.get(elem) or GLOBAL_FLAGS.get(elem)

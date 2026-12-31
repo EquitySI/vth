@@ -286,6 +286,18 @@ describe("Open", () => {
     expect(where()).toBe("/live/accounts?account=binance:main");
   });
 
+  it("opens the address an older alert was stored with, which the router leads to the account's page of today", async () => {
+    const state = pc();
+    state.items = state.items.map((entry) => (entry.id === "al_1046" ? { ...entry, link: "/connectors?account=binance:main" } : entry));
+    await openAlerts(state);
+    openItsPage("binance:main halted");
+    await pass(50);
+    const old = where() ?? "";
+    expect(old).toBe("/connectors?account=binance:main");
+    const { renamedAddress } = await import("../src/screens/workspace/renamed");
+    expect(renamedAddress(old)).toBe("/live/accounts?account=binance:main");
+  });
+
   it("shows the replaced note and reads the list again when a selected alert was replaced (ALERT_NOT_FOUND)", async () => {
     const state = pc();
     await openAlerts(state);

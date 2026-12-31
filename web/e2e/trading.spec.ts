@@ -39,6 +39,17 @@ const rowOf = (page: Page) =>
     .getByRole("row")
     .filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${KEY}\\b`) }) });
 
+/** The page then has the account of this test alone: another spec may leave one that needs a sign-in, and a total over the
+ * accounts needs every one of them. */
+const onlyThisAccount = (page: Page) =>
+  page.route("**/api/v1/cli", async (route) => {
+    const { argv = [] } = (route.request().postDataJSON() ?? {}) as { argv?: string[] };
+    if (argv[0] !== "connectors" || argv[1] !== "accounts") return route.fallback();
+    const response = await route.fetch();
+    const answer = await response.json();
+    return route.fulfill({ response, json: { ...answer, data: { ...answer.data, accounts: answer.data.accounts.filter((a: { key: string }) => a.key === KEY) } } });
+  });
+
 /** Halt of the top bar: the one button of a single live account, else the menu of the accounts. The row of the account
  * has a Halt of its own, so the button is looked for in the top bar, once the bar has read the accounts. */
 async function haltFromTopBar(page: Page) {
@@ -55,19 +66,25 @@ async function haltFromTopBar(page: Page) {
 }
 
 test("live trading: Live, an order from the ticket in Orders, Positions, and Halt from the top bar", async ({ page, request }) => {
+  await onlyThisAccount(page);
   // The Live summary: the strip, and the account in the Accounts card with its state and its Halt.
   await page.goto("/live");
   await expect(page).toHaveTitle(/^Live - Vector Trading$/);
   await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible();
   const row = rowOf(page);
   await expect(row).toBeVisible();
-  await expect(row.getByText("Trading")).toBeVisible();
+  await expect(row.getByText("Trading enabled")).toBeVisible();
   await expect(row.getByRole("button", { name: `Halt ${KEY}` })).toBeVisible();
   await expect(page.getByRole("list", { name: "Live now" })).toBeVisible();
-  // No command of the PC gives a P&L or a notional total yet: each reads so, never a figure. A narrow card leaves the
-  // Day P&L column out, so it is counted, not seen.
-  await expect(page.getByRole("list", { name: "Live now" })).toContainText("Notional total: Not available yet");
-  await expect(row.getByText("Not available yet")).toHaveCount(1);
+  // The test connector holds 0.5 BTCUSDT (30,000, mark 31,000) and 2 ETHUSDT (1,900, mark 2,000).
+  await expect(page.getByRole("list", { name: "Live now" })).toContainText("Notional total: 19,500 USDT");
+  const largest = page.getByRole("table", { name: "Largest positions" });
+  await expect(largest.getByRole("cell", { name: "+500", exact: true })).toBeVisible();
+  await expect(largest.getByRole("cell", { name: "+200", exact: true })).toBeVisible();
+  // It held them when the day began: the day has no total, and says why. A narrow card leaves the Day P&L column out, so
+  // the reason is read, not seen.
+  await expect(row.getByText(/^It was already held when the day began, and the price of that moment is not known\. Trading day \d{4}-\d\d-\d\d, UTC$/)).toHaveCount(1);
+  await expect(page.getByText("Not available yet")).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/live.png` });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${SHOTS}/live-dark.png` });
@@ -114,10 +131,17 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await page.goto("/trading/positions");
   await expect(page.getByRole("heading", { level: 1, name: "Positions" })).toBeVisible();
   await expect(page.getByRole("button", { name: new RegExp(`^${KEY}, `) })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Profit" })).toHaveCount(0);
+  await expect(page.getByText("Value 19,500 USDT · Unrealized P&L +700 USDT")).toBeVisible();
+  const held = page.getByRole("table", { name: "Positions by account" });
+  await expect(held.getByText("+500", { exact: true })).toBeVisible();
+  await expect(held.getByText("+200", { exact: true })).toBeVisible();
+  // The time of the mark shows when the mark is asked.
+  await held.getByRole("button", { name: /^31,000/ }).hover();
+  await expect(page.locator("[role=tooltip]")).toHaveText(/^Read at \d\d:\d\d:\d\d UTC$/);
   await page.screenshot({ path: `${SHOTS}/positions.png` });
   await page.getByRole("radio", { name: "By symbol" }).click();
   await expect(page.getByRole("table", { name: "Positions by symbol" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Positions by symbol" }).getByText("+500 USDT", { exact: true })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/positions-by-symbol.png` });
 
   // Halt from the top bar: it asks first, then the PC halts the account and the Live summary shows it.

@@ -55,6 +55,16 @@ const snapshot = (key: string, currency: string, equity: string, positions: unkn
 const BTC_POSITION = { symbol: "BTCUSDT", qty: "0.00120", avg_price: "97100.00", market_price: "97350.10", market_value: "116.82" };
 const ETH_POSITION = { symbol: "ETHUSDT", qty: "0.05000", avg_price: "3190.00", market_price: "3193.40", market_value: "159.67" };
 
+// The figures of Spec 33 section 10.3, as the PC writes them.
+const HELD = { mark_at: "2026-12-10T09:00:00Z", mark_source: "venue", average_source: "venue", unknown: {} };
+const BTC_GAIN = { ...BTC_POSITION, ...HELD, notional: "116.82", unrealized_pnl: "0.30012" };
+const ETH_LOSS = { ...ETH_POSITION, ...HELD, notional: "159.67", unrealized_pnl: "-20.5" };
+const NO_COST = { ...BTC_POSITION, ...HELD, symbol: "VIC", avg_price: "0", notional: "116.82", average_source: null, unrealized_pnl: null, unknown: { unrealized_pnl: "no_average_price", average_source: "no_average_price" } };
+const NO_PRICE = { ...BTC_POSITION, symbol: "FPT", market_price: null, market_value: null, average_source: "venue", notional: null, unrealized_pnl: null, mark_at: null, mark_source: null, unknown: { notional: "no_mark", unrealized_pnl: "no_mark", mark_at: "no_mark", mark_source: "no_mark" } };
+const day = (total: string | null, why?: string) => ({
+  date: "2026-12-10", timezone: "UTC", start: "2026-12-10T00:00:00Z", read_through: "2026-12-10T09:00:01Z", realized_pnl: "0", fees: "0", fees_included: true, total_pnl: total, symbols: [], unknown: why ? { total_pnl: why } : {},
+});
+
 const submitRow = (id: string, at: string, over: Record<string, unknown> = {}) => ({
   at, action: "submit", client_order_id: id, dry_run: false, sent: true,
   request: { client_order_id: id, symbol: "BTCUSDT", side: "BUY", type: "MARKET", qty: "0.3", limit_price: null },
@@ -267,16 +277,43 @@ describe("Live", () => {
     expect(count("connectors halt")).toBe(0);
   });
 
-  it("shows no profit figure: Day P&L reads Not available yet on every account, and nothing sums across currencies", async () => {
+  const gallery = async (partial: Partial<Pc>) => {
+    pc = freshPc(partial);
+    render(shell(<DeviceProvider value={PC}><TradingLive api={tradingApi} now={() => "2026-12-10T10:00:00Z"} navigate={() => undefined} onHalted={() => undefined} /></DeviceProvider>));
+    return within((await screen.findByText("Real profit today")).closest("li") as HTMLElement);
+  };
+  const dayOf = (key: string, currency: string, total: string | null, why?: string) => () => ok({ ...snapshot(key, currency, "1"), day: day(total, why) });
+
+  it("the kept gallery screen has the day of every account, and the real profit of the day for each currency over the live accounts", async () => {
+    const figure = await gallery({ accounts: [A, B, C, SB], snapshots: { "fake:a": dayOf("fake:a", "USD", "0.1"), "fake:b": dayOf("fake:b", "USD", "0.2"), "fake:c": dayOf("fake:c", "VND", "-4000"), "fake:sb": dayOf("fake:sb", "USD", "999") } });
+    // The sandbox account is test money: it is not in the sum.
+    expect(await figure.findByText("+0.3 USD · -4,000 VND")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Today/ })).toBeInTheDocument();
+    expect(within(rowOf("fake:c")).getByRole("button", { name: "-4,000 VND" })).toHaveAccessibleDescription("Trading day 2026-12-10, UTC");
+  });
+
+  it("the real profit of the day has no number when a live account was not read, or a part of it is not known", async () => {
+    const missing = await gallery({ accounts: [A, B], snapshots: { "fake:a": dayOf("fake:a", "USD", "0.1") } });
+    expect(await missing.findByText("Not all accounts could be read")).toBeInTheDocument();
+    expect(missing.getByText("-")).toBeInTheDocument();
+    cleanup();
+    const unknown = await gallery({ accounts: [A, B], snapshots: { "fake:a": dayOf("fake:a", "USD", "0.1"), "fake:b": dayOf("fake:b", "USD", null, "fills_not_complete") } });
+    expect(await unknown.findByText("Not every fill of the day is known")).toBeInTheDocument();
+    expect(unknown.getByText("- USD")).toBeInTheDocument();
+  });
+
+  it("reads a day the PC did not give as a dash on every account, and nothing sums across currencies", async () => {
     open("/live");
     await screen.findByRole("rowheader", headerOf("fake:a"));
     expect(screen.queryByText("Real profit today")).toBeNull();
     expect(screen.queryByText("Real money")).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Equity" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /^Day P&L/ })).toBeInTheDocument();
-    for (const key of ["fake:a", "fake:b", "fake:c", "fake:sb", "fake-otp:desk", "fake:stopped"]) {
-      expect(within(rowOf(key)).getByText("Not available yet")).toBeInTheDocument();
+    await waitFor(() => expect(within(rowOf("fake:c")).getByText("120,000,000 VND")).toBeInTheDocument());
+    for (const key of ["fake:a", "fake:b", "fake:c", "fake:sb", "fake:stopped"]) {
+      await waitFor(() => expect(within(rowOf(key)).getByRole("button", { name: "-" })).toHaveAccessibleDescription("The PC did not give this figure"));
     }
+    expect(screen.queryByText("Not available yet")).toBeNull();
   });
 
   it("never reads an account in status needs_auth, and says to sign in on the PC", async () => {
@@ -617,7 +654,7 @@ describe("Orders", () => {
 describe("Positions", () => {
   const table = (name: string) => within(screen.getByRole("table", { name }));
 
-  it("groups the positions by account with the venue's own figures; Unrealized P&L reads Not available yet, with no weight or total", async () => {
+  it("groups the positions by account with the venue's own figures; without the PC's profit it is a dash, with no weight", async () => {
     const gate = gateOf();
     open("/trading/positions", { hold: { "connectors accounts": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading positions" })).toBeInTheDocument();
@@ -631,8 +668,13 @@ describe("Positions", () => {
       expect(byAccount.queryByRole("columnheader", { name: header })).toBeNull();
     }
     expect(byAccount.getByRole("columnheader", { name: /^Unrealized P&L/ })).toBeInTheDocument();
-    // Three positions and two account rows.
-    expect(byAccount.getAllByText("Not available yet")).toHaveLength(5);
+    // An older vth gives no profit: three positions and two account rows.
+    const dashes = byAccount.getAllByRole("button", { name: "-" });
+    expect(dashes).toHaveLength(5);
+    for (const dash of dashes) {
+      expect(dash).toHaveAccessibleDescription("The PC did not give this figure");
+    }
+    expect(byAccount.queryByText("Not available yet")).toBeNull();
     expect(byAccount.getAllByText("116.82")).toHaveLength(2);
     // The account's own row has its value, in its currency.
     expect(byAccount.getByText("276.49 USD")).toBeInTheDocument();
@@ -642,6 +684,31 @@ describe("Positions", () => {
     expect(byAccount.getByRole("button", { name: "fake:a, 2 positions" })).toHaveAttribute("aria-expanded", "true");
     // fake:b is flat: it has no group.
     expect(byAccount.queryByRole("button", { name: /^fake:b,/ })).toBeNull();
+  });
+
+  it("shows the mark with its time and the profit with its sign, and says why a figure is missing", async () => {
+    open("/trading/positions", { snapshots: { ...freshPc().snapshots, "fake:a": () => ok(snapshot("fake:a", "USD", "0.1", [BTC_GAIN, ETH_LOSS])), "fake:c": () => ok(snapshot("fake:c", "VND", "1", [NO_COST, NO_PRICE])) } });
+    const row = async (symbol: string) => within((await screen.findByText(symbol)).closest("tr") as HTMLElement);
+    const btc = await row("BTCUSDT");
+    expect(btc.getByRole("button", { name: "97,350.10" })).toHaveAccessibleDescription("Read at 09:00:00 UTC");
+    expect(btc.getByText("+0.30012")).toHaveAttribute("data-tone", "success");
+    expect((await row("ETHUSDT")).getByText("-20.5")).toHaveAttribute("data-tone", "danger");
+    const group = within(screen.getByRole("button", { name: "fake:a, 2 positions" }).closest("tr") as HTMLElement);
+    expect(group.getByText("276.49 USD")).toBeInTheDocument();
+    expect(group.getByText("-20.19988 USD")).toHaveAttribute("data-tone", "danger");
+    const vic = await row("VIC");
+    expect(vic.getByText("Not given by the venue")).toBeInTheDocument();
+    expect(vic.getByRole("button", { name: "-" })).toHaveAccessibleDescription("The venue gives no average price");
+    const fpt = await row("FPT");
+    expect(fpt.getByText("97,100.00")).toBeInTheDocument();
+    for (const dash of fpt.getAllByRole("button", { name: "-" })) {
+      expect(dash).toHaveAccessibleDescription("The venue gave no price");
+    }
+    expect(fpt.getAllByRole("button", { name: "-" })).toHaveLength(2);
+    // A group with a part that is not known has no sum.
+    const other = within(screen.getByRole("button", { name: "fake:c, 2 positions" }).closest("tr") as HTMLElement);
+    expect(other.getByRole("button", { name: "-" })).toHaveAccessibleDescription("The venue gives no average price");
+    expect(other.queryByText(/116\.82/)).toBeNull();
   });
 
   it("closes an account's group and opens it again", async () => {
@@ -675,16 +742,22 @@ describe("Positions", () => {
     await waitFor(() => expect(screen.queryByText("fake:b could not be read")).toBeNull());
   });
 
-  it("adds the value up for each currency, counts the positions and accounts, and names the flat accounts", async () => {
-    open("/trading/positions");
+  it("adds the value and the profit up for each currency, counts the positions and accounts, and names the flat accounts", async () => {
+    const snapshots = { ...freshPc().snapshots, "fake:a": () => ok(snapshot("fake:a", "USD", "0.1", [BTC_GAIN, ETH_LOSS])), "fake:c": () => ok(snapshot("fake:c", "VND", "1", [{ ...BTC_GAIN, symbol: "VIC", unrealized_pnl: "40000" }])) };
+    open("/trading/positions", { accounts: [A, B, C, SB, HALTED], snapshots });
     await screen.findAllByText("0.00120");
-    expect(await screen.findByText("Value 276.49 USD · 116.82 VND. Each currency has its own total; they are never added.")).toBeInTheDocument();
+    expect(await screen.findByText("Value 276.49 USD · 116.82 VND · Unrealized P&L -20.19988 USD · +40,000 VND. Each currency has its own total; they are never added.")).toBeInTheDocument();
     expect(screen.getByText("3 positions, 2 accounts")).toBeInTheDocument();
     expect(await screen.findByText("No position: fake:b, fake:sb, fake:stopped")).toBeInTheDocument();
     cleanup();
+    // One account alone needs only its own read.
     open("/trading/positions?account=fake:a");
-    expect(await screen.findByText("Value 276.49 USD")).toBeInTheDocument();
+    expect(await screen.findByText("Value 276.49 USD · Unrealized P&L - USD (The PC did not give this figure)")).toBeInTheDocument();
     expect(screen.getByText("2 positions, 1 account")).toBeInTheDocument();
+    cleanup();
+    // An account that was not read may hold anything: no number for all of them.
+    open("/trading/positions", { snapshots });
+    expect(await screen.findByText("Value and unrealized P&L: Not all accounts could be read")).toBeInTheDocument();
   });
 
   it("has a row menu: close and open the rows of an account, and open its account", async () => {
@@ -713,15 +786,32 @@ describe("Positions", () => {
     const bySymbol = await screen.findByRole("table", { name: "Positions by symbol" });
     expect(pc.calls.find((argv) => argv[1] === "positions")).toEqual(["connectors", "positions", "--by", "symbol"]);
     expect(within(bySymbol).getByRole("columnheader", { name: /^Accounts/ })).toBeInTheDocument();
-    // No command gives a mark or a profit of a symbol over its accounts.
-    expect(within(bySymbol).getAllByText("Not available yet")).toHaveLength(4);
     expect(within(bySymbol).getAllByText("BTCUSDT")).toHaveLength(1);
     expect(within(bySymbol).getByText("1.00360")).toBeInTheDocument();
-    const mixed = within(bySymbol).getByText("mixed currencies");
-    expect(mixed.closest("[title]")).toHaveAttribute("title", "BTCUSDT is held in USD and VND. Money of two currencies is not added.");
+    // Its mark, its profit and its value.
+    const mixed = within(bySymbol).getAllByText("mixed currencies");
+    expect(mixed).toHaveLength(3);
+    expect(mixed[1]?.closest("[title]")).toHaveAttribute("title", "BTCUSDT is held in USD and VND. Money of two currencies is not added.");
     expect(within(bySymbol).queryByText(/350\.46/)).toBeNull();
     expect(within(bySymbol).getByText("159.67 USD")).toBeInTheDocument();
     expect(screen.getByText("4 positions, 3 accounts")).toBeInTheDocument();
+  });
+
+  it("by symbol shows the newest mark and the profit over the accounts, or why there is none", async () => {
+    const row = (symbol: string, over: Record<string, unknown>) => ({ symbol, currency: "USD", qty: "1", avg_price: "100", market_value: "110", notional: "110", market_price: "110", mark_at: "2026-12-10T09:00:00Z", unrealized_pnl: "10", unknown: {}, accounts: ["fake:a", "fake:c"], ...over });
+    const positions = [
+      row("BTCUSDT", {}),
+      row("ETHUSDT", { market_price: null, mark_at: null, unrealized_pnl: "-3", unknown: { market_price: "different_venues", mark_at: "different_venues" } }),
+      row("SOLUSDT", { unrealized_pnl: null, unknown: { unrealized_pnl: "no_average_price" } }),
+    ];
+    open("/trading/positions?by=symbol", { positions: () => ok({ by: "symbol", positions, errors: [] }) });
+    const of = async (symbol: string) => within((await screen.findByText(symbol)).closest("tr") as HTMLElement);
+    expect((await of("BTCUSDT")).getByRole("button", { name: "110" })).toHaveAccessibleDescription("Read at 09:00:00 UTC");
+    expect((await of("BTCUSDT")).getByText("+10 USD")).toHaveAttribute("data-tone", "success");
+    expect((await of("ETHUSDT")).getByRole("button", { name: "-" })).toHaveAccessibleDescription("The accounts are of more than one venue, so there is no one price");
+    expect((await of("ETHUSDT")).getByText("-3 USD")).toHaveAttribute("data-tone", "danger");
+    expect((await of("SOLUSDT")).getByText("Not given by the venue")).toBeInTheDocument();
+    expect((await of("SOLUSDT")).getByRole("button", { name: "-" })).toHaveAccessibleDescription("The venue gives no average price");
   });
 
   it("by symbol opens a symbol's accounts, each with its own figures, and an account opens its page", async () => {

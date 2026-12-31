@@ -21,6 +21,13 @@ On a venue without MARKET orders a live session passes ``order_style="limit_at_c
 intent is then a LIMIT day order at the close of the decision bar (``services.live_orders``,
 LIV-R21). Nothing else passes it, and ``live run`` keeps its MARKET orders (LIV-R23).
 
+A bar of a symbol with a bad price (NaN, infinite, zero or negative) is no decision price: the
+symbol counts as without a bar, the others are decided as on a bar without it, and a row of
+``rejected`` with the reason ``BAD_PRICE`` names the price.
+
+An account whose assignment is on paper sends no order, whatever the caller asks: every submit is
+a dry run and the decision is stored as one (Spec 40 section 10.6, LIV-R25).
+
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
 ids and the venue (or the persistent fake) answers ``duplicate: true``. A real run stops sending
@@ -31,7 +38,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
@@ -41,12 +48,12 @@ from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import data as data_service
 from vector_trading.services import strategy_run
-from vector_trading.services.paper import _iso, signal_bar
+from vector_trading.services.paper import SignalBar, _iso, load_priced, newest_bar, signal_bar
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import decide
+from vector_trading.services.strategies.choice import PAPER, Choice
 
 if TYPE_CHECKING:
     from vector_trading.services.live_orders import OrderStyle
@@ -106,13 +113,29 @@ class _Plan:
 
     ``run`` is ``None`` for an alpha. ``deferred`` is a switch that waits for a bar without an
     open order (Spec 40 section 10.2): the old version decides once more, or nothing does when
-    the account had none (``idle``). ``pending`` is the version that waits."""
+    the account had none (``idle``). ``pending`` is the version that waits. ``choice`` is the mode
+    and the symbols of the assignment that decides, ``None`` where none does. ``assigned``: the
+    account has an assignment, of any bar; without one it cannot be on paper."""
 
     run: strategy_run.VersionRun | None = None
     deferred: bool = False
     idle: bool = False
     pending: str | None = None
     bar: datetime | None = None
+    choice: Choice | None = None
+    assigned: bool = False
+
+    @property
+    def paper(self) -> bool:
+        return self.choice is not None and self.choice.paper
+
+    @property
+    def symbols(self) -> tuple[str, ...] | None:
+        return None if self.choice is None else self.choice.symbols
+
+    @property
+    def run_mode(self) -> str | None:
+        return None if self.choice is None else self.choice.mode
 
 
 def _reference_bar(settings: Settings, rows: list[dict[str, Any]]) -> datetime | None:
@@ -123,8 +146,7 @@ def _reference_bar(settings: Settings, rows: list[dict[str, Any]]) -> datetime |
             if row["strategy"] is None:
                 continue
             pins = strategy_db.version(conn, row["strategy"], row["version"])["pins"]
-            newest: datetime | None = data_service.load_panel(settings, pins["data"]["dataset"]).end
-            return newest
+            return newest_bar(*load_priced(settings, pins["data"]["dataset"]))
     return None
 
 
@@ -150,7 +172,9 @@ async def _plan(
 ) -> _Plan:
     """Who decides (Spec 40 sections 10.1 and 10.2): the version active at the decision bar,
     else the alpha. ``--alpha`` is refused on an account that has a version; ``--strategy`` may
-    name another version of a dry run, and must name the active one with ``--live``."""
+    name another version of a dry run, and must name the active one with ``--live``. The active
+    version runs in the mode and on the symbols of its assignment (section 10.6); a shadow run has
+    neither."""
     if alpha and strategy:
         raise ConfigError("give --alpha or --strategy, not both.")
     with strategy_db.connect(settings) as conn:
@@ -174,37 +198,41 @@ async def _plan(
             )
         run = strategy_run.load(settings, wanted)
         _refuse_with_version(run.name, asked)
-        return _Plan(run=run, bar=at)
+        slot = Choice.of(version)
+        own = named == run.name and (slot.paper or not dry_run)
+        return _Plan(run=run, bar=at, choice=slot if own else None, assigned=bool(rows))
     if version is None:
-        return _Plan()
+        return _Plan(assigned=True)
     name = f"{version['strategy']}@{version['version']}"
     if alpha:
         raise ConfigError(f"{key} runs {name}. Unassign it first, or assign a version.")
     _refuse_with_version(name, asked)
     index = state["rows"].index(active)
     before = state["rows"][index - 1] if index > 0 else None
+    choice = Choice.of(active)
+    if choice.paper:  # it sends nothing, so it waits for no order
+        return _Plan(strategy_run.load(settings, name), bar=at, choice=choice, assigned=True)
     with strategy_db.connect(settings) as conn:
         done = strategy_db.decisions_of(
             conn, key, (version["strategy"], version["version"]), dry_run=dry_run
         )
     fresh = not any(row["bar"] >= active["effective_from"] for row in done)
-    if fresh:
-        deferred = bool(await service.open_orders(key))
-    if deferred:
+    if fresh and await service.open_orders(key):
         old = None if before is None or before["strategy"] is None else before
-        if old is None:
-            return _Plan(deferred=True, idle=True, pending=name, bar=at)
+        if old is None or Choice.of(old).paper:  # a version on paper never sends
+            return _Plan(deferred=True, idle=True, pending=name, bar=at, choice=choice)
         run = strategy_run.load(settings, f"{old['strategy']}@{old['version']}")
-        return _Plan(run=run, deferred=True, pending=name, bar=at)
-    return _Plan(run=strategy_run.load(settings, name), bar=at)
+        return _Plan(run, True, False, name, at, Choice.of(old), assigned=True)
+    return _Plan(strategy_run.load(settings, name), bar=at, choice=choice, assigned=True)
 
 
 def _version_fields(
     plan: _Plan, members: Mapping[str, Mapping[str, float]] | None
 ) -> dict[str, Any]:
-    """The ``strategy``, ``members`` and ``switch_deferred`` of a report."""
+    """The ``strategy``, ``members``, ``switch_deferred`` and ``run_mode`` of a report."""
+    kept = {"switch_deferred": plan.deferred, "run_mode": plan.run_mode}
     if plan.run is None:
-        return {"strategy": None, "members": [], "switch_deferred": plan.deferred}
+        return {"strategy": None, "members": [], **kept}
     shown = [
         {
             "alpha": name,
@@ -220,7 +248,7 @@ def _version_fields(
             "pending": plan.pending,
         },
         "members": shown,
-        "switch_deferred": plan.deferred,
+        **kept,
     }
 
 
@@ -246,7 +274,7 @@ async def run_live(
 
     An account with a strategy version decides with it (Spec 40 section 10.1): ``alpha`` is
     refused on it, and ``strategy`` names a version for a shadow run (``dry_run``) or the
-    account's own with ``--live``.
+    account's own with ``--live``. On paper the run is a dry run whatever ``dry_run`` says.
 
     ``order_style`` is for the session runner only: ``limit_at_close`` sends LIMIT day orders at
     the close of the bar, and only through a service in demo-only mode (LIV-R21, LIV-R23)."""
@@ -299,6 +327,7 @@ async def run_live(
             bar=bar,
             max_order_value=max_order_value,
             max_orders_per_bar=max_orders_per_bar,
+            leave_out_bad=True,
         )
     else:
         decided = decide.signal_version(
@@ -309,6 +338,8 @@ async def run_live(
             bar=bar,
             max_order_value=max_order_value,
             max_orders_per_bar=max_orders_per_bar,
+            leave_out_bad=True,
+            symbols=plan.symbols,
         )
         signal, members, net = decided.signal, decided.members, decided.net
     interval = int(_core.panel_seconds(signal.interval))
@@ -325,7 +356,7 @@ async def run_live(
         listed = await service.instruments(reference.key)
     constraints = _constraints(listed)
     intents: list[dict[str, Any]] = []
-    rejected: list[dict[str, Any]] = []
+    rejected = _bad_rows(signal)
     accepted: list[tuple[OrderRequest, Decimal]] = []
     for index, intent in enumerate(signal.intents, start=1):
         symbol = str(intent["symbol"])
@@ -397,6 +428,9 @@ async def run_live(
         accepted.append((request, price))
     orders: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
+    # The bar that was decided may be newer than the one of the plan, so its row counts too.
+    if not dry_run and (plan.paper or _on_paper(settings, reference.key, signal.bar_end, plan)):
+        dry_run, plan = True, replace(plan, choice=Choice(PAPER, plan.symbols))
     for request, price in accepted:
         try:
             outcome = await service.submit(
@@ -469,6 +503,47 @@ async def run_live(
     }
 
 
+def _on_paper(settings: Settings, key: str, bar: datetime, plan: _Plan) -> bool:
+    return plan.assigned and Choice.of(strategy_db.in_force(settings, key, bar)).paper
+
+
+def _bad_rows(signal: SignalBar) -> list[dict[str, Any]]:
+    """A row of ``rejected`` for each symbol that has bars with a bad price: a person sees which
+    bars the decision left out. It is no order, so it has no id and no quantity."""
+    rows: list[dict[str, Any]] = []
+    for symbol, bars in sorted(signal.bad.items()):
+        problems = [
+            {
+                "field": name,
+                "message": (
+                    f"'{symbol}' has the {name} {price} at the decision bar: the symbol counts as "
+                    "without a bar and is not traded."
+                ),
+            }
+            for when, prices in bars
+            if when == signal.bar_end
+            for name, price in prices.items()
+        ]
+        earlier = [when for when, _ in bars if when < signal.bar_end]
+        if earlier:
+            text = (
+                f"{len(earlier)} earlier bar(s) of '{symbol}' have a bad price, the newest at "
+                f"{_iso(earlier[-1])}: the alpha did not see them."
+            )
+            problems.append({"field": "bars", "message": text})
+        rows.append(
+            {
+                "client_order_id": "",
+                "symbol": symbol,
+                "delta_qty": 0.0,
+                "reason": "BAD_PRICE",
+                "reference_price": None,
+                "problems": problems,
+            }
+        )
+    return rows
+
+
 def _limits(
     view: Mapping[str, Any], max_order_value: float, max_orders_per_bar: int
 ) -> dict[str, Any]:
@@ -506,5 +581,5 @@ def _idle(
         "orders": [],
         "errors": [],
         "at": _iso(now),
-        **_version_fields(_Plan(deferred=True, pending=plan.pending), None),
+        **_version_fields(_Plan(deferred=True, pending=plan.pending, choice=plan.choice), None),
     }

@@ -10,7 +10,8 @@ from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
 jobs_app = typer.Typer(
-    help="The jobs of the gateway: list, show, cancel, retry and import.", no_args_is_help=True
+    help="The jobs of the gateway: list, show, cancel, retry, import and places.",
+    no_args_is_help=True,
 )
 
 #: The states a person may retry from.
@@ -124,6 +125,43 @@ def _record(job: dict[str, Any]) -> str:
     return render.record(pairs)
 
 
+def _places_text(data: dict[str, Any]) -> str:
+    needs, main = data["needs"], data["main"]
+    pairs: list[tuple[str, Any]] = [
+        ("Job", needs["kind"]),
+        ("Main", f"{main['name']} ({main['id']})"),
+        ("Datasets", ", ".join(d["id"] for d in needs["datasets"]) or "none"),
+        ("Plugins", ", ".join(f"{p['name']} {p['version']}" for p in needs["plugins"]) or "none"),
+    ]
+    if needs["needs_login"]:
+        return render.join(render.record(pairs), "It may need a login: it runs on the main only.")
+    if not data["workers"]:
+        return render.join(render.record(pairs), "No workers: it runs on the main.")
+    rows = [
+        {
+            "name": w["name"],
+            "id": w["id"],
+            "state": w["state"],
+            "fits": "not checked" if w["ok"] is None else "yes" if w["ok"] else "no",
+            "send": ", ".join(w["send"]) or "-",
+            "reason": "; ".join(w["reasons"]) or w["reason"] or "-",
+        }
+        for w in data["workers"]
+    ]
+    table = render.table(
+        rows,
+        [
+            ("name", "Worker", "l"),
+            ("id", "Node", "l"),
+            ("state", "State", "l"),
+            ("fits", "Can run it", "l"),
+            ("send", "Main sends", "l"),
+            ("reason", "Reason", "l"),
+        ],
+    )
+    return render.join(render.record(pairs), table)
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(jobs_app, name="jobs")
 
@@ -218,6 +256,26 @@ def add(app: typer.Typer) -> None:
             return render.join(_record(job), "\n".join(shown) if shown else "No log lines.")
 
         return Result("vt.jobs.show.v1", data, text)
+
+    @cmd(jobs_app, "places", "vt.jobs.places.v1", group="jobs")
+    def places_cmd(
+        env: Env,
+        kind: Annotated[str, typer.Argument(help="The job to start: setup, optimize or download.")],
+        alpha: Annotated[
+            str | None, typer.Option("--alpha", help="The alpha of a setup or an optimization.")
+        ] = None,
+        dataset: Annotated[
+            str | None,
+            typer.Option(
+                "--dataset", help="The dataset the start names; for a download, the one it writes."
+            ),
+        ] = None,
+    ) -> Result:
+        """What a job needs and which worker has it, asked now. Starts, sends and stores no job."""
+        from vector_trading.services.dispatch.places import places
+
+        data = places(env.settings, kind, alpha, dataset)
+        return Result("vt.jobs.places.v1", data, lambda: _places_text(data))
 
     @cmd(jobs_app, "cancel", "vt.jobs.cancel.v1", group="jobs")
     def cancel_cmd(

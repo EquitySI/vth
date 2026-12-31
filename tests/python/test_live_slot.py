@@ -27,6 +27,7 @@ from test_strategy_assign import (
 )
 from typer.testing import CliRunner
 
+from vector_trading.cli.commands import live_slot
 from vector_trading.cli.main import app
 from vector_trading.services.strategies import db, slot
 
@@ -112,6 +113,7 @@ def test_a_change_waiting_for_its_bar_is_pending(home: Any) -> None:
     assert document["slot"]["strategy"] == "blend@1"
     assert document["pending"] == {
         "strategy": "other", "version": 1, "effective_from": db.stamp(NOW + timedelta(hours=12)),
+        "run_mode": "live", "picked": None,
     }  # fmt: skip
 
 
@@ -216,14 +218,88 @@ def test_an_alpha_choice_is_its_one_member_version_or_none_saved(home: Any) -> N
 def test_each_choice_targets_the_symbols_of_the_dataset_its_version_pins(home: Any) -> None:
     held = list(symbols_of(home))
     strategies = read(home, fake(home), source="strategy")["choices"]
-    assert held and all(c["targets"] == {"mode": "fixed", "symbols": held, "futures": False}
-                        for c in strategies)  # fmt: skip
+    assert held and {c["name"]: c["targets"] for c in strategies} == {
+        name: {"mode": mode, "symbols": held, "futures": False}
+        for name, mode in (("blend", "fixed"), ("other", "fixed"), ("solo", "pick"))
+    }
     alphas = read(home, fake(home), source="alpha", alphas=lambda: ["fit_trend", "fit_dip"])
     assert choice(alphas, "fit_trend")["targets"]["symbols"] == held
     assert choice(alphas, "fit_dip")["targets"]["symbols"] == [], "no version: no target"
     ctx = SimpleNamespace(settings=home)
-    gone = slot._targets(ctx, {"data": {"dataset": "not_here"}}, {})  # type: ignore[arg-type]
-    assert gone["symbols"] == [], "a dataset not on this machine gives none"
+    with db.connect(home) as conn:
+        pins = db.version(conn, "solo", 1)["pins"]
+        gone = slot._targets(ctx, conn, {**pins, "data": {"dataset": "not_here"}}, {})  # type: ignore[arg-type]
+        future = {"content": {**pins["profile"]["content"], "kind": "future"}}
+        there = slot._targets(ctx, conn, {**pins, "profile": future}, {})  # type: ignore[arg-type]
+    assert gone == {"mode": "fixed", "symbols": [], "futures": False}, "no data here: no choice"
+    assert there == {"mode": "pick", "symbols": held, "futures": True}
+
+
+# -- Paper or Live, and the symbol (Spec 40 section 10.6) -----------------------------------------
+
+
+def test_a_slot_says_its_mode_and_its_symbol(home: Any) -> None:
+    first = symbols_of(home)[0]
+    base.ran(home, "fake:main", (4, "solo@1", "paper", [first]))
+    base.decisions(home, "fake:main", "solo@1", 2, dry_run=True)
+
+    document = read(home, fake(home))
+
+    shown = document["slot"]
+    assert (shown["run_mode"], shown["picked"], shown["mode"]) == ("paper", [first], "paper")
+    assert shown["last_signal"] is not None  # its decisions are dry runs
+    assert shown["record"]["preview_id"] == "ap_seed"
+
+
+def test_a_slot_of_before_the_choice_runs_live_on_every_symbol(home: Any) -> None:
+    assigned(home, "fake:main", "blend@1", NOW - timedelta(days=3))
+    base.decisions(home, "fake:main", "blend@1", 2, dry_run=True)
+
+    shown = read(home, fake(home))["slot"]
+
+    assert (shown["run_mode"], shown["picked"]) == ("live", None)
+    assert shown["last_signal"] is None  # a shadow run is not a decision of the slot
+
+
+def test_a_change_of_the_mode_alone_can_be_rolled_back_and_waits_for_its_bar(home: Any) -> None:
+    base.ran(home, "fake:main", (4, "solo@1", "paper", None), (2, "solo@1", "live", None))
+    assert read(home, fake(home))["slot"]["can_roll_back"] is True
+    base.ran(home, "fake:main", (-1, "solo@1", "paper", None))
+
+    pending = read(home, fake(home))["pending"]
+
+    assert (pending["strategy"], pending["run_mode"]) == ("solo", "paper")
+
+
+def test_an_unassign_that_waits_has_no_mode(home: Any) -> None:
+    assigned(home, "fake:main", "blend@1", NOW - timedelta(days=3))
+    since = db.stamp(NOW + timedelta(hours=12))
+    with db.connect(home) as conn:
+        db.add_assignment(conn, "fake:main", "unassign", None, since, "ap_x", [], "terminal:t",
+                          db.stamp(NOW))  # fmt: skip
+
+    assert read(home, fake(home))["pending"] == {
+        "strategy": None, "version": None, "effective_from": since, "run_mode": None,
+        "picked": None,
+    }  # fmt: skip
+
+
+def test_the_modes_say_why_live_is_refused(home: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    base.venue_double.serve(monkeypatch, *base.venue_double.CLASSES.values())
+    demo = read(home, fake(home, connector="binance-demo"))["modes"]
+    real = read(home, fake(home, environment="LIVE", connector="binance"))["modes"]
+
+    assert demo == [{"mode": mode, "available": True, "reason": None} for mode in ("paper", "live")]
+    assert real[0] == {"mode": "paper", "available": True, "reason": None}
+    assert (real[1]["mode"], real[1]["available"]) == ("live", False)
+    assert "is not proved to be a demo account" in real[1]["reason"]
+
+
+def test_a_portfolio_gives_its_reason_and_no_choice(home: Any) -> None:
+    document = read(home, fake(home), source="portfolio")
+
+    assert document["choices"] == [] and document["source"] == "portfolio"
+    assert document["sources"][2]["reason"] == slot.PORTFOLIO_LATER
 
 
 # -- it only reads, and no path skips the gates ---------------------------------------------------
@@ -262,6 +338,19 @@ def test_live_slot_takes_no_option_that_changes_the_account(
     assert out.exit_code == 2 and "No such option" in out.output
 
 
-def test_live_slot_refuses_a_portfolio_choice(vth: Callable[..., Any]) -> None:
-    out = vth("live", "slot", "binance:main", "--choices", "portfolio", "--json")
-    assert out.exit_code == 1 and "a portfolio cannot be chosen yet" in out.stdout
+def test_live_slot_refuses_a_source_nobody_knows(vth: Callable[..., Any]) -> None:
+    out = vth("live", "slot", "binance:main", "--choices", "basket", "--json")
+    assert out.exit_code == 1
+    assert "--choices takes alpha or strategy or portfolio." in out.stdout
+
+
+def test_the_text_of_a_slot_says_whether_it_sends(home: Any) -> None:
+    first = symbols_of(home)[0]
+    base.ran(home, "fake:main", (4, "solo@1", "paper", [first]), (-1, "solo@1", "live", None))
+
+    lines = live_slot._text(read(home, fake(home))).splitlines()
+
+    assert any(
+        "mode" in line and f"paper: no order is sent, {first} only" in line for line in lines
+    )
+    assert any("next" in line and "solo@1, live, from 2024-09-11" in line for line in lines)

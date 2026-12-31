@@ -1,6 +1,7 @@
 """``strategies``: several alphas traded as one, with numbered versions (Spec 40 section 11)."""
 
 import getpass
+import shlex
 from collections.abc import Mapping
 from typing import Annotated, Any
 
@@ -185,7 +186,11 @@ def _assign_text(document: Mapping[str, Any], again: str) -> str:
     do next. ``again`` is the command that confirms it."""
 
     def name(ref: Mapping[str, Any] | None) -> str:
-        return "no version" if ref is None else f"{ref['strategy']}@{ref['version']}"
+        if ref is None:
+            return "no version"
+        mode = "" if ref["run_mode"] is None else f" {ref['run_mode']}"
+        picked = "" if ref["symbols"] is None else f" with {', '.join(ref['symbols'])}"
+        return f"{ref['strategy']}@{ref['version']}{mode}{picked}"
 
     head = render.record(
         [
@@ -213,10 +218,11 @@ def _assign_text(document: Mapping[str, Any], again: str) -> str:
         ],
     )
     if document["confirmed"]:
+        paper = document["to"] is not None and document["to"]["run_mode"] == "paper"
         done = (
             f"Recorded by {document['confirmed']['by']} at {document['confirmed']['at']}. "
             f"The account decides with its new version from {document['effective_from']}; "
-            "no order was sent."
+            f"no order was sent{', and none is sent while it runs on paper' if paper else ''}."
         )
     elif document["ok"]:
         done = (
@@ -442,12 +448,14 @@ def add(app: typer.Typer) -> None:
 
         document = versions.history(env.settings, account, limit)
         text = render.table(
-            document["items"],
+            [{**row, "symbols": ", ".join(row["symbols"] or ())} for row in document["items"]],
             [
                 ("at", "At", "l"),
                 ("action", "Action", "l"),
                 ("strategy", "Strategy", "l"),
                 ("version", "Version", "r"),
+                ("run_mode", "Mode", "l"),
+                ("symbols", "Symbols", "l"),
                 ("effective_from", "From", "l"),
                 ("by", "By", "l"),
             ],
@@ -475,20 +483,41 @@ def add(app: typer.Typer) -> None:
         rollback: Annotated[
             bool, typer.Option("--rollback", help="Assign the version before the current one.")
         ] = False,
+        mode: Annotated[
+            str | None,
+            typer.Option(
+                "--mode",
+                help="paper: decide on every bar and send no order. live: send orders, on a demo "
+                "account only. Without it the version sends its orders.",
+            ),
+        ] = None,
+        symbol: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--symbol",
+                help="Trade only this symbol (repeatable), for a version that leaves it open.",
+            ),
+        ] = None,
         confirm: Annotated[
             str | None,
             typer.Option("--confirm", help="Record the change a preview showed (its preview_id)."),
         ] = None,
     ) -> Result:
-        """Preview giving an account a strategy version; with --confirm, record the change."""
+        """Preview giving an account a strategy version; with --confirm, record the change.
+
+        --mode and --symbol are part of the preview: give --confirm the same ones."""
         from vector_trading.services.strategies.assign import ASSIGN, ROLLBACK, Target
         from vector_trading.services.strategies.errors import invalid
 
         if (version is None) == (not rollback):
             raise invalid([("version", "give one of NAME@V or --rollback.")])
-        target = Target(ROLLBACK) if rollback else Target(ASSIGN, version)
+        action, symbols = ROLLBACK if rollback else ASSIGN, tuple(symbol) if symbol else None
+        target = Target(action, version, mode, symbols)
         document = _change(env, account, target, confirm)
-        again = f"vth strategies assign {account} " + ("--rollback" if rollback else str(version))
+        words = [account, "--rollback" if rollback else str(version)]
+        words += ["--mode", mode] if mode else []
+        words += [word for name in symbols or () for word in ("--symbol", name)]
+        again = f"vth strategies assign {shlex.join(words)}"
         return Result("vt.strategies.assign.v1", document, _assign_text(document, again))
 
     @cmd(strategies_app, "unassign", "vt.strategies.assign.v1", group="strategies")

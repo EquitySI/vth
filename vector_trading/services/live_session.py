@@ -28,6 +28,10 @@ When the process of a session dies, or the PC restarts, the lock is free and the
 still says ``running``: ``live status`` reports ``waiting`` with the reason ``RESTART``, until
 ``services.live_supervisor`` starts the process again with ``start(..., comeback=True)``. That one
 goes on with the standing request.
+
+A bar of a symbol with a bad price (NaN, infinite, zero or negative) counts as missing: the other
+symbols are decided without it, and the ``reason`` of the bar names the price. When no symbol has a
+good price at a bar, the bar is skipped before its claim. An older bar never takes its place.
 """
 
 from __future__ import annotations
@@ -46,8 +50,7 @@ from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import data as data_service
-from vector_trading.services import live, live_orders
+from vector_trading.services import live, live_choice, live_orders
 from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     CLOCK,
@@ -81,7 +84,14 @@ from vector_trading.services.live_wait import (
     take_lock,
 )
 from vector_trading.services.live_wait import Ended as _Ended
-from vector_trading.services.paper import DatasetFeed, _iso, _parse
+from vector_trading.services.paper import (
+    DatasetFeed,
+    _iso,
+    _parse,
+    load_priced,
+    newest_bar,
+    only_bad,
+)
 from vector_trading.services.settings import Settings
 
 __all__ = [
@@ -103,9 +113,16 @@ __all__ = [
 _ACKED: Final = frozenset({"PENDING", "NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED"})
 #: This many bars in a row whose orders were refused, or that took too long, end the session.
 MAX_FAILURES: Final = 3
+#: A bar names this many of its bad prices, and the number of the rest.
+_NAMED: Final = 3
 
 
 # -- the runner ------------------------------------------------------------------------------------
+
+
+def _some(what: str, named: list[str]) -> str:
+    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    return f"{what}: {'; '.join(named[:_NAMED])}{more}"
 
 
 def check_options(options: Options) -> None:
@@ -204,19 +221,10 @@ class _Runner(Waiting):
             raise SessionRefused(HALTED, self._halted())
         self.style = live_orders.style_of(document)
         now = self.clock()
-        proved = make_plan(self.settings, self.ref.key, self.options, now)
-        if plan is None:
-            plan = proved
-        elif (proved.strategy, proved.alpha, proved.dataset) != (
-            plan.strategy,
-            plan.alpha,
-            plan.dataset,
-        ):
-            raise ConfigError(
-                f"account '{self.ref.key}' does not run what its session was started with any "
-                "more. Start it again. Nothing was started."
-            )
-        panel = data_service.load_panel(self.settings, plan.dataset)
+        key = self.ref.key
+        proved = live_choice.plan_of(self.settings, key, self.options, now, make_plan)
+        plan = live_choice.going_on(plan, proved, key)
+        panel, _ = load_priced(self.settings, plan.dataset)
         self.interval = timedelta(seconds=int(_core.panel_seconds(panel.interval)))
         feed = DatasetFeed(
             self.settings, plan.dataset, follow=True, poll=self.options.poll, sleep=self._pause
@@ -292,18 +300,18 @@ class _Runner(Waiting):
         if bar > self.clock() + CLOCK_SLACK:
             raise _Ended(CLOCK, f"bar {_iso(bar)} is later than the clock of this PC.")
         if (late := self._late(bar, plan)) is not None:
-            return self._skip(bar, late)
+            return self._skip(bar, late, plan)
         if self.style == "limit_at_close" and not live_orders.clear(self):
-            return self._skip(bar, live_orders.STILL_OPEN)
+            return self._skip(bar, live_orders.STILL_OPEN, plan)
         self.signed = self.ready(account=True)
         if (late := self._late(bar, plan)) is not None:  # time passed while it waited
-            return self._skip(bar, late)
+            return self._skip(bar, late, plan)
         # The claim is on disk before anything is decided: a crash from here on leaves a bar
         # that no later session decides, and nothing of it is repeated.
         self._note(bar, "deciding")
         kind, value = self._decide(bar, plan)
         if kind == "report":
-            self._report(bar, value)
+            self._report(bar, value, plan)
         else:
             self._raised(bar, value)
 
@@ -311,18 +319,22 @@ class _Runner(Waiting):
         """Why ``bar`` is not decided any more; ``None`` when it may be (LIV-R15)."""
         if self.missed is not None and bar <= self.missed:
             return "it closed without a sign-in"
-        newest = data_service.load_panel(self.settings, plan.dataset).end
+        panel, bad = load_priced(self.settings, plan.dataset)
+        newest = newest_bar(panel, bad)
         if newest is not None and newest > bar:
             return "a newer bar is there"
         if self.clock() - bar > 2 * self.interval:
             return "it is older than two bars"
         if self._handed_over(bar):
             return "an order of it was already sent"
+        if prices := only_bad(panel, bad, bar):
+            return _some("no symbol has a good price at it", prices)
         return None
 
-    def _skip(self, bar: datetime, reason: str) -> None:
+    def _skip(self, bar: datetime, reason: str, plan: Plan) -> None:
         self.state["counts"]["skipped"] += 1
         self._note(bar, "skipped", reason)
+        live_choice.require_same(self.settings, self.ref.key, plan, bar)
 
     def _handed_over(self, bar: datetime) -> bool:
         """Whether the send journal holds an id of this bar, from any session or ``live run``."""
@@ -331,9 +343,11 @@ class _Runner(Waiting):
 
     # -- one bar --
 
-    def _before_send(self, bar: datetime | None, over: threading.Event) -> bool:
+    def _before_send(
+        self, bar: datetime | None, over: threading.Event, plan: Plan | None = None
+    ) -> bool:
         """The last look before an order leaves: ``True`` or an error, and nothing is sent. Without
-        a ``bar`` it is the look before a cancel, which does not get too old.
+        a ``bar`` it is the look before a cancel, which does not get too old and has no ``plan``.
 
         The service calls it before the send journal line and ``SendGate`` when the order leaves.
         It raises nothing but ``SessionRefused``, which the service records as a refusal.
@@ -346,6 +360,10 @@ class _Runner(Waiting):
             self._account()
             if bar is not None and self.clock() - bar > 2 * self.interval:
                 raise SessionRefused(CLOCK, f"bar {_iso(bar)} is too old now. Nothing was sent.")
+            if bar is not None and plan is not None:
+                other = live_choice.changed(self.settings, self.ref.key, plan, bar)
+                if other is not None:
+                    raise SessionRefused(ERROR, other)
         except SessionRefused:
             raise
         except Exception as exc:
@@ -365,7 +383,7 @@ class _Runner(Waiting):
         """
 
         async def work(call: Call) -> dict[str, Any]:
-            async with self.connect(lambda: self._before_send(bar, call.left)) as service:
+            async with self.connect(lambda: self._before_send(bar, call.left, plan)) as service:
                 self._proved(service)
                 return await live.run_live(
                     self.settings,
@@ -374,17 +392,21 @@ class _Runner(Waiting):
                     alpha=plan.alpha,
                     dataset=plan.dataset if plan.alpha else None,
                     profile=plan.profile,
-                    params=plan.params,
+                    params=plan.params if plan.alpha else None,
                     risk=plan.risk,
                     strategy=plan.strategy,
                     bar=bar,
                     max_order_value=self.options.max_order_value,
                     max_orders_per_bar=self.options.max_orders_per_bar,
-                    dry_run=False,
+                    dry_run=not live_choice.sends(plan),
                     clock=self.clock,
                     order_style=self.style,
                 )
 
+        try:
+            live_choice.require_same(self.settings, self.ref.key, plan, bar)
+        except Exception as exc:
+            return "error", exc
         deadline = self.monotonic() + self.options.bar_timeout
         call = Call(work, "live-bar")
         asked = False
@@ -410,16 +432,14 @@ class _Runner(Waiting):
         )
         raise _Ended(STOPPED, f"{cut} {rest}")
 
-    def _report(self, bar: datetime, report: Any) -> None:
+    def _report(self, bar: datetime, report: Any, plan: Plan) -> None:
         """Read the report of the bar; end the session on what cannot be classified."""
         try:
             orders, errors = report["orders"], report["errors"]
             codes = [str(error["code"]) for error in errors]
-            known = (
-                report["bar"] == _iso(bar)
-                and report["account"] == self.ref.key
-                and report["dry_run"] is False
-                and all(order["status"] in _ACKED | {"REJECTED"} for order in orders)
+            sent = orders if live_choice.sends(plan) else []  # on paper no order was sent
+            known = live_choice.is_report(report, self.ref.key, plan, bar) and all(
+                order["status"] in _ACKED | {"REJECTED"} for order in sent
             )
         except (KeyError, TypeError):
             known = False
@@ -429,12 +449,18 @@ class _Runner(Waiting):
                 ERROR, self._why(self._sent(bar), "the answer of the bar cannot be read"), "REPORT"
             )
         counts = self.state["counts"]
-        counts["orders"] += len(orders)
+        counts["orders"] += len(sent)
         counts["errors"] += len(errors)
         if not errors:
             self.failures = 0
             counts["decided"] += 1
-            return self._note(bar, "done")
+            left_out = [
+                problem["message"]
+                for row in report.get("rejected", ())
+                if row.get("reason") == "BAD_PRICE"
+                for problem in row["problems"]
+            ]
+            return self._note(bar, "done", _some("bad price", left_out) if left_out else None)
         first = errors[0]
         code, said, details = codes[0], str(first.get("message", "")), first.get("details") or {}
         if not self._goes_on(bar, code, said, details):

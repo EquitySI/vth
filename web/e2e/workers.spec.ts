@@ -7,7 +7,7 @@ import { cli } from "./cli";
  * main with no worker shows the main's row and Add worker, and the page knows it is the main's console from `nodes self`;
  * Add worker walks the steps (the worker's console, the three fields) and its Check (`nodes add --check`) to a closed
  * loopback port says the worker cannot be reached, stores nothing and keeps the fields; a download placed with
- * `--on main` is a job of the Jobs list, filtered at the main, and its own page with its log. The
+ * `--on main` is a job of the Jobs list, filtered at the main, and its own page with its log; Run on asks `jobs places`. The
  * server's web requests go to the closed port of scripts/web_e2e.py, and the only worker address typed is a closed
  * loopback port, so nothing leaves this computer. Screenshots go to `test-results/workers/`.
  */
@@ -129,4 +129,18 @@ test("a download placed on the main is a job of the Jobs list and has its own pa
   await expect(page.getByText("It ran on the main itself", { exact: false })).toBeVisible();
   expect(sent).toContainEqual(["jobs", "list", "--limit", "200", "--worker", "main"]);
   expect(sent.some((argv) => argv[0] === "jobs" && argv[1] === "show" && argv.includes("--log"))).toBe(true);
+});
+
+test("Run on with no worker: the job runs on the main; a download that needs a login has no worker to choose", async ({ page }) => {
+  const sent = recordCommands(page);
+  await page.goto("/research/alphas/sample_momentum?tab=setup");
+  await page.getByRole("combobox", { name: "Dataset" }).click({ timeout: 60_000 });
+  await page.getByRole("option", { name: "sample_panel" }).click();
+  await expect(page.getByText("No workers: this runs on the main.")).toBeVisible({ timeout: 30_000 });
+  expect(sent).toContainEqual(["jobs", "places", "setup", "--alpha", "sample_momentum", "--dataset", "sample_panel"]);
+  await page.goto("/research/datasets/download?dataset=binance_spot_1d");
+  await expect(page.getByText("Stays on this main: this download needs your broker login. No credential leaves the main.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("combobox", { name: /Run on/ })).toHaveCount(0);
+  expect(sent).toContainEqual(["jobs", "places", "download", "--dataset", "binance_spot_1d"]);
+  expect(sent.filter((argv) => argv[0] === "nodes" && argv[1] === "ready")).toEqual([]);
 });

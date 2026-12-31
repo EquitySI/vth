@@ -63,6 +63,9 @@ export interface Run {
   /** The worker a main sent the run to and the job that brought it back (`runs show`'s `ran_on`); left out or
    * null for a run the main ran itself. */
   ran_on?: RanOn | null | undefined;
+  /** Whether the zone of the period's end is known (`runs show`'s `end_zone`); null or left out when there is
+   * nothing to say. */
+  end_zone?: "known" | "unknown" | null | undefined;
 }
 
 export interface RanOn {

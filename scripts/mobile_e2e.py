@@ -841,7 +841,7 @@ def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
         not listed
         or listed.get("kind") != "live_halted"
         or listed.get("ref") != E2E_ACCOUNT_KEY
-        or listed.get("link") != f"/connectors?account={E2E_ACCOUNT_KEY}"
+        or listed.get("link") != f"/live/accounts?account={E2E_ACCOUNT_KEY}"
     ):
         raise E2EFailure(f"the runner did not find the halt alert first: {listed}")
     read = milestones.get("alerts_read")

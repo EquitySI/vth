@@ -30,7 +30,8 @@ Every command takes `--json` (one `{"ok", "schema", "data"}` envelope), `--home`
 | `resume <id>:<account>` | Remove the halt file | `vt.connectors.change.v1` |
 | `remove <id>:<account> [--yes]` | Delete the stored credentials; the order audit and a halt file stay | `vt.connectors.change.v1` |
 | `doctor <id>:<account>` | Fields, session, the venue's checks, halt, live guard; exit 3 when one fails | `vt.connectors.doctor.v1` |
-| `account <id>:<account>` | Cash, equity, buying power, positions | `vt.connectors.account.v1` |
+| `account <id>:<account> [--day]` | Cash, equity, buying power, positions with their unrealized profit; `--day` adds the profit and loss of the trading day ([section 8](#8-profit-and-loss)) | `vt.connectors.account.v1` |
+| `positions [--by account\|symbol]` | The positions of every account, or their sum by symbol and currency | `vt.connectors.positions.v1` |
 | `instruments <id>[:<account>] [--search TEXT]` | Instruments and constraints; a static source needs no account | `vt.connectors.instruments.v1` |
 | `submit <id>:<account> --order FILE\|- [--live] [--reference-price P]` | Check the live guard; send only with `--live` | `vt.connectors.order.v1` |
 | `cancel <id>:<account> --client-order-id ID` | Cancel one open order (allowed while halted) | `vt.connectors.change.v1` |
@@ -490,3 +491,26 @@ An event holds no amount, symbol, order id or account number. Read the part with
 - **What it sends.** One WebSocket to the stream host that the connector names: the sign-in, the names of the
   channels and pings.
 - The phone and the bots cannot run it.
+
+## 8. Profit and loss
+
+`vth connectors account <id>:<account>` shows the notional and the unrealized profit of each position and of the
+account. With `--day` it also reads the account's fills and shows what the trading day brought: the
+realized profit, the fees and the total. The day starts at 00:00 in Vietnam for DNSE and at 00:00 UTC elsewhere.
+
+vth never guesses a figure. One that it cannot know is `-` with the reason in brackets (`null` in
+`--json`, with the reason under `unknown`):
+
+| Reason | What it means |
+|---|---|
+| `no_average_price` | The venue gives no average price. Binance, OKX, Bybit and SSI are not read for one |
+| `open_at_day_start` | You held the symbol when the day began, and vth has no price of that moment |
+| `fills_not_complete` | vth does not have every fill of the day. Binance fills are never known to be complete |
+| `older_position` | You closed a position from before the fills that vth has, so its cost is not known |
+| `other_currency`, `fee_in_asset` | A fee or a trade was paid in something other than the account's currency |
+| `no_mark`, `bad_mark`, `stale_mark` | The venue gave no usable price, or an old one |
+| `other_value` | The venue's value is not quantity times price, as with a contract multiplier |
+| `moving` | A fill came while vth was reading. Run the command again |
+| `different_venues` | `positions --by symbol` only: the accounts are of more than one venue, so there is no one price |
+
+These commands only read. `--day` cannot be used from the phone.

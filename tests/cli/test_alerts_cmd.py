@@ -174,7 +174,7 @@ def test_a_backtest_leaves_an_alert_the_commands_show(pbt: Callable[..., Any], h
     assert (item["kind"], item["ref"], item["link"]) == (
         "run_finished",
         run_id,
-        f"/runs/{run_id}",
+        f"/research/runs/{run_id}",
     )
 
 

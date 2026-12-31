@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -146,16 +146,25 @@ def add_version(
 
 def assignments(conn: sqlite3.Connection, account: str, limit: int) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT action, strategy, version, effective_from, preview_id, gates_json, by, at "
-        "FROM account_assignments WHERE account = ? ORDER BY seq DESC LIMIT ?",
+        "SELECT action, strategy, version, run_mode, symbols_json, effective_from, preview_id, "
+        "gates_json, by, at FROM account_assignments WHERE account = ? ORDER BY seq DESC LIMIT ?",
         (account, limit),
     ).fetchall()
     out = []
     for row in rows:
-        item = dict(row)
+        item = _chosen(row)
         item["gates"] = json.loads(item.pop("gates_json"))
         out.append(item)
     return out
+
+
+def _chosen(row: sqlite3.Row) -> dict[str, Any]:
+    """An assignment with its ``run_mode`` and ``symbols``. A file that no vth has upgraded yet has
+    no column for them, and every row of it is from before the choice."""
+    item = {"run_mode": None, **dict(row)}
+    symbols = item.pop("symbols_json", None)
+    item["symbols"] = None if symbols is None else json.loads(symbols)
+    return item
 
 
 def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
@@ -164,13 +173,12 @@ def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
     the newest one after it, or ``None``; and ``current``, the newest row of all, which a roll
     back undoes. A row of an unassign has no strategy: the account runs none."""
     rows = conn.execute(
-        "SELECT seq, action, strategy, version, effective_from FROM account_assignments "
-        "WHERE account = ? ORDER BY seq",
-        (account,),
+        "SELECT * FROM account_assignments WHERE account = ? ORDER BY seq", (account,)
     ).fetchall()
-    active = [row for row in rows if row["effective_from"] <= at]
-    pending = [row for row in rows if row["effective_from"] > at]
-    found = [dict(row) for row in rows]
+    keep = ("seq", "action", "strategy", "version", "effective_from", "run_mode", "symbols")
+    found = [{key: row[key] for key in keep} for row in map(_chosen, rows)]
+    active = [row for row in found if row["effective_from"] <= at]
+    pending = [row for row in found if row["effective_from"] > at]
     return {
         "active": dict(active[-1]) if active else None,
         "pending": dict(pending[-1]) if pending else None,
@@ -178,6 +186,22 @@ def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
         "current": found[-1] if found else None,
         "rows": found,
     }
+
+
+def in_force(settings: Settings, account: str, at: datetime) -> dict[str, Any] | None:
+    """The row of ``account`` in force at the decision bar ``at``, for the look right before an
+    order leaves. It only reads: it takes no write lock and upgrades nothing, so a busy home does
+    not hold up an order. An error is raised, never read as "no row"."""
+    if not settings.db_path.exists():
+        return None
+    uri = f"{settings.db_path.resolve().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
+        conn.row_factory = sqlite3.Row
+        table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_assignments'"
+        if conn.execute(table).fetchone() is None:
+            return None
+        found: dict[str, Any] | None = assigned(conn, account, stamp(at))["active"]
+        return found
 
 
 def add_assignment(
@@ -190,14 +214,18 @@ def add_assignment(
     gates: list[dict[str, Any]],
     by: str,
     at: str,
+    *,
+    run_mode: str | None = None,
+    symbols: Sequence[str] | None = None,
 ) -> None:
     """Insert one change of an account. The table is inserts only: nothing is updated or
-    deleted, so every earlier version stays available to roll back to."""
+    deleted, so every earlier version stays available to roll back to. ``run_mode`` and
+    ``symbols`` are what the person chose (``strategies.choice``), ``None`` without a choice."""
     name, number = target if target is not None else (None, None)
     conn.execute(
         "INSERT INTO account_assignments "
-        "(account, action, strategy, version, effective_from, preview_id, gates_json, by, at) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
+        "(account, action, strategy, version, effective_from, preview_id, gates_json, by, at, "
+        "run_mode, symbols_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (
             account,
             action,
@@ -208,6 +236,8 @@ def add_assignment(
             json.dumps(gates, sort_keys=True),
             by,
             at,
+            run_mode,
+            None if symbols is None else json.dumps(list(symbols)),
         ),
     )
 

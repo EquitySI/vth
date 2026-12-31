@@ -179,6 +179,65 @@ def test_an_alpha_that_imports_a_module_is_never_reused(settings: Settings, stor
     _ran(second, first)
 
 
+# ---- the end of the period in the key --------------------------------------------------------------
+
+#: A day inside the 200 hourly bars of the sample, and the instant at which it ends.
+DAY, MIDNIGHT = "2024-01-04", "2024-01-05T00:00:00Z"
+
+
+def _until(settings: Settings, store: Store, end: str | None) -> dict[str, Any]:
+    request = {"alpha": "plain", "dataset": DATASET, "range": {"to": end}}
+    return backtest_service.run_backtest(settings, store, request, reuse=True)
+
+
+def _as_before(settings: Settings, store: Store, run_id: str, end: str | None) -> None:
+    """The run as an earlier version stored it: the text of the end is in its key."""
+    inputs = {**(store.run_inputs(run_id) or {}), "to": end}
+    conn = sqlite3.connect(settings.db_path)
+    conn.execute(
+        "UPDATE runs SET config_hash=?, config_json=? WHERE id=?",
+        (*backtest_service.config_key(inputs), run_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("end", [DAY, "2024-01-05T00:00:00", "2024-01-05T07:00:00+07:00"])
+def test_a_run_stored_with_the_text_of_its_end_is_never_given_back(
+    settings: Settings, store: Store, end: str
+) -> None:
+    old = _until(settings, store, end)
+    _as_before(settings, store, old["run_id"], end)
+    row = _row(settings, old["run_id"])
+    new = _until(settings, store, end)
+    _ran(new, old)
+    inputs = json.loads(_row(settings, new["run_id"])["config_json"])
+    assert inputs["to"] == MIDNIGHT
+    assert _row(settings, new["run_id"])["request_json"] == row["request_json"]  # as typed
+    assert _row(settings, old["run_id"]) == row
+    again = _until(settings, store, end)
+    assert (again["run_id"], again["reused"]) == (new["run_id"], True)
+
+
+@pytest.mark.parametrize("end", [MIDNIGHT, "2024-01-05T00:00:00.000Z", None])
+def test_a_run_stored_with_an_instant_or_without_an_end_keeps_its_hash(
+    settings: Settings, store: Store, end: str | None
+) -> None:
+    old = _until(settings, store, end)
+    before = _row(settings, old["run_id"])
+    _as_before(settings, store, old["run_id"], end)
+    assert _row(settings, old["run_id"]) == before
+    again = _until(settings, store, end)
+    assert (again["run_id"], again["reused"]) == (old["run_id"], True)
+
+
+def test_two_texts_of_one_instant_are_one_run(settings: Settings, store: Store) -> None:
+    first = _until(settings, store, DAY)
+    for end in (MIDNIGHT, "2024-01-05T00:00:00", "2024-01-05T07:00:00+07:00"):
+        assert _until(settings, store, end)["run_id"] == first["run_id"]
+    _ran(_until(settings, store, "2024-01-04T00:00:00Z"), first)
+
+
 # ---- book, blend and strategy runs take no --unsafe-imports ------------------------------------
 
 

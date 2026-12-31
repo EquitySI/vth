@@ -8,7 +8,7 @@ use std::collections::btree_map;
 use std::collections::BTreeMap;
 use std::iter::Peekable;
 
-use crate::account::{Account, Prices};
+use crate::account::{usable_price, Account, Prices};
 use crate::rules::{SymbolRules, TradingRules};
 use crate::types::{DateTimeNs, Fill, OrderIntent, OrderSide, ReasonCode, RejectCode, Rejection};
 
@@ -178,7 +178,8 @@ fn simulate_fill<A: Account>(copy: &mut A, symbol: &str, qty: f64, price: f64, a
 ///
 /// `targets` holds the allowed weight per symbol (a missing symbol means `0.0`); `prices` holds
 /// the raw decision price of each symbol that has a bar. A symbol without one, or whose price is
-/// NaN, infinite, zero or negative, is not traded; it is recorded `NO_PRICE` when it is held.
+/// NaN, infinite, zero or negative, is not traded; it is recorded `NO_PRICE` when it is held. The
+/// account values it as on a bar without it, so its price changes no order of another symbol.
 /// Returns the intents, reductions first and each group sorted by symbol, and the rejections in
 /// processing order.
 pub fn reconcile<A: Account + Clone>(
@@ -242,7 +243,7 @@ pub(crate) fn reconcile_with<A: Account + Clone>(
     for symbol in universe {
         let position = account.position_qty(symbol);
         let given = price_of.get(symbol).copied();
-        let Some(price) = given.filter(|p| p.is_finite() && *p > 0.0) else {
+        let Some(price) = given.filter(|p| usable_price(*p)) else {
             if position != 0.0 {
                 rejections.push(rejection(at, symbol, -position, 0.0, RejectCode::NoPrice));
             }

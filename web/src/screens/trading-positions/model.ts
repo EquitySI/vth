@@ -1,5 +1,7 @@
 import { sumByCurrency, sumDecimals, type SymbolPosition } from "../../api/trading";
+import type { UnknownFigures } from "../../design/contract/connectors";
 import type { TradingAccount, TradingPosition } from "../../design/contract/trading";
+import { wholeSums, type CurrencySum } from "../trading-shared/words";
 
 // The Positions table: what its filters keep, the rows grouped by account or summed by symbol, and how its columns
 // sort. The address holds the filters. By account is each account's snapshot; by symbol is `connectors positions --by
@@ -47,6 +49,11 @@ export interface SymbolRow {
   qty: string;
   avg_price: string | null;
   market_value: string | null;
+  /** The newest mark of its accounts and their profit, when it is held in one currency (Spec 33 section 10.3). */
+  market_price: string | null;
+  mark_at: string | null;
+  unrealized_pnl: string | null;
+  unknown: UnknownFigures | undefined;
   accounts: string[];
 }
 
@@ -80,6 +87,10 @@ export function symbolsOf(rows: readonly SymbolPosition[]): SymbolRow[] {
       qty: one ? one.qty : sumDecimals(held.map((row) => plainDecimal(row.qty))),
       avg_price: one?.avg_price ?? null,
       market_value: one?.market_value ?? null,
+      market_price: one?.market_price ?? null,
+      mark_at: one?.mark_at ?? null,
+      unrealized_pnl: one?.unrealized_pnl ?? null,
+      unknown: one?.unknown,
       accounts: [...new Set(held.flatMap((row) => row.accounts))].sort(),
     };
   });
@@ -93,15 +104,25 @@ export interface Total {
 }
 
 /** The value of the positions, one total for each currency, in the currency of the account that holds each. None when a
- * venue gave a value that is no decimal: a partial sum would read as the whole. */
+ * venue gave no value, or one that is no decimal: a partial sum would read as the whole. */
 export function valueTotals(positions: readonly TradingPosition[], accounts: readonly TradingAccount[]): Total[] {
-  if (positions.some((position) => !/^-?\d+(\.\d+)?$/.test(plainDecimal(position.market_value)))) {
+  if (positions.some((position) => !/^-?\d+(\.\d+)?$/.test(plainDecimal(position.market_value ?? "")))) {
     return [];
   }
   const currencyOf = new Map(accounts.map((account) => [account.key, account.currency]));
   return sumByCurrency(
     positions,
-    (position) => plainDecimal(position.market_value),
+    (position) => plainDecimal(position.market_value ?? ""),
+    (position) => currencyOf.get(position.account) ?? null,
+  );
+}
+
+/** The unrealized profit of the positions, one figure for each currency; null with its reason when a part is null. */
+export function pnlTotals(positions: readonly TradingPosition[], accounts: readonly TradingAccount[]): CurrencySum[] {
+  const currencyOf = new Map(accounts.map((account) => [account.key, account.currency]));
+  return wholeSums(
+    positions,
+    (position) => ({ value: position.unrealized_pnl, why: position.unknown?.unrealized_pnl }),
     (position) => currencyOf.get(position.account) ?? null,
   );
 }
@@ -169,7 +190,7 @@ function sorted<T>(rows: readonly T[], figures: (row: T) => Figures, sort: strin
 }
 
 const ofPosition = (p: TradingPosition): Figures => ({ symbol: p.symbol, qty: p.qty, avg: p.avg_price, mark: p.market_price, value: p.market_value, accounts: 1 });
-const ofSymbol = (row: SymbolRow): Figures => ({ symbol: row.symbol, qty: row.qty, avg: row.avg_price, mark: null, value: row.market_value, accounts: row.accounts.length });
+const ofSymbol = (row: SymbolRow): Figures => ({ symbol: row.symbol, qty: row.qty, avg: row.avg_price, mark: row.market_price, value: row.market_value, accounts: row.accounts.length });
 
 export const sortPositions = (positions: readonly TradingPosition[], sort: string): TradingPosition[] => sorted(positions, ofPosition, sort);
 export const sortSymbols = (rows: readonly SymbolRow[], sort: string): SymbolRow[] => sorted(rows, ofSymbol, sort);
@@ -177,7 +198,7 @@ export const sortSymbols = (rows: readonly SymbolRow[], sort: string): SymbolRow
 // ---------------------------------------------------------------------------------------------------------- the rows
 
 export type PositionRow =
-  | { kind: "group"; key: string; account: TradingAccount; positions: TradingPosition[]; value: Total[]; open: boolean }
+  | { kind: "group"; key: string; account: TradingAccount; positions: TradingPosition[]; value: Total[]; pnl: CurrencySum[]; open: boolean }
   | { kind: "position"; key: string; position: TradingPosition }
   | { kind: "symbol"; key: string; row: SymbolRow; positions: TradingPosition[]; open: boolean }
   /** `position` is null while the account's own snapshot is not read. */
@@ -198,7 +219,7 @@ export function accountRows(accounts: readonly TradingAccount[], positions: read
     }
     const open = !toggled.has(groupKey(account.key));
     return [
-      { kind: "group", key: groupKey(account.key), account, positions: own, value: valueTotals(own, accounts), open },
+      { kind: "group", key: groupKey(account.key), account, positions: own, value: valueTotals(own, accounts), pnl: pnlTotals(own, accounts), open },
       ...(open ? own.map((position): PositionRow => ({ kind: "position", key: `p:${position.account}/${position.symbol}`, position })) : []),
     ];
   });

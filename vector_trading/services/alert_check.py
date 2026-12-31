@@ -75,7 +75,7 @@ _ORDER_WORDS = {
 
 
 def _link(account: str) -> str:
-    return f"/connectors?account={account}"
+    return f"/live/accounts?account={account}"
 
 
 def _signed_in(when: datetime | None) -> str | None:

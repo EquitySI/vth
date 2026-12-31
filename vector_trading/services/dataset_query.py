@@ -62,10 +62,10 @@ def _cut(
 ) -> pl.LazyFrame:
     if symbols:
         lazy = lazy.filter(pl.col("symbol").is_in(symbols))
-    if (a := _time(start)) is not None:
-        lazy = lazy.filter(pl.col("datetime") >= pl.lit(a, dtype=_TIME))
-    if (b := _time(end)) is not None:
-        lazy = lazy.filter(pl.col("datetime") <= pl.lit(b, dtype=_TIME))
+    if start:
+        lazy = lazy.filter(pl.col("datetime") >= pl.lit(data_read._at_ns(start)).cast(_TIME))
+    if end:
+        lazy = lazy.filter(pl.col("datetime") <= pl.lit(data_read._at_ns(end, True)).cast(_TIME))
     return lazy
 
 

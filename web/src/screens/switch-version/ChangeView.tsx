@@ -1,6 +1,6 @@
 import type { SlotChoice } from "../../api/liveSlot";
 import type { ScreenState } from "../../design/contract/common";
-import type { AssignPreview } from "../../design/contract/strategies";
+import type { AssignPreview, RunMode } from "../../design/contract/strategies";
 import { Button, Dialog, Notice, Stack, StepLine, Text, type StepLineItem } from "../../design/primitives";
 import { Assigned, Assigning, ModeStep, PickStep, Refused, ReviewStep, SourceStep, TargetStep } from "./ChangeSteps";
 import {
@@ -39,6 +39,9 @@ export interface ChangeViewProps {
   onSource: (source: RunSource) => void;
   onQuery: (value: string) => void;
   onPick: (name: string) => void;
+  onSymbolQuery: (value: string) => void;
+  onSymbol: (symbol: string) => void;
+  onMode: (mode: RunMode) => void;
   onType: (value: string) => void;
   onGo: (step: ChangeStep) => void;
   onAssign: () => void;
@@ -93,9 +96,9 @@ export function ChangeView(props: ChangeViewProps) {
     ) : !choice ? (
       <Notice tone="info" title="Nothing is chosen yet">Go back to Pick and choose what runs.</Notice>
     ) : ui.step === "target" ? (
-      <TargetStep choice={choice} />
+      <TargetStep ui={ui} choice={choice} account={account} open={Boolean(props.listOpen)} onQuery={props.onSymbolQuery} onSymbol={props.onSymbol} />
     ) : ui.step === "mode" ? (
-      <ModeStep choice={choice} account={account} />
+      <ModeStep ui={ui} choice={choice} account={account} onMode={props.onMode} />
     ) : (
       <ReviewStep
         ui={ui}

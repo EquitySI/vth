@@ -9,6 +9,7 @@ import { cli } from "./cli";
 // What this home cannot make is a switch that passes: the paper stage needs 14 days of a live feed, and a live account needs a
 // venue. The passed, live and confirmed states are therefore driven with answers recorded from the command's document
 // (`vt.strategies.assign.v1`) that the page is served in place of the server's, and the spec checks the argv the page sends.
+// A version on Paper needs no paper stage, so that one is picked and confirmed for real, on an account of its own.
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -21,6 +22,9 @@ const ALPHAS = ["demo_momentum", "demo_reversion"];
 const NAME = "e2e_switch";
 const ACCOUNT = "fake:e2e-sw";
 const UNSIGNED = "fake:e2e-unsigned";
+/** A version of one alpha that names no target: the person picks its symbol. */
+const PICK = "e2e_pick";
+const PICK_ACCOUNT = "fake:e2e-pick";
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 
@@ -71,7 +75,7 @@ const CREDENTIALS = JSON.stringify({ api_key: "fake-value", api_secret: "fake-va
 
 test.beforeAll(async ({ request }) => {
   test.setTimeout(600_000);
-  for (const key of [ACCOUNT, UNSIGNED]) await quietly(request, ["connectors", "remove", key, "--yes"]);
+  for (const key of [ACCOUNT, UNSIGNED, PICK_ACCOUNT]) await quietly(request, ["connectors", "remove", key, "--yes"]);
   before = await stored(request);
   // A run of the examples before this file leaves its marker and takes the data away: --force makes them again.
   await ok(request, ["examples", "generate", "--force"]);
@@ -89,11 +93,23 @@ test.beforeAll(async ({ request }) => {
   await ok(request, ["connectors", "enable", ACCOUNT, "--max-order-value=100000000", "--caps-currency=USDT"]);
   // A second account that never signed in: its preview cannot read the account.
   await ok(request, ["connectors", "add", "fake", "--account", "e2e-unsigned", "--fields-file", "-"], CREDENTIALS);
+  // One alpha alone, reproduced: Paper takes it, and its symbol is open.
+  const alone = await ok(request, [
+    "strategies",
+    "fit",
+    "--request-json",
+    JSON.stringify({ dataset: DATASET, profile: PROFILE, candidates: [{ alpha: "demo_momentum", params: {} }], weights: { method: "equal", cap: 1 } }),
+  ]);
+  await ok(request, ["strategies", "save", String(alone.run), "--name", PICK, "--note", "for the choice of a symbol"]);
+  await ok(request, ["strategies", "reproduce", `${PICK}@1`]);
+  await ok(request, ["connectors", "add", "fake", "--account", "e2e-pick", "--fields-file", "-"], CREDENTIALS);
+  await ok(request, ["connectors", "auth", PICK_ACCOUNT, "--fields-file", "-"], CREDENTIALS);
+  await ok(request, ["connectors", "enable", PICK_ACCOUNT, "--max-order-value=100000000", "--caps-currency=USDT"]);
 });
 
 test.afterAll(async ({ playwright }) => {
   const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
-  for (const key of [ACCOUNT, UNSIGNED]) await quietly(api, ["connectors", "remove", key, "--yes"]);
+  for (const key of [ACCOUNT, UNSIGNED, PICK_ACCOUNT]) await quietly(api, ["connectors", "remove", key, "--yes"]);
   for (const bot of ["demo-researcher", "demo-backtester", "demo-risk"]) await quietly(api, ["bots", "delete", bot, "--purge"]);
   await quietly(api, ["departments", "delete", "research", "--force"]);
   if (before) {
@@ -361,4 +377,112 @@ test("the strategy detail's buttons open the dialog through the address and send
   await expect(dialog.getByRole("button", { name: /^Confirm/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}\\?view=runs$`));
+});
+
+// ------------------------------------------------------------------------------------------------ the symbol, and Paper or Live
+
+/** Opens the change flow of the account and goes to its Target step with the version of one alpha. */
+async function toTarget(page: Page) {
+  await page.goto(`/live/accounts?account=${PICK_ACCOUNT}&run=change`);
+  const dialog = page.getByRole("dialog", { name: `Change what runs on ${PICK_ACCOUNT}` });
+  await expect(dialog).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("radio", { name: "Strategy" }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  const found = page.getByRole("option", { name: new RegExp(`${PICK}@1`) });
+  // A list that opens as the dialog draws its rows may close again: open it until the row stays.
+  await expect(async () => {
+    if (!(await found.isVisible())) await dialog.getByRole("button", { name: /^Choose a strategy/ }).click();
+    await expect(found).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await found.click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(dialog.getByText("Step 3 of 5")).toBeVisible();
+  return dialog;
+}
+
+async function pickSymbol(page: Page, dialog: ReturnType<Page["getByRole"]>, symbol: string) {
+  const option = page.getByRole("option", { name: new RegExp(`^${symbol}`) });
+  await expect(async () => {
+    if (!(await option.isVisible())) await dialog.getByRole("button", { name: /^Choose the symbol/ }).click();
+    await expect(option).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
+  await option.click();
+}
+
+test("Live is locked while a gate is open, and on an account that is not a demo account; Paper is not", async ({ page }) => {
+  // The server refuses Live on the `fake` account, which has no demo host. The same answer with Live allowed shows the gates.
+  let allowed = false;
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (!allowed || argv[0] !== "live" || argv[1] !== "slot") return route.continue();
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { data: { modes: unknown[] } };
+    body.data.modes = [{ mode: "paper", available: true, reason: null }, { mode: "live", available: true, reason: null }];
+    return route.fulfill({ response: answer, body: JSON.stringify(body) });
+  });
+  for (const step of ["refused", "gates"] as const) {
+    allowed = step === "gates";
+    const dialog = await toTarget(page);
+    await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+    await pickSymbol(page, dialog, "BTCUSDT");
+    await dialog.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(dialog.getByRole("radio", { name: "Paper" })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: "Live" })).toBeDisabled();
+    await expect(dialog.getByText("Live is locked")).toBeVisible();
+    await expect(dialog.getByText(step === "gates" ? "Every gate must pass first. Still open:" : /is not proved to be a demo account/)).toBeVisible();
+    await expect(dialog.getByText("0 of 14 days").first()).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+    await shot(page, `choice-live-locked-${step}`);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+});
+
+test("a person picks a symbol and Paper, the server records it, the card says that no order is sent, and none was", async ({ page, request }) => {
+  const sent = watchCommands(page);
+  const dialog = await toTarget(page);
+  await pickSymbol(page, dialog, "ETHUSDT");
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(dialog.getByText(/^It decides on every bar and sends no order\./)).toBeVisible();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(dialog.getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("Paper: no order is sent")).toBeVisible();
+  await expect(dialog.getByText("These are the orders it would send. On paper none of them is sent.")).toBeVisible();
+  await shot(page, "choice-review-paper");
+  await dialog.getByRole("button", { name: /^Assign/ }).click();
+  await expect(dialog.getByText("Assigned", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // The change waits for its bar, with what was chosen.
+  await expect(page.getByText(new RegExp(`^Next: ${PICK}@1 \\(Paper ETHUSDT\\), from the bar that closes at `))).toBeVisible({ timeout: 60_000 });
+  const slot = await ok(request, ["live", "slot", PICK_ACCOUNT]);
+  expect(slot.pending).toMatchObject({ strategy: PICK, version: 1, run_mode: "paper", picked: ["ETHUSDT"] });
+  const [preview, confirm] = sent.filter(isSwitch);
+  expect(preview).toEqual(expect.arrayContaining(["--mode", "paper", "--symbol", "ETHUSDT"]));
+  expect(confirm?.slice(0, preview?.length)).toEqual(preview);
+  expect(confirm?.at(-2)).toBe("--confirm");
+
+  // Its bar is tomorrow's: the card of a running slot is the server's answer with the waiting row put in force.
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv[0] !== "live" || argv[1] !== "slot") return route.continue();
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { data: Record<string, unknown> };
+    const waiting = slot.pending as { run_mode: string; picked: string[]; effective_from: string };
+    body.data.slot = {
+      account: PICK_ACCOUNT, source: "alpha", name: "demo_momentum", strategy: `${PICK}@1`, version: 1, members: 1, member_names: ["demo_momentum"], symbols: [], mode: "paper",
+      run_mode: waiting.run_mode, picked: waiting.picked, since: waiting.effective_from, last_signal: null, record: null, gates: [], can_roll_back: false, later: false,
+    };
+    body.data.pending = null;
+    return route.fulfill({ response: answer, body: JSON.stringify(body) });
+  });
+  await page.goto(`/live/accounts?account=${PICK_ACCOUNT}`);
+  await expect(page.getByText("Paper: no order is sent")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("ETHUSDT").first()).toBeVisible();
+  await shot(page, "choice-card-paper");
+
+  // The venue holds no order of it, open or done.
+  const orders = await ok(request, ["connectors", "orders", PICK_ACCOUNT]);
+  expect(orders.open_orders).toEqual([]);
+  expect(orders.history).toEqual([]);
 });

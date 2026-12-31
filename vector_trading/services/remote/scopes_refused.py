@@ -12,6 +12,7 @@ from __future__ import annotations
 DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     {
         "jobs list",
+        "jobs places",
         "jobs show",
         "jobs cancel",
         "jobs retry",

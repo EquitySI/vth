@@ -4,10 +4,13 @@ sees every bar before ``range.from``, so indicators are warm when the account st
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
 pytest.importorskip(
@@ -108,6 +111,111 @@ def test_the_panel_keeps_every_bar_before_from_and_none_after_to(settings: Setti
     times = df["datetime"].to_list()
     assert min(times) == FIRST
     assert max(times) == to
+
+
+# ---- the end of the period and the time zone of the computer ----------------------------------
+
+ZONES = ("UTC", "Asia/Ho_Chi_Minh", "America/New_York")
+
+
+@pytest.fixture(params=ZONES)
+def zone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """This process on a computer in the zone: the test sets it, vth never does."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("this system has no time.tzset")
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
+
+
+def dataset(settings: Settings, name: str, first: datetime, step: timedelta, bars: int) -> str:
+    """``bars`` made-up bars of one symbol, the first one stamped ``first``."""
+    prices = [100.0 + i % 7 for i in range(bars)]
+    pl.DataFrame(
+        {"datetime": [first + step * i for i in range(bars)], "symbol": ["AAA"] * bars}
+        | {name: prices for name in ("open", "high", "low", "close", "volume")}
+    ).write_parquet(settings.data_dir / f"{name}.parquet")
+    return name
+
+
+def daily(settings: Settings) -> str:
+    """120 daily bars stamped 2024-01-02 to 2024-04-30, each at 00:00 UTC."""
+    return dataset(settings, "daily", datetime(2024, 1, 2, tzinfo=UTC), timedelta(days=1), 120)
+
+
+def test_an_end_date_reads_the_same_bars_in_every_zone(settings: Settings, zone: str) -> None:
+    df, _ = window_service.load_window(settings, daily(settings), {"range": {"to": "2024-04-30"}})
+    assert len(df) == 120
+
+
+@pytest.mark.parametrize(
+    ("end", "midnight", "close", "hourly"),
+    [
+        (None, 120, 120, 2_880),
+        ("2024-04-30", 120, 120, 2_880),
+        ("2024-04-29", 120, 120, 2_880),  # the day of the last stamp at 07:45
+        ("2024-03-31", 91, 91, 2_184),
+        ("2024-03-31T00:00:00", 90, 90, 2_160),
+        ("2024-03-31T00:00:00Z", 90, 90, 2_160),
+        ("2024-03-31T00:00:00+07:00", 89, 90, 2_153),
+    ],
+)
+def test_how_many_bars_an_end_keeps(
+    settings: Settings, zone: str, end: str | None, midnight: int, close: int, hourly: int
+) -> None:
+    """The same 120 days three times: stamped at midnight, at 07:45 UTC (a market that closes at
+    14:45 in Vietnam) and once an hour."""
+    day, hour = timedelta(days=1), timedelta(hours=1)
+    made = [
+        daily(settings),
+        dataset(settings, "close", datetime(2024, 1, 1, 7, 45, tzinfo=UTC), day, 120),
+        dataset(settings, "hourly", datetime(2024, 1, 1, 1, tzinfo=UTC), hour, 2_880),
+    ]
+    for load in (window_service.load_window, optimize_service.sweep_window):
+        kept = [len(load(settings, name, {"range": {"to": end}})[0]) for name in made]
+        assert kept == [midnight, close, hourly], load.__name__
+
+
+def test_a_backtest_a_compare_and_a_sweep_end_on_the_same_bar(
+    settings: Settings, zone: str
+) -> None:
+    ran = {"dataset": daily(settings), "range": {"to": "2024-03-31"}}
+    out = backtest(settings, **ran)["out"]
+    assert out["period"]["bars"] == 91 and out["period"]["end"] == "2024-04-01T00:00:00Z"
+    compared = compare_service.compare_backtest(settings, request(**ran))
+    assert compared["variants"]["raw"]["diagnostics"]["bars"] == 91
+    assert optimize(settings, **ran)["diagnostics"]["bars"] == 91
+    assert check_service.check_alpha(settings, request(**ran))["causal"] is True
+
+
+# ---- the end in the key of a run ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("end", "instant"),
+    [
+        ("2024-03-31", "2024-04-01T00:00:00Z"),
+        ("2024-12-31", "2025-01-01T00:00:00Z"),
+        ("9999-12-31", "9999-12-31T23:59:59Z"),
+        ("2024-03-31T00:00:00", "2024-03-31T00:00:00Z"),
+        ("2024-03-31 07:45", "2024-03-31T07:45:00Z"),
+        ("2024-03-31T00:00:00+07:00", "2024-03-30T17:00:00Z"),
+        ("2024-03-31T00:00:00.250000+00:00", "2024-03-31T00:00:00.250000Z"),
+        # the form of the key stays as it is written: the hash of a run stored with it
+        ("2024-03-31T00:00:00Z", "2024-03-31T00:00:00Z"),
+        ("2024-03-31T00:00:00.000Z", "2024-03-31T00:00:00.000Z"),
+        (None, None),
+        ("", ""),
+    ],
+)
+def test_the_key_holds_the_instant_of_the_end(end: str | None, instant: str | None) -> None:
+    assert window_service.end_instant({"to": end}) == instant
+
+
+def test_a_request_without_a_range_has_no_end_in_its_key() -> None:
+    assert window_service.end_instant({}) is None
 
 
 # ---- the services ----------------------------------------------------------------------------

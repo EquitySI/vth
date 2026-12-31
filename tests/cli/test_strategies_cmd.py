@@ -592,8 +592,10 @@ def test_roll_back_through_the_cli_takes_the_version_before(
 
     back = confirmed(pbt, "assign", "fake:main", "--rollback")
 
-    assert back["action"] == "rollback" and back["to"] == {"strategy": "core", "version": 1}
-    assert back["from"] == {"strategy": "core", "version": 2}
+    assert back["action"] == "rollback" and back["to"] == {
+        "strategy": "core", "version": 1, "run_mode": None, "symbols": None,
+    }  # fmt: skip
+    assert (back["from"]["strategy"], back["from"]["version"]) == ("core", 2)
     items = ok(pbt, "strategies", "history", "fake:main")["items"]
     assert [(i["action"], i["version"]) for i in items] == [
         ("rollback", 1),
@@ -619,6 +621,65 @@ def test_the_text_of_a_preview_and_of_a_confirmed_change(account: Callable[..., 
     ident = next(line.split()[-1] for line in shown.stdout.splitlines() if "preview_id" in line)
     done = pbt("strategies", "assign", "fake:main", "core@1", "--confirm", ident)
     assert "Recorded by terminal:" in done.stdout and "no order was sent" in done.stdout
+
+
+def test_a_version_on_paper_decides_and_sends_no_order_with_live(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    pbt = account
+    shown = ok(pbt, "strategies", "assign", "fake:main", "core@1", "--mode", "paper")
+    other = pbt("strategies", "assign", "fake:main", "core@1", "--confirm", shown["preview_id"],
+                "--json")  # fmt: skip
+    assert "the mode, the symbols" in json.loads(other.stdout)["error"]["message"]
+    text = pbt("strategies", "assign", "fake:main", "core@1", "--mode", "paper", "--confirm",
+               shown["preview_id"])  # fmt: skip
+    assert "none is sent while it runs on paper" in text.stdout
+    clock.assign = LAST + timedelta(hours=1)
+
+    for _ in range(2):  # the second run of a version decides like the first
+        done = ok_run(live_dry(pbt, "--live"))
+        assert (done["dry_run"], done["run_mode"]) == (True, "paper")
+        assert done["intents"] and all(order["dry_run"] for order in done["orders"])
+    assert fake_orders(home) == []
+    said = pbt("live", "run", "--connector", "fake:main", "--max-order-value", "1000000", "--live")
+    assert "paper: no order is sent" in said.stdout
+    (item,) = ok(pbt, "strategies", "history", "fake:main")["items"]
+    assert (item["run_mode"], item["symbols"]) == ("paper", None)
+    table = pbt("strategies", "history", "fake:main").stdout
+    assert "Mode" in table and "paper" in table
+
+
+def test_a_version_decides_again_on_the_next_run(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    """A plain ``live run`` of a version that has a decision already: it ended in a Python error
+    before it decided, so an account that ran without a session decided one bar only."""
+    pbt = account
+    confirmed(pbt, "assign", "fake:main", "core@1")
+    clock.assign = LAST + timedelta(hours=1)
+
+    first, second = ok_run(live_dry(pbt)), ok_run(live_dry(pbt))
+
+    assert first["intents"] == second["intents"] and second["switch_deferred"] is False
+    assert second["run_mode"] == "live" and second["dry_run"] is True
+
+
+def test_the_choice_of_a_command_goes_into_its_preview_and_its_next_command(
+    account: Callable[..., Any],
+) -> None:
+    pbt = account
+    text = pbt("strategies", "assign", "fake:main", "core@1", "--mode", "paper").stdout
+    assert "assign: no version -> core@1 paper" in text
+    assert "vth strategies assign fake:main core@1 --mode paper --confirm ap_" in text
+
+    fixed = pbt("strategies", "assign", "fake:main", "core@1", "--symbol", "BTCUSDT", "--json")
+    assert "has its symbols fixed" in json.loads(fixed.stdout)["error"]["message"]
+    live = pbt("strategies", "assign", "fake:main", "core@1", "--mode", "live", "--json")
+    assert json.loads(live.stdout)["error"]["code"] == "LIVE_SESSION_DEMO_ONLY"
+    wrong = pbt("strategies", "assign", "fake:main", "core@1", "--mode", "wet", "--json")
+    assert json.loads(wrong.stdout)["error"]["code"] == "STRATEGY_INVALID"
+    back = pbt("strategies", "assign", "fake:main", "--rollback", "--mode", "paper", "--json")
+    assert "do not go with --rollback" in json.loads(back.stdout)["error"]["message"]
 
 
 # ---- UX11-05: strategies list --since --until and method templates -------------------------------

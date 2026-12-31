@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -753,17 +752,6 @@ CAUSAL = '    return (df["close"] > ta.ts_sma(df["close"], window)) * 1.0'
 PEEKS = '    return df["close"] * 0.0 + float(len(df))'
 
 
-@pytest.fixture
-def utc() -> Iterator[None]:
-    """The time zone of the process is UTC: a date of the range without an offset is local time
-    (``data_read._at``), so the bars a test counts would follow the computer."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("TZ", "UTC")
-        time.tzset()
-        yield
-    time.tzset()
-
-
 def _runs(home: Path) -> int:
     store = Store(load_settings({"VT_HOME": str(home)}).ensure().db_path)
     try:
@@ -795,7 +783,7 @@ def test_lookahead_of_an_alpha_that_reads_no_later_bar_passes_and_stores_nothing
 
 
 def test_lookahead_of_an_alpha_that_reads_a_later_bar_is_a_refused_check(
-    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+    home: Path, symbol: str, vth: Callable[..., Any]
 ) -> None:
     _write(home, "setup_mom", _alpha(PEEKS))
     data = _data(vth(*LOOK))
@@ -885,6 +873,39 @@ def test_a_cancelled_look_ahead_check_ends_and_starts_nothing(home: Path, symbol
     assert _runs(home) == 0
 
 
+def test_a_cancel_between_two_cells_ends_the_look_ahead_check_before_the_next(
+    home: Path, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check of the first cell ends well and the cancel comes then: the second never starts."""
+    from types import SimpleNamespace
+
+    from vector_trading import _core
+    from vector_trading.cli.main import root_command
+    from vector_trading.cli.runner import Shared, run_in_process
+
+    out = vth("data", "sample", "panel", "--symbols", "2", "--bars", "60", "--interval", "1d",
+              "--json")  # fmt: skip
+    one, two = json.loads(out.stdout)["data"]["symbols"]
+    targets = "".join(
+        f'{{"venue": "binance", "kind": "spot", "symbol": "{s}"}},' for s in (one, two)
+    )
+    _write(home, "setup_mom", _alpha(CAUSAL, f", targets=[{targets}]"))
+    token = _core.CancelToken()
+    checked: list[list[str]] = []
+
+    def passes_then_cancels(settings: Any, request: dict[str, Any], **kwargs: Any) -> Any:
+        checked.append(request["range"]["symbols"])
+        token.cancel()
+        return SimpleNamespace(prefix_bars_tested=6, prefix_status="PASS", prefix_mismatches=[])
+
+    monkeypatch.setattr(check, "run_check", passes_then_cancels)
+    shared = Shared(load_settings({"VT_HOME": str(home)}).ensure())
+    argv = [*LOOK[:-1], "--home", str(home)]
+    answer = run_in_process(root_command(), argv, shared=shared, cancel=token)
+    assert answer["ok"] is False and answer["error"]["code"] == "CANCELLED"
+    assert checked == [[one]]
+
+
 def test_the_first_cell_that_fails_ends_the_check(
     home: Path, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -938,9 +959,13 @@ def test_a_refused_setup_runs_no_alpha_code_in_its_look_ahead_check(
 
 
 def test_data_too_short_to_test_is_skipped(
-    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+    home: Path, symbol: str, vth: Callable[..., Any]
 ) -> None:
     _write(home, "setup_mom", _alpha(CAUSAL))
+    # Bars of 07:45 UTC: the first day holds one bar. A bar of midnight ends the day before.
+    (path,) = (home / "data").rglob("panel.parquet")
+    at = pl.col("datetime") - timedelta(hours=16, minutes=15)
+    pl.read_parquet(path).with_columns(at).write_parquet(path)
     first = _data(vth(*LOOK[:-2], "--json"))["spec"]["time"]["data_start"]
     found = _data(vth(*LOOK, "--from", first, "--to", first))["lookahead"]
     assert (found["status"], found["cells_checked"], found["bars_tested"]) == ("skipped", 1, 0)
@@ -974,6 +999,24 @@ def test_the_code_on_disk_is_checked_not_the_code_loaded_before(
     assert data["spec"]["source_hash"] == registry.source_hash(_alpha(PEEKS))
     _write(home, "setup_mom", _alpha(CAUSAL) + "import pandas\n")
     assert _error(vth(*LOOK))["code"] == "ALPHA_IMPORT"
+
+
+def test_a_file_that_changes_while_the_setup_is_read_is_not_checked(
+    home: Path, symbol: str, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setup is of the file as it was read; the answer would be about other code."""
+    _write(home, "setup_mom", _alpha(CAUSAL))
+    resolve = alpha_setup.resolve
+
+    def read_then_saved(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        spec = resolve(*args, **kwargs)
+        _write(home, "setup_mom", _alpha(PEEKS))
+        return spec
+
+    monkeypatch.setattr(alpha_setup, "resolve", read_then_saved)
+    error = _error(vth(*LOOK))
+    assert error["code"] == "CONFIG_ERROR"
+    assert error["message"] == "setup_mom.py changed while the setup was read. Ask again."
 
 
 def test_the_check_of_each_backtest_stays(home: Path, symbol: str, vth: Callable[..., Any]) -> None:

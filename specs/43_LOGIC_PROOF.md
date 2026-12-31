@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -216,18 +216,30 @@ three reruns.
   a rerun.
 - Not covered: a MARKET child on a venue that has MARKET but not its DAY. It goes out as before.
 
-### 3.3 The market data append
+### 3.3 The market data append and the period of a read
 
 | ID | Rule |
 |---|---|
 | `DATA-R1` | `append_bars` upserts on (symbol, datetime), so the same batch twice writes once. It writes only bars with end ≤ now, and never before that symbol's first bar. It returns the number of rows that are new or changed; a row identical to the stored one is not counted |
+| `DATA-R2` | A start or an end without an offset is UTC. The time zone of the computer never changes which bars are read |
+| `DATA-R3` | An end that is only a date keeps every bar stamped up to and including 00:00:00 UTC of the next day, and no later one |
+| `DATA-R4` | A bound with an offset is that instant; the bar stamped exactly there is kept |
+| `DATA-R5` | A stored run is given back only for a request whose end is the same instant, and no stored row changes |
 
-The test writes real datasets and works out each bar on its own: the last update that may be written,
+The test of DATA-R1 writes real datasets and works out each bar on its own: the last update that may be written,
 else the stored bar. It sends a batch, the same batch again, another batch, and the first one
 backwards, with `now` exactly at a bar's end and one second beside it. A symbol that is new in the
 dataset starts at the first bar of the dataset. The number `append_bars` returns is compared with the
 rows that differ from the stored ones. Not covered: what a source sends, a price of 0 or less, and two
 writers at a time.
+
+The tests of DATA-R2 to DATA-R4 (`tests/logic/test_period_rules.py`) set the time zone of the process to
+UTC, Asia/Ho_Chi_Minh or America/New_York and read one dataset, with bars at midnight, at 07:45 UTC, on each hour
+and a second around each midnight, through `load_panel`, `read_frame` and the cut of `data query`. They
+work out in whole nanoseconds which bars are due. The test of DATA-R5 stores a run for each of many ends,
+under the text an earlier version put into the key, and asks with a drawn end for a stored run: only one
+whose end was written `...Z` at the same instant is given back. Not covered: a system without
+`time.tzset` (Windows), where these tests skip, and a fraction of a second finer than a microsecond.
 
 ### 3.4 An agent's orders
 
@@ -360,6 +372,7 @@ Not covered: a real venue, and what a connector does with a time.
 | `REC-R1` | Every intent is a whole number of lots, within the tolerance of Spec 08 §4.3. A reduction never exceeds the position, and a target of 0 closes every whole lot without being blocked |
 | `REC-R2` | An increase is cut to buying power, and `NO_CASH` is recorded only when at least one lot was cut. With `allow_short` false and leverage 1, cash and positions never go below 0 |
 | `REC-R3` | A held symbol without a usable price on the decision bar (none, or one that is NaN, infinite, zero or negative) gets exactly one `NO_PRICE` record, wanted −position and allowed 0, and no order. Without a position it gets neither, and a symbol with a usable price never gets `NO_PRICE` |
+| `REC-R4` | A decision with a price that is NaN, infinite, zero or negative gives the same orders as the decision without that price |
 | `ACC-R1` | equity − initial cash = realized + unrealized − fees within 1e−6 relative. A reduce books −dq·(p − a0), and a flip books q0·(p − a0) and resets the average to p |
 | `ACC-R2` | After a buy, gross ≤ equity × L, with the fee counted at max(1, L) |
 | `WGT-R1` | After the weight pipeline every enabled limit holds within 1e−12 relative, no step scales a weight up, and halted weights are 0 |
@@ -392,9 +405,12 @@ What the rules mean here:
 
 - REC-R3 plays the same stories, but a decision may get no price of a symbol, or one that is NaN, infinite,
   zero or negative. It says what is recorded and that the symbol itself is not traded.
+- REC-R4 makes each decision of REC-R3's stories once more without its bad prices, and compares every order
+  and every record bit for bit. The stories run on `SimAccount`; a unit test of `sim_account.rs` shows that
+  the stock and the future account, long and short, answer a bad price as they answer none.
 
-Not covered: the orders of the other symbols in a decision where the price of a held one is missing or
-unusable; the pause after a daily loss, which also sets every weight to 0; fills at another price than that
+Not covered: how far the last good price of a held symbol, which values it meanwhile, is from its true one;
+the pause after a daily loss, which also sets every weight to 0; fills at another price than that
 of the decision; infinite weights and weights above a million.
 
 ### 3.11 A live session that waits
@@ -662,6 +678,72 @@ LIV-R23 is a table of every order style, kind of account and connector. It also 
 no setting and no key of a file turns the price on.
 
 Not covered: a real venue, its own price limits, and whether an order at the close is filled.
+
+### 3.18 The profit and loss of an account
+
+| ID | Rule |
+|---|---|
+| `PNL-R1` | Unrealized is `qty` x (mark - average), with the sign of `qty`; a quantity of 0 gives 0. |
+| `PNL-R2` | No figure is made from a mark that is missing, unusable or more than 5 seconds old, or from an average the venue does not give. |
+| `PNL-R3` | For a symbol not held at the start of the day, the total is the cash flow of its fills plus the value of what is held, and it equals realized plus unrealized at the replayed average. |
+| `PNL-R4` | A position that turns over realizes only what it closed; the rest starts at the price of that fill. |
+| `PNL-R5` | The same fills in another order, or read twice, give the same figures. |
+| `PNL-R6` | A sum has one currency and all of its parts, or it is null. |
+| `PNL-R7` | A day figure needs a claim that holds the start of the day and the snapshot, and an empty page after the snapshot. |
+| `PNL-R8` | A fee that is not in the currency of the account is never counted as zero. |
+| `PNL-R9` | The quantity at the start of a day decides the total: held then, the total is null. |
+| `PNL-R10` | Sums are rounded once, at the end, half-even to 12 decimals. |
+| `PNL-R11` | Reading the figures sends nothing that writes to a venue. |
+
+The code is `vector_trading/services/connector_figures.py` and `connector_positions.py`
+([Spec 33](33_LIVE_CONNECTORS.md) section 10.3); the tests are in `tests/logic/test_pnl_rules.py`. Each works the
+figure out again in sums of `fractions.Fraction`. An average needs a division, so what is realized is compared within
+half of the last written decimal; everything else is compared exactly. There is no Lean or TLA+ model:
+nothing here decides an order.
+
+PNL-R5 stores the fills in the real fill journal, on pages that repeat and turn round. PNL-R7 and PNL-R11 read an account whose
+fills arrive before, between and after the calls, in the same second or later, while another process may store one more
+and the venue may answer with an older snapshot. Whatever is said then is the truth at the moment of the snapshot.
+
+Not covered: a real venue, one whose positions show a fill that its list of fills does not have yet, two fills of one second
+whose ids are not in their order, and a mark that is up to one second more than 5 ahead of the clock, because
+a snapshot has whole seconds.
+
+### 3.19 An account on paper or live
+
+| ID | Rule |
+|---|---|
+| `LIV-R25` | While the row in force at the bar is on paper, no order reaches a venue: not from `live run --live`, not from a session, not after a crash or a change during the bar. |
+| `LIV-R26` | A change to live is stored only with every gate of today passed at its confirm, also when it comes from paper; a rollback never turns a paper row to live. |
+| `LIV-R27` | `--mode live` is refused on an account that is not proved to be a demo account. |
+| `LIV-R28` | A row without a mode and symbols gives the same decision, the same orders and the same `preview_id` as before the change. |
+| `LIV-R29` | With chosen symbols every other target is 0 and the chosen weight stays. |
+| `LIV-R30` | A session ends at the first bar whose row has another version, mode or symbols than it was started with, and sends nothing on that bar. |
+| `LIV-R31` | The time of a paper row, or of a row without the chosen symbols, is no sandbox evidence. |
+
+The code is that of [Spec 40](40_STRATEGIES.md) section 10.6 and [Spec 33](33_LIVE_CONNECTORS.md) section 14.13; the
+tests are in `tests/logic/test_slot_choice_rules.py`.
+
+**One home, a counted venue.** LIV-R25 to LIV-R29 and LIV-R31 run on one real home: two saved versions of two symbols, a demo
+account and a made-up venue behind the connector. An order counts when the venue got it, below every layer of
+vth. LIV-R25 draws the assignments of a few bars, how each bar is run (`--live`, a dry run, with `--strategy`) and a
+death before or after each step of the send. LIV-R26 draws which gates pass, the account and the change; LIV-R27 the
+connector, its environment and its host, against the list of demo endpoints. LIV-R29 draws weights, holdings and the
+chosen symbols, LIV-R31 the rows of an account and their times.
+
+**The answers of before.** LIV-R28 has no generator of its own answer: `OLD_PREVIEWS` and `OLD_RUNS` are digests of 40
+previews and 160 runs that the code of before this change gave, for five histories of assignments. The same code of
+the test must get the same answers today.
+
+**The session.** LIV-R25 and LIV-R30 also run the real session in the world of section 3.11, which now has a
+store of assignments that changes at any bar. The decision below it does not look at the assignment, so only the
+session itself keeps an order back. It dies before and after every file write and every request, comes back, and
+may die there again. Three tests reach one layer alone: a row that is stored after the bar was looked at (the last look
+before an order leaves), a comeback to an account that runs something else, and a newer bar that the feed writes while
+`live run` is under way.
+
+Not covered: a real venue; a clock of the PC that goes back between a confirm and a bar; and a store that somebody
+edits by hand.
 
 ## 4. The gate
 

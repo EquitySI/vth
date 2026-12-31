@@ -35,7 +35,8 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 
 ### B2. Flags and behaviour
 
-5. Date-only `--start`/`--end` compare with the bar's trading date; both inclusive.
+5. (Resolved.) A period without an offset is UTC, and an end that is only a date includes that whole UTC
+   day ([01 §11](01_conventions.md#11-common-input-rules)).
 6. `--no-save`: no database access at all, `run_id: null`, no reuse lookup.
 7. `--benchmark` without `--compare` is `CONFIG_ERROR`. `--combine` with `--alpha` is `CONFIG_ERROR`; the
    stored alpha name is `combo(a=0.4,b=0.6)`.

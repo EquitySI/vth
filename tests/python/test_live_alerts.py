@@ -169,7 +169,7 @@ def test_a_venue_that_is_away_is_told_after_five_minutes_and_its_return_once(
         "time": "2026-12-07T10:05:00Z",
         "count": 1,
         "ref": KEY,
-        "link": "/connectors?account=binance-demo:main",
+        "link": "/live/accounts?account=binance-demo:main",
         "details": {
             "account": KEY,
             "session": "l_1",

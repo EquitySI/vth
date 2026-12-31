@@ -243,6 +243,28 @@ def check_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
     return found
 
 
+def recorded_sources(settings: Any, dataset_id: str) -> list[str]:
+    """The sources a dataset of the main was downloaded from, as its sidecar says; none for a
+    dataset that is not here or was not downloaded."""
+    from vector_trading.services import data_fingerprint, dataset_meta
+
+    path = data_fingerprint.dataset_file(settings, dataset_id)
+    made = None if path is None else dataset_meta.recipe(dataset_meta.sidecar_path(path))
+    legs = (made or {}).get("legs") or [made or {}]
+    return sorted({str(leg["source"]) for leg in legs if leg.get("source")})
+
+
+def download_needs_login(settings: Any, dataset_id: str) -> bool:
+    """Whether the download that writes ``dataset_id`` may need a login and so stays on the main:
+    the source of its broker market, else the sources it was downloaded from. A dataset whose source
+    is not known counts as needing one, as a source that is not installed does."""
+    from vector_trading.services import markets, sources
+
+    market = markets.of_dataset(dataset_id)
+    named = [markets.get(market[0]).broker] if market else recorded_sources(settings, dataset_id)
+    return not named or any(sources.needs_login(name) for name in named)
+
+
 # -- the job spec (at the main) -------------------------------------------------------------------
 
 
@@ -414,8 +436,10 @@ __all__ = [
     "build_argv",
     "check_argv",
     "check_spec",
+    "download_needs_login",
     "job_spec",
     "options",
     "parse_argv",
     "plugin_versions",
+    "recorded_sources",
 ]

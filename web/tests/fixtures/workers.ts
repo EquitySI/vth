@@ -1,5 +1,5 @@
 import type { CliEvent } from "../../src/api/cli";
-import type { JobFacts, JobRow, NodeRow, ReadyReport } from "../../src/api/nodes-types";
+import type { JobFacts, JobRow, NodeRow, PlacesData, PlacesWorker, ReadyReport } from "../../src/api/nodes-types";
 import type { RunInfo, ScheduleInfo } from "../../src/api/schedules-types";
 import { type Envelope, type Transport, setTransport } from "../../src/api/transport";
 import { FIXTURE_BOTS_LIST } from "./bots";
@@ -97,6 +97,40 @@ export const DONE_JOB = jobRow({ id: "job_done000002", state: "succeeded", finis
 export const FAILED_JOB = jobRow({ id: "job_fail000003", state: "failed", finished: at(60), error: { code: "DATA_ERROR", message: "dataset vnx-1d has no bars in the range" } });
 export const MAIN_JOB = jobRow({ id: "job_main000004", target: "main", worker_id: null, placement: "main: no worker ready (n_lap0000000002: unverifiable)", state: "succeeded", finished: at(300), result_ref: "r_11aa" });
 
+/** One worker of `jobs places` as the main answers: a connected one fits and lacks nothing, any other was not checked. */
+export function placeRow(node: NodeRow, partial: Partial<PlacesWorker> = {}): PlacesWorker {
+  const checked = node.state === "connected";
+  return {
+    id: node.id,
+    name: node.name,
+    state: node.state,
+    reason: checked ? null : "the worker gave no answer the main could check",
+    checked,
+    ok: checked ? true : null,
+    send: [],
+    reasons: [],
+    load: checked ? { running: 0, capacity: null } : null,
+    missing_dataset: null,
+    missing_plugin: null,
+    ...partial,
+  };
+}
+
+/** `jobs places`: what the job needs and each worker's answer. */
+export function placesData(workers: PlacesWorker[], needs: Partial<PlacesData["needs"]> = {}): PlacesData {
+  return { main: { id: MAIN_ID, name: "workstation" }, needs: { kind: "optimize", datasets: [], plugins: [], needs_login: false, ...needs }, workers };
+}
+
+/** The dataset and the plugin of the lacks below, as the main names them. */
+export const NEEDED = { id: DATASET.id, fingerprint: `vt1:${DATASET.fingerprint}`, size_bytes: DATASET.size_bytes };
+export const LACKS_DATASET: Partial<PlacesWorker> = { send: [DATASET.id], missing_dataset: { ...NEEDED, sent: true } };
+export const LACKS_LARGE: Partial<PlacesWorker> = { ok: false, reasons: ["dataset vnx-1d is 5120 MiB, over the 4096 MiB a main sends; copy it to the worker by hand"], missing_dataset: { ...NEEDED, sent: false } };
+export const LACKS_PLUGIN: Partial<PlacesWorker> = {
+  ok: false,
+  reasons: ["plugin vth-ta-extra 1.2.0 is not installed on the worker; install it at the worker"],
+  missing_plugin: { name: "vth-ta-extra", version: "1.2.0", has: null },
+};
+
 export interface Main {
   nodes: NodeRow[];
   jobs: JobRow[];
@@ -116,6 +150,10 @@ export interface Main {
   scheduleRuns?: RunInfo[];
   /** The page was opened from a paired laptop: the gateway refuses `nodes` commands with 403. */
   remote?: boolean;
+  /** Commands the gateway refuses to this seat with 403: their first two words. */
+  forbidden?: string[];
+  /** What `jobs places` answers; else each worker that is not revoked, by its state. */
+  places?: PlacesData;
 }
 
 export function main(partial: Partial<Main> = {}): Main {
@@ -181,6 +219,8 @@ function answer(state: Main, argv: string[]): Envelope {
       return argv[2] === "list" ? ok({ items: state.schedules ?? [], total: state.schedules?.length ?? 0, scheduler: { enabled: true, running: true } }) : ok({ bot_id: argv.at(-1), schedule_id: null, items: state.scheduleRuns ?? [], total: state.scheduleRuns?.length ?? 0 });
     case "jobs list":
       return ok({ items: state.jobs });
+    case "jobs places":
+      return ok(state.places ?? placesData(state.nodes.filter((node) => !node.revoked).map((node) => placeRow(node))));
     case "jobs show": {
       const row = state.jobs.find((job) => job.id === id);
       return row ? ok(row) : fail("NOT_FOUND", `job '${id}' not found`);
@@ -225,7 +265,7 @@ export function installMain(state: Main): void {
       if (state.down) {
         throw new TypeError("Failed to fetch");
       }
-      if (state.remote && words[0] === "nodes") {
+      if ((state.remote && words[0] === "nodes") || state.forbidden?.includes(words.slice(0, 2).join(" "))) {
         throw new Error("the gateway failed (403)");
       }
       state.sent.push(words);

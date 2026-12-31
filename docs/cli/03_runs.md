@@ -192,6 +192,15 @@ as booleans **[proposed field mapping]**. `metrics` and `test_metrics` are the p
 `metrics_json`/`test_metrics_json`. `equity_curve` is present as `null` unless `--with-curve`; with
 it, it is a list of `[datetime, equity, drawdown]`.
 
+`run.end_zone` says whether the zone of the end of the period is known. It is worked out at each read; no
+stored run changes.
+
+| `end_zone` | When |
+|---|---|
+| `"known"` | The run succeeded, and the end it was stored with has an offset. Every new run with an end stores its instant, `2024-04-01T00:00:00Z` for `--to 2024-03-31`. |
+| `"unknown"` | The run succeeded, and that end has no offset: the computer that made the run set the zone. Its result stays as it is, the text has the line `end_zone  unknown`, and the same command runs once more. |
+| `null` | No end was given, the run did not succeed, or its kind has no period (a book, a strategy fit, a holdout look). |
+
 ### 3.4 Examples
 
 ```bash

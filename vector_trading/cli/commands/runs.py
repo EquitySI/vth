@@ -296,16 +296,19 @@ def add(app: typer.Typer) -> None:
         """Show one run: its request, metrics, diagnostics, risk events and ranked steps."""
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
         from vector_trading.services.run_origin import ran_on
+        from vector_trading.services.run_period import end_zone
 
         _ended_dead_runs(env)
         run = _run(env, run_id)
         summary = runs_text.book_summary(run.get("request") or {})
         worker = ran_on(env.settings, [run["id"]]).get(run["id"])
+        zone = end_zone(env.store, run)
         data: dict[str, Any] = {
             "run": {
                 **run,
                 "metrics": metrics_line.fill(run.get("metrics")),
                 "book": summary,
+                "end_zone": zone,
                 **({"ran_on": worker} if worker else {}),
             },
             "book": _stored_book(env, run) if summary is not None else None,
@@ -348,6 +351,7 @@ def add(app: typer.Typer) -> None:
                     if worker
                     else []
                 ),
+                *([("end_zone", zone)] if zone == "unknown" else []),
             ]
         )
         text = render.join(

@@ -195,15 +195,47 @@ export interface ConnectorsApi {
 
 // ------------------------------------------------------------------------------------------ account detail
 
+/** Why a figure is null, by the name of its field: a reason of Spec 33 section 10.3 (`no_mark`, `stale_mark`, ...). */
+export type UnknownFigures = Readonly<Record<string, string>>;
+
 export interface AccountPosition {
   symbol: string;
   qty: Decimal;
   avg_price: Decimal;
-  market_price: Decimal;
-  market_value: Decimal;
+  /** Null when the venue has no price of it. */
+  market_price: Decimal | null;
+  market_value: Decimal | null;
+  // The figures of Spec 33 section 10.3; an older vth leaves them out.
+  /** The size of `market_value`, without its sign. */
+  notional?: Decimal | null | undefined;
+  unrealized_pnl?: Decimal | null | undefined;
+  /** When the mark was read. */
+  mark_at?: IsoTime | null | undefined;
+  /** Null: the venue gives no average price, and `avg_price` is not one. */
+  average_source?: "venue" | null | undefined;
+  unknown?: UnknownFigures | undefined;
 }
 
-/** `connectors account KEY`: balances and positions, read from the venue. */
+/** The sums over the positions, in the account's currency. */
+export interface AccountTotals {
+  notional: Decimal | null;
+  unrealized_pnl: Decimal | null;
+  unknown: UnknownFigures;
+}
+
+/** The trading day of an account (`day` of `connectors account KEY --day`). */
+export interface AccountDay {
+  /** The day, `YYYY-MM-DD` in `timezone`. */
+  date: string;
+  timezone: string;
+  realized_pnl: Decimal | null;
+  total_pnl: Decimal | null;
+  /** False: a fee is in another currency, and the figures are before fees. */
+  fees_included: boolean | null;
+  unknown: UnknownFigures;
+}
+
+/** `connectors account KEY --day`: balances, positions and the profit and loss of the day, read from the venue. */
 export interface AccountSnapshot {
   currency: string;
   cash: Decimal;
@@ -211,6 +243,10 @@ export interface AccountSnapshot {
   buying_power: Decimal;
   at: IsoTime;
   positions: AccountPosition[];
+  /** Left out by an older vth. */
+  totals?: AccountTotals | null | undefined;
+  /** Left out by an older vth, and for a paired computer, which may not ask for it. */
+  day?: AccountDay | null | undefined;
 }
 
 export interface OpenOrder {

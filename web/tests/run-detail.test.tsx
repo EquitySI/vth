@@ -65,6 +65,9 @@ const run = (id: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const ZONE_SENTENCE =
+  "The computer that made this run set the zone. Its figures stay as they are; the same run today can read other bars at its end.";
+
 const step = (index: number, over: Record<string, unknown> = {}) => ({
   index,
   params: { window: 10 * index },
@@ -299,6 +302,27 @@ describe("a finished backtest", () => {
     expect(screen.getByText("Ran on")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "gpu-box job page" }));
     await waitFor(() => expect(address()).toBe("/jobs/j_ran00001"), { timeout: 4000 });
+  });
+
+  it("says that the zone of the end is not known, and what that means", async () => {
+    open({ run: run("r_aaaaaaaa", { end_zone: "unknown" }) });
+    await screen.findByText("Performance");
+    const term = screen.getByText("Zone of the end");
+    expect(term.nextElementSibling).toHaveTextContent(/^Unknown$/);
+    expect(screen.getByText(ZONE_SENTENCE)).toBeInTheDocument();
+    expect(screen.getByText("window 20")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["known", { end_zone: "known" }],
+    ["null", { end_zone: null }],
+    ["left out by an older main", {}],
+  ])("shows nothing about the zone when it is %s", async (_, over) => {
+    open({ run: run("r_aaaaaaaa", over) });
+    await screen.findByText("Performance");
+    expect(screen.getByText("Period")).toBeInTheDocument();
+    expect(screen.queryByText("Zone of the end")).toBeNull();
+    expect(screen.queryByText(ZONE_SENTENCE)).toBeNull();
   });
 });
 

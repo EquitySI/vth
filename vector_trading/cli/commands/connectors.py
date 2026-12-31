@@ -1392,15 +1392,28 @@ def add(app: typer.Typer) -> None:
         return result
 
     @cmd(connectors_app, "account", "vt.connectors.account.v1", group="connectors")
-    def connectors_account(env: Env, target: Target) -> Result:
-        """Cash, equity, buying power and positions at the venue."""
-        from vector_trading.connectors.service import AccountRef
+    def connectors_account(
+        env: Env,
+        target: Target,
+        day: Annotated[
+            bool,
+            typer.Option("--day", help="Add the profit and loss of the trading day (reads fills)."),
+        ] = False,
+    ) -> Result:
+        """Cash, equity, buying power, positions and unrealized profit at the venue."""
+        from vector_trading.connectors.service import AccountRef, utc_now
+        from vector_trading.services.connector_figures import read_account
 
         key = AccountRef.parse(target).key
-        snapshot = _run(env, lambda s: s.account_snapshot(key))
+        snapshot = _run(env, lambda s: read_account(s, key, utc_now, day=day))
         data = {"key": key, **snapshot}
 
+        def why(row: Mapping[str, Any], name: str) -> str:
+            """A figure, or a dash and the reason it is not known."""
+            return row[name] if row[name] is not None else f"- ({row['unknown'][name]})"
+
         def text() -> str:
+            totals = snapshot["totals"]
             head = render.record(
                 [
                     ("account", key),
@@ -1409,20 +1422,54 @@ def add(app: typer.Typer) -> None:
                     ("cash", snapshot.get("cash")),
                     ("equity", snapshot.get("equity")),
                     ("buying_power", snapshot.get("buying_power")),
+                    ("notional", why(totals, "notional")),
+                    ("unrealized_pnl", why(totals, "unrealized_pnl")),
                     ("at", snapshot.get("at")),
                 ]
             )
             positions = render.table(
-                snapshot.get("positions") or [],
+                [
+                    {**row, "unrealized_pnl": why(row, "unrealized_pnl")}
+                    for row in snapshot["positions"]
+                ],
                 [
                     ("symbol", "Symbol", "l"),
                     ("qty", "Qty", "r"),
                     ("avg_price", "Avg price", "r"),
                     ("market_price", "Price", "r"),
                     ("market_value", "Value", "r"),
+                    ("unrealized_pnl", "Unrealized", "r"),
                 ],
             )
-            return render.join(head, "Positions\n" + positions)
+            blocks = [head, "Positions\n" + positions]
+            if day:
+                figures = ("realized_pnl", "fees", "total_pnl")
+                today = snapshot["day"]
+                blocks.append(
+                    render.record(
+                        [
+                            ("day", f"{today['date']} {today['timezone']}"),
+                            *((name, why(today, name)) for name in figures),
+                            ("fees_included", today["fees_included"]),
+                            ("read_through", today["read_through"]),
+                        ]
+                    )
+                )
+                blocks.append(
+                    render.table(
+                        [
+                            {"symbol": row["symbol"], **{name: why(row, name) for name in figures}}
+                            for row in today["symbols"]
+                        ],
+                        [
+                            ("symbol", "Symbol", "l"),
+                            ("realized_pnl", "Realized", "r"),
+                            ("fees", "Fees", "r"),
+                            ("total_pnl", "Day total", "r"),
+                        ],
+                    )
+                )
+            return render.join(*blocks)
 
         return Result("vt.connectors.account.v1", data, text)
 

@@ -1,5 +1,6 @@
-//! REC-R1 to REC-R3 (Spec 43, section 3.10): the orders of the reconciler are whole lots, an
-//! increase stays within the buying power, and a held symbol without a usable price is reported.
+//! REC-R1 to REC-R4 (Spec 43, section 3.10): the orders of the reconciler are whole lots, an
+//! increase stays within the buying power, a held symbol without a usable price is reported, and
+//! its bad price changes no order of another symbol.
 //!
 //! A case is a story: an account that holds something, and up to three decisions with their fills,
 //! between which the prices move. Each decision is judged against what the account held before it.
@@ -735,6 +736,108 @@ fn rec_r3_a_held_symbol_without_a_usable_price_gets_one_record() {
     ];
     rule(&fixed, &(stories(), quotes()), |(story, quotes)| {
         play_quoted(story, quotes, rec_r3)
+    });
+}
+
+/// The first example of REC-R4, with numbers: 40 of A and 40 of B are held at 100, equity 10,000,
+/// and only the price of A is bad. Whatever it is, B is traded as on a bar without A.
+#[test]
+fn rec_r4_a_bad_price_of_one_held_symbol_leaves_the_orders_of_the_other() {
+    let profile = example(1.0, false).profile();
+    let rules = SymbolRules::from_profile(&profile);
+    let config = ReconcileConfig::default();
+    let mut account = SimAccount::new(profile, 10_000.0, Some(1.0), 0.002).expect("an account");
+    account.apply_trade("A", 40.0, 100.0, 0.0);
+    account.apply_trade("B", 40.0, 100.0, 0.0);
+    let decide = |a: Option<f64>, weight_of_b: f64| {
+        let targets = BTreeMap::from([("A".to_owned(), 0.4), ("B".to_owned(), weight_of_b)]);
+        let mut prices = Prices::from([("B".to_owned(), 100.0)]);
+        prices.extend(a.map(|price| ("A".to_owned(), price)));
+        let (intents, rejections) = reconcile(&targets, &prices, &account, &rules, &config, 1);
+        let orders: Vec<(String, f64)> = intents
+            .into_iter()
+            .map(|i| (i.symbol, i.delta_qty))
+            .collect();
+        let rows: Vec<(String, f64, RejectCode)> = rejections
+            .into_iter()
+            .map(|r| (r.symbol, r.wanted_qty, r.code))
+            .collect();
+        (orders, rows)
+    };
+    let no_price = vec![("A".to_owned(), -40.0, RejectCode::NoPrice)];
+    let mut wrong = Vec::new();
+    for (weight, order) in [(0.4, None), (0.5, Some(10.0)), (0.2, Some(-20.0))] {
+        let orders: Vec<(String, f64)> =
+            order.map(|qty| ("B".to_owned(), qty)).into_iter().collect();
+        let expected = (orders, no_price.clone());
+        assert_eq!(decide(None, weight), expected, "a bar without A");
+        for (name, price) in BAD {
+            let got = decide(Some(price), weight);
+            if got != expected {
+                wrong.push(format!(
+                    "REC-R4: A at {name}, B wanted at {weight}: expected {expected:?}, got {got:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a decision answers, with every quantity as its bits.
+fn bits(
+    intents: &[OrderIntent],
+    rejections: &[Rejection],
+) -> Vec<(String, u64, u64, Option<RejectCode>)> {
+    let orders = intents
+        .iter()
+        .map(|i| (i.symbol.clone(), i.delta_qty.to_bits(), 0, None));
+    let rows = rejections.iter().map(|r| {
+        let (wanted, allowed) = (r.wanted_qty.to_bits(), r.allowed_qty.to_bits());
+        (r.symbol.clone(), wanted, allowed, Some(r.code))
+    });
+    orders.chain(rows).collect()
+}
+
+/// The decision is made once more without its bad prices: every order and record is the same.
+fn rec_r4(d: &Decision) -> Result<(), String> {
+    let mut without = d.prices.clone();
+    without.retain(|_, price| *price > 0.0 && *price < f64::INFINITY);
+    let rules = SymbolRules::from_profile(d.before.profile());
+    let config = ReconcileConfig {
+        rebalance_tolerance_pct: d.story.tolerance,
+        cash_buffer_pct: d.story.buffer.f64(),
+    };
+    let (intents, rejections) = reconcile(d.targets, &without, d.before, &rules, &config, 1);
+    if bits(d.intents, d.rejections) != bits(&intents, &rejections) {
+        let orders: Vec<(&String, f64)> =
+            intents.iter().map(|i| (&i.symbol, i.delta_qty)).collect();
+        return Err(d.wrong(
+            "REC-R4",
+            &format!("expected the orders {orders:?} of a bar without the bad prices"),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn rec_r4_a_bad_price_is_no_price() {
+    let pair = |sign: f64, second: Target| {
+        simple(
+            example(1.0, true),
+            2.0,
+            &[(100.0, Dec::of(40.0 * sign)), (100.0, Dec::of(40.0))],
+            &[Target::Tenths(40_000), second],
+        )
+    };
+    let bad_a = |price: f64| vec![vec![Quote::Bad(price), Quote::Usable, Quote::Usable]; 3];
+    let fixed = [
+        (pair(1.0, Target::Tenths(40_000)), bad_a(f64::NAN)),
+        (pair(-1.0, Target::Tenths(50_000)), bad_a(0.0)),
+        (pair(1.0, Target::Tenths(60_000)), bad_a(f64::INFINITY)),
+        (pair(1.0, Target::Tenths(50_000)), bad_a(-100.0)),
+    ];
+    rule(&fixed, &(stories(), quotes()), |(story, quotes)| {
+        play_quoted(story, quotes, rec_r4)
     });
 }
 

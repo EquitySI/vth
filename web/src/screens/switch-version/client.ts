@@ -1,7 +1,7 @@
 import { connectorsApi } from "../../api/connectors";
 import { strategiesAssign, strategiesAssignConfirm, strategiesHistory, strategiesList, strategiesShow } from "../../api/strategies";
 import { apiError } from "../../design/contract/common";
-import type { AssignHistory, AssignPreview, StrategiesApi, StrategiesView, StrategyAccount, StrategyShow } from "../../design/contract/strategies";
+import type { AssignChoice, AssignHistory, AssignPreview, StrategiesApi, StrategiesView, StrategyAccount, StrategyShow } from "../../design/contract/strategies";
 import { asScreenError } from "../strategy-shared/client";
 
 // The design's calls of the switch (`StrategiesApi.assignPreview`, `assignConfirm`, `history`, `list`, `show`) over the
@@ -24,7 +24,14 @@ async function guard<T>(call: () => Promise<T>, command: string, signal?: AbortS
 export const validTarget = (target: string) => target === "rollback" || target === "none" || /^[A-Za-z0-9][\w.-]*@[1-9]\d*$/.test(target);
 export const validAccount = (key: string) => /^[A-Za-z0-9][\w.-]*:[\w.-]+$/.test(key);
 
-function checked(account: string, target: string, command: string) {
+/** A symbol comes from the PC's own list; one that an option could be mistaken for never becomes a command. */
+export const validChoice = (choice: AssignChoice | undefined) =>
+  choice === undefined || ((choice.mode === "paper" || choice.mode === "live") && (choice.symbol === null || /^[A-Za-z0-9][^\s]*$/.test(choice.symbol)));
+
+function checked(account: string, target: string, command: string, choice?: AssignChoice) {
+  if (!validChoice(choice)) {
+    throw apiError("STRATEGY_INVALID", `"${choice?.symbol ?? ""}" is not a symbol.`, { command });
+  }
   if (!validAccount(account) || !validTarget(target)) {
     throw apiError("STRATEGY_INVALID", `"${account}" with "${target}" is not an account and a version, "rollback" or "none".`, { command });
   }
@@ -34,15 +41,15 @@ const commandOf = (target: string) => (target === "none" ? "strategies unassign"
 
 export function createSwitchClient(): SwitchClient {
   return {
-    assignPreview: (account, target, signal): Promise<AssignPreview> =>
+    assignPreview: (account, target, signal, choice): Promise<AssignPreview> =>
       guard(() => {
-        checked(account, target, commandOf(target));
-        return strategiesAssign(account, target);
+        checked(account, target, commandOf(target), choice);
+        return strategiesAssign(account, target, choice);
       }, commandOf(target), signal),
-    assignConfirm: (account, target, previewId, signal): Promise<AssignPreview> =>
+    assignConfirm: (account, target, previewId, signal, choice): Promise<AssignPreview> =>
       guard(() => {
-        checked(account, target, commandOf(target));
-        return strategiesAssignConfirm(account, target, previewId);
+        checked(account, target, commandOf(target), choice);
+        return strategiesAssignConfirm(account, target, previewId, choice);
       }, commandOf(target), signal),
     history: (account, limit, signal): Promise<AssignHistory> => guard(() => strategiesHistory(account, limit ?? 50), "strategies history", signal),
     list: (signal): Promise<StrategiesView> => guard(() => strategiesList(), "strategies list", signal),

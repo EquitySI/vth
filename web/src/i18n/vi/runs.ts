@@ -41,4 +41,7 @@ export const runs: Readonly<Record<string, string>> = {
   "{n} of {n} runs. Each line has its own colour and pattern. {}": "{}/{} lượt chạy. Mỗi đường có màu và kiểu nét riêng. {}",
   "The trades of this run are still stored. Try the page again.": "Các giao dịch của lượt chạy này vẫn được lưu. Hãy thử lại trang này.",
   "{} elapsed": "đã chạy {}",
+  "Zone of the end": "Múi giờ của thời điểm cuối",
+  "The computer that made this run set the zone. Its figures stay as they are; the same run today can read other bars at its end.":
+    "Máy tính đã chạy lượt này quyết định múi giờ. Các số liệu của lượt chạy giữ nguyên; chạy lại lượt này hôm nay có thể đọc các bar khác ở cuối giai đoạn.",
 };

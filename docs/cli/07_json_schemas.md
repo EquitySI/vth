@@ -269,6 +269,9 @@ The `CheckReport` fields ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §7)
 
 `Run` **[proposed mapping of the `runs` table]**: `{id, kind, created_at: dt, alpha, alpha_source_sha, profile, data_path, data_fingerprint, data_start: dt, data_end: dt, symbols: int, bar_interval, engine_version, config_hash, config: obj, objective: str?, combinations: int, split_at: dt?, overfit: Overfit?, checked: bool, unsafe_imports: bool, seconds: num, note: str?}`.
 
+`run.end_zone: enum(known,unknown)?` says whether the zone of the end of the period is known
+([03 §3.3](03_runs.md#33-json-vtrunsshowv1)).
+
 ### 4.8 `vt.runs.export.v1` **[proposed]**
 
 `{run_id: str, what: enum(equity,trades,positions,result), step: int, variant: str, format: enum(parquet,csv,json), rows: int, output: str?, bytes: int?, columns: list[str], records: list[obj]?}`.
@@ -430,7 +433,15 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 
 ### 4.39 `vt.connectors.account.v1`
 
-`{key: str, account_id: str, environment: enum(SANDBOX,LIVE), currency: str, cash: str, equity: str, buying_power: str, positions: list[Position], at: dt}`.
+`{key: str, account_id: str, environment: enum(SANDBOX,LIVE), currency: str, cash: str, equity: str, buying_power: str, positions: list[Position & Figures], at: dt, totals: {notional: str?, unrealized_pnl: str?, unknown: Unknown}, day: Day?}`.
+`day` is there only with `--day`. `Unknown` is `{field: reason}` for each null field beside it; the reasons are in
+[Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 10.3.
+
+- `Figures`: `{notional: str?, unrealized_pnl: str?, mark_at: dt?, mark_source: enum(venue)?, average_source: enum(venue)?, unknown: Unknown}`.
+- `Day`: `{date: str, timezone: enum(Asia/Ho_Chi_Minh,UTC), start: dt, read_through: dt?, realized_pnl: str?, fees: str?, fees_included: bool?, total_pnl: str?, symbols: list[{symbol: str, realized_pnl: str?, fees: str?, fees_included: bool?, total_pnl: str?, unknown: Unknown}], unknown: Unknown}`.
+
+`vt.connectors.positions.v1` has a `Position & Figures` with `account` and `currency` for each row of `--by account`. A row of `--by symbol` is
+`{symbol: str, currency: str?, qty: str, avg_price: str?, market_value: str?, market_price: str?, mark_at: dt?, notional: str?, unrealized_pnl: str?, unknown: Unknown, accounts: list[str]}`.
 
 ### 4.40 `vt.connectors.instruments.v1`
 
@@ -660,6 +671,20 @@ The end of `vth connectors watch <id>:<account>` ([Spec 33](../../specs/33_LIVE_
 - The NDJSON events are `state` (`state`: one of the four above; `retry_in: num`, seconds, only with `waiting`) and
   `changed` (`parts: list[enum(orders,account)]`, sent after vth has read that part again). They hold no amount,
   symbol, order id or account number.
+
+### 4.56 An assignment: `vt.strategies.assign.v1`, `vt.strategies.history.v1`, `vt.live.slot.v1`, `vt.live.run.v1`
+
+What a person chose with `strategies assign --mode` and `--symbol` ([Spec 40](../../specs/40_STRATEGIES.md) §10.6).
+The whole documents are in Spec 40 §11.5 and §10.6 and in [12_live.md](12_live.md) §2. All of these fields were
+added; a document of an older vth has none of them.
+
+- `vt.strategies.assign.v1`: `from` and `to` are `{strategy: str, version: int, run_mode: enum(paper,live)?, symbols: list[str]?}`
+  or `null`. `run_mode: null` was not chosen and runs live; `symbols: null` runs on every symbol of the version.
+- `vt.strategies.history.v1`: each item has the same `run_mode` and `symbols`.
+- `vt.live.slot.v1`: `slot.run_mode: enum(paper,live)`, `slot.picked: list[str]?`, `pending.run_mode` and
+  `pending.picked` (both `null` when the change takes the version away), `choices[].targets = {mode: enum(pick,fixed),
+  symbols: list[str], futures: bool}` and `modes: list[{mode: enum(paper,live), available: bool, reason: str?}]`.
+- `vt.live.run.v1`: `run_mode: enum(paper,live)?`.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

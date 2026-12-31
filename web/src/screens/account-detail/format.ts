@@ -97,10 +97,14 @@ export const DRIFT_WORDS: Record<DriftReport["alert"], string> = {
   unknown: "Not computed",
 };
 
-/** The sum of the positions' market values, exact: each value is a decimal string and the sum is one, never a float. */
-export function marketValue(positions: readonly { market_value: string }[]): string {
+/** The sum of the positions' market values, exact: each value is a decimal string and the sum is one, never a float. Null
+ * when the venue gave no value for one of them: a partial sum would read as the whole. */
+export function marketValue(positions: readonly { market_value: string | null }[]): string | null {
+  if (positions.some((position) => position.market_value === null)) {
+    return null;
+  }
   const parts = positions.map((position) => {
-    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(position.market_value.trim());
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec((position.market_value ?? "").trim());
     return match ? { negative: match[1] === "-", whole: match[2] ?? "0", fraction: match[3] ?? "" } : null;
   });
   const places = Math.max(0, ...parts.map((part) => part?.fraction.length ?? 0));
