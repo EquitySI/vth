@@ -1,4 +1,5 @@
 """``exec``: one parent order sliced by an executor and sent through the connector service.
+``exec profiles`` is ``exec_profiles.py``.
 
 Spec 35 section 13. This module parses the flags, derives the parent id, builds the runtime and
 renders its ``vt.exec.run.v1`` report. It owns no guard, no clock policy and no algorithm: the
@@ -21,11 +22,15 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render
+from vector_trading.cli.commands import exec_profiles
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
 exec_app = typer.Typer(
-    help="Execution: slice a parent order and send it through the connector service.",
+    help=(
+        "Execution: slice a parent order and send it through the connector service, and the "
+        "execution profiles."
+    ),
     no_args_is_help=True,
 )
 
@@ -517,4 +522,5 @@ def add(app: typer.Typer) -> None:
             warnings=warnings,
         )
 
+    exec_profiles.add(exec_app)
     app.add_typer(exec_app, name="exec")

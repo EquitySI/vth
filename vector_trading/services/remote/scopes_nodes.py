@@ -12,7 +12,7 @@
 
 An operator command takes the options of the command itself, less :data:`OPERATOR_DENIED_OPTIONS`
 (another home, or a file on the main named by path), and the gateway runs it with no standard
-input (Spec 30 section 3.9).
+input (Spec 30 section 3.9) but for ``exec profiles check``, a row of the phone too.
 """
 
 from __future__ import annotations
@@ -100,6 +100,8 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
     {
         "live run",
         "exec run",
+        "exec profiles save",
+        "exec profiles remove",
         "connectors add",
         "connectors auth",
         "connectors test",

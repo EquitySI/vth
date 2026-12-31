@@ -326,7 +326,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "exec": Entry(
         modules=("exec",),
-        help="Execution: slice a parent order and send it through the connector service.",
+        help="Execution: slice a parent order and send it through the connector service, and the execution profiles.",  # noqa: E501
         short_help=None,
         hidden=False,
         deprecated=False,
@@ -350,7 +350,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "plugins": Entry(
         modules=("plugins",),
-        help="Plugins of six kinds (profile, connector, dataset, execution, page, harness): list, install, remove.",  # noqa: E501
+        help="Plugins of seven kinds (profile, connector, dataset, execution, page, harness, execution-profile): list, install, remove.",  # noqa: E501
         short_help=None,
         hidden=False,
         deprecated=False,
