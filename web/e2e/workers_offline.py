@@ -107,12 +107,15 @@ def submit(main_home: Path, node_id: str) -> None:
     job_id, _ = registry.open(
         command="backtest", argv=ARGV, stdin=None, kind="stream", caller="local"
     )
+    facts = Facts(settings.data_dir)
+    facts.follow(job_id, os.getpid())  # the main's recovery leaves the job alone while it is sent
     registry.place(job_id, node["id"], f"named by you: {node['name']}")
-    Facts(settings.data_dir).expect(job_id, None)
+    facts.expect(job_id, None)
     for item in spec["datasets"]:
         readiness.send_dataset(main_home, node, settings, item)
     client.submit(main_home, node, job_id, spec)
     registry.remote_beat(job_id, True, 0.0)
+    facts.unfollow(job_id)
     _answer(job_id)
 
 
