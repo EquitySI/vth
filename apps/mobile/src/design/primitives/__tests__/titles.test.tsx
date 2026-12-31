@@ -84,6 +84,8 @@ describe.each(WIDTHS)("a window %i points wide", (width) => {
         } else {
           // Under the buttons, with the whole width.
           expect(row.parent).toBe(words.parent);
+          // In a sheet as high as the window the rows give way, not the title.
+          expect(style(words).flexShrink ?? 0).toBe(0);
           expect((row.parent!.children as Node[]).indexOf(row)).toBeLessThan((row.parent!.children as Node[]).indexOf(words));
         }
         expect(wordWidth("New schedule") * drawnSize(header, phone)).toBeLessThanOrEqual(room);

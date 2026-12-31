@@ -624,7 +624,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
   const room = Math.min(useViewportWidth() - edges.left - edges.right, layout.sheet) - 2 * space[5];
   const fit = useTitleFit(title, app.sheetTitle, huge ? room : room - 2 * (side + space[3]));
   const words = (
-    <View style={{ alignItems: "center", flexShrink: 1, minWidth: 0 }}>
+    <View style={{ alignItems: "center", flexShrink: huge ? 0 : 1, minWidth: 0 }}>
       <NativeText accessibilityRole="header" maxFontSizeMultiplier={fit.maxFontSizeMultiplier} style={{ color: colors.text.default, fontSize: fit.fontSize, fontWeight: weights.bold, textAlign: "center" }}>
         {title}
       </NativeText>
@@ -667,7 +667,7 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
               )}
             </View>
           </View>
-          {/* At a huge text nothing fits beside the title: it goes under the buttons. */}
+          {/* At a huge text nothing fits beside the title: it goes under the buttons, and keeps its height when the rows need more. */}
           {huge ? words : null}
           {search ? <SearchInput key={`search ${step}`} search={search} soft /> : null}
           <ScrollView key={`content ${step}`} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
