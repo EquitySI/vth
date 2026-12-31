@@ -179,12 +179,14 @@ operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../
 - **Scopes.** `worker`: `version` and `nodes ready` (dispatched jobs use the node routes of
   section 3.3). `operator` (a laptop or desktop): the `mobile` rules, without the rows that set up agents
   (`scopes_agents.AGENT_SETUP`, [D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md): they are the phone's alone), plus `backtest`, `compare`,
-  `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
-  `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
-  the command's own options but `--home` and the options that name a file on the main; never
+  `check`, `optimize`, `alphas setup`, `data download`, `data list` with `--all`, `metrics list`,
+  `paper start|status|pause|resume|stop|table`, the `bots schedules` commands a person uses,
+  `connectors halt` and `jobs list|places|show|cancel`, each with
+  the command's own options but `--home` and the options that name a file on the main, each given
+  once but `--param` and `--grid`; never
   `live run`, `exec run`, keys, account setup, pairing, devices, `jobs retry` or `jobs import`.
   The `jobs` and `nodes` commands are refused to the `mobile` scope; bots may read
-  `jobs list|show`, must ask for `jobs cancel` and `jobs import` and never run `jobs retry` or a
+  `jobs list|places|show`, must ask for `jobs cancel` and `jobs import` and never run `jobs retry` or a
   `nodes` command.
 - **Audit.** The worker writes its `pair` line as for a phone (409 `VERSION_MISMATCH` too); the
   main writes `node_add`, `node_cli` and `node_revoke` lines to its own `audit.log` (`device_id` is
@@ -257,6 +259,17 @@ The main sends compute jobs to its workers and takes the results back into its o
   the spec: a dataset missing or with another fingerprint is sent, unless it is over 4 GiB; a
   plugin missing or at another version refuses the worker with the reason (plugins are installed
   at the worker's own console).
+- **Asked before the start.** `jobs places KIND [--alpha NAME] [--dataset ID]`
+  (`vt.jobs.places.v1`; KIND `setup`, `optimize` or `download`, whose dataset is the one it writes)
+  asks every worker that is not revoked for `nodes ready` and gives `main`, `needs` (`kind`,
+  `datasets`, `plugins`, `needs_login`) and `workers`: `id`, `name`, `state`, `reason`, `checked`,
+  `ok`, `send`, `reasons`, `load` (`running`, `capacity`), `missing_dataset` (`id`, `fingerprint`,
+  `size_bytes`, `sent`: the main sends it when the job starts) and `missing_plugin` (`name`,
+  `version`, `has`: the other version found there, or null). The rules are those of `--on`. It
+  starts, sends and stores no job. A worker that gives no answer is `checked: false` with `ok` and
+  both lacks null: not asked is not missing. A download that may need a login has `needs_login`,
+  asks no worker and lists none; a job that cannot travel is refused with the message of its start.
+  The answer has no address, certificate, path or anything else a worker holds.
 - **Dataset transfer.** `GET /api/v1/node/datasets/ID?sha256&size` gives the bytes already there,
   `PUT ...?sha256&size&offset` adds a piece of at most 8 MiB at exactly that offset, and
   `POST .../commit` keeps the file only when its SHA-256 (of every byte) and size match, moving it
@@ -390,7 +403,7 @@ exists, has its text and JSON form and a test.
 | remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `remote rename` (`vt.remote.rename.v1`): gives a paired device a new name (`--name`, 1 to 64 characters) and answers its `remote devices` row; through the gateway in local mode only; not in the `mobile` or `operator` scope or a bot's | G | | [x] |
 | remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
-| jobs | `jobs list` (`vt.jobs.list.v1`), `jobs show` (`vt.jobs.show.v1`), `jobs cancel` (`vt.jobs.cancel.v1`): the job registry of section 3.1; not in the `mobile` scope | G | | [x] |
+| jobs | `jobs list` (`vt.jobs.list.v1`), `jobs places` (`vt.jobs.places.v1`, section 3.3), `jobs show` (`vt.jobs.show.v1`), `jobs cancel` (`vt.jobs.cancel.v1`): the job registry of section 3.1; not in the `mobile` scope | G | | [x] |
 | jobs | `jobs retry` (`vt.jobs.retry.v1`): runs a failed, cancelled or lost compute job again (section 3.1); not in the `mobile` or `operator` scope, never a bot's | G | S | [x] |
 | jobs | `jobs import` (`vt.jobs.import.v1`): asks a job's worker now and takes the result it keeps (section 3.4); not in the `mobile` or `operator` scope | G | | [x] |
 | nodes | `nodes pair-code` (`vt.nodes.pair_code.v1`), `nodes add` (`vt.nodes.add.v1`), `nodes list` (`vt.nodes.list.v1`), `nodes status` (`vt.nodes.status.v1`), `nodes revoke` (`vt.nodes.revoke.v1`), `nodes ready` (`vt.nodes.ready.v1`), `nodes rename` (`vt.nodes.rename.v1`, `NAME_TAKEN` when another active worker has the name), `nodes self` (`vt.nodes.self.v1`: role, node id, name, version, protocol range, workers); `nodes add --check` asks the worker who it is and the seconds left on the code and keeps nothing; a refused code answers `PAIR_CODE_WRONG` (`tries_left`), `PAIR_CODE_USED`, `PAIR_CODE_EXPIRED` or `PAIR_RATE_LIMITED` (`retry_after`), a node id that is this main's or another worker's `NODE_ID_CLASH`: workers of distributed mode (section 3.2); through the gateway in local mode only, not in the `mobile` or `operator` scope or a bot's (`nodes ready` is the one `worker` command) | G | | [x] |

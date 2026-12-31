@@ -1,9 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // A laptop on the main (DIST-03). One temporary home runs two servers: the main's own UI (`vth serve`, local, the
@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 // the remote address, gets the pairing page, compares the fingerprint (They differ sends nothing; They match opens the
 // form), types the code, ends on the paired page and opens the workspace. The token lives in an HttpOnly
 // cookie no script reads; every gateway call carries X-Requested-By; the top bar reads "Remote of e2e-main" and the
-// schedules page "Runs on the main only"; the operator scope refuses live trading and
+// schedules page "Runs on the main only"; Run on works from the laptop as at the main (Setup, Optimize, Download), with a
+// worker of this computer that lacks the dataset; the operator scope refuses live trading and
 // device management; without the cookie every route family is 401; revoking on the main sends the laptop back to
 // the sign-in page. Both servers' web requests go to a closed port, so nothing leaves this computer.
 
@@ -20,6 +21,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
 const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
 const NO_NETWORK = "http://127.0.0.1:9";
+const SHOTS = "test-results/workers";
+const helper = join(here, "workers_offline.py");
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -32,7 +35,7 @@ function freePort(): Promise<number> {
 }
 
 function env(): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: root };
+  const out: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: [join(home, "site"), root].join(delimiter) };
   for (const name of ["VT_HOME", "VT_ALPHAS_DIR", "VT_CONNECTORS", "VT_REMOTE", "VT_SCHEDULER"]) delete out[name];
   for (const name of ["http_proxy", "https_proxy", "all_proxy"]) out[name] = out[name.toUpperCase()] = NO_NETWORK;
   out.no_proxy = out.NO_PROXY = "127.0.0.1,localhost";
@@ -72,6 +75,58 @@ async function serve(args: string[]): Promise<string> {
   throw new Error(`vth serve ${args.join(" ")} did not answer /healthz`);
 }
 
+/** A worker served on this computer, paired with the main, which gets the sample alpha and dataset. */
+async function startWorker(): Promise<void> {
+  const port = await freePort();
+  const workerHome = join(home, "worker");
+  servers.push(spawn(python, [helper, "worker", workerHome, String(port), "e2e-worker"], { cwd: root, env: env(), stdio: "ignore" }));
+  for (let attempt = 0; ; attempt += 1) {
+    const up = await fetch(`http://127.0.0.1:${port}/healthz`).then(() => true, () => false);
+    if (up) break;
+    if (attempt > 600) throw new Error("the worker does not answer");
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  const done = spawnSync(python, [helper, "setup", home, workerHome, `http://127.0.0.1:${port}`], { cwd: root, env: env(), encoding: "utf8" });
+  if (done.status !== 0) throw new Error(`workers_offline.py setup failed: ${done.stderr}`);
+}
+
+/** The made-up broker sources of the browser tests (scripts/web_e2e.py) and one symbol list, so Download data has a market. */
+function brokerMarket(): void {
+  const write = "import sys, pathlib; sys.path.insert(0, 'scripts'); import web_e2e; web_e2e._write_sources(pathlib.Path(sys.argv[1]))";
+  const done = spawnSync(python, ["-c", write, join(home, "site")], { cwd: root, env: env(), encoding: "utf8" });
+  if (done.status !== 0) throw new Error(`the made-up sources were not written: ${done.stderr}`);
+  const lists = join(home, "data", "markets");
+  mkdirSync(lists, { recursive: true });
+  const symbols = ["BTCUSDT", "ETHUSDT"].map((name, at) => ({ symbol: name, name, category: null, rank: at + 1, value_per_day: 1_000_000_000 / (at + 1), source_market: "spot-usdt" }));
+  const list = { schema: "vt.data.market.v1", id: "binance_spot", ranked: "2026-12-08T09:00:00Z", default: ["BTCUSDT", "ETHUSDT"], symbols, changed: null };
+  writeFileSync(join(lists, "binance_spot.json"), JSON.stringify(list));
+}
+
+/** Run on from the laptop: the control with the worker on Setup and Optimize; a download that needs a login stays at the main. */
+async function runOnFromTheLaptop(page: Page) {
+  const control = page.getByRole("combobox", { name: /Run on/ });
+  const mask = [page.getByText(home, { exact: false })]; // the page names the alpha's file: no local path in a picture
+  const line = "e2e-worker has no dataset sample_panel: the main sends it when the job starts.";
+  await page.goto(`${remote}/research/alphas/sample_momentum?tab=setup`);
+  await page.getByRole("combobox", { name: "Dataset" }).click({ timeout: 60_000 });
+  await page.getByRole("option", { name: "sample_panel" }).click();
+  await expect(page.getByText("Auto: only ready worker, e2e-worker.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(line)).toBeVisible();
+  await expect(control).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/laptop-setup.png`, mask, maskColor: "#e5e5e5" });
+  await page.goto(`${remote}/research/alphas/sample_momentum?tab=optimize`);
+  await expect(page.getByText(line)).toBeVisible({ timeout: 60_000 });
+  await expect(control).toBeVisible();
+  // One --grid for each of its four parameters: the main counted the combinations, so Start is on.
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByText("The settings could not be checked")).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/laptop-optimize.png`, mask, maskColor: "#e5e5e5" });
+  await page.goto(`${remote}/research/datasets/download?dataset=binance_spot_1d`);
+  await expect(page.getByText("Stays on this main: this download needs your broker login. No credential leaves the main.")).toBeVisible({ timeout: 60_000 });
+  await expect(control).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/laptop-download.png` });
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -81,6 +136,10 @@ test.beforeAll(async () => {
     const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
     if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
   }
+  brokerMarket();
+  await startWorker();
+  // The alpha's last run names the dataset that the Optimize tab starts with.
+  vth("backtest", "--alpha", "sample_momentum", "--dataset", "sample_panel");
   remote = await serve(["--remote", "--name", "e2e-main"]);
   main = await serve([]);
 });
@@ -213,6 +272,8 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
     expect(one.headers.authorization).toBeUndefined();
     expect(one.url).not.toContain(cookies[0]?.value ?? "-");
   }
+
+  await runOnFromTheLaptop(page);
 
   // The main sees the laptop pair; revoking it there sends the laptop back to the sign-in page.
   await expect(desk.getByText("Paired: E2E laptop")).toBeVisible({ timeout: 30_000 });

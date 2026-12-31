@@ -6,6 +6,7 @@ import { Settings } from "../pages/Settings";
 import { Setup } from "../pages/Setup";
 import { Tutorial } from "../pages/Tutorial";
 import { AddWorkerPage, JobPage, JobsPage, WorkerPage, WorkersPage } from "../pages/Workers";
+import { SETTINGS_PAGE_IDS } from "../screens/app-settings/pages";
 import { WelcomePage } from "../screens/generate-examples/WelcomePage";
 import { Renamed } from "./redirects";
 
@@ -13,7 +14,8 @@ import { Renamed } from "./redirects";
 // menu, which finds them by their address.
 export const systemRoutes: RouteObject[] = [
   // `?tab=` opens a part of Settings; the old `?section=` replaces itself with it.
-  { path: "/settings", element: <Renamed page={<Settings />} /> },
+  // Its pages (`/settings/tabs`) are the app's below 1 024 px; the page of Settings draws the open one itself.
+  { path: "/settings", element: <Renamed page={<Settings />} />, children: SETTINGS_PAGE_IDS.map((path) => ({ path, element: null })) },
   { path: "/devices", element: <Devices /> },
   // The pair page of a phone's link, in normal mode (Spec 30 section 12.6).
   { path: "/pair", element: <Navigate to="/devices" replace /> },

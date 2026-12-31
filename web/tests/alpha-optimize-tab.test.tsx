@@ -1,9 +1,8 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { placementApi } from "../src/api/nodes";
 import { setTransport } from "../src/api/transport";
-import { address, callsOf, flagsOf, ok, openPage, optimizationRow, pc, runRow, setupAnswer } from "./fixtures/alphaPage";
-import { GPU } from "./fixtures/workers";
+import { address, callsOf, fail, flagsOf, ok, openPage, optimizationRow, pc, runRow, setupAnswer } from "./fixtures/alphaPage";
+import { GPU, placeRow, placesData } from "./fixtures/workers";
 
 // The Optimize tab (`?tab=optimize`) on a fake PC: the optimizations of this alpha, and Run optimize, whose form is filled
 // from the alpha's declaration (`alphas setup`): the grid the code declares, by its step, and nothing invented for a
@@ -27,6 +26,8 @@ afterEach(() => {
 });
 
 const OPTIMIZE = "/research/alphas/setup_mom?tab=optimize";
+/** What `jobs places` answers with one ready worker (`fails` holds any fixed answer of a command). */
+const READY = ok(placesData([placeRow(GPU)]));
 const form = () => screen.findByRole("table", { name: "Parameters to search" });
 const previews = () => pc.calls.filter((argv) => argv[0] === "optimize" && argv.includes("--preview"));
 const startButton = () => screen.getByRole("button", { name: "Start" });
@@ -221,17 +222,31 @@ describe("an earlier optimization's settings", () => {
 });
 
 describe("Run on", () => {
-  it("asks each worker for every dataset the alpha reads, not only the first", async () => {
-    const asked = vi.spyOn(placementApi, "options");
-    openPage(OPTIMIZE, { runs: [], nodes: [GPU], row: { data: { instruments: ["vnx-1d", "btc-1h"] } } });
+  it("asks where an optimization of this alpha on the dataset its start sends may run", async () => {
+    openPage(OPTIMIZE, { runs: [], fails: { "jobs places": READY } });
     await form();
     await screen.findByText("Auto: only ready worker, gpu-box.");
-    expect(asked.mock.calls.map(([ask]) => ask.datasets)).toEqual([["vnx-1d", "btc-1h"]]);
-    asked.mockRestore();
+    expect(callsOf("jobs places")).toEqual([["jobs", "places", "optimize", "--alpha", "setup_mom", "--dataset", "sample_panel"]]);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(flagsOf(pc.streamed[0], "--dataset")).toEqual(["sample_panel"]);
+  });
+
+  it("an alpha that names its own data has no dataset to ask with: it runs here, with the main's reason and no --on", async () => {
+    const refused = fail("CONFIG_ERROR", "name a dataset with --dataset to run on a worker");
+    openPage(OPTIMIZE, { runs: [], row: { data: { instruments: ["vnx-1d", "btc-1h"], start: "2024-01-01", end: "2024-06-30" } }, fails: { "jobs places": refused } });
+    await form();
+    expect(await screen.findByText("The workers could not be read: name a dataset with --dataset to run on a worker. It runs on this main.")).toBeInTheDocument();
+    expect(callsOf("jobs places")).toEqual([["jobs", "places", "optimize", "--alpha", "setup_mom"]]);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(pc.streamed[0]).not.toContain("--on");
   });
 
   it("with one ready worker the optimization goes there with --on auto, and the job opens from its line", async () => {
-    openPage(OPTIMIZE, { runs: [], nodes: [GPU] });
+    openPage(OPTIMIZE, { runs: [], fails: { "jobs places": READY } });
     await form();
     expect(await screen.findByText("Auto: only ready worker, gpu-box.")).toBeInTheDocument();
     await waitFor(() => expect(startButton()).toBeEnabled());

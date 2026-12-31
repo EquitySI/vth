@@ -1,0 +1,165 @@
+/* Settings below 1 024 px (appsettings.tsx): drawn inside the app shell only. */
+
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.rowIcon {
+  align-items: center;
+  background: var(--color-app-fill);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-default);
+  display: inline-flex;
+  height: var(--space-7);
+  justify-content: center;
+  width: var(--space-7);
+}
+
+/* The least width of a tile grows with the text, so the largest text gets fewer tiles in a line and no cut name. */
+.tiles {
+  border: 0;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr));
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.tile {
+  background: var(--color-app-card);
+  border-radius: var(--radius-xl);
+  box-shadow: inset 0 0 0 var(--border-width-thin) var(--color-app-line);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: var(--target-touch);
+  min-width: 0;
+  padding: var(--space-4);
+  position: relative;
+}
+
+.tile:has(.radio:checked) {
+  box-shadow: inset 0 0 0 var(--border-width-focus) var(--color-text-link);
+}
+
+.tile:has(.radio:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* The whole tile is the radio button. */
+.radio {
+  appearance: none;
+  cursor: pointer;
+  height: 100%;
+  inset: 0;
+  margin: 0;
+  outline: none;
+  position: absolute;
+  width: 100%;
+}
+
+.art {
+  align-items: center;
+  display: flex;
+  height: var(--space-8);
+  justify-content: center;
+  pointer-events: none;
+}
+
+.tileText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  min-width: 0;
+  pointer-events: none;
+  text-align: center;
+}
+
+.tileLabel {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.tick {
+  color: var(--color-text-link);
+  display: none;
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-2);
+  pointer-events: none;
+  position: absolute;
+}
+
+.tile:has(.radio:checked) .tick {
+  display: inline-flex;
+}
+
+.themeArt {
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-app-line);
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  width: var(--space-8);
+}
+
+.themePart {
+  background: var(--color-app-page);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.pageTitle {
+  background: var(--color-text-default);
+  border-radius: var(--radius-pill);
+  height: var(--space-1);
+  width: 50%;
+}
+
+.pageCard {
+  background: var(--color-app-card);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-1);
+}
+
+.pageLine {
+  background: var(--color-text-muted);
+  border-radius: var(--radius-pill);
+  height: var(--space-half);
+}
+
+.pageLine[data-short] {
+  width: 60%;
+}
+
+.pageMark {
+  background: var(--color-text-link);
+  border-radius: var(--radius-pill);
+  height: var(--space-1);
+  width: 40%;
+}
+
+@media (forced-colors: active) {
+  .tile:has(.radio:checked) {
+    outline: var(--border-width-focus) solid Highlight;
+  }
+}

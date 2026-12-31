@@ -14,6 +14,7 @@ import { NowProvider } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
 import { SettingsView } from "./SettingsView";
 import type { SettingsActions } from "./SettingsActions";
+import type { UpdateActions } from "./UpdateCard";
 import { harnessKey, initialSettingsUi, settingsUi, type SettingsAddress, type SettingsTab, type ShellCheck } from "./settings";
 
 // S-31: Settings. Reads the page once, then each control calls its own command: a check asks for the newest release,
@@ -33,6 +34,71 @@ export interface SettingsCalls {
   setHarness(name: string, change: HarnessChange): Promise<HarnessRow>;
   /** `chat models <name>`: the models a found harness offers, read after the page so a slow harness never holds it. */
   models(name: string): Promise<string[]>;
+}
+
+/** What reads the version and runs the update, on every width. */
+export type UpdateCalls = Pick<SettingsCalls, "settings" | "checkUpdate" | "installUpdate">;
+
+export interface UpdateOptions {
+  api: UpdateCalls;
+  now: () => string;
+  /** What the shell's check of this page load has said. */
+  shell: ShellCheck;
+  /** Restart the desktop app; absent in a browser. */
+  onRestart?: (() => void) | undefined;
+}
+
+/** The version that runs and its update: the read of the page, the check, the question and the streamed install. The PC's
+ * Settings and the app's below 1 024 px (screens/app-settings) both run on it, so they send the same commands. */
+export function useSettings({ api, now, shell, onRestart }: UpdateOptions) {
+  const [ui, dispatch] = useReducer(settingsUi, initialSettingsUi);
+  const resource = useResource<SettingsData>(async (signal) => {
+    const view = await api.settings();
+    if (!signal.aborted) {
+      dispatch({ type: "loaded", view });
+    }
+    return view;
+  }, { now });
+  const loaded = resource.state.data !== null;
+  useEffect(() => {
+    if (loaded) {
+      dispatch({ type: "shell", check: shell });
+    }
+  }, [loaded, shell]);
+
+  const check = () => {
+    dispatch({ type: "check" });
+    api.checkUpdate().then(
+      (info) => dispatch({ type: "checked", info }),
+      (error: unknown) => dispatch({ type: "check-failed", error: toErrorView(error) }),
+    );
+  };
+
+  const install = () => {
+    dispatch({ type: "install" });
+    api
+      .installUpdate((event) => dispatch({ type: "install-event", event }))
+      .then(
+        (result) => dispatch({ type: "installed", result }),
+        (error: unknown) => dispatch({ type: "install-failed", error: toErrorView(error) }),
+      );
+  };
+
+  const actions: UpdateActions & Pick<SettingsActions, "onRetry"> = {
+    onCheck: check,
+    onAskInstall: () => dispatch({ type: "ask-install" }),
+    onInstall: install,
+    onCloseDialog: () => dispatch({ type: "close-dialog" }),
+    onRefresh: resource.refresh,
+    onRetry: resource.retry,
+    onRestart,
+  };
+
+  // What the shell found is the view's, whatever the PC answered.
+  const state = resource.state.data
+    ? { ...resource.state, data: { ...resource.state.data, update: shell.status === "ready" ? shell.info : resource.state.data.update } }
+    : resource.state;
+  return { state, ui, dispatch, patch: resource.patch, actions };
 }
 
 export interface SettingsProps {
@@ -60,7 +126,7 @@ export interface SettingsProps {
 }
 
 export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, copy, onRestart, address, onTab, onHarnessOpen, examples }: SettingsProps) {
-  const [ui, dispatch] = useReducer(settingsUi, initialSettingsUi);
+  const { state, ui, dispatch, patch, actions: update } = useSettings({ api, now, shell, onRestart });
   // "Worked 2 min ago" is measured against a clock that moves once a minute.
   const clock = useTicker(now, 60_000);
   // The tab follows what was pressed; a new address (Back, a link) puts its own.
@@ -68,24 +134,10 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
   if (place.from !== address.tab) {
     setPlace({ from: address.tab, tab: address.tab });
   }
-  const resource = useResource<SettingsData>(async (signal) => {
-    const view = await api.settings();
-    if (!signal.aborted) {
-      dispatch({ type: "loaded", view });
-    }
-    return view;
-  }, { now });
-  const loaded = resource.state.data !== null;
-  useEffect(() => {
-    if (loaded) {
-      dispatch({ type: "shell", check: shell });
-    }
-  }, [loaded, shell]);
 
   // The models of each found harness, one read each once the rows are on the page. A read that fails leaves the
   // harness's own default as the only choice.
-  const found = resource.state.data?.harnesses?.filter((row) => row.detected).map((row) => row.name).join(",") ?? "";
-  const { patch } = resource;
+  const found = state.data?.harnesses?.filter((row) => row.detected).map((row) => row.name).join(",") ?? "";
   useEffect(() => {
     if (!found) {
       return;
@@ -105,24 +157,6 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
       live = false;
     };
   }, [api, found, patch]);
-
-  const check = () => {
-    dispatch({ type: "check" });
-    api.checkUpdate().then(
-      (info) => dispatch({ type: "checked", info }),
-      (error: unknown) => dispatch({ type: "check-failed", error: toErrorView(error) }),
-    );
-  };
-
-  const install = () => {
-    dispatch({ type: "install" });
-    api
-      .installUpdate((event) => dispatch({ type: "install-event", event }))
-      .then(
-        (result) => dispatch({ type: "installed", result }),
-        (error: unknown) => dispatch({ type: "install-failed", error: toErrorView(error) }),
-      );
-  };
 
   const changeHarness = (name: string, change: HarnessChange): Promise<void> | void => {
     const key = harnessKey(name);
@@ -144,15 +178,9 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
   };
 
   const actions: SettingsActions = {
+    ...update,
     onTheme,
     onLocale,
-    onCheck: check,
-    onAskInstall: () => dispatch({ type: "ask-install" }),
-    onInstall: install,
-    onCloseDialog: () => dispatch({ type: "close-dialog" }),
-    onRefresh: resource.refresh,
-    onRetry: resource.retry,
-    onRestart,
     onHarnessEnabled: (name, enabled) => changeHarness(name, { enabled }),
     onHarnessModel: (name, model) => changeHarness(name, { default_model: model }),
     onCopy: (id, text) => {
@@ -167,10 +195,8 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
     onHarnessOpen,
   };
 
-  // What the person chose on this device and what the shell found are the view's, whatever the PC answered.
-  const shown = resource.state.data
-    ? { ...resource.state, data: { ...resource.state.data, locale, update: shell.status === "ready" ? shell.info : resource.state.data.update } }
-    : resource.state;
+  // What the person chose on this device is the view's, whatever the PC answered.
+  const shown = state.data ? { ...state, data: { ...state.data, locale } } : state;
   return (
     <NowProvider now={clock}>
       <SettingsView state={shown} ui={ui} theme={theme} address={{ tab: place.tab, harness: address.harness }} actions={actions} examples={examples} />

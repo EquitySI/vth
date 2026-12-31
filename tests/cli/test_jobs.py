@@ -8,12 +8,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.cli.conftest import Out
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.services import data_fingerprint, sources
+from vector_trading.services.dispatch import rules
 from vector_trading.services.job_registry import JobRegistry
+from vector_trading.services.remote import node_client, nodes
 from vector_trading.services.settings import load_settings
 
 
@@ -278,3 +282,246 @@ def test_jobs_list_refuses_an_unknown_worker_or_kind(pbt: Callable[..., Out]) ->
     assert kind.code == 1 and "--kind must be one of" in kind.json()["error"]["message"]
     both = pbt("jobs", "list", "--kind", "optimize", "--command", "backtest", "--json")
     assert both.code == 1 and "different commands" in both.json()["error"]["message"]
+
+
+# -- where a job may run, asked before it is started (jobs places) ---------------------------------
+
+PLACE = ("jobs", "places", "setup", "--alpha", "sample_momentum", "--dataset", "sample_panel")
+WORKER_URL = "https://10.77.1.9:8799"
+PIN = "aa" * 32
+#: What the main knows of a worker, or the worker of itself, that a paired laptop must not read.
+KEPT_BACK = (
+    "10.77.1.9",
+    "8799",
+    PIN,
+    "tok-",
+    "PUBLIC-KEY",
+    "other_panel",
+    "vth-src-other",
+    ".parquet",
+    "data_dir",
+)
+
+
+@pytest.fixture
+def main_home(home: Path, pbt: Callable[..., Out]) -> Path:
+    alpha = Path(__file__).resolve().parents[2] / "alphas" / "sample_momentum.py"
+    shutil.copy(alpha, home / "alphas")
+    ok(pbt("data", "sample", "--bars", "50", "--json"))
+    return home
+
+
+def _add_worker(home: Path, name: str) -> str:
+    node_id = f"n_{name.encode().hex():0<16}"[:18]
+    nodes.node_store(home).add(
+        {
+            "id": node_id,
+            "name": name,
+            "url": WORKER_URL,
+            "fingerprint": PIN,
+            "public_key": "PUBLIC-KEY",
+            "device_id": f"d_{name}",
+            "version": "1.0.0",
+            "protocol": nodes.PROTOCOL,
+        },
+        f"tok-{name}",
+    )
+    return node_id
+
+
+def _ready(home: Path, node_id: str, **extra: Any) -> dict[str, Any]:
+    """The ``nodes ready`` report of a worker that has the main's dataset and more of its own."""
+    held = data_fingerprint.datasets(load_settings({"VT_HOME": str(home)}).ensure())
+    other = {"id": "other_panel", "fingerprint": "vt1:ff", "size_bytes": 1, "file": "o.parquet"}
+    return {
+        "node_id": node_id,
+        "protocol": nodes.PROTOCOL,
+        "version": "1.0.0",
+        "reasons": [],
+        "accepts": ["alphas setup", "backtest", "data download", "optimize"],
+        "datasets": [*held, other],
+        "plugins": [{"name": "vth-src-other", "version": "9.9.9"}],
+        "spool": {"running": 1},
+        "capacity": 2,
+        "data_dir": str(home),
+        **extra,
+    }
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, table: dict[str, Any]) -> list[tuple[str, ...]]:
+    """Each worker answers ``table[id]``: a report, or the error its call ends in."""
+    asked: list[tuple[str, ...]] = []
+
+    def call(home: Path, node: dict[str, Any], argv: list[str]) -> dict[str, Any]:
+        asked.append((node["id"], *argv))
+        answer = table[node["id"]]
+        if isinstance(answer, Exception):
+            raise answer
+        return {"ok": True, "data": answer}
+
+    monkeypatch.setattr(node_client, "call", call)
+    return asked
+
+
+def test_places_says_what_a_job_needs_and_which_worker_lacks_it(
+    main_home: Path, pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = {n: _add_worker(main_home, n) for n in ("box-a", "box-b", "box-c", "box-d", "box-e")}
+    gone = _add_worker(main_home, "box-gone")
+    nodes.node_store(main_home).revoke(gone)
+    silent = f"worker {WORKER_URL} did not answer (ConnectError)"
+    asked = _answers(
+        monkeypatch,
+        {
+            ids["box-a"]: _ready(main_home, ids["box-a"]),
+            ids["box-b"]: _ready(main_home, ids["box-b"], datasets=[]),
+            ids["box-c"]: node_client.NodeUnreachable(silent),
+            ids["box-d"]: node_client.NodeRevoked("no longer accepts this main's token"),
+            ids["box-e"]: _ready(main_home, ids["box-e"], datasets=[], max_dataset_bytes=1),
+        },
+    )
+    out = pbt(*PLACE, "--json")
+    data = ok(out)
+    assert out.json()["schema"] == "vt.jobs.places.v1"
+    assert data["main"] == {"id": nodes.identity(main_home).node_id, "name": nodes.node_name()}
+    (needed,) = data["needs"]["datasets"]
+    assert set(needed) == {"id", "fingerprint", "size_bytes"} and needed["id"] == "sample_panel"
+    assert data["needs"] == {
+        "kind": "alphas setup",
+        "datasets": [needed],
+        "plugins": [],
+        "needs_login": False,
+    }
+    rows = {w["name"]: w for w in data["workers"]}
+    # the one revoked here was not asked, and the one that says it is revoked takes no job
+    assert list(rows) == ["box-e", "box-c", "box-b", "box-a"]  # newest first, as `nodes list`
+    assert sorted(asked) == sorted((i, "nodes", "ready") for i in ids.values())
+    fit = {
+        "id": ids["box-a"],
+        "name": "box-a",
+        "state": "connected",
+        "reason": None,
+        "checked": True,
+        "ok": True,
+        "send": [],
+        "reasons": [],
+        "load": {"running": 1, "capacity": 2},
+        "missing_dataset": None,
+        "missing_plugin": None,
+    }
+    assert rows["box-a"] == fit
+    assert rows["box-b"] == {
+        **fit,
+        "id": ids["box-b"],
+        "name": "box-b",
+        "send": ["sample_panel"],
+        "missing_dataset": {**needed, "sent": True},
+    }
+    # not asked is not missing
+    assert rows["box-c"] == {
+        **fit,
+        "id": ids["box-c"],
+        "name": "box-c",
+        "state": "unverifiable",
+        "reason": "the worker gave no answer the main could check",
+        "checked": False,
+        "ok": None,
+        "load": None,
+    }
+    assert rows["box-e"]["ok"] is False and rows["box-e"]["send"] == []
+    assert rows["box-e"]["missing_dataset"] == {**needed, "sent": False}
+    # the whole answer, as JSON and as text: nothing else of a worker or of this home
+    text = pbt(*PLACE)
+    assert text.code == 0, text.stderr
+    for shown in (out.stdout, text.stdout):
+        assert not [word for word in (*KEPT_BACK, str(main_home)) if word in shown]
+    assert "box-c" in text.stdout and "not checked" in text.stdout
+    # nothing was started and no worker's state was written
+    assert ok(pbt("jobs", "list", "--json"))["items"] == []
+    assert {n["state"] for n in nodes.node_store(main_home).list_nodes() if not n["revoked"]} == {
+        "connected"
+    }
+
+
+def test_places_names_the_plugin_a_worker_lacks_and_the_version_it_has(
+    main_home: Path, pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wanted = {"name": "vth-ta-extra", "version": "1.2.0"}
+    monkeypatch.setattr(rules, "plugin_versions", lambda sources: [wanted])
+    none, old = _add_worker(main_home, "box-none"), _add_worker(main_home, "box-old")
+    has = [{"name": "vth-ta-extra", "version": "1.1.0"}, {"name": "vth-src-other", "version": "9"}]
+    _answers(
+        monkeypatch,
+        {none: _ready(main_home, none), old: _ready(main_home, old, plugins=has)},
+    )
+    data = ok(pbt("jobs", "places", "optimize", *PLACE[3:], "--json"))
+    assert data["needs"]["kind"] == "optimize" and data["needs"]["plugins"] == [wanted]
+    assert {w["name"]: w["missing_plugin"] for w in data["workers"]} == {
+        "box-none": {**wanted, "has": None},
+        "box-old": {**wanted, "has": "1.1.0"},
+    }
+    assert all(w["ok"] is False and w["reasons"] for w in data["workers"])
+
+
+def test_a_download_that_may_need_a_login_asks_no_worker(
+    main_home: Path, pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = _add_worker(main_home, "box-a")
+    asked = _answers(monkeypatch, {worker: _ready(main_home, worker)})
+    monkeypatch.setattr(sources, "needs_login", lambda name: name != "synthetic")
+    # a broker market whose source is not free, and a dataset nobody knows the source of
+    for dataset in ("binance_spot_1d", "nowhere"):
+        data = ok(pbt("jobs", "places", "download", "--dataset", dataset, "--json"))
+        assert data["workers"] == [] and data["needs"] == {
+            "kind": "data download",
+            "datasets": [],
+            "plugins": [],
+            "needs_login": True,
+        }
+    assert asked == []
+    assert "runs on the main only" in pbt("jobs", "places", "download", "--dataset", "x").stdout
+
+
+def test_a_download_of_a_free_source_may_run_on_a_worker(
+    main_home: Path, pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = _add_worker(main_home, "box-a")
+    _answers(monkeypatch, {worker: _ready(main_home, worker, datasets=[])})
+    monkeypatch.setattr(rules, "recorded_sources", lambda settings, dataset: ["synthetic"])
+    data = ok(pbt("jobs", "places", "download", "--dataset", "demo", "--json"))
+    assert data["needs"] == {
+        "kind": "data download",
+        "datasets": [],  # it writes the dataset, so no worker needs to have it
+        "plugins": [],
+        "needs_login": False,
+    }
+    assert [(w["ok"], w["missing_dataset"]) for w in data["workers"]] == [(True, None)]
+
+
+def test_places_refuses_what_its_start_would_refuse(
+    main_home: Path, pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = _add_worker(main_home, "box-a")
+    asked = _answers(monkeypatch, {worker: _ready(main_home, worker)})
+    monkeypatch.setattr(sources, "needs_login", lambda name: False)
+
+    def refusal(*args: str) -> str:
+        out = pbt("jobs", "places", *args, "--json")
+        assert out.code == 1, out.stdout
+        return str(out.json()["error"]["message"])
+
+    assert "KIND is one of setup, optimize, download" in refusal("backtest")
+    assert "--dataset" in refusal("setup", "--alpha", "sample_momentum")
+    assert "--dataset" in refusal("download")
+    assert "leave out --alpha" in refusal("download", "--alpha", "x", "--dataset", "d")
+    assert "nowhere" in refusal("optimize", "--alpha", "sample_momentum", "--dataset", "nowhere")
+    # the main's own words: the same as the start gives with --on
+    said = refusal("download", "--dataset", "binance_spot_1d")
+    start = pbt("data", "download", "--id", "binance_spot_1d", "--on", "box-a", "--json")
+    assert "broker market" in said and start.json()["error"]["message"] == said
+    assert asked == []
+
+
+def test_places_with_no_worker_says_so(main_home: Path, pbt: Callable[..., Out]) -> None:
+    assert ok(pbt(*PLACE, "--json"))["workers"] == []
+    assert "No workers: it runs on the main." in pbt(*PLACE).stdout

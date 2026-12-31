@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { SetupAnswer } from "../../../api/alphas";
 import { useResource } from "../../shared/resource";
 import { usePlacement, type PlacementWiring } from "../../workers/placement/usePlacement";
@@ -59,9 +59,8 @@ function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProp
   const first = useRef(true);
   const { spec } = opened.answer;
   const { draft } = model;
-  const datasets = draft.dataset ?? spec.datasets.map((dataset) => dataset.name).join(",");
-  const ask = useMemo(() => ({ kind: "backtest" as const, datasets: datasets === "" ? [] : datasets.split(","), source: null }), [datasets]);
-  const place = usePlacement(placement, ask);
+  // The dataset its start sends (askOf): none while the alpha's own is used.
+  const place = usePlacement(placement, { kind: "setup", alpha: name, dataset: draft.dataset });
   const code = answer.spec.source_hash;
   const key = lookaheadKey(spec, draft, code);
   const looked = model.lookahead[key] ?? null;

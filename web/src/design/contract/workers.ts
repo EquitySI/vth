@@ -376,28 +376,32 @@ export interface WorkerFit {
   worker_id: string;
   /** False: the worker did not answer (reconnecting, just added): unchecked, not asked; never "missing". */
   checked: boolean;
-  missing_dataset: { id: string; hash: string; size_bytes: number } | null;
+  /** `sent`: the main sends it when the job starts, so the worker may be chosen; false: it is over the limit. */
+  missing_dataset: { id: string; hash: string; size_bytes: number; sent: boolean } | null;
   /** The plugin the worker lacks or has older, with the console command that installs it there. */
   missing_plugin: { id: string; version: string; has: string | null; install: string } | null;
 }
 
-/** What a form asks the main about a job before it starts: its kind and what it reads. The main answers the needs with
- * their content hashes and versions. */
+/** What a form asks the main about a job before it starts (`jobs places`): the command the form starts, its alpha and
+ * the dataset that command names. The main answers the needs with their content hashes and versions. */
 export interface JobAsk {
-  kind: JobKind;
-  /** Dataset ids the job reads. */
-  datasets: string[];
-  /** For a data download: the dataset name it writes (the main knows whether its source needs a login). */
-  source: string | null;
+  kind: "setup" | "optimize" | "download";
+  alpha: string | null;
+  /** Null when the start names none. For a download: the dataset it writes. */
+  dataset: string | null;
 }
 
-/** What the "Run on" control is built from: `nodes list` and `nodes ready` for each live worker, read when a form opens. */
+/** A worker as "Run on" draws it: `jobs places` gives a form no address, no certificate and no other fact of it. */
+export type PlaceWorker = Pick<Worker, "id" | "name" | "state" | "reason" | "load">;
+
+/** What the "Run on" control is built from: `jobs places`, read when a form opens and when what it asks changes. */
 export interface PlacementOptions {
   main_name: string;
   needs: JobNeeds;
-  workers: Worker[];
+  workers: PlaceWorker[];
   fits: WorkerFit[];
-  viewed_from: ViewedFrom;
+  /** This seat may not ask where a job runs: it runs on the main, and there is no control. */
+  refused: boolean;
 }
 
 /** A dataset the main sends to a worker before the job is placed there. GAP: the plan pulls datasets by content hash

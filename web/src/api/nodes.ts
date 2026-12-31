@@ -18,7 +18,6 @@ import type {
   RevokeWorkerResult,
   ViewedFrom,
   Worker,
-  WorkerFit,
   WorkerProbe,
   WorkerReady,
   WorkersApi,
@@ -31,8 +30,8 @@ import { scheduleRuns, schedulesList } from "./schedules";
 import { NotPairedError } from "./transport";
 import { desktopRemote } from "./devices";
 import { viewed } from "./settings";
-import { COMMAND_JOB, chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
-import type { JobCancelData, JobImportData, JobRow, NodeProbeData, NodeRevokeData, NodeRow, NodeSelfData, NodesListData, ReadyReport } from "./nodes-types";
+import { COMMAND_JOB, chainOf, colonGroups, detailOf, jobOf, mainOf, placementOptionsOf, readyOf, refusedOptions, workerOf } from "./nodes-map";
+import type { JobCancelData, JobImportData, JobRow, NodeProbeData, NodeRevokeData, NodeRow, NodeSelfData, NodesListData, PlacesData, ReadyReport } from "./nodes-types";
 
 export * from "./nodes-types";
 
@@ -483,69 +482,20 @@ export const jobsPagesApi: JobsPagesApi = {
 
 // -- placement ------------------------------------------------------------------------------------------------------
 
-/** A worker that answered but cannot take this kind of job (it keeps credentials, or does not serve with `--node`) is
- * drawn as incompatible, with the worker's own reasons. */
-function withReport(worker: Worker, report: ReadyReport | null, kind: string): Worker {
-  if (!report || worker.state !== "connected") {
-    return worker;
-  }
-  const reasons = [...report.reasons];
-  if (report.accepts && !report.accepts.includes(kind)) {
-    reasons.push(`it does not run ${kind} jobs: start it with vth serve --node`);
-  }
-  return reasons.length === 0 && report.ready ? worker : { ...worker, state: "incompatible", reason: reasons.join("; ") || "not ready" };
-}
+/** `vth jobs places KIND` (vt.jobs.places.v1): what the job a form would start needs and which worker has it, asked now. */
+export const jobsPlaces = (ask: JobAsk) => run<PlacesData>(["jobs", "places", ask.kind, ...opt("alpha", ask.alpha), ...opt("dataset", ask.dataset)]);
 
-const COMMAND_OF: Readonly<Record<string, string>> = { backtest: "backtest", optimize: "optimize", data_download: "data download", alpha_check: "check" };
-
-/** A source of `vth sources list` (vt.sources.list.v1), as far as placement reads it. */
-interface SourceLogin {
-  id: string;
-  needs_login?: boolean;
-}
-
-/** The sources this home says a worker may download from without a login; none when it does not say. */
-async function loginFree(): Promise<ReadonlySet<string>> {
-  const { items } = await run<{ items: SourceLogin[] }>(["sources", "list"]);
-  return new Set(items.filter((one) => one.needs_login === false).map((one) => one.id));
-}
-
-/** A download whose sources (comma separated in `ask.source`) are not all login-free stays on the main. A source this
- * home does not list, and a list that cannot be read, count as needing one. */
-export async function needsLogin(ask: JobAsk): Promise<boolean> {
-  if (ask.kind !== "data_download") {
-    return false;
-  }
-  const sources = (ask.source ?? "").split(",").filter((one) => one !== "");
-  if (sources.length === 0) {
-    return true;
-  }
-  const free = await loginFree().catch((): ReadonlySet<string> => new Set());
-  return sources.some((one) => !free.has(one));
-}
-
-/** "Run on" for a form: the workers, each asked now whether it is ready. A dataset a worker lacks is sent by the main
- * when the job starts (`nodes ready` and the dispatch, DIST-05), so no dataset refusal is drawn before it. */
+/** "Run on" for a form: the main's own answer, by the rules `--on` uses. A seat that may not ask has no control. */
 export async function placementOptions(ask: JobAsk): Promise<PlacementOptions> {
-  const viewed = await viewer();
-  const name = await mainName();
-  const needs = { kind: ask.kind, datasets: [], plugins: [], needs_login: await needsLogin(ask) };
-  if (viewed.from === "remote") {
-    return { main_name: name, needs, workers: [], fits: [], viewed_from: viewed };
+  try {
+    return placementOptionsOf(ask, await jobsPlaces(ask));
+  } catch (error) {
+    if (refusedHere(error) || (error instanceof ApiError && error.kind === "FORBIDDEN_COMMAND")) {
+      return refusedOptions(ask, await mainName());
+    }
+    throw error;
   }
-  const [nodes, jobs] = await Promise.all([nodeRows(), jobRows()]);
-  const kind = COMMAND_OF[ask.kind] ?? jobKindOf(ask.kind);
-  const active = nodes.filter((node) => !node.revoked);
-  const reports = await Promise.all(active.map((node) => nodesReady(node.id).catch(() => null)));
-  const workers = nodes.map((node) => {
-    const at = active.indexOf(node);
-    const report = at >= 0 ? (reports[at] ?? null) : null;
-    const state = report?.state ?? node.state;
-    return withReport(workerOf({ ...node, state }, jobs, report), report, kind);
-  });
-  const fits: WorkerFit[] = workers.map((worker) => ({ worker_id: worker.id, checked: worker.state !== "checking", missing_dataset: null, missing_plugin: null }));
-  return { main_name: name, needs, workers, fits, viewed_from: viewed };
 }
 
 /** "Run on" reads the workers only: the command places the job itself with `--on`. */
-export const placementApi: Pick<PlacementApi, "options"> = { options: (ask) => viewed(() => placementOptions(ask), "nodes ready") };
+export const placementApi: Pick<PlacementApi, "options"> = { options: (ask) => viewed(() => placementOptions(ask), "jobs places") };

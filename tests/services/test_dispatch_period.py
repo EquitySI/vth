@@ -20,6 +20,8 @@ import polars as pl
 import pytest
 
 from tests.services.two_homes import TwoHomes, ok
+from vector_trading import ta
+from vector_trading.host import registry
 from vector_trading.services import backtest
 from vector_trading.services.dispatch import importer
 from vector_trading.services.remote import node_client
@@ -34,6 +36,9 @@ RUN = ("backtest", "-a", "sample_momentum", "-d", "daily", "--to", "2024-04-30",
 
 @pytest.fixture
 def homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TwoHomes]:
+    # The main is this process: an operator that an earlier test left would be in its key alone.
+    ta.clear_custom()
+    registry.clear()
     monkeypatch.setattr(node_client, "TIMEOUT_SECONDS", 60.0)  # as in test_dispatch_loopback
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
