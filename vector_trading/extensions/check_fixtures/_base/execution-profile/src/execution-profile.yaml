@@ -1,0 +1,20 @@
+schema: vt.exec.profile.v1
+id: demo
+version: 1.0.0
+title: Demo execution rules
+summary: Even slices over ten minutes of trading, passive first, the rest before the close.
+algorithm: {name: twap, version: "2", options: {}}
+timing:
+  hours:
+    timezone: Asia/Ho_Chi_Minh
+    days: [mon, tue, wed, thu, fri]
+    sessions: ["09:00-11:30", "13:00-14:30"]
+  window: 10m
+  pace: 1m
+  latest_end: {after: 14m, before_close: 5m}
+  pauses: none
+  at_end: last-order
+  last_order_before: 1m
+price: {first: passive, rest_for: 20s, cross_when_behind: 1}
+size: {largest_slice: {share_of_order: 0.2, value: none}, volume_share: none}
+data: {max_quote_age: 3s}

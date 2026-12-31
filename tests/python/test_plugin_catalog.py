@@ -1067,7 +1067,7 @@ def kinds_refused(row: dict[str, Any], match: str) -> None:
         kinds_parse(row)
 
 
-def test_the_catalog_kinds_are_those_of_the_plan_and_two_are_reserved() -> None:
+def test_the_catalog_kinds_are_those_of_the_plan_and_one_is_reserved() -> None:
     assert contracts.CATALOG_KINDS == (
         "js",
         "source",
@@ -1076,10 +1076,11 @@ def test_the_catalog_kinds_are_those_of_the_plan_and_two_are_reserved() -> None:
         "profile",
         "dataset",
         "harness",
+        "execution-profile",
     )
     assert contracts.CATALOG_KINDS[:6] == contracts.V1_KINDS
-    assert contracts.RESERVED_KINDS == ("bot-template", "execution-profile")
-    assert contracts.COPY_KINDS == ("js", "profile", "dataset")
+    assert contracts.RESERVED_KINDS == ("bot-template",)
+    assert contracts.COPY_KINDS == ("js", "profile", "dataset", "execution-profile")
     assert contracts.KINDS == (
         "source",
         "execution",
@@ -1095,7 +1096,7 @@ def test_the_catalog_kinds_are_those_of_the_plan_and_two_are_reserved() -> None:
     }
     assert list(contracts.CATALOG_KIND_LABELS.values()) == [
         "Page", "Dataset", "Execution algorithm", "Connector", "Market profile", "Dataset",
-        "Chat harness",
+        "Chat harness", "Execution profile",
     ]  # fmt: skip  # each v1 kind shows the label of its plugin kind
 
 

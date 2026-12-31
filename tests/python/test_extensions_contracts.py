@@ -117,17 +117,18 @@ def test_the_entry_point_groups_are_the_ones_core_reads() -> None:
     }  # fmt: skip
 
 
-# -------------------------------------------------------------------------- the six kinds
+# ------------------------------------------------------------------------ the seven kinds
 
 
-def test_the_core_knows_exactly_six_plugin_kinds() -> None:
+def test_the_core_knows_exactly_seven_plugin_kinds() -> None:
     five = ("profile", "connector", "dataset", "execution", "page")
-    assert (*five, "harness") == contracts.PLUGIN_KINDS
+    assert (*five, "harness", "execution-profile") == contracts.PLUGIN_KINDS
     assert five == contracts.KINDS_OF_CATALOG_V3
     assert contracts.PACKAGE_PLUGIN_KINDS == ("connector", "dataset", "execution", "harness")
     assert contracts.PLUGIN_KIND_LABELS == {
         "profile": "Market profile", "connector": "Connector", "dataset": "Dataset",
         "execution": "Execution algorithm", "page": "Page", "harness": "Chat harness",
+        "execution-profile": "Execution profile",
     }  # fmt: skip
 
 
@@ -151,13 +152,13 @@ def test_the_group_and_the_revision_of_a_harness_are_the_ones_the_chat_reads() -
         *[(kind, kind) for kind in contracts.PLUGIN_KINDS],
     ],
 )
-def test_every_former_kind_name_maps_to_one_of_the_six(name: str, kind: str) -> None:
+def test_every_former_kind_name_maps_to_one_of_the_seven(name: str, kind: str) -> None:
     assert contracts.plugin_kind(name) == kind
 
 
 @pytest.mark.parametrize(
     "name",
-    ["", "python", "bot-template", "execution-profile", "Page", "brokers", "wheel", "harnesses"],
+    ["", "python", "bot-template", "execution-profiles", "Page", "brokers", "wheel", "harnesses"],
 )
 def test_any_other_kind_name_is_refused(name: str) -> None:
     with pytest.raises(ConfigError, match="kind must be one of profile, connector, dataset"):
@@ -168,7 +169,7 @@ def test_every_catalog_kind_of_version_1_has_one_plugin_kind() -> None:
     assert contracts.V1_KIND_OF == {
         "js": "page", "source": "dataset", "execution": "execution",
         "connector": "connector", "profile": "profile", "dataset": "dataset",
-        "harness": "harness",
+        "harness": "harness", "execution-profile": "execution-profile",
     }  # fmt: skip
     assert set(contracts.V1_KIND_OF) == set(contracts.CATALOG_KINDS)
 

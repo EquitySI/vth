@@ -66,7 +66,7 @@ def test_a_harness_line_is_a_package_with_its_releases() -> None:
 
 
 def test_a_line_of_a_kind_of_a_later_vth_is_left_out_and_counted() -> None:
-    rows = [later("one"), *ALL, later("two", "execution-profile"), later("three", "bot-template")]
+    rows = [later("one"), *ALL, later("two", "risk-profile"), later("three", "bot-template")]
     catalog = parse(v4(*rows))
     assert names(catalog) == names(parse(v4(*ALL)))
     assert catalog.left_out == 3
@@ -125,7 +125,8 @@ def test_version_3_is_still_read_and_knows_the_five_kinds_only() -> None:
     assert (catalog.schema, len(catalog.plugins), catalog.left_out) == (CATALOG_SCHEMA_V3, 6, 0)
     refused(document(*ALL), "kind must be one of profile, connector, dataset, execution, page")
     refused(document(*ALL[:-1], later()), "kind must be one of")
-    refused(document(later(kind="execution-profile")), "is reserved and not built yet")
+    refused(document(later(kind="execution-profile")), "kind must be one of")
+    refused(document(later(kind="bot-template")), "is reserved and not built yet")
 
 
 @pytest.mark.parametrize("schema", ["vth.plugin.catalog.v5", "vth.plugin.catalog.v44"])
