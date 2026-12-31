@@ -602,6 +602,8 @@ class Feed(paper.DatasetFeed):
 
 #: Which class serves an account: the real answer, looked up once and not at every look.
 resolved = functools.cache(registry.resolve_account)
+#: Who served the classes that ``resolved`` holds: another file on this worker serves its own.
+served: list[Any] = [None]
 url_problem = functools.cache(demo_guard._url_problem)
 
 
@@ -672,6 +674,9 @@ def ports_of(world: World) -> Iterator[None]:
         (registry, "resolve_account", resolved),
         (demo_guard, "_url_problem", url_problem),
     ]
+    if served[0] is not registry._entry_points:
+        served[0] = registry._entry_points
+        resolved.cache_clear()
     before = [getattr(owner, name) for owner, name, _ in patches]
     for owner, name, value in patches:
         setattr(owner, name, value)
