@@ -27,8 +27,8 @@ Kind = Annotated[
     typer.Option(
         "--kind",
         help=(
-            "profile, connector, dataset, execution, page, harness or all (default); the former "
-            "js, source and python (every package) still work."
+            "profile, connector, dataset, execution, page, harness, execution-profile or all "
+            "(default); the former js, source and python (every package) still work."
         ),
     ),
 ]
@@ -83,7 +83,9 @@ def add(plugins_app: typer.Typer) -> None:
     @cmd(plugins_app, "catalog", SCHEMA, group="plugins")
     def plugins_catalog(env: Env, kind: Kind = "all") -> Result:
         """List the catalog's items of every kind: installed or not, tier and hosts. Read-only."""
+        from vector_trading.services.execution.profiles.store import within
         from vector_trading.services.plugin_sources.views import catalog_listing
 
-        data = catalog_listing(kind)
+        with within(env.settings):
+            data = catalog_listing(kind)
         return Result(SCHEMA, data, lambda: _text(data))

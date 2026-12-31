@@ -45,8 +45,8 @@ __all__ = ["add"]
 
 plugins_app = typer.Typer(
     help=(
-        "Plugins of six kinds (profile, connector, dataset, execution, page, harness): "
-        "list, install, remove."
+        "Plugins of seven kinds (profile, connector, dataset, execution, page, harness, "
+        "execution-profile): list, install, remove."
     ),
     no_args_is_help=True,
 )
@@ -226,8 +226,10 @@ def add(app: typer.Typer) -> None:
     def plugins_list(env: Env) -> Result:
         """List the plugin packages: installed, version, source and whether they load."""
         from vector_trading.services import plugin_manager, plugin_packages, plugin_starter
+        from vector_trading.services.execution.profiles.store import within
 
-        listed = plugin_manager.list_plugins()
+        with within(env.settings):
+            listed = plugin_manager.list_plugins()
         items = [
             item for item in listed["items"]
             if item["status"] != "not_installed" or plugin_packages.offered(item["name"])
@@ -360,11 +362,14 @@ def add(app: typer.Typer) -> None:
     )
     def plugins_remove(env: Env, name: Name, yes: Yes = False) -> Result:
         """Remove what is installed under a name (terminal only): a package, a JS plugin, or a
-        profile or dataset vth installed from the catalog; it reads no catalog. It names what uses
-        the plugin (accounts, datasets, profiles, alphas, strategies, bots, schedules, chats) and
-        asks."""
+        market profile, execution profile or dataset vth installed from the catalog; it reads no
+        catalog. It names what uses the plugin (accounts, datasets, profiles, alphas, strategies,
+        bots, schedules, chats) and asks."""
         _typed_on_terminal("remove", name)
-        return _change(_remove_asking(env, name, yes))
+        from vector_trading.services.execution.profiles.store import within
+
+        with within(env.settings):
+            return _change(_remove_asking(env, name, yes))
 
     @cmd(plugins_app, "migrate", "vt.plugins.migrate.v1", group="plugins", gateway=False)
     def plugins_migrate(env: Env) -> Result:

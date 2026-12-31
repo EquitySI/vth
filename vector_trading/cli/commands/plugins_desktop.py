@@ -91,10 +91,12 @@ def add(plugins_app: typer.Typer) -> None:
     @cmd(plugins_app, "entry", "vt.plugins.entry.v1", group="plugins")
     def plugins_entry(env: Env, item: ItemId, version: Version = None) -> Result:
         """Show the README text, the changelog and the pictures of one catalog item."""
+        from vector_trading.services.execution.profiles.store import within
         from vector_trading.services.plugin_sources import files
 
         try:
-            data = files.read_entry(item, version=version, command="entry", notice=env.notice)
+            with within(env.settings):
+                data = files.read_entry(item, version=version, command="entry", notice=env.notice)
         except files.NotListed:
             from vector_trading.errors import DataError
 

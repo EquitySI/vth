@@ -676,6 +676,18 @@
     "stream": true
   },
   {
+    "name": "exec profiles check",
+    "stream": false
+  },
+  {
+    "name": "exec profiles list",
+    "stream": false
+  },
+  {
+    "name": "exec profiles show",
+    "stream": false
+  },
+  {
     "name": "exec run",
     "stream": false
   },

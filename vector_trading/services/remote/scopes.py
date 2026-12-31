@@ -100,6 +100,10 @@ MOBILE: Mapping[str, Rule] = {
     "alphas source": Rule("alphas source", 1, 1, {}),
     "profiles list": Rule("profiles list", 0, 0, {}),
     "profiles show": Rule("profiles show", 1, 1, {}),
+    # Spec 44 section 8: ``check -`` reads the text of a file from the call and stores nothing.
+    "exec profiles list": Rule("exec profiles list", 0, 0, {}),
+    "exec profiles show": Rule("exec profiles show", 1, 1, {}),
+    "exec profiles check": Rule("exec profiles check", 1, 1, {}, stdin_bytes=128_000),
     "data list": Rule("data list", 0, 0, {}),
     "data show": Rule("data show", 1, 1, {}),
     "data preview": Rule(
@@ -285,6 +289,8 @@ REFUSED: frozenset[str] = frozenset(
         "signal",
         "live run",
         "exec run",
+        "exec profiles save",
+        "exec profiles remove",
         "paper start",
         "alphas new",
         "alphas save",
