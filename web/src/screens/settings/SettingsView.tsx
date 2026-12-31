@@ -6,7 +6,7 @@ import { LanguageCard, ThemeCard } from "./AppearanceCard";
 import { ErrorNotice } from "./ErrorNotice";
 import { HarnessTable } from "./HarnessTable";
 import type { SettingsActions } from "./SettingsActions";
-import { UpdateCard } from "./UpdateCard";
+import { UpdateCard, type UpdateActions } from "./UpdateCard";
 import { RESTART_APP_TEXT, RESTART_TEXT, TABS, isTab, newerOf, type SettingsAddress, type SettingsUi } from "./settings";
 
 // S-31: Settings and update (Spec 16 section 18.28), as tight rows in tabs: General (the version and the update), Theme,
@@ -86,7 +86,8 @@ function Loaded({ view: data, ui, theme, actions, address, examples }: SettingsV
   );
 }
 
-function InstallDialog({ data, ui, actions }: { data: SettingsData | null; ui: SettingsUi; actions: SettingsActions }) {
+/** The question before an install: the PC's Settings and the About page of the app below 1 024 px ask the same. */
+export function InstallDialog({ data, ui, actions }: { data: SettingsData | null; ui: SettingsUi; actions: UpdateActions }) {
   const info = ui.update.step === "checked" ? ui.update.info : data?.update ?? null;
   const version = newerOf(info) ?? "the release";
   const app = info?.install_mode === "desktop_app";

@@ -1,32 +1,22 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { chatHarnessesList, chatModels, type HarnessInfo } from "../api/chat";
 import { run } from "../api/cli";
 import { exampleFundApi } from "../api/examples";
-import { installState, installUpdate, versionInfo, viewed, asScreenError } from "../api/settings";
-import { appRestart, isDesktop } from "../api/desktop";
-import type { HarnessRow, SettingsView, UpdateInfo } from "../design/contract/settings";
-import { UpdatingMark } from "../design/primitives";
+import { installState, versionInfo, viewed } from "../api/settings";
+import type { HarnessRow, SettingsView } from "../design/contract/settings";
+import { UpdatingMark, useDevice } from "../design/primitives";
+import { SETTINGS_PAGES, settingsPageOf } from "../screens/app-settings/pages";
 import { copyText } from "../screens/connections/copyText";
 import { ExamplesTab } from "../screens/settings/ExamplesTab";
 import { type SettingsCalls, Settings as SettingsScreen } from "../screens/settings/Settings";
-import { movedAddress, readSettingsAddress, writeSettingsAddress, type ShellCheck } from "../screens/settings/settings";
-import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../screens/settings/updateCheck";
+import { movedAddress, readSettingsAddress, writeSettingsAddress } from "../screens/settings/settings";
 import { useI18n } from "../lib/i18n";
 import { useThemePref } from "../lib/theme";
+import { AppSettings, useUpdateCalls } from "./AppSettings";
 
 const now = () => new Date().toISOString();
-
-/** The shell's check as the screen reads it. */
-const viewOf = (info: ShellUpdate): UpdateInfo => ({
-  current_version: info.current,
-  latest_version: info.latest,
-  update_available: info.available,
-  install_mode: info.mode === "desktop" ? "desktop_app" : info.mode,
-  published_at: info.published,
-  notes: info.notes,
-});
 
 /** A row of `chat harnesses` as the table reads it; the models come after, from `chat models`. */
 export const harnessRowOf = (info: HarnessInfo): HarnessRow => ({
@@ -53,11 +43,22 @@ const setHarness = (name: string, change: { enabled?: boolean | undefined; defau
     ...(change.enabled === true ? ["--enable"] : change.enabled === false ? ["--disable"] : []),
   ]);
 
+/** Settings by the width: below 1 024 px the app's own list and pages (`AppSettings`), from there up the page of the PC, which
+ * has no `/settings/<page>` and sends each on to what it shows of it. */
+export function Settings() {
+  const { platform } = useDevice();
+  const page = settingsPageOf(useLocation().pathname);
+  if (platform === "app") {
+    return <AppSettings />;
+  }
+  return page === null ? <PcSettings /> : <Navigate to={SETTINGS_PAGES[page].pc} replace />;
+}
+
 /** Settings and update (S-31, Spec 16 section 18.28, `/settings?tab=general|theme|language|harnesses|examples`): the
  * version and the update, the theme, the language, the harnesses and the example fund. It sends no check when it opens: it shows the answer of the
  * shell's one check per page load (`useUpdateCheck`, without `--force`). The old Data tab is the Storage panel of the
  * datasets page now: its address lands there. */
-export function Settings() {
+function PcSettings() {
   const [theme, setTheme] = useThemePref();
   const { locale, setLocale } = useI18n();
   const queries = useQueryClient();
@@ -65,17 +66,7 @@ export function Settings() {
   const [query, setQuery] = useSearchParams();
   const address = useMemo(() => readSettingsAddress(query), [query]);
   const moved = movedAddress(query);
-  // The shell's query, read without starting it: `enabled: false` never fetches, not even again after a failure.
-  const check = useQuery({ queryKey: UPDATE_KEY, queryFn: () => checkForUpdate(false), enabled: false, staleTime: Infinity });
-  const shell: ShellCheck = useMemo(
-    () =>
-      check.data
-        ? { status: "ready", info: viewOf(check.data) }
-        : check.isError
-          ? { status: "failed", error: asScreenError(check.error, "update check").view }
-          : { status: "pending" },
-    [check.data, check.isError, check.error],
-  );
+  const { shell, checkUpdate, installUpdate, onRestart } = useUpdateCalls();
 
   const api: SettingsCalls = useMemo(
     () => ({
@@ -92,17 +83,12 @@ export function Settings() {
           app: null,
         };
       },
-      checkUpdate: async () => {
-        const info = await viewed(() => checkForUpdate(true), "update check");
-        // The system menu reads the same answer.
-        queries.setQueryData(UPDATE_KEY, info);
-        return viewOf(info);
-      },
+      checkUpdate,
       installUpdate,
       setHarness: async (name, change) => harnessRowOf(await viewed(() => setHarness(name, change), "chat harnesses set")),
       models: async (name) => (await chatModels(name)).items.map((model) => model.id),
     }),
-    [queries, theme, locale],
+    [theme, locale, checkUpdate, installUpdate],
   );
 
   if (moved) {
@@ -121,7 +107,7 @@ export function Settings() {
         onLocale={setLocale}
         shell={shell}
         copy={copyText}
-        onRestart={isDesktop() ? () => void appRestart().catch(() => undefined) : undefined}
+        onRestart={onRestart}
         address={address}
         onTab={(tab) => setQuery(writeSettingsAddress({ tab, harness: null }).split("?")[1] ?? "", { replace: true })}
         onHarnessOpen={(harness) => setQuery(writeSettingsAddress({ tab: "harnesses", harness }).split("?")[1] ?? "", { replace: true })}

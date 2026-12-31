@@ -318,6 +318,8 @@ export const workers: Readonly<Record<string, string>> = {
   "{}: lacks plugin {}; {}": "{}: thiếu plugin {}; {}",
   "{}: lacks plugin {}.": "{}: thiếu plugin {}.",
   "{}: lacks plugin {}": "{}: thiếu plugin {}",
+  "{} has no dataset {}: the main sends it when the job starts.": "{} không có dataset {}: máy chính gửi nó khi tác vụ bắt đầu.",
+  "{} has no dataset {}: the main sends it when the job starts. {}": "{} không có dataset {}: máy chính gửi nó khi tác vụ bắt đầu. {}",
   // refusals
   "{} has no dataset {} (hash {}).": "{} không có dataset {} (hash {}).",
   "{} has no dataset {} (hash {}). The main can send it ({}), or choose another worker.":

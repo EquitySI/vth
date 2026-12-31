@@ -8,6 +8,7 @@ The worker serves its node routes with uvicorn on 127.0.0.1; the main pairs with
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,9 +18,10 @@ import pytest
 
 from tests.services.two_homes import TwoHomes, fake_python, job_rows, ok
 from vector_trading.services import data_fingerprint
-from vector_trading.services.dispatch import client, dispatcher
+from vector_trading.services.dispatch import client, dispatcher, readiness, rules
 from vector_trading.services.job_registry import JobRegistry
-from vector_trading.services.remote import node_client, nodes
+from vector_trading.services.remote import node_client, nodes, pairing, remote_dir
+from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.store import Store
 
 RUN = ("backtest", "-a", "sample_momentum", "-d", "sample_panel")
@@ -302,8 +304,6 @@ SETUP = (
 
 def _bundles(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[Path]:
     """Keep a copy of each result bundle the main imports (the dispatcher removes its own)."""
-    import shutil
-
     from vector_trading.services.dispatch import importer
 
     kept: list[Path] = []
@@ -449,7 +449,6 @@ def test_a_setup_bundle_whose_run_does_not_match_its_hash_imports_nothing(
 def test_a_setup_on_a_worker_carries_no_credential(
     homes: TwoHomes, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import shutil
     import tarfile
 
     connectors = homes.main_home / "connectors"
@@ -501,3 +500,117 @@ def test_a_refused_setup_is_not_placed(homes: TwoHomes) -> None:
     read = homes.main(*SETUP[:-1], "--on", "worker-box", "--json")
     assert read.code == 1 and "give --run too" in read.json()["error"]["message"]
     assert job_rows(homes.main_home) == []
+
+
+# -- where a job may run, asked before it starts: the same answer as the start (jobs places) --------
+
+PLUGIN = {"name": "vth-ta-extra", "version": "1.2.0"}
+PLACES = ("jobs", "places", "setup", "--alpha", "sample_momentum", "--dataset", "sample_panel")
+
+
+@pytest.fixture
+def workers(
+    homes: TwoHomes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TwoHomes, TwoHomes, dict[str, Any]]]:
+    """One main with two workers for a job that needs a dataset and a plugin: the first worker has
+    the plugin and not the dataset, the second (its node row is the third value) the dataset and
+    not the plugin."""
+    second = TwoHomes(tmp_path / "second", monkeypatch)
+    try:
+        code = RemoteStore(remote_dir(second.worker_home) / "remote.sqlite3").create_code(
+            ttl_seconds=300, label="main", scope="worker"
+        )
+        node = node_client.add(homes.main_home, second.url, pairing.format_code(code.code), None)
+        for file in (homes.main_home / "data").glob("sample_panel*"):
+            shutil.copy(file, second.settings.data_dir)
+        report = readiness.report
+
+        def told(settings: Any) -> dict[str, Any]:
+            plugins = [] if settings.home == second.worker_home else [{**PLUGIN, "kind": "source"}]
+            return {**report(settings), "plugins": plugins}
+
+        monkeypatch.setattr(readiness, "report", told)
+        monkeypatch.setattr(readiness, "installed_plugins", lambda: [{**PLUGIN, "kind": "source"}])
+        monkeypatch.setattr(rules, "plugin_versions", lambda sources: [PLUGIN])
+        yield homes, second, node
+    finally:
+        second.stop()
+
+
+def test_the_places_of_a_job_and_its_start_agree(
+    workers: tuple[TwoHomes, TwoHomes, dict[str, Any]],
+) -> None:
+    homes, _, second = workers
+    out = homes.main(*PLACES, "--json")
+    data = ok(out)
+    assert data["needs"]["plugins"] == [PLUGIN]
+    (needed,) = data["needs"]["datasets"]
+    rows = {w["id"]: w for w in data["workers"]}
+    first = homes.node["id"]
+    assert set(rows) == {first, second["id"]}
+    assert (rows[first]["ok"], rows[first]["send"]) == (True, ["sample_panel"])
+    assert rows[first]["missing_dataset"] == {**needed, "sent": True}
+    assert rows[first]["missing_plugin"] is None
+    assert (rows[second["id"]]["ok"], rows[second["id"]]["send"]) == (False, [])
+    assert rows[second["id"]]["missing_dataset"] is None
+    assert rows[second["id"]]["missing_plugin"] == {**PLUGIN, "has": None}
+    assert job_rows(homes.main_home) == [] and homes.spool() == []
+    assert not (homes.worker_home / "data" / "sample_panel.parquet").exists()  # nothing was sent
+
+    # the start refuses the second worker with the same reasons, and auto takes the first
+    refused = homes.main(*SETUP, "--on", second["id"], "--json")
+    assert refused.code == 1
+    assert refused.json()["error"]["details"]["reasons"] == {
+        second["id"]: "; ".join(rows[second["id"]]["reasons"])
+    }
+    started = ok(homes.main(*SETUP, "--on", "auto", "--json"))
+    assert started["dispatch"]["worker_id"] == first
+    assert (homes.worker_home / "data" / "sample_panel.parquet").is_file()
+    after = {w["id"]: w for w in ok(homes.main(*PLACES, "--json"))["workers"]}
+    assert (after[first]["missing_dataset"], after[first]["send"]) == (None, [])
+
+
+def test_the_places_of_a_job_tell_nothing_else_of_a_worker(
+    workers: tuple[TwoHomes, TwoHomes, dict[str, Any]],
+) -> None:
+    homes, second_homes, second = workers
+    walk = ("--source", "synthetic", "--market", "random-walk", "--symbols", "AAA")
+    days = ("--interval", "1d", "--start", "2024-01-01", "--end", "2024-02-01")
+    ok(homes.worker("data", "download", "--id", "secret_panel", *walk, *days, "--json"))
+    second_homes.stop()  # its call ends in an error that names its address
+    store = nodes.node_store(homes.main_home)
+    held = store.list_nodes()
+    out = homes.main(*PLACES, "--json")
+    rows = {w["id"]: w for w in ok(out)["workers"]}
+    silent = rows[second["id"]]
+    assert (silent["state"], silent["checked"], silent["ok"]) == ("unverifiable", False, None)
+    assert silent["missing_dataset"] is None and silent["missing_plugin"] is None
+    assert silent["load"] is None and silent["reasons"] == []
+    never = [str(homes.main_home), str(homes.worker_home), "127.0.0.1", "secret_panel", ".parquet"]
+    for node, port in ((homes.node, homes.port), (second, second_homes.port)):
+        token = store.token(node["id"])
+        assert token is not None
+        never += [f":{port}", token, node["public_key"]]
+    text = homes.main(*PLACES)
+    assert text.code == 0, text.stderr
+    for shown in (out.stdout, text.stdout):
+        assert not [word for word in never if word in shown]
+    # asking is not a check: what the main knows of its workers stays as it was
+    assert store.list_nodes() == held
+
+
+def test_a_download_of_a_free_source_travels_as_its_places_say(homes: TwoHomes) -> None:
+    argv = ("data", "download", "--id", "walk", "--source", "synthetic", "--market", "random-walk")
+    argv += ("--symbols", "AAA", "--interval", "1d", "--start", "2024-01-01", "--end", "2024-02-01")
+    ok(homes.main(*argv, "--json"))
+    data = ok(homes.main("jobs", "places", "download", "--dataset", "walk", "--json"))
+    assert data["needs"] == {
+        "kind": "data download",
+        "datasets": [],
+        "plugins": [],
+        "needs_login": False,
+    }
+    (row,) = data["workers"]
+    assert (row["id"], row["ok"], row["missing_dataset"]) == (homes.node["id"], True, None)
+    started = ok(homes.main(*argv, "--on", "auto", "--json"))
+    assert started["dispatch"]["worker_id"] == homes.node["id"]

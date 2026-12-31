@@ -2,7 +2,8 @@ import type { ShellView } from "../../design/contract/workspace";
 import { LANGUAGES, type Lang, type MenuGroup } from "../../design/primitives";
 
 // The system menu at the bottom left: the pages that are about the PC and the app themselves, the theme, the
-// language and, when there is one, the update. The app's menu has only the theme and the language.
+// language and, when there is one, the update. The app below 1 024 px has no such menu: its Settings have the theme and the
+// language (screens/app-settings).
 
 export type ThemeChoice = ShellView["theme"];
 
@@ -37,29 +38,25 @@ export function systemMenu(
   data: ShellView | null,
   theme: ThemeChoice,
   lang: Lang,
-  platform: "pc" | "app",
+  _platform: "pc",
   review?: ReviewAid,
   /** Whether the screen of a page exists: a page whose screen is not built yet is left out of the menu. */
   has: (address: string) => boolean = () => true,
 ): SystemMenu {
-  const pc = platform === "pc";
-  const code = pc && (data?.remote.pending_codes ?? 0) > 0;
-  const update = pc && data?.update?.available ? data.update.latest : null;
-  // The app has no page of the web to open from here (it has Chat and Agents): its menu is the theme and the language.
+  const code = (data?.remote.pending_codes ?? 0) > 0;
+  const update = data?.update?.available ? data.update.latest : null;
   // Jobs is reached from the Workers page and the top bar's Jobs, not from this menu.
-  const all: MenuGroup["items"] = pc
-    ? [
-        { id: "open:/settings", label: "Settings", icon: "settings" },
-        { id: "open:/devices", label: "Devices", icon: "phone" as const, hint: code ? "Pairing code" : undefined },
-        { id: "open:/workers", label: "Workers", icon: "server" as const },
-        { id: "open:/plugins", label: "Plugin manager", icon: "puzzle" as const },
-        { id: "open:/tutorial", label: "Tutorial", icon: "book" as const },
-      ]
-    : [];
+  const all: MenuGroup["items"] = [
+    { id: "open:/settings", label: "Settings", icon: "settings" },
+    { id: "open:/devices", label: "Devices", icon: "phone", hint: code ? "Pairing code" : undefined },
+    { id: "open:/workers", label: "Workers", icon: "server" },
+    { id: "open:/plugins", label: "Plugin manager", icon: "puzzle" },
+    { id: "open:/tutorial", label: "Tutorial", icon: "book" },
+  ];
   const pages = all.filter((item) => has(item.id.slice("open:".length)));
   const groups: MenuGroup[] = [
     ...(pages.length > 0 ? [{ id: "pages", items: pages }] : []),
-    ...(pc ? [{ id: "find", items: [{ id: "palette", label: "Command palette", icon: "search" as const, hint: "Ctrl K" }] }] : []),
+    { id: "find", items: [{ id: "palette", label: "Command palette", icon: "search", hint: "Ctrl K" }] },
     { id: "theme", label: "Theme", items: THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label, checked: theme === id })) },
     { id: "language", label: "Language", items: LANGUAGES.map(({ value, label }) => ({ id: `language:${value}`, label, checked: lang === value })) },
     ...(update ? [{ id: "update", items: [{ id: "update", label: `Update to ${update}`, icon: "download" as const }] }] : []),

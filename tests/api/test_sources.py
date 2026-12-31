@@ -305,7 +305,7 @@ def test_query_filters_sorts_pages_and_counts(two: Settings) -> None:
     closes = [r[hi["columns"].index("close")] for r in hi["rows"]]
     assert closes == sorted(closes, reverse=True) and {r[1] for r in hi["rows"]} == {"ALPHA"}
     mid = dataset_query.query(two, "a", start="2024-02-01", end="2024-02-10", limit=1000)
-    assert mid["total"] == 2 * 10
+    assert mid["total"] == 2 * 11  # 1 to 10 February: the last day is whole
     between = dataset_query.query(
         two, "a", filters=[{"column": "volume", "op": "between", "value": [0, 1e9]}]
     )

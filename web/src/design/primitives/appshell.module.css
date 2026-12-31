@@ -61,6 +61,11 @@
   z-index: var(--z-tabs);
 }
 
+/* What gets the keyboard's focus scrolls to above the bar, never under it (WCAG 2.4.11). */
+:global(:root):has(.tabBar) {
+  scroll-padding-block-end: calc(var(--layout-tab-bar) + var(--space-3) + env(safe-area-inset-bottom));
+}
+
 .navList {
   display: flex;
   flex-direction: column;
@@ -127,17 +132,34 @@
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   max-width: 100%;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
-/* Two tabs and the small menu on a phone's bar. */
-.tabBar .navButton {
+/* The whole width is for the name: "Schedules" stays on one line in the rail at the largest text. */
+.tabBar .navButton,
+.sideRail .navButton {
   padding-inline: 0;
 }
 
-/* The system menu sits at the foot of the rail. */
+/* Every place, and a scroll where a phone lies on its side and has no height for them. */
+.railPlaces {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The places the bar of a phone keeps under More. */
+.navList[data-more] {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-3);
+}
+
 .railFoot {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
   margin-block-start: auto;
+  padding-block-start: var(--space-1);
 }
 
 /* Two panes that scroll on their own, as a tablet's mail or files app does. */
@@ -181,11 +203,4 @@
   align-self: stretch;
   height: auto;
   position: static;
-}
-
-/* The menu button at the end of a phone's bar: one icon, not a tab. */
-.menuItem {
-  align-items: stretch;
-  display: flex;
-  flex: 0 0 var(--target-touch);
 }

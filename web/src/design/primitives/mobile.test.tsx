@@ -42,7 +42,7 @@ describe("the large title", () => {
         destinations={[{ id: "bots", label: "Agents", icon: "bot" }]}
         active="bots"
         onNavigate={noop}
-        menu={null}
+        onMore={noop}
         host={{ name: "workstation", word: "Connected", tone: "success" }}
       >
         <Screen title="Agents" large host>
