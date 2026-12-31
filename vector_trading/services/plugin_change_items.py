@@ -158,15 +158,18 @@ def _run(
     progress: Progress,
     notice: Notice = _quiet,
     cancel: Any = None,
+    accept_changes: bool = False,
 ) -> dict[str, Any]:
     """The install front's call for ``item`` at ``chosen`` (``plugin_install.install``);
-    ``cancel`` stops a dataset's download at its next request."""
+    ``cancel`` stops a dataset's download at its next request. ``accept_changes``: the review named
+    what a chat harness asks for in addition, and the person said yes to it."""
     kind = item.entry.kind
     if kind in plugin_packages.PACKAGE_KINDS:
         package = plugin_packages.Package(item.source, item.catalog, item.listing)
         return plugin_packages.install_package(
-            package, chosen, dry_run=dry_run, notice=notice, progress=progress
-        )
+            package, chosen, dry_run=dry_run, accept_changes=accept_changes, notice=notice,
+            progress=progress,
+        )  # fmt: skip
     if kind in ("profile", "execution-profile"):
         progress("inspect", 15.0, f"reading {kind}.yaml")
         return plugin_install._store_file(
@@ -248,10 +251,12 @@ def work(
     chosen = next(v for v in item.entry.versions if v.version == plan.to_version)
     if chosen.commit is not None and chosen.commit != plan.commit:
         raise ConfigError(f"{plan.plugin_id} {plan.to_version} is not at the reviewed commit")
+    # A review that showed nothing new covers nothing new: the install stops as on the terminal.
+    seen = plan.from_version is not None and any(plan.review["widened"].values())
     with plugin_readme_store.reading():
         document = _run(
             item, chosen, settings, plan.action, dry_run=False, progress=progress, notice=notice,
-            cancel=cancel,
+            cancel=cancel, accept_changes=seen,
         )  # fmt: skip
         return plugin_readme_store.keep_change(document, notice)
 

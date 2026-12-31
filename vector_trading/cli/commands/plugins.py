@@ -156,6 +156,13 @@ Accept = Annotated[
         "--accept-changes", help="Take an update that adds a permission or a connect origin."
     ),
 ]
+AcceptMore = Annotated[
+    bool,
+    typer.Option(
+        "--accept-changes",
+        help="Take an update of a chat harness that asks for more than the installed version.",
+    ),
+]
 
 
 def _typed_on_terminal(action: str, *forms: str) -> None:
@@ -310,16 +317,18 @@ def add(app: typer.Typer) -> None:
         commit: Commit = None,
         version: Version = None,
         allow_yanked: AllowYanked = False,
+        accept_changes: AcceptMore = False,
     ) -> Result:
         """Update what is installed under a name from where it came from (terminal only): the
         catalog or an address, to its highest version or --version (which may be older: a rollback),
-        or a local folder. A pinned one moves only with --version."""
+        or a local folder. A pinned one moves only with --version. A chat harness that asks for
+        more than the installed one is refused, by name, until --accept-changes."""
         _typed_on_terminal("update", name)
         from vector_trading.services import plugin_install
 
         return _changed(env, lambda progress: plugin_install.update(
             name, version, settings=env.settings, commit=commit, allow_yanked=allow_yanked,
-            notice=env.notice, progress=progress,
+            accept_changes=accept_changes, notice=env.notice, progress=progress,
         ))  # fmt: skip
 
     @cmd(plugins_app, "pin", "vt.plugins.change.v1", group="plugins", gateway=False)

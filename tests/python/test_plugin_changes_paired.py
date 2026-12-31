@@ -8,13 +8,17 @@ process seam); the dataset is ``test_plugin_datasets``'s recipe with a recorded 
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+import test_plugin_harness_kind as harness
+import test_plugin_versions_python as packages
 from fastapi.testclient import TestClient
 from test_plugin_datasets import DATASET, HOST, Vendor, _recipe, vendor  # noqa: F401
+from test_plugin_harness_kind import shelf as harness_shelf  # noqa: F401
 from test_plugin_manager import git_home  # noqa: F401
 from test_plugin_profiles import ITEM as PROFILE
 from test_plugin_profiles import SPOT, Shelf, shelf  # noqa: F401
@@ -227,3 +231,86 @@ def test_the_paired_page_installs_a_dataset(dataset_page: Page, vendor: Vendor) 
     assert (job["state"], job["error"]) == ("succeeded", None), job
     assert parquet.is_file()
     assert {f"{r.url.scheme}://{r.url.host}" for r in vendor.requests} == {HOST}
+
+
+# ------------------------------------------------------------------ the update of a chat harness
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["compared", "not compared"])
+def test_the_paired_page_names_what_an_update_of_a_harness_adds_and_installs_it(
+    harness_shelf: World,  # noqa: F811
+    tmp_path: Path,
+    kept: bool,
+) -> None:
+    """The page asks for its yes on these names (CCR-41-40), so ``apply`` is that yes: the install
+    does not stop a second time as the terminal does without ``--accept-changes``."""
+    shop = harness_shelf
+    made = make_page(load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure(), None, Clock())
+    first = str(packages._git(shop.repo, "rev-parse", "HEAD").stdout.strip())
+    change = {"kind": "harness", "name": harness.PLUGIN}
+    with made.client() as ui:
+        pair(ui, made.terminal)
+        review = post(ui, PREPARE, {**change, "action": "install"}).json()
+        assert _job(ui, post(ui, APPLY, {"confirm_id": review["confirm_id"]}))["state"] == (
+            "succeeded"
+        )
+        if not kept:
+            shutil.rmtree(Path.home() / ".vector-trading" / "plugins" / "readme")
+        files = harness.package_files(
+            "1.1.0", f"harness/{harness.PLUGIN}/1.1.0",
+            ('programs = ["demo-agent"]', 'programs = ["demo-agent", "other-agent"]'),
+            (harness.SENDS, "Your words."),
+        )  # fmt: skip
+        commits = {"1.0.0": first, "1.1.0": packages._commit(shop.repo, files)}
+        harness.publish(shop, harness.catalog_line(commits, "1.1.0"), revision=2)
+        shutil.rmtree(shop.pip.tmp / "cache", ignore_errors=True)
+
+        answer = post(ui, PREPARE, {**change, "action": "update"})
+        assert answer.status_code == 200, answer.text
+        review = answer.json()["review"]
+        assert (review["from_version"], review["to_version"]) == ("1.0.0", "1.1.0")
+        assert review["compared"] is kept
+        nothing: dict[str, Any] = {"permissions": [], "hosts": [], "credentials": []}
+        if kept:
+            assert review["widened"] == {
+                **nothing, "programs": ["other-agent"], "environment": [], "reads": [],
+                "sends": {"old": harness.SENDS, "new": "Your words."},
+            }  # fmt: skip
+        else:
+            assert review["widened"] == {
+                **nothing, "programs": ["demo-agent", "other-agent"],
+                "environment": ["DEMO_AGENT_CONFIG"], "reads": ["~/.demo-agent/settings.json: model"],
+                "sends": {"old": None, "new": "Your words."},
+            }  # fmt: skip
+        job = _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
+        assert job["state"] == "succeeded", (job["error"], job["log"])
+    done = shop.pip.installed(harness.PACKAGE)
+    assert done is not None and done.version == "1.1.0"
+
+
+def test_a_review_that_showed_nothing_new_is_no_yes_to_something_new(
+    harness_shelf: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """Between the review and the click the manifest of the installed version went away: what the
+    person saw had no box, so the install stops as on the terminal."""
+    shop = harness_shelf
+    made = make_page(load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure(), None, Clock())
+    first = str(packages._git(shop.repo, "rev-parse", "HEAD").stdout.strip())
+    change = {"kind": "harness", "name": harness.PLUGIN}
+    with made.client() as ui:
+        pair(ui, made.terminal)
+        review = post(ui, PREPARE, {**change, "action": "install"}).json()
+        job = _job(ui, post(ui, APPLY, {"confirm_id": review["confirm_id"]}))
+        assert job["state"] == "succeeded", (job["error"], job["log"])
+        files = harness.package_files("1.1.0", f"harness/{harness.PLUGIN}/1.1.0")
+        commits = {"1.0.0": first, "1.1.0": packages._commit(shop.repo, files)}
+        harness.publish(shop, harness.catalog_line(commits, "1.1.0"), revision=2)
+        shutil.rmtree(shop.pip.tmp / "cache", ignore_errors=True)
+        review = post(ui, PREPARE, {**change, "action": "update"}).json()
+        assert not any(review["review"]["widened"].values()) and review["review"]["compared"]
+        shutil.rmtree(Path.home() / ".vector-trading" / "plugins" / "readme")
+        job = _job(ui, post(ui, APPLY, {"confirm_id": review["confirm_id"]}))
+    assert job["state"] == "failed" and "cannot be read" in str(job["error"]), job
+    done = shop.pip.installed(harness.PACKAGE)
+    assert done is not None and done.version == "1.0.0"

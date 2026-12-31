@@ -339,11 +339,13 @@ def _build(
     progress: Progress,
     expect_version: str | None = None,
     release: str | None = None,
+    accept_changes: bool = False,
 ) -> dict[str, Any]:
     """Steps 2 to 8 of a change for a URL (with ``commit`` or ``HEAD``) or a folder; ``folder``
     is the ``--folder`` of a URL source (CCR-37-2). ``expect_version`` is the version a catalog
     lists for ``commit``: the ``pyproject.toml`` there must hold it (CCR-37-13); ``release`` is the
-    id a version 3 catalog names it by."""
+    id a version 3 catalog names it by. A chat harness that asks for more than the installed one
+    stops before the stage without ``accept_changes`` (CCR-41-40)."""
     progress("resolve", 5.0, "checking git and pip")
     catalog = spec in CATALOG
     if url is not None:
@@ -391,6 +393,13 @@ def _build(
     if dry_run:
         after = {"version": found.version, "commit": commit}
         return _result(action, spec, before, after, "dry_run", manifest=manifest)
+    if before is not None and not accept_changes and _is_harness(spec):
+        from vector_trading.services.plugin_review_facts import refuse_more
+
+        refuse_more(
+            spec.name, before, manifest, found.version, release=expect_version, commit=commit,
+            elsewhere=action == "install" and not _same_place(installed, url, path),
+        )  # fmt: skip
     # ``^0`` names the commit object: no branch or tag can be called that, so pip cannot
     # resolve it to a ref the host named like the commit (pip prefers such refs).
     requirement = f"{spec.name} @ git+{url}@{commit}^0" if url is not None else str(path)
@@ -458,6 +467,22 @@ def _installed_or_none(name: str) -> PluginSpec | None:
         return _installed_spec(name)
     except ConfigError:
         return None
+
+
+def _is_harness(spec: PluginSpec) -> bool:
+    """Whether the package is a chat harness, or the installed one of its name is."""
+    have = _installed_or_none(spec.name)
+    return "harness" in (spec.kind, None if have is None else have.kind)
+
+
+def _same_place(installed: dict[str, Any] | None, url: str | None, path: Path | None) -> bool:
+    """Whether ``vth plugins update`` of what is ``installed`` reads this address or folder."""
+    from vector_trading.services.plugin_sources import lookup
+
+    source = installed or {}
+    if url is None:
+        return source.get("kind") == "folder" and source.get("path") == str(path)
+    return source.get("kind") == "git" and lookup.address(str(source.get("url"))) == url
 
 
 def _group_of(kind: str) -> str:

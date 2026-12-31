@@ -1,4 +1,5 @@
-"""The facts of a Python package that the change review and the catalog show (CCR-41-14).
+"""The facts of a Python package that the change review and the catalog show (CCR-41-14), and what
+the terminal says when a chat harness asks for more than the installed one (CCR-41-40).
 
 ``review_facts`` gives the three fields the review of ``prepare`` gains: ``distribution`` (the pip
 name), ``imports_as`` (the module the package loads as) and ``contract_revision`` (of its
@@ -6,6 +7,7 @@ name), ``imports_as`` (the module the package loads as) and ``contract_revision`
 ``accounts_of_removal`` names the connector accounts a removal makes unavailable (CCR-41-28).
 ``restart_pending`` says whether a package changed on disk after the process that answers started,
 so that process loads the change only after a restart (Spec 37: a package loads at start).
+``refuse_more`` stops a change of a chat harness until the person's second yes.
 
 Everything here reads this machine only: the ids, the installed distributions and the modules this
 process has loaded. Nothing reads a source or the network.
@@ -21,6 +23,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
+from vector_trading.services.plugin_change_rules import widened
 
 __all__ = [
     "PACKAGE_KINDS",
@@ -28,6 +31,7 @@ __all__ = [
     "distribution_of",
     "imports_as",
     "process_started",
+    "refuse_more",
     "restart_pending",
     "review_facts",
 ]
@@ -151,3 +155,75 @@ def restart_pending(
         return module in (sys.modules if modules is None else modules)
     changed = _changed_at(dist)
     return changed is not None and changed > started()
+
+
+#: How the terminal calls what a version asks for, by the lists of ``widened``.
+_ASKS = (
+    ("programs", "starts the program, with your rights"),
+    ("environment", "sets for its program"),
+    ("reads", "reads"),
+    ("hosts", "connects to"),
+    ("permissions", "asks for the permission"),
+    ("credentials", "asks for the credential"),
+)
+
+
+def _plain(text: str) -> str:
+    """The words of a stranger's manifest for a terminal: one line of characters that print."""
+    from vector_trading.services.plugin_sources import _clean
+
+    return _clean("".join(char if char.isprintable() else " " for char in text), 300)
+
+
+def _lines(more: Mapping[str, Any]) -> list[str]:
+    """What ``widened`` found, a line for each."""
+    lines = [f"{word}: {_plain(name)}" for what, word in _ASKS for name in more[what]]
+    if (words := more["sends"]) is not None:
+        if words["old"] is not None:
+            lines.append(f"what is sent, until now: {_plain(words['old']) or 'nothing was said'}")
+        lines.append(f"what is sent: {_plain(words['new'])}")
+    return lines
+
+
+def refuse_more(
+    name: str,
+    before: Mapping[str, Any],
+    manifest: dict[str, Any] | None,
+    version: str | None,
+    *,
+    release: str | None,
+    commit: str | None,
+    elsewhere: bool,
+) -> None:
+    """``ConfigError`` when ``manifest``, of the ``version`` that is about to be installed over
+    ``before``, asks for something that the installed one does not, or when the manifest of the
+    installed one cannot be read. The error names each thing and the command that takes it: that
+    very ``release`` or ``commit``. ``elsewhere``: it comes from another place than the installed
+    one, which an update does not read. Nobody is asked, so a command never waits here."""
+    from vector_trading.services.plugin_packages import identity
+    from vector_trading.services.plugin_readme_store import needs_of_installed
+
+    old = needs_of_installed(name, before)
+    more = widened(old, manifest)
+    if old is not None and not any(more.values()):
+        return
+    shown, full = f"{identity(name).display} {_plain(str(version))}", identity(name).display
+    have = _plain(str(before["version"]))
+    if elsewhere:
+        how = (
+            f"It is not from where {have} came from, so an update does not reach it. To take it, "
+            f"run: vth plugins remove {full}, then install it again"
+        )
+    else:
+        at = f" --version {release}" if release else f" --commit {commit}" if commit else ""
+        how = f"To take it, run: vth plugins update {full}{at} --accept-changes"
+    if old is None:
+        why = (
+            f"the manifest of the installed {have} cannot be read, so vth cannot say what is new "
+            f"in {shown}. Nothing was changed. {how}. This is all that it asks for"
+        )
+    else:
+        why = f"{shown} asks for more than the installed {have}. Nothing was changed. {how}. New"
+    error: Any = ConfigError(f"{why}:")
+    error.details = {"problems": _lines(more)}
+    raise error
