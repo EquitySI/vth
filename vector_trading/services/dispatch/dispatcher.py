@@ -138,7 +138,10 @@ def submit(
 def follow(
     home: Path, node: dict[str, Any], registry: JobRegistry, job_id: str, hooks: Hooks
 ) -> dict[str, Any]:
-    """Poll the worker until the job ends; returns the worker's last view of it."""
+    """Poll the worker until the job ends; returns the worker's last view of it.
+
+    Nobody follows the job after this. A call that also takes the result writes the follower
+    itself, before it places the job, and calls :func:`_follow`."""
     facts = facts_of(registry)
     facts.follow(job_id, os.getpid())
     try:
