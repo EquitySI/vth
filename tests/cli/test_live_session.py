@@ -1158,6 +1158,30 @@ def test_three_bars_in_a_row_with_a_refused_order_or_no_end_end_the_session(
     assert world.told() == [("stopped", "LIVE_SESSION_FAILING")] or failed != "rejected"
 
 
+def test_bars_whose_order_is_above_the_cap_of_the_session_do_not_end_it(world: World) -> None:
+    """The close is 60000 and the venue asks 61000. One step is worth 0.60 at the close and 0.61 at the
+    ask, so with a cap of 0.6 nothing can be sent, bar after bar. None of them is a failed one."""
+    world.mock.price = Decimal(61_000)
+    ended = world.play("05:30", max_order_value=0.6)
+    assert ended["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert (ended["counts"]["failed"], ended["counts"]["decided"]) == (0, 6)
+    assert (ended["counts"]["errors"], world.sends()) == (0, [])
+    audit = world.service(lambda: True).audit(world.key).read()
+    refused = [row for row in audit if row["action"] == "submit"]
+    assert len(refused) == 6 and not any(row["sent"] for row in refused)
+
+
+def test_a_session_cuts_an_order_above_its_cap(world: World) -> None:
+    """0.00166 is worth 99.60 at the close and 101.26 at the ask: 0.00163, worth 99.43, goes out."""
+    world.mock.price = Decimal(61_000)
+    ended = world.play("02:30", max_order_value=100.0)
+    assert (ended["counts"]["failed"], ended["counts"]["orders"]) == (0, len(world.sends()))
+    sent = [row for row in world.service(lambda: True).audit(world.key).read() if row.get("sent")]
+    assert len(sent) == len(world.sends()) >= 3
+    assert {row["request"]["qty"] for row in sent} == {"0.00163"}
+    assert {Decimal(row["risk"]["order_value"]) for row in sent} == {Decimal("99.43")}
+
+
 def test_a_rejected_order_is_not_sent_again_and_the_next_bar_goes_on(world: World) -> None:
     world.start()
     world.mock.inject("rejected")
