@@ -36,6 +36,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ROOT / "vector_trading" / "cli" / "schemas"
 ALPHAS = ROOT / "alphas"
 PROFILE_FILE = ROOT / "profiles" / "example_custom.yaml"
+EXECUTION_PROFILE = (
+    ROOT
+    / "vector_trading/extensions/check_fixtures/_base/execution-profile/src"
+    / "execution-profile.yaml"
+)
 ERROR_SCHEMA = "vt.error.v1"
 RUN_ID = "<run>"
 OPT_ID = "<opt>"
@@ -361,14 +366,10 @@ def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 def _store_execution_profile(home: Path) -> None:
     """The execution profile of the checker's example, as ``vth exec profiles save`` stores it."""
-    from vector_trading import extensions
     from vector_trading.services.execution.profiles import store
     from vector_trading.services.settings import load_settings
 
-    folder = Path(extensions.__file__).parent / "check_fixtures/_base/execution-profile/src"
-    data = (
-        (folder / "execution-profile.yaml").read_bytes().replace(b"id: demo", b"id: futures-even")
-    )
+    data = EXECUTION_PROFILE.read_bytes().replace(b"id: demo", b"id: futures-even")
     store.publish(load_settings({"VT_HOME": str(home)}), "local", data, source={"kind": "file"})
 
 
@@ -727,6 +728,11 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
          "--algo", "market", "--window", WINDOW, "--interval", "30m"),
         None,
     ),
+    "exec profiles list": ((), None),
+    "exec profiles show": (("nope",), None),
+    "exec profiles check": (("-",), EXECUTION_PROFILE.read_text(encoding="utf-8")),
+    "exec profiles save": (("-",), "schema: nope"),
+    "exec profiles remove": (("nope",), None),
     "export keys create": (("contract",), None),
     "export keys list": ((), None),
     "export keys show": (("nope",), None),
