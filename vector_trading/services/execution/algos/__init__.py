@@ -8,8 +8,10 @@ from types import MappingProxyType
 
 from vector_trading.services.execution.algos.base import (
     EXEC_CONTRACT_REVISION,
+    EXEC_MAX_CONTRACT_REVISION,
     ExecutionAlgo,
     HistoryPlanner,
+    SteppingAlgo,
     history_planner,
     needs_touch,
 )
@@ -21,9 +23,11 @@ __all__ = [
     "BUILTIN_ALGOS",
     "CORE_NAMES",
     "EXEC_CONTRACT_REVISION",
+    "EXEC_MAX_CONTRACT_REVISION",
     "OFFICIAL_PACKAGES",
     "ExecutionAlgo",
     "HistoryPlanner",
+    "SteppingAlgo",
     "builtin_algos",
     "get_algo",
     "history_planner",

@@ -25,6 +25,7 @@ __all__ = [
     "HistoryPlanner",
     "SteppingAlgo",
     "history_planner",
+    "methods_of",
     "needs_touch",
 ]
 
@@ -72,6 +73,12 @@ class SteppingAlgo(ExecutionAlgo, Protocol):
         """Return exactly one ``Place``, ``TakeBack``, ``Wait`` or ``Finish``; pure, like the rest.
 
         ``algos.pace.follow`` gives the whole answer for an even pace or for a curve."""
+
+
+def methods_of(revision: int) -> tuple[str, ...]:
+    """The methods that a class of this contract revision must have."""
+    first = ("validate", "plan", "decide")
+    return first if revision == EXEC_CONTRACT_REVISION else (*first, "next_step")
 
 
 def history_planner(algo: ExecutionAlgo) -> HistoryPlanner | None:

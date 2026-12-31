@@ -164,6 +164,7 @@ class StepView:
     #: step may wait for.
     next_at: datetime
     wait_limit: datetime
+    #: The options of the profile, a decimal as its text, as ``ParentOrder.options`` has them.
     options: Mapping[str, Any]
 
     @property
@@ -242,7 +243,10 @@ def view_of(profile: ExecutionProfile, plan: Schedule, work: Work) -> StepView:
         may_rest=not _may_not_rest(plan, work.at),
         next_at=_next_at(plan, work.at, allowed),
         wait_limit=plan.wait_limit(work.at),
-        options=profile.algorithm.options,
+        options={
+            name: str(value) if isinstance(value, Decimal) else value
+            for name, value in profile.algorithm.options.items()
+        },
     )
 
 

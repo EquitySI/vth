@@ -28,7 +28,9 @@ from typing import Any
 
 from vector_trading.services.execution.algos.base import (
     EXEC_CONTRACT_REVISION,
+    EXEC_MAX_CONTRACT_REVISION,
     ExecutionAlgo,
+    methods_of,
     needs_touch,
 )
 from vector_trading.services.execution.discovery import algo_package, algo_problems, discover_algos
@@ -63,7 +65,7 @@ MAX_ALGOS_PER_ENTRY_POINT = 64
 _NAME = re.compile(r"[a-z0-9-]+")
 _OPTION = re.compile(r"[a-z0-9_]+")
 _SAFE = re.compile(r"[^A-Za-z0-9._:+-]")
-_METHODS = ("validate", "plan", "decide")
+_METHODS = methods_of(EXEC_CONTRACT_REVISION)
 
 #: ``algo name -> package`` of the newest successful discovery; read by ``algo_package``.
 _packages: dict[str, str] = {}
@@ -294,9 +296,10 @@ def _lint_files(
 def _source_files(algo: object) -> list[Path] | None:
     """The files of the algorithm's class and methods, or ``None`` when a method has no source."""
     targets: list[Any] = [getattr(algo, method) for method in _METHODS]
-    planner = getattr(algo, "plan_with_history", None)
-    if planner is not None:
-        targets.append(planner)
+    more = [getattr(algo, "plan_with_history", None)]
+    if getattr(algo, "contract_revision", None) == EXEC_MAX_CONTRACT_REVISION:
+        more.append(getattr(algo, "next_step", None))
+    targets.extend(target for target in more if target is not None)
     files: set[Path] = set()
     for target in targets:
         try:
@@ -428,14 +431,15 @@ def _check_algo(algo: object, package: str) -> str:
             "non-empty string version.",
         )
     revision = getattr(algo, "contract_revision", None)
-    if type(revision) is not int or revision != EXEC_CONTRACT_REVISION:
+    low, high = EXEC_CONTRACT_REVISION, EXEC_MAX_CONTRACT_REVISION
+    if type(revision) is not int or not low <= revision <= high:
         shown = str(revision) if type(revision) is int else _clean(type(revision).__name__)
         raise _error(
             package,
             name,
             "contract_revision",
             f"execution algorithm package '{package}' algorithm '{name}' declares "
-            f"contract_revision {shown}; this core implements {EXEC_CONTRACT_REVISION}.",
+            f"contract_revision {shown}; this core implements {low} to {high}.",
         )
     schema = getattr(algo, "options_schema", None)
     if not isinstance(schema, Mapping):
@@ -464,7 +468,7 @@ def _check_algo(algo: object, package: str) -> str:
                 f"execution algorithm package '{package}' algorithm '{name}' declares option "
                 f"'{key}' of an unknown kind; use int, decimal, str or enum.",
             )
-    for method in _METHODS:
+    for method in methods_of(revision):
         if not callable(getattr(algo, method, None)):
             raise _error(
                 package,
