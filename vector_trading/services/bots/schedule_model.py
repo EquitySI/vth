@@ -37,7 +37,8 @@ from vector_trading.services.bots.triggers import (
     next_runs,
     trigger_text,
 )
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat.harness_contract import is_harness_name
+from vector_trading.services.chat.harness_registry import choosable, is_choosable
 
 #: The schema of ``bots/<bot_id>.json`` this build writes (Spec 32 section 7.2).
 SCHEMA: Final = "vt.schedules.v2"
@@ -339,13 +340,22 @@ def check_misfire(value: Any, *, reason: str = "misfire") -> str:
 
 
 def check_harness(value: Any, *, reason: str = "harness") -> str | None:
-    """Validate a schedule harness against the known drivers."""
+    """Validate a new schedule harness: an installed one or one of the list of the core."""
     if value is None:
         return None
-    if isinstance(value, str) and value in KNOWN_DRIVERS:
+    if isinstance(value, str) and is_choosable(value):
         return value
-    available = ", ".join(sorted(KNOWN_DRIVERS))
+    available = ", ".join(choosable())
     raise ScheduleInvalid(f"unknown harness {value!r}; use one of {available}", reason=reason)
+
+
+def _stored_harness(value: Any) -> str | None:
+    """The harness of a stored schedule. One whose plugin is not installed is read and kept."""
+    if value is None or is_harness_name(value):
+        return value  # type: ignore[no-any-return]
+    raise ScheduleInvalid(
+        "the harness name must be lower-case letters, digits and '-'", reason="harness"
+    )
 
 
 def check_model(value: Any, *, reason: str = "options") -> str | None:
@@ -560,7 +570,7 @@ def validate_schedule(value: Any, *, schema: str = SCHEMA) -> dict[str, Any]:
     enabled = value["enabled"]
     if not isinstance(enabled, bool):
         raise _file_field_error("enabled", "must be true or false")
-    harness = _checked("harness", check_harness, value["harness"])
+    harness = _checked("harness", _stored_harness, value["harness"])
     model = _checked("model", check_model, value["model"])
     reasoning = _checked("reasoning", check_reasoning, value["reasoning"])
     misfire = _checked("misfire", check_misfire, value["misfire"])

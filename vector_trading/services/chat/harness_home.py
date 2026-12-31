@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from vector_trading.services.chat import harness_registry
 from vector_trading.services.chat.drivers.base import Driver
 
 if TYPE_CHECKING:
@@ -60,7 +61,8 @@ def home_candidates(binary_names: list[str], home: Path) -> list[Path]:
 def harness_environment(harness: str, h_cfg: HarnessConfig | None) -> dict[str, str]:
     """The variables a harness process gets for its home folder (none when no home is set)."""
     home = harness_home(harness, h_cfg)
-    variable = HOME_VARIABLES.get(harness)
+    cls = harness_registry.serving(harness)
+    variable = cls.home_variable if cls is not None else HOME_VARIABLES.get(harness)
     if home is None or variable is None:
         return {}
     return {variable: str(home)}

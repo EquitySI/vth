@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "equitysi.fixture-asks-more-harness"
+version = "0.1.0"
+description = "A fixture of the logic check (Spec 43 section 5)."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.entry-points."vector_trading.harnesses"]
+fixture-harness = "vth.community_equitysi.fixture_asks_more_harness:Harness"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["vth.community_equitysi.fixture_asks_more_harness*"]
+
+[tool.vth]
+kind = "harness"
+contract_revision = 1
+hosts = []
+sends = "Nothing: a made-up program."
+
+[tool.vth.harness]
+programs = ["fixture-agent"]
+environment = ["FIXTURE_AGENT_CONFIG"]
+
+[tool.vth.harness.settings]
+folder = ".fixture-agent"
+file = "settings.json"
+fields = ["model"]

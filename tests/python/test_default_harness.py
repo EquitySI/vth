@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from tests.python.test_exec_plugins_namespace import Site
+from tests.python.test_harness_registry import demo_package, site
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -32,6 +34,7 @@ from vector_trading.services.chat.harnesses import (
     update_harness_config,
 )
 
+__all__ = ["site"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
 
 ORDER = ("agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen")
@@ -149,6 +152,29 @@ def test_a_disabled_harness_is_skipped_as_the_default_and_in_the_order(fund: Fun
     fund.disable("agy")
 
     assert fund.chosen() == "claude"
+
+
+def test_an_installed_plugin_comes_after_the_known_drivers(site: Site, fund: Fund) -> None:
+    demo_package(site)
+    config = load_config(fund.config_path)
+    program = fund.root / "demo-agent"
+    program.write_text("#!/bin/sh\necho 1.0.0\n", encoding="utf-8")
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    config.harnesses["demo-harness"] = HarnessConfig(path=str(program))
+    assert default_harness(config) == "demo-harness"
+    fund.install("qwen")
+    assert default_harness(load_config(fund.config_path)) == "qwen"
+
+
+def test_a_saved_default_whose_plugin_is_missing_has_no_stand_in(fund: Fund) -> None:
+    """Its send names what is missing; no other harness takes the turn (Spec 29 section 10)."""
+    fund.install("claude")
+    fund.save_default("demo-harness")
+    assert default_harness(load_config(fund.config_path)) == "demo-harness"
+    sent = fund.vth("chat", "send", "--new", "new", "hi")
+    assert sent["ok"] is False
+    assert "No harness 'demo-harness' is installed" in sent["error"]["message"]
+    assert fund.calls() == [], "another harness got the turn"
 
 
 @pytest.mark.parametrize(("saved", "expected"), [(None, "agy"), ("codex", "codex")])

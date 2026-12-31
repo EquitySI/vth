@@ -13,7 +13,8 @@ from typing import Any, Final
 
 from vector_trading.services.bots.errors import BotInvalid, BotNotFound
 from vector_trading.services.bots.ids import check_bot_id
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat.harness_contract import is_harness_name
+from vector_trading.services.chat.harness_registry import choosable, is_choosable
 
 SCHEMA: Final = "vt.bot.v1"
 FATHER_ID: Final = "father"
@@ -108,13 +109,21 @@ def check_description(value: object) -> str:
 
 
 def check_harness_name(value: object) -> str | None:
-    """Validate ``harness.name`` against the known drivers (Spec 31 sections 2.3 and 29)."""
+    """Validate a new ``harness.name``: an installed harness or one of the list of the core (Spec 31
+    sections 2.3 and 29)."""
     if value is None:
         return None
-    if isinstance(value, str) and value in KNOWN_DRIVERS:
+    if isinstance(value, str) and is_choosable(value):
         return value
-    available = ", ".join(sorted(KNOWN_DRIVERS))
+    available = ", ".join(choosable())
     raise BotInvalid(f"unknown harness {value!r}; use one of {available}", reason="harness")
+
+
+def _stored_harness_name(value: object) -> str | None:
+    """A stored ``harness.name``. One whose plugin is not installed is read and kept."""
+    if value is None or is_harness_name(value):
+        return value  # type: ignore[return-value]
+    raise BotInvalid("harness name must be lower-case letters, digits and '-'", reason="harness")
 
 
 def check_harness_model(value: object) -> str | None:
@@ -209,7 +218,7 @@ def _parse_harness(bot_id: str, value: object) -> HarnessSettings:
         if key not in harness:
             raise _field_error(f"bot '{bot_id}' is missing the field '{key}'", key)
     return HarnessSettings(
-        name=check_harness_name(harness["name"]),
+        name=_stored_harness_name(harness["name"]),
         model=check_harness_model(harness["model"]),
         reasoning=check_harness_reasoning(harness["reasoning"]),
         extra_args=check_extra_args(harness["extra_args"]),

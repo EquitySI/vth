@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.python.test_exec_plugins_namespace import Site
+from tests.python.test_harness_registry import DEMO, demo_package, site
 from vector_trading.services.chat import (
     ChatConfig,
     HarnessConfig,
@@ -21,6 +23,9 @@ from vector_trading.services.chat import (
     update_harness_config,
 )
 from vector_trading.services.chat.harnesses import home_candidates, home_variable_name
+
+__all__ = ["site"]
+DEMO_HOME = 'class Demo(ChatHarness):\n    home_variable = "DEMO_HOME"'
 
 
 @pytest.fixture(autouse=True)
@@ -108,6 +113,21 @@ def test_the_home_goes_to_the_harness_process(
     assert harness_environment("qwen", HarnessConfig(home="/opt/q")) == {}
     monkeypatch.setenv("VT_CODEX_HOME", "/srv/codex")
     assert harness_environment("codex", None) == {"CODEX_HOME": "/srv/codex"}
+
+
+def test_the_home_of_a_plugin_goes_into_the_variable_that_it_declares(
+    site: Site, no_ambient_harness: Path
+) -> None:
+    home = no_ambient_harness / "own"
+    program = _program(home / "bin", "demo-agent")
+    declared = DEMO.replace("class Demo(ChatHarness):", DEMO_HOME)
+    demo_package(site, source=declared)
+    cfg = HarnessConfig(home=str(home))
+    assert harness_environment("demo-harness", None) == {}
+    assert harness_environment("demo-harness", cfg) == {"DEMO_HOME": str(home)}
+    assert detect_harness(get_driver("demo-harness"), cfg)[0] == str(program.resolve())
+    demo_package(site, "other-harness", "bob.other")
+    assert harness_environment("other-harness", cfg) == {}
 
 
 def test_home_is_stored_and_listed(no_ambient_harness: Path) -> None:

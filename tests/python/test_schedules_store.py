@@ -347,7 +347,7 @@ def test_bad_state_and_harness_in_a_file_are_refused(
     with pytest.raises(ScheduleInvalid):
         store.get("analyst", "daily")
     payload["schedules"][0]["state"]["last_status"] = None
-    payload["schedules"][0]["harness"] = "nope"
+    payload["schedules"][0]["harness"] = "no pe"
     _write(path, payload)
     with pytest.raises(ScheduleInvalid) as caught:
         store.get("analyst", "daily")

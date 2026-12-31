@@ -18,8 +18,14 @@ import pytest
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person, seed_harness, stand_in_harnesses
 from tests.python.test_chat_items import BEARER, CLAUDE_STREAM, CODEX_STREAM, SECRET
-from vector_trading.services.chat import ChatStore, get_db_path
+from tests.python.test_exec_plugins_namespace import Site
+from tests.python.test_harness_registry import demo_package, site
+from tests.python.test_harness_run import FAMILY, gone, until
+from vector_trading.services import plugin_starter
+from vector_trading.services.chat import ChatStore, get_db_path, harness_registry
 from vector_trading.services.chat.records import need_confirm
+
+__all__ = ["site"]
 
 
 def _make_fake_agy(directory: Path) -> Path:
@@ -942,3 +948,118 @@ def test_the_next_message_of_the_person_clears_what_a_chat_needs(
     assert waiting["needs"]["command"] == "paper start"
     after = _work(pbt, session)
     assert (after["state"], after["needs"]) == ("done", None)
+
+
+# ----- a harness from an installed package (Spec 29 section 10) -----
+
+_DEMO_AGENT = f"""#!{sys.executable} -IS
+import json, os, sys, time
+if "--version" in sys.argv:
+    print("1.0.0")
+    sys.exit(0)
+with open(os.path.join(os.path.dirname(__file__), "starts"), "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+print(json.dumps({{"session": "c-1"}}), flush=True)
+if sys.argv[-1] == "wait":
+    sys.argv[1:] = [os.path.join(os.path.dirname(__file__), "ids")]
+    {FAMILY.strip().replace(chr(10), chr(10) + "    ")}
+    print(json.dumps({{"text": "I wait"}}), flush=True)
+    time.sleep(120)
+print(json.dumps({{"text": "hello "}}))
+print(json.dumps({{"text": "from the demo"}}))
+"""
+
+
+@pytest.fixture
+def demo_agent(site: Site, home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The program of the made-up harness on PATH, and its package installed for this process and
+    for each one it starts. Returns the folder of the program."""
+    folder = home / "programs"
+    folder.mkdir()
+    program = folder / "demo-agent"
+    program.write_text(_DEMO_AGENT, encoding="utf-8")
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
+    monkeypatch.setenv("PYTHONPATH", str(site.folder))
+    demo_package(site)
+    return folder
+
+
+def _row(pbt: Callable[..., Out], name: str) -> dict[str, Any] | None:
+    listed = pbt("chat", "harnesses", "list", "--json").json()["data"]["items"]
+    assert {"claude", "codex", "pi"} <= {row["name"] for row in listed}
+    return next((row for row in listed if row["name"] == name), None)
+
+
+@posix_only
+def test_an_installed_harness_answers_and_goes_on_with_its_conversation(
+    pbt: Callable[..., Out], demo_agent: Path
+) -> None:
+    sent = pbt("chat", "send", "--harness", "demo-harness", "--new", "--json", "new", "hi")
+    assert sent.code == 0, sent.stdout + sent.stderr
+    data = sent.json()["data"]
+    assert data["session"]["harness"] == "demo-harness"
+    again = pbt("chat", "send", data["session"]["id"], "go on")
+    assert (again.code, again.stdout) == (0, "hello from the demo\n")
+    starts = [json.loads(line) for line in (demo_agent / "starts").read_text().splitlines()]
+    assert starts == [["run", "hi"], ["run", "--resume", "c-1", "go on"]]
+
+    row = _row(pbt, "demo-harness")
+    assert row is not None
+    assert (row["status"], row["state"], row["version"]) == ("ready", "ready", "1.0.0")
+    assert (row["display_name"], row["plugin"]) == ("Demo Agent", "ann/demo")
+    assert (row["color"], row["login_hint"]) == ("#123456", "demo-agent login")
+    assert row["last_turn"]["ok"] is True
+
+
+@posix_only
+def test_stop_ends_the_child_processes_of_an_installed_harness(
+    pbt: Callable[..., Out], home: Path, demo_agent: Path
+) -> None:
+    cancel = home / "cancel"
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--ndjson"]
+    argv += ["--harness", "demo-harness", "--home", str(home), "--new", "--", "new", "wait"]
+    environment = {**os.environ, "VT_CANCEL_FILE": str(cancel)}
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, env=environment) as proc:
+        assert proc.stdout is not None
+        events = []
+        for line in proc.stdout:
+            events.append(json.loads(line))
+            if events[-1]["event"] == "delta":
+                until((demo_agent / "ids").is_file)
+                cancel.touch()
+        proc.wait(timeout=30)
+    assert [e["text"] for e in events if e["event"] == "delta"] == ["I wait"]
+    assert events[-1]["error"]["code"] == "CANCELLED"
+    program, child = map(int, (demo_agent / "ids").read_text(encoding="utf-8").split())
+    assert program != child
+    gone(demo_agent / "ids")
+
+
+@posix_only
+def test_after_its_removal_the_row_names_the_plugin_and_no_other_harness_answers(
+    pbt: Callable[..., Out], demo_agent: Path, site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = pbt("chat", "send", "--harness", "demo-harness", "--new", "--json", "new", "hi")
+    session = sent.json()["data"]["session"]["id"]
+    listed = plugin_starter.Row("ann/demo", "harness", ("demo-harness",), None, "A made-up one.")
+    rows = (*plugin_starter.rows(), listed)
+    monkeypatch.setattr(plugin_starter, "rows", lambda: rows)
+    monkeypatch.setattr(plugin_starter, "listed", lambda *_a, **_k: True)
+    monkeypatch.setattr(plugin_starter, "WORDS", {**plugin_starter.WORDS, "harness": "harness"})
+    for path in sorted(site.folder.rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    harness_registry.forget()
+
+    command = "vth plugins install ann/demo"
+    said = f"The harness 'demo-harness' is in the plugin 'ann/demo'. Run: {command}"
+    row = _row(pbt, "demo-harness")
+    assert row is not None
+    assert (row["status"], row["state"]) == ("no_plugin", "not-installed")
+    assert (row["plugin"], row["hint"]) == ("ann/demo", said)
+    refused = pbt("chat", "send", session, "--json", "again")
+    assert refused.code != 0
+    assert said in refused.json()["error"]["message"]
+    kept = pbt("chat", "sessions", "show", session, "--json").json()["data"]
+    assert kept["session"]["harness"] == "demo-harness"
+    assert len((demo_agent / "starts").read_text(encoding="utf-8").splitlines()) == 1
