@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -819,6 +819,33 @@ any order. A document with a fault in a known kind must refuse, however many of 
 
 Not covered: what the program itself does with the key it is given; a plugin's code that leaves the contract on
 purpose, because Python is not isolated (Spec 29 section 10.6).
+
+### 3.21 The file of an execution profile and its versions
+
+| ID | Rule |
+|---|---|
+| `EXP-R1` | A profile that is incomplete, contradicts itself or was changed after it was stored is refused when it is saved, installed and used. Nothing is filled in, and no other profile takes its place. |
+| `EXP-R11` | A published or saved version never changes. A new version stands beside the old one. |
+
+The code is `services/execution/profiles/` ([Spec 44](44_EXECUTION_PROFILES.md)) with `extensions/execution_profile_file.py`
+and `services/plugin_exec_profiles.py`, the tests are in `tests/logic/test_exec_profile_file_rules.py`.
+
+**EXP-R1** draws whole files, with sessions or around the clock, many of them at the edge of a bound, and moves one or two
+of their numbers by a step or changes a word. The test works out by itself, in whole seconds and parts of
+10^12, which fields break a rule. A file that breaks none must be saved, installed and read with exactly the
+values written in it; any other must be refused by all three, by the name of one of those fields. A second test leaves
+one field out, at any depth. A third changes a stored file: one byte other, less or more, the file or its record gone,
+the version beside it copied over it, with or without its record. No use may then give an execution profile, and the
+version beside it must still be read.
+
+**EXP-R11** draws up to nine steps for an own and an installed execution profile in three versions with two contents each:
+a save, an install, a removal, a pin, a damaged file, and a change that ends at one of its writes. After each
+step the test compares the bytes of every stored file and record with what it worked out itself. Other content for a stored
+version must be refused, and a change that ended must leave the old state or the new one.
+
+Not covered: a loss of power in which the disk loses a write it had confirmed; a person who changes a stored file and the
+hash in its record together; whether an algorithm knows the options that a file gives it, which is checked when an order uses
+them.
 
 ## 4. The gate
 

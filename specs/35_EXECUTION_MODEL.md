@@ -25,6 +25,7 @@ These are the only terms this spec adds; every later section uses them and defin
 | **journal** | the append-only JSONL file of one account under `<home>/connectors/`; rows of kind `plan`, `run_started`, `slice_*`, `run_*`. |
 | **plan row** | the journal's `plan` row: the persisted slice list and its content hash; a rerun reuses it. |
 | **report** | the `vt.exec.run.v1` document one parent returns. |
+| **profile** (the field) | the shape of the slices of one run in the report and the plan row: `touch`, `uniform` or `volume`. It is not an **execution profile**, the file that says how an order is worked ([Spec 44](44_EXECUTION_PROFILES.md)). No run follows an execution profile yet. |
 
 ## 2. Decision D14
 
@@ -592,6 +593,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-4 | Sections 4, 9 and 12 (FINAL-5515). Each algorithm package is judged alone: a broken one blocks only the names it claims, and `algo_problems()` lists it. The official packages of `twap`, `vwap` and `best-bid-ask` may declare those names. `ExecutionAlgo` gains the optional `needs_touch`, and a touch price needs it. The helpers of the built-ins are public. `EXEC_CONTRACT_REVISION` stays 1. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 2.3, [Spec 43](43_LOGIC_PROOF.md) section 3.2.1 |
 | CCR-35-5 | Sections 3, 4, 7, 8, 12, 13 and 14 (FINAL-5517). `twap`, `vwap` and `best-bid-ask` leave the core for their official plugins; the core has `market` and `limit`. A moved name without its plugin is `EXEC_PARAM` with the command that installs it, also beside a broken package that has nothing to do with it, and sends nothing. The helpers, the plan hash and `EXEC_CONTRACT_REVISION` (1) are unchanged, so an open run goes on with the plugin. | This spec, [Spec 43](43_LOGIC_PROOF.md) section 3.2.2, [docs/cli/13_exec.md](../docs/cli/13_exec.md) |
 | CCR-35-6 | Sections 5, 8 and 9 (FINAL-7301). `vth exec run` works on a venue that takes `LIMIT` day orders only and has no list of its instruments and no market data: one instrument is read at a time, a reported gap of a sandbox is no touch, `DAY` stands in for a `GTC` or `IOC` that the venue lacks and is cancelled before the next slice, and a plan with a `MARKET` slice is refused before the plan row. `market` with a price runs as `limit` there. A venue with the time in force and `MARKET` gets what it got before. The plan row, the journal, the report and `EXEC_CONTRACT_REVISION` (1) are unchanged. | This spec, [Spec 33](33_LIVE_CONNECTORS.md) section 5.8, [Spec 43](43_LOGIC_PROOF.md) section 3.2.3, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.3 |
+| CCR-35-7 | Section 1 (FINAL-7610). The field `profile` of the plan row and the report is named beside the new **execution profile** of [Spec 44](44_EXECUTION_PROFILES.md), so that nobody takes one for the other. Words only: no order, no plan and no report changes. | [Spec 44](44_EXECUTION_PROFILES.md) section 1 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no

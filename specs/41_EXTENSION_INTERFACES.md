@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are built by PLG-02, PLG-03, PLG-13, PLG-14 and PLG-15 (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). CCR-41-12 (PLG-50): the manifest field `runtime` (`iframe` or `worker`), host API 4 and the view contract `vth.view.v1` of a worker plugin (section 8.8), the runtime gate of `system.read` and `usage.read` (sections 8.6 and 8.7), the closed vocabulary of `market.history` and `market.subscribe` (section 8.4) and the catalog `runtime` (section 15.2). CCR-41-13 (UX-09d): the change job's `percent`, `log` and `cancel`, the route `POST .../jobs/{job_id}/cancel`, `kind=connector` on the catalog listing and `vth plugins catalog` (section 16). CCR-41-14 (UX11-07): the catalog entry's `adds`, `icon` and `restart_pending`, the venue row's `plugin` and `restart_pending`, and the review's `distribution`, `imports_as` and `contract_revision` (section 16.1). CCR-41-16 (FINAL-02): **one list of five plugin kinds** (`profile`, `connector`, `dataset`, `execution`, `page`, section 1.1), the catalog index v2 with every entry at `<kind>/<owner>/<name>/<version>/` and its listing in README front matter (section 15.6), `profile.yaml` v2 (section 17.3), and Python only: the prebuilt-wheel install and the native rules of CCR-41-10 are withdrawn and the rule `PY-ONLY` refuses compiled code (section 17.7). CCR-41-17 (FINAL-06): `modes` and `poll_seconds` of a data source and the rule `CON-POLL` (sections 2.2, 5.1 and 17.5). CCR-41-18 (FINAL-5101): **a version is a release, one commit**, for all five kinds: the catalog version 3 with the code in `src/` (section 15.7), and installs, updates and the recheck of a reviewed change at that commit (sections 8.2 and 16.3). CCR-41-32 (FINAL-6702): when a version was released (sections 15.4, 15.5 and 16.1). CCR-41-33 (FINAL-6705): the file of a profile and the recipe of a dataset in their review (sections 16.1 and 16.2). CCR-41-34 (FINAL-6706): the counts of a dataset's download in its job (section 16.1). CCR-41-35 (FINAL-6707): what a removal stops, by name, in its review (section 16.1). CCR-41-37 (FINAL-7602, FINAL-7603): **the sixth plugin kind, `harness`**, a chat harness (sections 1.1, 2.5, 5.4 and 6), and the catalog version 4, in which a kind that a vth does not know no longer refuses the catalog (section 15.7). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are built by PLG-02, PLG-03, PLG-13, PLG-14 and PLG-15 (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). CCR-41-12 (PLG-50): the manifest field `runtime` (`iframe` or `worker`), host API 4 and the view contract `vth.view.v1` of a worker plugin (section 8.8), the runtime gate of `system.read` and `usage.read` (sections 8.6 and 8.7), the closed vocabulary of `market.history` and `market.subscribe` (section 8.4) and the catalog `runtime` (section 15.2). CCR-41-13 (UX-09d): the change job's `percent`, `log` and `cancel`, the route `POST .../jobs/{job_id}/cancel`, `kind=connector` on the catalog listing and `vth plugins catalog` (section 16). CCR-41-14 (UX11-07): the catalog entry's `adds`, `icon` and `restart_pending`, the venue row's `plugin` and `restart_pending`, and the review's `distribution`, `imports_as` and `contract_revision` (section 16.1). CCR-41-16 (FINAL-02): **one list of five plugin kinds** (`profile`, `connector`, `dataset`, `execution`, `page`, section 1.1), the catalog index v2 with every entry at `<kind>/<owner>/<name>/<version>/` and its listing in README front matter (section 15.6), `profile.yaml` v2 (section 17.3), and Python only: the prebuilt-wheel install and the native rules of CCR-41-10 are withdrawn and the rule `PY-ONLY` refuses compiled code (section 17.7). CCR-41-17 (FINAL-06): `modes` and `poll_seconds` of a data source and the rule `CON-POLL` (sections 2.2, 5.1 and 17.5). CCR-41-18 (FINAL-5101): **a version is a release, one commit**, for all five kinds: the catalog version 3 with the code in `src/` (section 15.7), and installs, updates and the recheck of a reviewed change at that commit (sections 8.2 and 16.3). CCR-41-32 (FINAL-6702): when a version was released (sections 15.4, 15.5 and 16.1). CCR-41-33 (FINAL-6705): the file of a profile and the recipe of a dataset in their review (sections 16.1 and 16.2). CCR-41-34 (FINAL-6706): the counts of a dataset's download in its job (section 16.1). CCR-41-35 (FINAL-6707): what a removal stops, by name, in its review (section 16.1). CCR-41-37 (FINAL-7602, FINAL-7603): **the sixth plugin kind, `harness`**, a chat harness (sections 1.1, 2.5, 5.4 and 6), and the catalog version 4, in which a kind that a vth does not know no longer refuses the catalog (section 15.7). CCR-41-39 (FINAL-7610): **the seventh plugin kind, `execution-profile`** (sections 1.1, 8.2.1, 15.6, 15.7, 17.1 and 17.3, [Spec 44](44_EXECUTION_PROFILES.md)). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `view.py`, `vth-plugin.schema.json`, `vth-view.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -34,9 +34,9 @@ from one text.
   [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3. A second `DataSource` protocol beside
   it would fork that spec and break every built-in source for no gain.
 
-### 1.1 The six plugin kinds (CCR-41-16, CCR-41-37)
+### 1.1 The seven plugin kinds (CCR-41-16, CCR-41-37, CCR-41-39)
 
-The core knows exactly six plugin kinds, `contracts.PLUGIN_KINDS`. Every other kind name the core
+The core knows exactly seven plugin kinds, `contracts.PLUGIN_KINDS`. Every other kind name the core
 used before is a **former name** of one of them (`contracts.FORMER_KINDS`, read by
 `contracts.plugin_kind`), so an installed package, a record, a journal or a command written with
 the former name keeps working.
@@ -49,10 +49,12 @@ the former name keeps working.
 | `execution` | an execution algorithm | a Python package | none | `vector_trading.execution` |
 | `page` | a tab of the web UI and the desktop app | HTML and JS (section 8), with a Python package only when it needs a server | `js`, `plugin` (the checker's type) | none |
 | `harness` (CCR-41-37) | a chat harness: how the program of a coding agent is called and what its output means ([Spec 29](29_CHAT_HARNESSES.md) section 10) | a Python package | none | `vector_trading.harnesses` |
+| `execution-profile` (CCR-41-39) | an execution profile: how an order is worked ([Spec 44](44_EXECUTION_PROFILES.md)) | `execution-profile.yaml` (section 17.3) | none | none |
 
-`execution-profile` is a **reserved name** (`contracts.RESERVED_KINDS`), as `bot-template` is: it is no
-kind, and nothing of that name is installed, listed or checked until its own card builds it. Where a
-text could mean either, it says "market profile" for the kind `profile`.
+`bot-template` is a **reserved name** (`contracts.RESERVED_KINDS`): it is no kind, and nothing of that name
+is installed, listed or checked until its own card builds it. A text for a person says "market profile" for the
+kind `profile` and "execution profile" for the kind `execution-profile`, never "profile" alone where it could
+mean either.
 
 * **Names that stay.** The entry-point groups, connector ids, source ids, algorithm names, package
   names and import paths do not change; `[tool.vth] kind = "source"` still reads, as `dataset`.
@@ -63,10 +65,10 @@ text could mean either, it says "market profile" for the kind `profile`.
 * **The catalog kind of version 1.** A version 1 catalog line names `js`, `source`, `execution`,
   `connector`, `profile` or `dataset` (`contracts.CATALOG_KINDS`); `CatalogEntry.kind` keeps that
   name, which the change API and the Plugins page read, and `CatalogEntry.plugin_kind` gives the
-  kind of section 1.1 (`contracts.V1_KIND_OF`). `harness` has one name in both.
+  kind of section 1.1 (`contracts.V1_KIND_OF`). `harness` and `execution-profile` have one name in both.
 * **The checker's form.** `vector_trading.extensions.check --type` takes a kind or a former
   name; the checker judges an entry by its form (`rules.FORMS`: `execution`, `data`, `broker`,
-  `plugin`, `profile`, `dataset`, `harness`), `dataset` meaning a package when the entry holds a
+  `plugin`, `profile`, `dataset`, `harness`, `execution-profile`), `dataset` meaning a package when the entry holds a
   `pyproject.toml` and a recipe otherwise.
 
 ## 2. The contracts
@@ -661,7 +663,7 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 
 #### 8.2.1 The README that is kept with a plugin (CCR-41-27)
 
-An install or an update of a plugin of any of the six kinds, from the catalog, an address or a
+An install or an update of a plugin of any of the seven kinds, from the catalog, an address or a
 local folder, keeps the `README.md` of that release, the pictures it names and its manifest, so its
 page needs no network. The code is `services/plugin_readme_store.py`.
 
@@ -680,14 +682,15 @@ page needs no network. The code is `services/plugin_readme_store.py`.
   over the names and the SHA-256 of the kept files, so other files have another address.
 * **The manifest** (CCR-41-29) is what `needs` of section 15.6 is read from: `src/vth-plugin.json` of
   a page, `src/dataset.json` of a recipe, `pyproject.toml` of a package. Of a release with a version
-  folder it is kept without `src/`. A profile has none: it is a file of settings. A copy without its
+  folder it is kept without `src/`. A profile of either kind has none: it is a file of settings. A copy without its
   manifest, as one kept before this rule, gives `needs` null and still asks no host.
 * **It never makes a change fail.** The copy is written to a temporary folder and moved into place
   after the change. A README or a picture that breaks a rule is left out, with one notice.
 * **It is no part of the plugin.** It is outside the version folder of a page, whose content id
   stays the same. A package whose name says no owner has the owner folder `-`.
 * **Its life.** A page has a copy for each installed version, and `js-prune` removes that of a
-  version it deletes. The other kinds hold one version, and so one copy. Removing the plugin removes
+  version it deletes. An execution profile has one for each stored version (CCR-41-39), and the removal of a
+  version removes its copy. The other kinds hold one version, and so one copy. Removing the plugin removes
   all its copies. A plugin installed before this section has none, and its page reads the release.
 * **The answer.** For an installed version with a copy, `vt.plugins.entry.v1` (section 15.6) comes
   from the copy, with `readme.from` = `installed`, and asks no host. Without a `version` that is the
@@ -1429,6 +1432,7 @@ pointer when its owner next edits it.
 | CCR-41-36 | Section 16.1 (FINAL-7403): **the review of a removal also names what this home uses of the plugin.** `stops` gains the kinds `account` (`<connector>:<account>`), `profile` (a market profile that extends it), `download` (a dataset that came from its data source), `follow` (a followed dataset), `alpha`, `strategy`, `bot` (a command of a bot), `schedule` and `unread` (a store or a file that could not be checked, never cut by the limit of 50; more than ten are counted together). Names only: no credential, no path and no text of an error. `plugin_review_facts.uses_of_removal` makes them for the page and for `vth plugins remove` alike, and imports no plugin. Who may ask for a review stays as section 16.3 says. Additive: the kinds before keep their meaning, and nothing is sent | 2026-12-30 |
 | CCR-41-37 | Sections 1.1, 3 to 7, 15.7, 16.1, 17.1 and 17.5 and the new 2.5 and 5.4 (FINAL-7602, FINAL-7603): **a chat harness is a plugin.** The sixth kind `harness`, the group `vector_trading.harnesses`, the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10 at revision 1, the table `[tool.vth.harness]`, `check_harness` and the rule `CON-HARNESS`. The catalog version 4: a line of a kind this vth does not know is left out and counted (`left_out` of `catalogListing`), and a fault in a known kind refuses the catalog as before. `stops` of a removal gains `harness`, `agent`, `chat` and `default`. `execution-profile` is a reserved name. The document schema gains only values, the optional `left_out` and the closed table `harness` of a package manifest. Additive: the other five kinds install, list and check as before, a version 1, 2 or 3 catalog reads as before, and nothing more is sent. A person says yes to every install, also after an update of vth | 2026-12-31 |
 | CCR-41-38 | Sections 2.5, 3, 5.4 and 6 (FINAL-7621): **a harness plugin lists models and runs turns as the drivers of the core do.** New optional fields of the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10: `Settings.models`, `Answer.conversation`, `Model.is_default`, `models_limit`, `models_file`, `lists_efforts` and `no_models`; `Model.efforts` may be `None`, its new default, with the meaning that an empty tuple had. An empty tuple now says that a model takes none. The table `[tool.vth.harness]` gains the optional `models_file`, which the review shows as a second `reads:` line. A chat's own provider reaches a plugin and its program only in a turn on a model of that provider (`HAR-R3`). `check_harness` also plays saved `lists` and compares `opened` of every turn. The revision stays 1: a field that is optional, and whose default keeps the meaning of a class without it, does not raise one. The plugins and manifests of before load, check and run unchanged | 2026-12-31 |
+| CCR-41-39 | Sections 1.1, 8.2.1, 15.6, 15.7, 16.1, 17.1, 17.3, 17.5 and 17.8 (FINAL-7610): **an execution profile is a plugin.** The seventh kind `execution-profile` takes the reserved name: one file, `src/execution-profile.yaml` ([Spec 44](44_EXECUTION_PROFILES.md)), no code, no host and no credential. Its versions are stored side by side and never change; an update adds one and changes no choice; a pin holds one. A line of it is in a catalog of version 4 only. `vt.plugins.entry.v1` gains the key `execution_profile` (`{file, rules}`, or null), always there; `stops` of a removal gains `execution-profile`; the document schema gains only values and that key. Additive: the other six kinds install, list and check as before, every catalog reads as before, and one file of the same host is read as for a market profile | 2026-12-31 |
 | CCR-37-26 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6702): the read of `releases.json`, one more GET of the raw host with each read of the catalog, named by issue #1316 | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
@@ -1509,6 +1513,9 @@ pointer when its owner next edits it.
 * CCR-41-38: `tests/python/test_harness_models.py`, the list, its mark, efforts and reasons, and what is read
   of a file; `tests/python/test_harness_as_today.py`, small classes against the saved turns and lists of the
   core's drivers; `tests/python/test_harness_contract.py`, a class without the new fields.
+* CCR-41-39: `tests/python/test_plugin_exec_profiles.py`, the install, the versions side by side, the pin, the update
+  and the removal of an execution profile; `tests/python/test_plugin_entry_facts.py`, the key `execution_profile`;
+  `tests/python/test_check_rules.py`, the fixture of its file under `MAN-PARSE`.
 * `tests/python/test_plugin_catalog.py` (CCR-41-16): a v2 index of the five kinds, a v1 and a
   v2 index read alike, a v2 built-in profile, and one refusal per rule of section 15.6; a v1 line's
   `wheels` read as nothing. `tests/python/test_plugin_profiles.py`: a v2 `profile.yaml` of each
@@ -1852,7 +1859,7 @@ followed says in `sends` that this goes on while the dataset is followed.
 | `schema` | `vth.plugin.catalog.v2` (`catalog.CATALOG_SCHEMA_V2`) |
 | `revision`, `generated_at` | required, as in section 15.2 |
 | `entries` | the lines, at most as many as `plugins` of v1 |
-| `kind` | `profile`, `connector`, `dataset`, `execution` or `page`; `bot-template` stays reserved. A version 2 or 3 catalog has no `harness` line: that kind came with version 4 (section 15.7) |
+| `kind` | `profile`, `connector`, `dataset`, `execution` or `page`; `bot-template` stays reserved. A version 2 or 3 catalog has no `harness` and no `execution-profile` line: those kinds came with version 4 (section 15.7) |
 | `owner`, `name` | required; `name` is a slug of a package, the name of any other entry |
 | `package` | a Python package line: `<owner>.<name>`, or the name of a legacy package whose owner, name and kind the line repeats. A `connector` or `execution` line needs it; a `page` or `profile` line has none; a `dataset` line has it for a source package and not for a recipe |
 | `title`, `latest`, `versions`, `id`, `tier`, `runtime` | as in section 15.2 |
@@ -1932,6 +1939,7 @@ the latest version.
 | `connector`, `execution`, package of a `dataset` | `pyproject.toml` | `hosts`, `credentials`, `sends` |
 | recipe of a `dataset` | `src/dataset.json` | `hosts`, `sends` |
 | `profile` | none | nothing: every field is empty |
+| `execution-profile` (CCR-41-39) | none | nothing: every field is empty. What it does is in `execution_profile` below |
 
 A field that the manifest of the kind does not have is empty. `needs` is null when the manifest is
 missing, is larger than 128 000 bytes, does not parse (a recipe whose data source is not installed
@@ -1951,6 +1959,13 @@ A request has its `symbols`, or its `group` with `symbols` empty: only the sourc
 the recipe runs, and nobody is asked before. `limits` are those of every recipe (section 17.3). A
 recipe that breaks a rule of section 17.3 or whose source is not installed here is null.
 
+`execution_profile` (CCR-41-39) is the content and the rules of an execution profile, `{file, rules}`
+([Spec 44](44_EXECUTION_PROFILES.md) sections 5 and 8), as `vth exec profiles show` gives them. It is always
+there: null for every other kind, and when the file `src/execution-profile.yaml` is missing, is larger than 128 000
+bytes, breaks a rule or cannot be read now; the rest of the document answers. It is read at the commit of the
+version asked for, never at that of another one. An installed version answers from what is stored on this
+machine and asks no host. The catalog line has no copy of it.
+
 `state` is `ready`; `missing` when the release has no README; or `offline` when the host cannot be
 read and this machine has no copy. The last two are normal answers (200, exit code 0) with
 `description`, `changelog`, `from`, `version` and `commit` of `readme` null and no pictures. `from`
@@ -1962,7 +1977,7 @@ not list is not found.
 `CatalogEntry.plugin_kind` is the kind of section 1.1 for both versions, and the listing of section
 16.1 sends it as `plugin_kind`.
 
-### 15.7 Catalog versions 3 and 4: a version is a release (CCR-41-18, CCR-41-37)
+### 15.7 Catalog versions 3 and 4: a version is a release (CCR-41-18, CCR-41-37, CCR-41-39)
 
 > Added by CCR-41-18 (FINAL-5101). The core reads versions 1 to 4 of `index.json`; versions 1
 > and 2 give the same result as before. This section is not on the money path: it changes where
@@ -1977,6 +1992,7 @@ released:
 | page | `page` | `<kind>/<owner>/<name>/src` | `src/vth-plugin.json` |
 | profile | `profile` | `<kind>/<owner>/<name>/src` | `src/profile.yaml` (`vth.profile.v2`) |
 | recipe | `dataset` without `package` | `<kind>/<owner>/<name>/src` | `src/dataset.json` (`vth.dataset.v2`) |
+| execution profile | `execution-profile` | `<kind>/<owner>/<name>/src` | `src/execution-profile.yaml` (`vt.exec.profile.v1`) |
 | package | `connector`, `execution`, `harness`, `dataset` with `package` | `<kind>/<owner>/<name>` | `pyproject.toml`, beside `src/` |
 
 A release made before that rule has a **version folder**, `<kind>/<owner>/<name>/<version>`, and is
@@ -2025,7 +2041,7 @@ the one version it installs.
 rule: `catalog: schema <x> needs a newer vth; this one reads vth.plugin.catalog.v1, v2, v3 and v4.`
 
 **Version 4 (CCR-41-37).** `"schema": "vth.plugin.catalog.v4"` (`catalog.CATALOG_SCHEMA_V4`) is version 3
-with the kind `harness`, and with one rule more, `REL-R7`: a line whose `kind` has the form of a kind
+with the kinds `harness` and `execution-profile` (CCR-41-39), and with one rule more, `REL-R7`: a line whose `kind` has the form of a kind
 (`[a-z][a-z0-9-]{0,39}`) and is none that this vth knows is **left out and counted**. Nothing else of
 that line is read. So a kind of a later vth never takes the whole catalog away from an older one:
 
@@ -2035,7 +2051,10 @@ that line is read. So a kind of a later vth never takes the whole catalog away f
 * A former name (`js`, `source`) and a `kind` that is no such text are not later kinds: they are
   faults. A fault in any line of a known kind, such as a wrong commit, refuses the whole catalog, as in
   version 3, also when other lines of the document are left out.
-* A `harness` line in a version 2 or 3 catalog refuses it, as any unknown kind does there.
+* A `harness` or an `execution-profile` line in a version 2 or 3 catalog refuses it, as any unknown kind does
+  there.
+* An `execution-profile` line is one of plain files: each version has a `commit` and no `folder`, and the line has
+  no `package`. A vth from before CCR-41-39 reads version 4, leaves these lines out and counts them.
 
 **What an older vth sees.** A vth from before this section refuses a version 3 `index.json`, and one
 from before CCR-41-37 a version 4 one, as it refuses any catalog that breaks a rule: it shows the last copy it read, marked offline, or "catalog
@@ -2061,7 +2080,7 @@ copied**), keeps the exact plan on the server and returns what the person must r
 only that plan.
 
 ```text
-GET  /api/v1/plugins/catalog?kind=js|python|connector|profile|dataset|execution|harness|all -> catalogListing
+GET  /api/v1/plugins/catalog?kind=js|python|connector|profile|dataset|execution|harness|execution-profile|all -> catalogListing
 POST /api/v1/plugins/changes/prepare             changePrepareRequest  -> changePrepareResponse
 POST /api/v1/plugins/changes/apply               changeApplyRequest    -> changeApplyResponse
 GET  /api/v1/plugins/changes/jobs/{job_id}       -> changeJob
@@ -2091,7 +2110,7 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 | `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal`. CCR-41-14: an entry also carries `adds`, `icon` and `restart_pending`. CCR-41-15: an entry also carries `installed_from`, the `source` object of the package's `vt.plugins.list.v1` item (Spec 37 section 3), whose URL holds scheme, host and path only, null for a JS plugin, a profile, a dataset and a package that is not installed. CCR-41-23: an entry also carries `display_name` (section 8.6.1), `repository` (the plugin's own repository, or null) and `former_names`. CCR-41-32: each version also carries `released_at`, when it was released (UTC, `YYYY-MM-DDTHH:MM:SSZ`), or null when the repository does not say (section 15.4). CCR-41-37: the document has `left_out`, the number of lines of a kind this vth does not know (section 15.7); a document without it means 0 |
 | `changePrepareRequest` | `{kind: "js"\|"python", action: "install"\|"update"\|"remove"\|"use", name, version?: "latest"\|X.Y.Z, allow_yanked?: bool}`. `version` defaults to `latest`. `use` is JS only and names an installed version (a rollback needs no download); a Python rollback is `install` of an older catalog version. **There is no `url`, no `path` and no `commit`: any other field is invalid** |
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
-| `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the commit of its release, or the catalog revision it is read at when the version names none, CCR-41-18); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version asks for that the installed one does not (all of it for a first install); `compared` (CCR-41-31) is false when a version is installed whose manifest cannot be read here, and `widened` then lists all; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind. CCR-41-28: the remove of a package also has `accounts`, the `<connector>:<account>` keys it makes unavailable, and `accounts_error`, why they are not known (a package that does not load), else null. CCR-41-33: `manifest` of a profile is `{kind, market_id, file, path, text}`, the full path of the file it writes and all that is written there; that of a dataset is `{kind, dataset_id, hosts, sends, requests, recipe, symbols}`, `recipe` as in `vt.plugins.entry.v1` (section 15.6) and `symbols` the number of symbols its requests list, or null when one names a group. CCR-41-35: a `remove` of any kind also has `stops`, `[{kind, name}]`: what stops working, by name, at most 50 and empty when nothing is found; `kind` is `tab`, `connector`, `source`, `execution`, `harness`, `market`, `dataset` or one of CCR-41-36; CCR-41-37 adds `agent` (a bot that chats with the harness), `chat` (a chat, by its title) and `default` (the harness is the saved chat default). A `harness` review has the table of section 5.4 as `manifest.harness` |
+| `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the commit of its release, or the catalog revision it is read at when the version names none, CCR-41-18); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version asks for that the installed one does not (all of it for a first install); `compared` (CCR-41-31) is false when a version is installed whose manifest cannot be read here, and `widened` then lists all; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed. CCR-41-14: `distribution`, `imports_as` and `contract_revision` of a package, null for any other kind. CCR-41-28: the remove of a package also has `accounts`, the `<connector>:<account>` keys it makes unavailable, and `accounts_error`, why they are not known (a package that does not load), else null. CCR-41-33: `manifest` of a profile is `{kind, market_id, file, path, text}`, the full path of the file it writes and all that is written there; that of an execution profile (CCR-41-39) is `{kind, file, path, text}` in the same sense; that of a dataset is `{kind, dataset_id, hosts, sends, requests, recipe, symbols}`, `recipe` as in `vt.plugins.entry.v1` (section 15.6) and `symbols` the number of symbols its requests list, or null when one names a group. CCR-41-35: a `remove` of any kind also has `stops`, `[{kind, name}]`: what stops working, by name, at most 50 and empty when nothing is found; `kind` is `tab`, `connector`, `source`, `execution`, `harness`, `market`, `dataset`, `execution-profile` or one of CCR-41-36; CCR-41-37 adds `agent` (a bot that chats with the harness), `chat` (a chat, by its title) and `default` (the harness is the saved chat default). A `harness` review has the table of section 5.4 as `manifest.harness` |
 | `changeApplyRequest` | `{confirm_id}` and nothing else |
 | `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` is refused, CCR-41-23) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
 | `changeApplyResponse` | `{job_id}` |
@@ -2252,6 +2271,7 @@ be in the package folder `<kind folder>/<owner>.<slug>` of a version 1 repositor
   src/                  the code of the one version:
                           page: vth-plugin.json and the files of the page
                           profile: profile.yaml (vth.profile.v2) and nothing else
+                          execution profile: execution-profile.yaml (vt.exec.profile.v1) and nothing else
                           dataset recipe: dataset.json (vth.dataset.v2) and nothing else
                           package: the import package
   pyproject.toml        a package only, beside src/ ([tool.vth] unchanged)
@@ -2259,7 +2279,8 @@ be in the package folder `<kind folder>/<owner>.<slug>` of a version 1 repositor
 ```
 
 The version is stated once, in the manifest (`release.stated_version`): `version` of
-`vth-plugin.json`, `profile.yaml` or `dataset.json`, `[project].version` of `pyproject.toml`. A
+`vth-plugin.json`, `profile.yaml`, `execution-profile.yaml` or `dataset.json`, `[project].version` of
+`pyproject.toml`. A
 manifest that states none, or a `dynamic` version, fails `MAN-PARSE`. The change log has a note for
 that version. No folder is a version (section 17.8).
 
@@ -2293,7 +2314,7 @@ and `CHANGELOG.md` (plain text, at most 20000 characters, a section `## <version
 What an item sends and needs comes from its **own manifest**: a plugin from `vth-plugin.json`
 (`connect`, `sends`, `permissions`, `host_api`), a package from `[tool.vth]` (`hosts`, `sends`,
 `credentials`, `contract_revision`), a dataset from `dataset.json` (`requests`, `hosts`, `sends`); a
-profile has none (no host, no credential, no code). The generator copies `hosts`, `permissions` and
+profile of either kind has none (no host, no credential, no code). The generator copies `hosts`, `permissions` and
 `version` of the latest version into the catalog line for fast listing; the install review always
 re-reads the manifest at the pinned commit, so the catalog is advisory.
 
@@ -2375,6 +2396,10 @@ re-reads the manifest at the pinned commit, so the catalog is advisory.
   for `dnse` and `https://fapi.binance.com` for a Binance perpetual market. So a recipe cannot name
   another URL. A recipe with a source that is not installed is refused with the command that installs
   its plugin. A live feed is never started by a recipe (`contracts.parse_dataset`).
+* **`execution-profile.yaml`** (`vt.exec.profile.v1`, CCR-41-39) is one execution profile, whole, with every
+  field written ([Spec 44](44_EXECUTION_PROFILES.md) sections 2 to 4). It is only in `src/`, it states its `version`, and its
+  `id` is the name of the entry. The core's reader and the checker are the same function
+  (`execution_profile_file.parse_execution_profile_file`).
 
 > Changed by CCR-41-18 (FINAL-5101). The two schemas above are those of a **version folder**, whose
 > name is the version. In the `src/` of a release the file states its version:
@@ -2550,6 +2575,7 @@ payloads are compared by `release.payload_digest`:
 |---|---|
 | page | every file of `src/` |
 | profile | the setup object, `profile` of `src/profile.yaml` |
+| execution profile | `src/execution-profile.yaml`, byte for byte: that is what is stored and hashed |
 | recipe | `requests`, `hosts` and `sends` of `src/dataset.json` |
 | package | every file of `src/`, and `[build-system]`, `[project]`, `[tool.setuptools]` and `[tool.vth]` of `pyproject.toml` |
 

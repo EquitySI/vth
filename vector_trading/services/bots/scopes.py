@@ -573,7 +573,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "connectors watch",
         "live run",
         "exec run",
-        # Spec 44 section 8: an execution profile is the person's choice; a bot reads and checks.
+        # Spec 44 section 7: an execution profile is the person's choice; a bot reads and checks.
         "exec profiles save",
         "exec profiles remove",
         "serve",

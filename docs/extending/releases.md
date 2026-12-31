@@ -27,12 +27,12 @@ vth lists both ids and chooses none, so give your readers the full id
 `former_names`: `<you>/<former name>` then still leads to it. The seven
 packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
 
-Every entry has one of six kinds: `profile` (a market profile), `connector` (a broker), `dataset` (a data source
-package or a dataset recipe), `execution`, `page` (a JS plugin) and `harness` (a chat harness). In a version 2 catalog every
+Every entry has one of seven kinds: `profile` (a market profile), `connector` (a broker), `dataset` (a data source
+package or a dataset recipe), `execution`, `page` (a JS plugin), `harness` (a chat harness) and `execution-profile` (an execution profile). In a version 2 catalog every
 version sits at `<kind>/<owner>/<name>/<version>/`, and the entry's listing (kind, title, summary,
 tags, license, support URL, change log, optional cover and screenshots) is the front matter of its
 `README.md`, whose body is the description in markdown. In a version 3 or 4 catalog a version is a commit
-and needs no folder ([section 3](#3-release-a-version)); a chat harness needs a version 4 catalog. vth reads all four catalog versions, so
+and needs no folder ([section 3](#3-release-a-version)); a chat harness and an execution profile need a version 4 catalog. vth reads all four catalog versions, so
 older folders (`plugins/`, `profiles/`, `datasets/`, `execution/<owner>.<name>`) keep working. After an upgrade, `vth plugins migrate` moves the install records and
 the pins of this machine to the kinds of today ([`vth plugins`](../cli/14_plugins.md) section 11).
 
@@ -40,7 +40,7 @@ the pins of this machine to the kinds of today ([`vth plugins`](../cli/14_plugin
 
 Fork the repository, start the entry from its template and check it, as each first-entry guide
 shows: [data source](data-source.md), [execution algorithm](execution-algo.md),
-[broker](broker.md), [JS plugin](js-plugin.md). A [chat harness](harness.md) has no template yet.
+[broker](broker.md), [JS plugin](js-plugin.md). A [chat harness](harness.md) and an [execution profile](execution-profile.md) have no template yet.
 
 ```bash
 make new TYPE=plugin OWNER=<you> SLUG=acme-view
@@ -61,6 +61,7 @@ and its manifest states the version. No folder is named after a version, and no 
 |---|---|---|
 | A page | `src/` | `src/vth-plugin.json` |
 | A market profile | `src/` | `src/profile.yaml`: `schema: vth.profile.v2`, `version`, `profile` |
+| An execution profile | `src/` | `src/execution-profile.yaml`: `vt.exec.profile.v1`, with every field |
 | A dataset recipe | `src/` | `src/dataset.json`: `vth.dataset.v2`, `version`, `requests`, `hosts`, `sends` |
 | A package | `src/` | `pyproject.toml`, beside `src/`: `[project].version` |
 

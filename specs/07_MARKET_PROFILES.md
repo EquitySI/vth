@@ -32,6 +32,10 @@ A profile describes **the venue**, not the strategy. Whether a strategy is long-
 market-neutral is a **position mode** in `RiskConfig` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)),
 not a profile field.
 
+A market profile is not an **execution profile**. That one is a file of its own that says how an order is worked: the
+algorithm, the timing, the price, the sizes ([Spec 44](44_EXECUTION_PROFILES.md)). `vth profiles` and `--profile` mean a
+market profile. An execution profile states its hours itself and names no market profile.
+
 ### What a profile does not describe (and why that is fine)
 
 | Not modelled | Consequence for results |

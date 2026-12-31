@@ -18,7 +18,7 @@ illustrative.
 | Rule | Detail |
 |---|---|
 | Where the schema files live | `vector_trading/cli/schemas/`, JSON Schema draft 2020-12. File name = schema id plus `.json`: `vt.backtest.v1` is `vt.backtest.v1.json`. Each file describes the whole envelope (`ok`, `schema`, `data`, optional `warnings`). |
-| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.alphas.evals.v1`, `vt.alphas.auto_eval.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.live.drift.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
+| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.alphas.evals.v1`, `vt.alphas.auto_eval.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.exec.profile.v1`, `vt.exec.profiles.list.v1`, `vt.live.drift.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
 | What validates them | `tests/cli/test_json_contract.py` runs the command of each file on a temporary home with the sample panel and validates its `--json` output with the `jsonschema` package (a `dev` dependency). It also runs every registered command with `--json` and checks that stdout is exactly one JSON document and that stderr holds no JSON. |
 | Strictness | Every object lists as `required` the fields the command prints today. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
 | Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). A change to a command's output changes its schema file in the same pull request. |
@@ -525,6 +525,34 @@ are decimal strings and every datetime ends in `Z`.
   `order_status: null`; it exits 0. An `EXPIRED` run is not this schema on stdout: the command prints
   `vt.error.v1` with `error.code: "EXEC_UNFILLED"` and this whole document under `error.details`.
 
+### 4.45a `vt.exec.profile.v1` **[spec]**
+
+One execution profile, from `vth exec profiles show`, `check`, `save` and `remove`
+([Spec 44](../../specs/44_EXECUTION_PROFILES.md), [16_exec_profiles.md](16_exec_profiles.md)). The file itself has the
+same schema name.
+
+`{status: enum(stored,valid,saved,unchanged,removed), id: str?, owner: str?, name: str, version: str?, source: enum(own,catalog,git,folder)?, commit: str?, sha256: str?, stored_at: dt?, versions: list[str], used_by: list[Use], removed: list[str], file: obj?, rules: list[Rule]?}`.
+
+- `status` is `stored` for `show`, `valid` for `check`, `saved` or `unchanged` for `save`, and `removed`.
+- `id` is `<owner>/<name>`; `id`, `owner`, `source`, `commit`, `sha256` and `stored_at` are `null` for `check`, which
+  stores nothing. `commit` is also `null` for an own one and for one from a folder.
+- `versions` are the versions on this computer, after a `remove` those that are left; `removed` those that went.
+- `Use = {kind: str, name: str, version: str}`: what uses it, a `kind` of `account` or `strategy`. Empty today: nothing
+  can choose one yet.
+- `file` has every field of the file as it is written: a decimal and a time as text (`"0.2"`, `"10m"`), a whole number as
+  a number, and `"none"` where the file says so.
+- `Rule = {field: str, kind: enum(hard,aim), text: str}`, one for each rule in a fixed order. `file` and `rules` are `null`
+  for `remove`. `vt.plugins.entry.v1` has the same two under `execution_profile`.
+- A file that breaks a rule is `vt.error.v1` with the code `EXEC_PROFILE_INVALID`, exit code 1, and `details`
+  `{field: str, allowed: str}`.
+
+### 4.45b `vt.exec.profiles.list.v1` **[spec]**
+
+`{items: list[{id: str, owner: str, name: str, version: str, source: enum(own,catalog,git,folder), commit: str?, sha256: str?, stored_at: dt?, title: str?, summary: str?, valid: bool, problem: str?, used_by: list[Use]}]}`,
+one item for each stored version, from `vth exec profiles list`. An item that cannot be used, because its file was
+changed or is gone, has `valid: false`, the reason in `problem`, and no title; the exit code stays 0 and `warnings`
+names it.
+
 ### 4.46 `vt.live.drift.v1` **[spec]**
 
 The read-only drift of one account from `vth live drift` ([Spec 33](../../specs/33_LIVE_CONNECTORS.md)
@@ -570,8 +598,8 @@ The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PAC
 
 `{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem], starter: list[{plugin: str, kind: str, group: str, line: str, program_found?: bool}]}`. `starter` names the plugins of the starter groups ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §16.1); only a row of the group `chat` has `program_found`, whether the program of that chat harness is on this computer.
 
-- `PluginItem = {name: str, kind: enum(connector,execution,dataset,profile,harness), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the four groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution`, `vector_trading.sources` or `vector_trading.harnesses`.
-- `kind` is one of the plugin kinds ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §1.1): `connector` (formerly `connectors`), `execution`, `dataset` (a data source package; formerly `source`), `profile` and `harness` (a chat harness). `name`, `group`, `package` and `provides` keep their values.
+- `PluginItem = {name: str, kind: enum(connector,execution,dataset,profile,harness,execution-profile), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the four groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution`, `vector_trading.sources` or `vector_trading.harnesses`.
+- `kind` is one of the plugin kinds ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §1.1): `connector` (formerly `connectors`), `execution`, `dataset` (a data source package; formerly `source`), `profile`, `harness` (a chat harness) and `execution-profile` (its `provides` is its name). `name`, `group`, `package` and `provides` keep their values.
 - `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
 - `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source, the harness name for a harness.

@@ -19,9 +19,11 @@ Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 | `vector-trading-exec` | `execution` | External execution algorithms (entry point group `vector_trading.execution`). Exec runs choose child orders with them. |
 | any other name | `dataset`, `execution`, `connector` or `harness` | A package from the catalog, an address or a local folder (section 2): a data source (group `vector_trading.sources`), an execution algorithm, a broker connector or a chat harness (group `vector_trading.harnesses`). |
 
-A plugin has one of six kinds: `profile` (a market profile), `connector` (a broker),
+A plugin has one of seven kinds: `profile` (a market profile), `connector` (a broker),
 `dataset` (a data source package or a dataset recipe), `execution` (an algorithm), `page` (a
-JS plugin) and `harness` (a chat harness, the program of a coding agent in `vth chat`). The former names still work where you type a kind: `js` and `plugin` mean `page`,
+JS plugin), `harness` (a chat harness, the program of a coding agent in `vth chat`) and
+`execution-profile` (an execution profile, one file that says how an order is worked:
+[16_exec_profiles.md](16_exec_profiles.md)). The former names still work where you type a kind: `js` and `plugin` mean `page`,
 `source` and `data` mean `dataset`, `broker` and `connectors` mean `connector`. Connector ids,
 source ids, algorithm names and package names did not change. A plugin is Python, or HTML and JS
 for a page: vth installs no compiled code.
@@ -76,7 +78,8 @@ says `not_installed` can be installed. Then comes every other installed distribu
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
 package was built from the repository root. A package installed from a prebuilt wheel by an
 older vth shows as `other`; `vth plugins install <id> --version <version>` builds it again from its
-source. An item's `kind` is `connector`, `execution`, `dataset`, `profile` or `harness` (section 11). The table
+source. An item's `kind` is `connector`, `execution`, `dataset`, `profile`, `harness` or `execution-profile`
+(section 11). The table
 starts with Name, Id, Kind and Tier; with `--json` the name a person reads is `display_name`.
 
 Pages are not in the table. When some are installed, the text ends with a line that counts them and
@@ -106,7 +109,7 @@ vth plugins install [<name>] --url https://<host>/<owner>/<repo> [--version <ver
 vth plugins install [<name>] --path <folder> [--dry-run]
 ```
 
-One command installs a plugin of **any of the six kinds** from a repository or from a folder on your
+One command installs a plugin of **any of the seven kinds** from a repository or from a folder on your
 disk. `vth plugins install <id>` without either takes it from the catalog (section 10).
 
 ```text
@@ -126,8 +129,8 @@ vth plugins install <you>/<plugin> --path ~/src/<plugin>
 * The version in the plugin's manifest must be the one of the tag; otherwise nothing is installed.
 
 **Where the plugin is.** vth finds it, and its kind, by its manifest: `src/vth-plugin.json` (a page),
-`src/profile.yaml` (a market profile), `src/dataset.json` (a dataset recipe) or `pyproject.toml` (a
-package). They are at the root of the repository, or in the folder `--folder` names (1 to 4 parts). A
+`src/profile.yaml` (a market profile), `src/execution-profile.yaml` (an execution profile),
+`src/dataset.json` (a dataset recipe) or `pyproject.toml` (a package). They are at the root of the repository, or in the folder `--folder` names (1 to 4 parts). A
 release that keeps its files in a folder `<version>/`, as older ones do, installs too. A place with two
 plugins, or with none, is refused.
 
@@ -145,7 +148,7 @@ plugin reaches, what it sends and the credentials it asks for. `--dry-run` print
 nothing. Read it first: **a connector, an algorithm or a chat harness from an address is code that runs
 with your rights.** A package is then built into a temporary stage, checked there in a new Python process, and only
 then installed and checked again. A stage that does not load ends with `status: check_failed`, exit
-code 1, and leaves the environment as it was. A profile, a recipe and a page run no code on this machine.
+code 1, and leaves the environment as it was. A profile of either kind, a recipe and a page run no code on this machine.
 
 **A chat harness** starts a program of yours, so vth says that too: which program is started with your
 rights, which of its settings are read, and which variables are set for it.
@@ -217,12 +220,18 @@ vth plugins remove <name> [--yes]
   `update` says so.
 * An editable install, an install by hand or from a package index, and a package that is not installed are
   refused.
+* **An execution profile keeps its versions side by side.** `update` and `install --version` store one more and replace
+  none, and no account and no strategy changes to it. The same version with other content is refused. The list and the page show the version it is pinned at, else the highest one;
+  `vth exec profiles list` shows them all. `remove` removes every version;
+  `vth exec profiles remove <id>@<version>` removes one ([16_exec_profiles.md](16_exec_profiles.md)).
 * `remove` runs `pip uninstall` for a package and checks that a new Python process no longer finds it.
 * Before anything is removed, `remove` names what uses the plugin and asks once: the accounts of a
   connector, the market profiles that extend a profile, the datasets that came from a data source, the
   followed datasets, and the alphas, saved strategies, bot commands and schedules that name it. Of a chat
   harness these are the bots, the schedules and the chats that use it, and the chat default. They are
-  kept, and a later turn of theirs says which plugin to install: no other harness answers in its place.
+  kept, and a later turn of theirs says which plugin to install: no other harness answers in its place. Of an
+  execution profile these are the accounts and strategies that use it: their next order is refused until you install it
+  again or choose another. Nothing can choose one yet, so today the list is empty.
 
   ```text
   These use equitysi/simple-spot and stop working without it:
@@ -344,6 +353,9 @@ And for the plugins of any kind that you install from an address (section 2):
 
 > For a repository address that a person typed, git also reads from that same host the names of the release tags and the plugin's own files at the chosen commit: the files of a page, `profile.yaml`, `dataset.json` or `pyproject.toml`. No other host is contacted, and nothing about the machine or the installed plugins is sent.
 
+Of an execution profile the file is `execution-profile.yaml`, read in the same way from the same host. `vth plugins entry`
+reads it too for a version that is not on this computer; an installed one is read from your disk.
+
 Installing a package runs its code with your rights, as `pip install` by hand does. Trust rests on
 the source you type and the commit shown before pip runs.
 
@@ -428,7 +440,7 @@ vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
 vth plugins update <id> [--version <version>]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
-vth plugins catalog [--kind profile|connector|dataset|execution|page|harness|all]
+vth plugins catalog [--kind profile|connector|dataset|execution|page|harness|execution-profile|all]
 vth plugins entry <id> [--version <version>]
 vth plugins js-versions <owner>/<name>
 vth plugins js-outdated
@@ -529,7 +541,7 @@ whose revision is lower than the one it has.
 
 ## 12. The plugins you need
 
-Connectors, data sources, market profiles, algorithms and chat harnesses are plugins. When something needs one
+Connectors, data sources, market profiles, algorithms, chat harnesses and execution profiles are plugins. When something needs one
 that is not installed, the message names it and the command:
 
 ```text
