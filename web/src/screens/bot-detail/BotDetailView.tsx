@@ -148,7 +148,7 @@ function AdvancedPage(props: BotDetailViewProps & { view: BotView; tab: Advanced
   const body = (() => {
     switch (tab) {
       case "overview":
-        return <Overview bot={view} ui={ui} schedules={props.schedules} now={props.now} onOpenSession={props.onOpenSession} onMore={() => props.onMore("sessions")} onAllRuns={props.onAllRuns} />;
+        return <Overview bot={view} harnessName={(name) => props.agent?.harnesses.find((row) => row.id === name)?.name ?? name} ui={ui} schedules={props.schedules} now={props.now} onOpenSession={props.onOpenSession} onMore={() => props.onMore("sessions")} onAllRuns={props.onAllRuns} />;
       case "profile":
         return <ProfileTab profile={profile} onRetry={props.onRetryProfile} onEdit={(file: ProfileFileName) => props.onSettings(file)} />;
       case "memory":

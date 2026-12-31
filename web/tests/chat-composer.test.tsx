@@ -394,7 +394,7 @@ describe("the harness menu", () => {
   it("is titled for this chat, and one that cannot be picked says why", async () => {
     renderChat();
     await box();
-    fireEvent.click(await screen.findByRole("button", { name: "Harness: claude. Switch harness for this chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Harness: Claude. Switch harness for this chat" }));
     const menu = await screen.findByRole("menu", { name: "Switch harness for this chat" });
     expect(within(menu).getByRole("menuitemradio", { name: /Claude/ })).toHaveAttribute("aria-checked", "true");
     expect(within(menu).getByRole("menuitemradio", { name: /Devin/ })).toHaveAttribute("aria-disabled", "true");

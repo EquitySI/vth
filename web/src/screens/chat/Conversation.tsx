@@ -5,12 +5,14 @@ import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { ChatTranscript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi, type LocalTurn } from "./chat";
-import { modelDetailsOf, type AddedFile } from "./client";
+import { missingIn, modelDetailsOf, type AddedFile } from "./client";
 import { Composer } from "./Composer";
 import type { OutgoingMessage } from "./composerModel";
 import { authorName, elapsedText, footnoteText, isRunning, limitText, tokensOf } from "./format";
 import { pictureIds, transcriptOf, type TurnOverlay } from "./items";
 import { engineOf } from "./pickers";
+import { PluginNeeded } from "./PluginNeeded";
+import { harnessNameIn } from "./providers";
 import type { SlashName } from "./slash";
 import { useSlashContext } from "./useSlash";
 
@@ -71,7 +73,7 @@ export function readinessOf(data: ChatData, session: ChatSession, ui: Pick<ChatU
   const choice = data.harnesses.find((entry) => entry.name === engine.harness);
   const own = engine.harness === data.harness.name;
   const ready = own ? data.harness_ready : (choice?.ready ?? true);
-  return { engine, ready, loginHint: ready ? null : own ? data.harness.login_hint : (choice?.login_hint ?? null) };
+  return { engine, ready, loginHint: ready ? null : own ? data.harness.login_hint : (choice?.login_hint ?? null), missing: missingIn(data.harnesses, engine.harness) };
 }
 
 /** The turn this window runs in the open chat, as the transcript lays it over what the PC stored. */
@@ -126,7 +128,8 @@ function usePictures(session: string, answers: readonly string[], writing: strin
 export function Messages(props: ConversationProps) {
   const { data, active, ui, turn, open } = props;
   const now = useNow();
-  const author = authorName(data.bots, active.session);
+  const harnessName = harnessNameIn(data.harnesses);
+  const author = authorName(data.bots, active.session, harnessName);
   const local = ui.local?.session === active.session.id ? ui.local : null;
   // `/clear` hides the rows that were there; the history is kept and a reload shows it again.
   const hidden = Math.min(ui.cleared[active.session.id] ?? 0, active.messages.length);
@@ -142,6 +145,7 @@ export function Messages(props: ConversationProps) {
     bots: data.bots,
     receipt: (id) => ui.receipts[id],
     modelName: modelNameIn(data.harnesses),
+    harnessName,
     notices: (ui.notices[active.session.id] ?? []).map((notice) => ({ ...notice, count: notice.count - hidden })),
     sent: (ui.sent[active.session.id] ?? []).map((entry) => ({ ...entry, at: entry.at - hidden })),
   });
@@ -192,7 +196,7 @@ export function Messages(props: ConversationProps) {
   );
 }
 
-function Readiness({ data, active, ui, pc }: { data: ChatData; active: NonNullable<ChatData["active"]>; ui: ChatUi; pc: boolean }) {
+function Readiness({ data, active, ui, pc, onNavigate }: Pick<ConversationProps, "data" | "active" | "ui" | "onNavigate"> & { pc: boolean }) {
   const bot = data.bots.find((entry) => entry.id === active.session.bot_id);
   if (bot && !bot.enabled) {
     return (
@@ -201,21 +205,25 @@ function Readiness({ data, active, ui, pc }: { data: ChatData; active: NonNullab
       </Notice>
     );
   }
-  const { engine, ready, loginHint } = readinessOf(data, active.session, ui);
+  const { engine, ready, loginHint, missing } = readinessOf(data, active.session, ui);
   if (ready) {
     return null;
   }
+  if (missing) {
+    return <PluginNeeded needs="This chat" missing={missing} onNavigate={onNavigate} note={pc ? "The messages above stay here. You can also pick another harness below." : "The messages above stay here."} />;
+  }
+  const name = harnessNameIn(data.harnesses)(engine.harness);
   const where = pc ? "this computer" : "the PC";
   const other = pc ? ", or pick another harness below" : "";
   return (
-    <Notice tone="warning" title={pc ? `Sign in to ${engine.harness} to send messages` : "Set up on your PC"}>
+    <Notice tone="warning" title={pc ? `Sign in to ${name} to send messages` : "Set up on your PC"}>
       {loginHint ? (
         <Stack gap={2}>
-          <Text>{`The harness ${engine.harness} is not signed in on ${where}. Run this in a terminal there${other}.`}</Text>
+          <Text>{`The harness ${name} is not signed in on ${where}. Run this in a terminal there${other}.`}</Text>
           <Code label="Sign-in command">{loginHint}</Code>
         </Stack>
       ) : (
-        <Text>{`The harness ${engine.harness} is not set up on ${where}. Install it or turn it on in Settings${other}.`}</Text>
+        <Text>{`The harness ${name} is not set up on ${where}. Install it or turn it on in Settings${other}.`}</Text>
       )}
     </Notice>
   );
@@ -238,10 +246,11 @@ export function Footer(props: ConversationProps) {
   const { platform } = useDevice();
   const pc = platform === "pc";
   const { session } = active;
-  const author = authorName(data.bots, session);
+  const harnessName = harnessNameIn(data.harnesses);
+  const author = authorName(data.bots, session, harnessName);
   const bot = data.bots.find((entry) => entry.id === session.bot_id);
   const off = bot !== undefined && !bot.enabled;
-  const { engine, ready } = readinessOf(data, session, ui);
+  const { engine, ready, missing } = readinessOf(data, session, ui);
   const draft = ui.drafts[session.id] ?? "";
   const running = isRunning(turn);
   const mine = ui.local?.session === session.id && running;
@@ -253,7 +262,7 @@ export function Footer(props: ConversationProps) {
         </Text>,
       ]
     : [];
-  const reason = off ? `${author} is off` : !ready ? "Sign in to send" : elsewhere ? `A reply is being written in "${elsewhere.title}"` : null;
+  const reason = off ? `${author} is off` : missing ? "Its plugin is not installed" : !ready ? "Sign in to send" : elsewhere ? `A reply is being written in "${elsewhere.title}"` : null;
   const level = ui.reasonings[session.id] ?? "";
   const slash = useSlashContext({
     harness: engine.harness,
@@ -274,7 +283,7 @@ export function Footer(props: ConversationProps) {
           {mine ? `${author} is replying…` : `${author} is replying to a message from another device…`}
         </ReplyBar>
       ) : null}
-      <Readiness data={data} active={active} ui={ui} pc={pc} />
+      <Readiness data={data} active={active} ui={ui} pc={pc} onNavigate={props.onNavigate} />
       <Composer
         key={session.id}
         author={author}
@@ -309,7 +318,7 @@ export function Footer(props: ConversationProps) {
         disabled={reason !== null}
         sendDisabled={problem === "too-long"}
         notes={notes}
-        footnote={footnoteText(data.server_name, engine)}
+        footnote={footnoteText(data.server_name, engine, harnessName)}
         openAttach={open?.add}
       />
     </>

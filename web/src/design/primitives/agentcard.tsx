@@ -1,8 +1,7 @@
 import type { AvatarArt } from "../contract/agents";
-import type { HarnessId } from "../contract/chatStream";
 import { Avatar } from "./avatar";
 import { useDevice } from "./device";
-import { HarnessIcon, HARNESS_LABELS } from "./harnessicon";
+import { HarnessIcon, harnessLabel } from "./harnessicon";
 import { Icon } from "./icons";
 import css from "./agentcard.module.css";
 
@@ -18,7 +17,9 @@ export interface AgentCardProps {
   job: string;
   department: string;
   art: AvatarArt;
-  harness: HarnessId;
+  harness: string;
+  /** The harness as the PC shows it; left out, the word of its mark, or its name. */
+  harnessName?: string | undefined;
   model: string;
   /** The names of the skills it starts with. */
   skills: readonly string[];
@@ -38,7 +39,7 @@ export interface AgentCardProps {
 }
 
 export function AgentCard(props: AgentCardProps) {
-  const { name, job, department, art, harness, model, skills, head, available = true, reason, look = "card", mode = "none", selected = false, onSelect, note } = props;
+  const { name, job, department, art, harness, harnessName, model, skills, head, available = true, reason, look = "card", mode = "none", selected = false, onSelect, note } = props;
   const { platform } = useDevice();
   const shown = skills.slice(0, MOST_SKILLS);
   const more = skills.length - shown.length;
@@ -48,6 +49,7 @@ export function AgentCard(props: AgentCardProps) {
         {selected ? <Icon name="check" size={14} /> : null}
       </span>
     ) : null;
+  const engine = [harnessName || harnessLabel(harness), model].filter((part) => part !== "").join(" · ");
   const line = (
     <>
       {pick}
@@ -61,8 +63,8 @@ export function AgentCard(props: AgentCardProps) {
         </span>
       </span>
       <span className={css.engine}>
-        <HarnessIcon harness={harness} size={16} decorative />
-        <span translate="no">{`${HARNESS_LABELS[harness]} · ${model}`}</span>
+        {harness === "" ? null : <HarnessIcon harness={harness} size={16} decorative />}
+        <span translate="no">{engine}</span>
       </span>
     </>
   );
@@ -85,8 +87,8 @@ export function AgentCard(props: AgentCardProps) {
       {available ? (
         <>
           <span className={css.engine}>
-            <HarnessIcon harness={harness} size={16} decorative />
-            <span translate="no">{`${HARNESS_LABELS[harness]} · ${model}`}</span>
+            {harness === "" ? null : <HarnessIcon harness={harness} size={16} decorative />}
+            <span translate="no">{engine}</span>
           </span>
           {shown.length > 0 ? (
             <span className={css.chips}>

@@ -1,11 +1,11 @@
-import { Avatar, GroupList, HarnessIcon, NewSessionMenu, Notice, Screen, Stack, StatusChip, Tabs, Text, isDrawnHarness, type GroupRow } from "../../design/primitives";
+import { Avatar, GroupList, HarnessIcon, NewSessionMenu, Notice, Screen, Stack, StatusChip, Tabs, Text, type GroupRow } from "../../design/primitives";
 import { STATUS_ICON, STATUS_TONE, STATUS_WORD } from "../bots/agents";
 import { modelText } from "../bots/format";
 import { RenewDialog } from "../bots/RenewDialog";
 import { useNow } from "../shared/clock";
 import { formatAgo, plural } from "../shared/format";
 import { AgentHome } from "./AgentHome";
-import type { AgentPageViewProps } from "./AgentPageView";
+import { NeededPlugin, type AgentPageViewProps } from "./AgentPageView";
 import { subtitleOf } from "./format";
 import { NewChats } from "./NewChats";
 import { sessionsOf } from "./botDetail";
@@ -94,13 +94,14 @@ export function AppAgentPageView(props: AgentPageViewProps) {
               {state.error.message}
             </Notice>
           ) : null}
+          <NeededPlugin {...props} />
           <NewChats changes={props.changes} />
           <Stack direction="row" gap={3} align="center">
             <Avatar name={bot.name} size={40} art={props.avatar.art} src={props.avatar.picture ?? undefined} />
             <Stack gap={1} grow>
               <Stack direction="row" gap={2} align="center" wrap>
-                {bot.harness.name !== null && isDrawnHarness(bot.harness.name) ? <HarnessIcon harness={bot.harness.name} size={16} decorative /> : null}
-                <Text>{modelText({ harness: bot.harness, model_name: model })}</Text>
+                {bot.harness.name !== null ? <HarnessIcon harness={bot.harness.name} size={16} decorative /> : null}
+                <Text>{modelText({ harness: bot.harness, model_name: model }, (name) => props.harnesses.find((row) => row.id === name)?.name ?? name)}</Text>
                 <StatusChip label={STATUS_WORD[props.status]} tone={STATUS_TONE[props.status]} icon={STATUS_ICON[props.status]} />
               </Stack>
               <Text size="sm" tone="muted">

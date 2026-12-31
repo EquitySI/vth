@@ -174,10 +174,11 @@ describe("the agent's page", () => {
     expect(callsOf("bots", "edit")[0]).toEqual(["bots", "edit", "--harness", "pi", "--clear-model", "--", "analyst"]);
   });
 
-  it("the header draws a harness of the other providers as its coloured mark", async () => {
+  it("the header names a harness without a mark of its own beside its badge, and lets the person change it", async () => {
     show("/agents/analyst", (argv) => (starts(argv, "bots", "show") ? ok({ ...FIXTURE_BOT_ANALYST, harness: { name: "devin", model: null, reasoning: null } }) : undefined));
     await tabs();
-    expect(screen.getByRole("img", { name: "Answers with devin" })).toHaveAttribute("data-harness", "devin");
+    expect(screen.getByRole("button", { name: /^Harness: devin\./ }).querySelector('[data-harness="devin"]')).not.toBeNull();
+    expect(screen.getByText("devin")).toBeInTheDocument();
   });
 
   it("the avatar: Change opens the marks, and the one picked is written at once with `bots avatar`", async () => {

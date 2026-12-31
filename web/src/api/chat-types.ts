@@ -2,7 +2,9 @@
 export interface HarnessInfo {
   name: string;
   display_name: string;
-  status: "ready" | "not_detected" | "disabled" | "planned";
+  /** `no_plugin`: nothing on this PC serves the harness; a chat, an agent, a schedule or the default still names it. A vth
+   * from before the harness plugins sends no such row. */
+  status: "ready" | "not_detected" | "disabled" | "planned" | "no_plugin";
   detected: boolean;
   path: string | null;
   version: string | null;

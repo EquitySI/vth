@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
-import { PROVIDER_STATE_WORD, providerOf, type ProviderInfo } from "../contract/providers";
+import { PROVIDER_STATE_WORD, sameHarness, type ProviderInfo } from "../contract/providers";
 import { useDevice } from "./device";
 import { HarnessBadge } from "./harnessbadge";
 import { Icon } from "./icons";
@@ -7,16 +7,17 @@ import { Portal, usePopup } from "./menu";
 import menu from "./menu.module.css";
 import css from "./providerselect.module.css";
 
-// The harness (provider) choice of an agent (UX-07 E1): the one dropdown of the app with the nine harnesses, each with its
+// The harness (provider) choice of an agent (UX-07 E1): the one dropdown of the app with the harnesses the PC lists, each with its
 // badge and a state word (Ready, Not installed, Needs login). One that is not ready is shown with what to do about it and
 // cannot be picked. The first row is the chat default when `defaultLabel` says so.
 
 export interface ProviderSelectProps {
   label: string;
-  /** The harness as the agent stores it (`claude`, `antigravity`, ...); null: the chat default. */
+  /** The harness as the agent stores it (`claude`, `demo-harness`); null: the chat default. One that is no row is
+   * shown under its own name. */
   value: string | null;
   providers: readonly ProviderInfo[];
-  /** The id of the provider picked. */
+  /** The harness picked, by the name the PC has for it. */
   onChange: (value: ProviderInfo["id"] | null) => void;
   defaultLabel?: string | undefined;
   hint?: string | undefined;
@@ -40,9 +41,8 @@ export function ProviderSelect({ label, value, providers, onChange, defaultLabel
     ...(defaultLabel ? [{ id: null, name: defaultLabel, state: "ready" as const, hint: null }] : []),
     ...providers.map((entry) => ({ id: entry.id, name: entry.name, state: entry.state, hint: entry.hint })),
   ];
-  const current = providerOf(value);
   const usable = entries.flatMap((entry, at) => (entry.state === "ready" ? [at] : []));
-  const at = Math.max(0, entries.findIndex((entry) => entry.id === current));
+  const at = Math.max(0, entries.findIndex((entry) => sameHarness(entry.id, value)));
   const [active, setActive] = useState(at);
   const close = useCallback(() => setOpen(false), []);
   const { popup, style, sheet } = usePopup(open, close, trigger, "bottom", "start", platform === "app");
@@ -75,7 +75,7 @@ export function ProviderSelect({ label, value, providers, onChange, defaultLabel
       close();
     }
   };
-  const shown = entries.find((entry) => entry.id === current) ?? entries[0];
+  const shown = entries.find((entry) => sameHarness(entry.id, value));
   return (
     <div className={menu.field} data-touch={platform === "app" || undefined}>
       <span className={menu.label} id={`${id}-label`}>
@@ -95,7 +95,7 @@ export function ProviderSelect({ label, value, providers, onChange, defaultLabel
           setOpen((was) => !was);
         }}
       >
-        {current ? <HarnessBadge harness={current} size={20} /> : <Icon name="message" size={14} />}
+        {value ? <HarnessBadge harness={value} size={20} /> : <Icon name="message" size={14} />}
         <span id={`${id}-value`} className={menu.value}>
           {shown?.name ?? value ?? ""}
         </span>
@@ -114,7 +114,7 @@ export function ProviderSelect({ label, value, providers, onChange, defaultLabel
                   type="button"
                   className={menu.item}
                   role="option"
-                  aria-selected={entry.id === current}
+                  aria-selected={sameHarness(entry.id, value)}
                   aria-disabled={entry.state !== "ready" || undefined}
                   data-active={index === active || undefined}
                   tabIndex={index === active ? 0 : -1}
@@ -133,7 +133,7 @@ export function ProviderSelect({ label, value, providers, onChange, defaultLabel
                       {PROVIDER_STATE_WORD[entry.state]}
                     </span>
                   ) : null}
-                  {entry.id === current ? <Icon name="check" size={14} /> : null}
+                  {sameHarness(entry.id, value) ? <Icon name="check" size={14} /> : null}
                 </button>
               ))}
             </div>

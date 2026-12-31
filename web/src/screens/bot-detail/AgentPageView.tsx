@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import type { AgentStatus } from "../../design/contract/agents";
 import type { BotView } from "../../design/contract/bots";
-import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
 import type { ProviderInfo } from "../../design/contract/providers";
 import { Notice, Screen, Stack, Tabs, type AvatarValue, type SessionHarness, type TabOption } from "../../design/primitives";
 import { DeleteBotDialog } from "../../components/bots/BotsAdmin";
 import type { RenewUi } from "../bots/agents";
 import { RenewDialog } from "../bots/RenewDialog";
+import { PluginNeeded } from "../chat/PluginNeeded";
+import type { MissingHarness } from "../chat/providers";
 import { AgentAside, AgentIdentity } from "./AgentHeader";
 import { AgentHome } from "./AgentHome";
 import { AgentSchedules } from "./AgentLists";
@@ -27,6 +28,10 @@ export interface AgentPcProps {
   avatar: AvatarValue;
   harnesses: readonly SessionHarness[];
   providers: readonly ProviderInfo[];
+  /** What a harness that nothing on this PC serves needs, or null. */
+  missingOf?: ((harness: string | null) => MissingHarness | null) | undefined;
+  /** Go to an address of this app. */
+  onNavigate?: ((address: string) => void) | undefined;
   draft: Draft | null;
   saving: boolean;
   saved: boolean;
@@ -51,7 +56,7 @@ export interface AgentPcProps {
   onDismissCreated: () => void;
   onAvatar: (value: AvatarValue) => Promise<unknown>;
   onHarness: (harness: string) => void;
-  onNewSession: (harness: HarnessId) => void;
+  onNewSession: (harness: string) => void;
   onChat: () => void;
   onOpenSession: (id: string) => void;
   onOpenSchedule: (id: string) => void;
@@ -76,6 +81,12 @@ export interface AgentPageViewProps extends AgentPcProps {
   problems: readonly string[];
   /** The chats that were added while the page was open. */
   changes: readonly BotChange[];
+}
+
+/** The plugin of the agent's own harness, when nothing on this PC serves it (both widths). */
+export function NeededPlugin({ view, missingOf, onNavigate }: Pick<AgentPageViewProps, "view" | "missingOf" | "onNavigate">) {
+  const missing = missingOf?.(view.bot.harness.name) ?? null;
+  return missing && onNavigate ? <PluginNeeded needs="This agent" missing={missing} onNavigate={onNavigate} note="Until then it cannot answer. Its chats and files stay here." /> : null;
 }
 
 export function AgentPageView(props: AgentPageViewProps) {
@@ -138,6 +149,8 @@ export function AgentPageView(props: AgentPageViewProps) {
             draft={props.draft}
             taken={page.extras?.taken ?? []}
             providers={props.providers}
+            missingOf={props.missingOf}
+            onNavigate={props.onNavigate}
             saving={props.saving}
             saved={props.saved}
             refusal={props.refusal}
@@ -199,6 +212,7 @@ export function AgentPageView(props: AgentPageViewProps) {
               {props.state.error.message}
             </Notice>
           ) : null}
+          <NeededPlugin {...props} />
           <NewChats changes={props.changes} />
           {props.state.status === "empty" ? (
             <Notice tone="info" title="This agent is new">

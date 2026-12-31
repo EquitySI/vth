@@ -1,7 +1,8 @@
-// The nine harnesses the app runs (UX-07 E1): the provider an agent answers with. A provider has a state on this
-// computer, its models and the efforts it offers. The chat's own catalog (chatStream.ts) holds the four that the chat
-// can switch to; this is the whole set, as the agent's Settings and the Harnesses table of Settings show it.
+// The harnesses the app runs (UX-07 E1): the provider an agent answers with. A provider has a state on this computer, its
+// models and the efforts it offers. A plugin can bring any harness, so the set is what the PC lists; nine of them have a
+// badge of their own (initials and a hue), and every other one has the neutral badge with its first two letters.
 
+/** The harnesses with a badge of their own. */
 export type ProviderId = "agy" | "claude" | "codex" | "devin" | "grok" | "omp" | "opencode" | "pi" | "qwen";
 
 export const PROVIDER_IDS: readonly ProviderId[] = ["agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen"];
@@ -16,7 +17,8 @@ export interface ProviderModel {
 }
 
 export interface ProviderInfo {
-  id: ProviderId;
+  /** The name `chat harnesses list` has, as an agent stores it. */
+  id: string;
   /** The name as the harness calls itself: a brand, the same in every language. */
   name: string;
   state: ProviderState;
@@ -30,7 +32,18 @@ export interface ProviderInfo {
 /** The initials a badge shows. */
 export const PROVIDER_INITIALS: Record<ProviderId, string> = { agy: "AG", claude: "CL", codex: "CX", devin: "DV", grok: "GK", omp: "OM", opencode: "OC", pi: "PI", qwen: "QW" };
 
-/** The chat names the Antigravity harness `antigravity`; a table of drivers calls it `agy`. */
+const LETTER = /[\p{L}\p{N}]/u;
+const NARROW = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u;
+
+/** The letters of the neutral badge: the first two of the name, or one when it has one, or when its letters are as wide as
+ * two (a name in Chinese, say). A name with no letter at all has a question mark. */
+export function initialsOf(name: string): string {
+  const letters = [...name.normalize("NFC").toUpperCase()].filter((letter) => LETTER.test(letter));
+  const [first = "?", second = ""] = letters;
+  return NARROW.test(first) && NARROW.test(second) ? first + second : first;
+}
+
+/** Whose badge a harness has, or null for the neutral one. An older vth stored the Antigravity harness as `antigravity`. */
 export function providerOf(name: string | null | undefined): ProviderId | null {
   if (name === "antigravity") {
     return "agy";
@@ -38,10 +51,8 @@ export function providerOf(name: string | null | undefined): ProviderId | null {
   return PROVIDER_IDS.find((id) => id === name) ?? null;
 }
 
-/** The name an agent stores for a provider: the chat's own for the four it knows, else the provider's. */
-export function harnessNameOf(id: ProviderId): string {
-  return id === "agy" ? "antigravity" : id;
-}
+/** Whether two names are the same harness: the same name, or the two spellings of one. */
+export const sameHarness = (a: string | null, b: string | null): boolean => a === b || (providerOf(a) !== null && providerOf(a) === providerOf(b));
 
 /** The words of a state. */
 export const PROVIDER_STATE_WORD: Record<ProviderState, string> = { ready: "Ready", "not-installed": "Not installed", "needs-login": "Needs login" };

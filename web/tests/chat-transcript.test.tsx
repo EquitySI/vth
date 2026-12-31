@@ -479,7 +479,7 @@ describe("the Chat page", () => {
     setTransport(transport());
     renderChat("/chat?session=s_work");
     expect(await screen.findByRole("heading", { level: 1, name: "Analyst" })).toBeInTheDocument();
-    expect(within(main().querySelector("header") as HTMLElement).getByText("claude · sonnet")).toBeInTheDocument();
+    expect(within(main().querySelector("header") as HTMLElement).getByText("CLAUDE · sonnet")).toBeInTheDocument();
     const tabs = screen.getByRole("tablist", { name: "Chats with Analyst" });
     expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Home", "Drawdown study"]);
     expect(within(tabs).getByRole("tab", { name: /Drawdown study/ })).toHaveAttribute("aria-selected", "true");

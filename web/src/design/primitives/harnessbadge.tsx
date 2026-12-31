@@ -1,12 +1,12 @@
-import { PROVIDER_INITIALS, PROVIDER_IDS, providerOf } from "../contract/providers";
+import { PROVIDER_INITIALS, PROVIDER_IDS, initialsOf, providerOf } from "../contract/providers";
 import css from "./harnessbadge.module.css";
 
 // The badge of a harness (UX-07 E1): a rounded square with the harness's initials on a tint of its own hue, one hue for
-// each of the nine, light and dark. The marks are our own (initials, not any maker's logo). It stands beside the name, so
+// each of the nine, light and dark; any other harness has the neutral tint and its first two letters. The marks are our own (initials, not any maker's logo). It stands beside the name, so
 // it is hidden from a screen reader by default; give `label` when it stands alone.
 
 export interface HarnessBadgeProps {
-  /** A harness as the app names it: `agy`, `claude`, ... or the chat's `antigravity`. */
+  /** A harness as the PC names it: `agy`, `claude`, or one a plugin brings. */
   harness: string;
   size?: 16 | 20 | 24 | undefined;
   /** The badge stands alone: it is read as this. Left out, the name beside it is what is read. */
@@ -22,7 +22,7 @@ export function HarnessBadge({ harness, size = 20, label }: HarnessBadgeProps) {
       className={css.badge}
       data-harness={id ?? "none"}
       data-size={size}
-      data-initials={id ? PROVIDER_INITIALS[id] : harness.slice(0, 2).toUpperCase()}
+      data-initials={id ? PROVIDER_INITIALS[id] : initialsOf(harness)}
       translate="no"
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
     />

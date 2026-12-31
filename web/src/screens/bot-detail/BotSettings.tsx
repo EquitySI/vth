@@ -1,4 +1,4 @@
-import type { BotProfile, BotView, ProfileFileName } from "../../design/contract/bots";
+import type { BotProfile, BotView, HarnessOption, ProfileFileName } from "../../design/contract/bots";
 import { Button, Dialog, KeyValue, Notice, Select, Stack, Tabs, Text, TextArea, TextField, type TabOption } from "../../design/primitives";
 import { SkillList } from "./SkillsTab";
 import {
@@ -42,6 +42,12 @@ const ABOUT: Record<ProfileFileName, string> = {
   "MEMORY.md": "The index of the agent's memory: one line for each thing it keeps, as - YYYY-MM-DD: text.",
 };
 
+/** The harnesses of this PC, and the one the agent has when the list does not hold it (an older vth, or no list yet). */
+function harnessOptions(listed: BotSettingsProps["settings"]["harnesses"], own: string): (HarnessOption & { display_name?: string | undefined })[] {
+  const rows = listed ?? [];
+  return own === "" || rows.some((row) => row.name === own) ? rows : [...rows, { name: own, ready: true }];
+}
+
 function General({ settings, bot, profile, onGeneral }: Pick<BotSettingsProps, "settings" | "bot" | "profile" | "onGeneral">) {
   const { general, father } = settings;
   const nameProblem = !father && general.name.trim() === "" ? "Give the agent a name." : undefined;
@@ -61,9 +67,9 @@ function General({ settings, bot, profile, onGeneral }: Pick<BotSettingsProps, "
         disabled={father}
         options={[
           { value: "", label: "Chat default" },
-          ...(settings.harnesses ?? (general.harness === "" ? [] : [{ name: general.harness, ready: true }])).map((harness) => ({
+          ...harnessOptions(settings.harnesses, general.harness).map((harness) => ({
             value: harness.name,
-            label: harness.name,
+            label: harness.display_name || harness.name,
             disabled: !harness.ready,
             detail: harness.ready ? undefined : "not ready",
           })),

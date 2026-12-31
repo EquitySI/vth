@@ -42,6 +42,7 @@ function Cards({ items, ui, hiring, handlers }: { items: readonly AgentTemplate[
           department={entry.department}
           art={entry.avatar}
           harness={entry.harness}
+          harnessName={entry.harness_name}
           model={entry.model}
           skills={skillWords(entry.skills)}
           head={entry.head}

@@ -69,11 +69,11 @@ export function memoryUsage(bytes: number, limit: number = MEMORY_LIMIT_BYTES): 
 }
 
 /** `claude · sonnet · reasoning high`; the chat default when the bot has no harness of its own. */
-export function harnessLine(harness: BotView["bot"]["harness"]): string {
+export function harnessLine(harness: BotView["bot"]["harness"], nameOf?: (harness: string) => string): string {
   if (harness.name === null) {
     return "Chat default";
   }
-  return [harness.name, harness.model, harness.reasoning ? `reasoning ${harness.reasoning}` : null].filter((part) => part !== null).join(DOT);
+  return [nameOf?.(harness.name) ?? harness.name, harness.model, harness.reasoning ? `reasoning ${harness.reasoning}` : null].filter((part) => part !== null).join(DOT);
 }
 
 /** Where an agent sits: its department with the role it has there. */

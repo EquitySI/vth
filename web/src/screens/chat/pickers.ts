@@ -122,9 +122,9 @@ export function engineOptions(harnesses: readonly HarnessChoice[], current: Engi
     const models = harness.name === current.harness && !harness.models.includes(current.model) ? [...harness.models, current.model] : harness.models;
     return models.map((model) => ({
       value: engineValue({ harness: harness.name, model }),
-      label: harnessText({ harness: harness.name, model }),
+      label: harnessText({ harness: harness.display_name || harness.name, model }),
       hint: model === "default" ? "default model" : undefined,
-      group: harness.display_name,
+      group: harness.display_name || harness.name,
       disabled: !harness.ready,
       detail: harness.ready ? undefined : (harness.reason ?? "Not ready"),
     }));

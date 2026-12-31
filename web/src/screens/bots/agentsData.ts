@@ -5,7 +5,6 @@ import type { Feature, SkillId } from "../../design/contract/agentSkills";
 import { SKILL_NAMES } from "../../design/contract/agentSkills";
 import type { AgentTemplate } from "../../design/contract/agentTemplates";
 import type { DepartmentRow } from "../../design/contract/bots";
-import type { HarnessId } from "../../design/contract/chatStream";
 import { artTint } from "../../design/primitives";
 
 // The Agents list as data (UX11-34) over what the PC answers: `bots list` (with `replying`, `paused`, `last_spoke_at`),
@@ -94,28 +93,25 @@ export const pictureSrc = (read: AvatarRead): string | null => (read.picture?.ba
 /** "investment" as a card says it: "Investment". */
 export const departmentWord = (id: string): string => (id === "" ? "" : `${id.charAt(0).toUpperCase()}${id.slice(1).replace(/-/g, " ")}`);
 
-const HARNESS_IDS: readonly HarnessId[] = ["claude", "codex", "antigravity", "pi"];
-
-/** The harness of a template as the cards draw it; one the cards do not know is drawn as claude's mark is not: null. */
-export const harnessIdOf = (name: string | null | undefined): HarnessId | null => HARNESS_IDS.find((id) => id === name) ?? null;
-
-/** A template as the design's card takes it. A role with no harness the cards know is kept, marked not available. */
-export function templateOf(row: TemplateRow): AgentTemplate {
-  const harness = harnessIdOf(row.harness);
-  const known = harness !== null;
+/** A template as the design's card takes it: with the harness the PC names, whichever that is. Whether that harness can
+ * answer now is not a reason to hide the role: the Hire dialog says it. */
+export function templateOf(row: TemplateRow, harnessName?: (name: string) => string): AgentTemplate {
+  const harness = row.harness ?? "";
+  const named = harness === "" ? undefined : harnessName?.(harness);
   return {
     id: row.id,
     name: row.role || row.name,
     job: row.description,
-    harness: harness ?? "claude",
+    harness,
+    ...(named && named !== harness ? { harness_name: named } : {}),
     model: row.model ?? "",
     skills: row.skills as SkillId[],
     department: departmentWord(row.department ?? ""),
     head: row.head ?? false,
     reach: (row.reach ?? []) as Feature[],
     avatar: artOf(row.role || row.name, row.avatar ?? null),
-    available: known && row.available !== false,
-    reason: row.available === false ? (row.reason ?? "Not available yet.") : known ? null : "Its harness is not one this app can start yet.",
+    available: row.available !== false,
+    reason: row.available === false ? (row.reason ?? "Not available yet.") : null,
   };
 }
 

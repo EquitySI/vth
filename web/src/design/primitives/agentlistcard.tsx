@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { AvatarArt } from "../contract/agents";
-import type { HarnessId } from "../contract/chatStream";
 import { Avatar, type AvatarStatus } from "./avatar";
 import { HarnessIcon } from "./harnessicon";
 import css from "./agentlistcard.module.css";
@@ -17,8 +16,8 @@ export interface AgentListCardProps {
   /** The picture as a data address; it stands in for the mark. */
   src?: string | undefined;
   mark?: AvatarStatus | undefined;
-  /** The harness, for its icon; `null` is the chat's default. */
-  harness: HarnessId | null;
+  /** The harness, for its mark; `null` is the chat's default. */
+  harness: string | null;
   /** The model, or "Chat default". */
   engine: string;
   /** The department or "Head", under the name. */

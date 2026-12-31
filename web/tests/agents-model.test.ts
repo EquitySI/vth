@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { clampDock, dockLimit, dockMode, dockWidthText, widthForDrag, widthForKey } from "../src/screens/dock/size";
-import { availabilityOf, providerInfoOf, providerRows, unavailableReason, type HarnessRow } from "../src/screens/chat/providers";
+import { availabilityOf, availabilityText, missingAmong, providerInfoOf, providerRows, unavailableReason, type HarnessRow } from "../src/screens/chat/providers";
 import { completionOf, helpText, pickOf, ranText, slashMenu, slashParts, SLASH_COMMANDS, SLASH_UNKNOWN, type SlashContext } from "../src/screens/chat/slash";
 import {
   countsLine,
@@ -105,8 +105,18 @@ describe("the dock width", () => {
 });
 
 describe("the providers", () => {
-  it("are the nine the design knows, in its order", () => {
-    expect(providerRows(ROWS).map((entry) => entry.name)).toEqual(["claude", "codex", "pi", "qwen"]);
+  it("are all the rows, each once: the ready ones, the ones that need a sign-in, the rest, by name inside each", () => {
+    expect(providerRows(ROWS).map((entry) => entry.name)).toEqual(["claude", "mystery", "codex", "pi", "qwen"]);
+    expect(providerRows([row("b"), row("a", { display_name: "Zed" }), row("b"), row("c", { display_name: "Ada" })]).map((entry) => entry.name)).toEqual(["c", "b", "a"]);
+  });
+
+  it("whose plugin is not here say so, and which plugin it is", () => {
+    const gone = row("demo", { status: "no_plugin", detected: false, state: "not-installed", plugin: "acme/demo", hint: "Run: vth plugins install acme/demo" });
+    expect(availabilityOf(gone)).toBe("not-available");
+    expect(availabilityText(gone)).toBe("Not available: its plugin is not installed");
+    expect(missingAmong([gone], "demo")).toEqual({ name: "demo", plugin: "acme/demo", hint: "Run: vth plugins install acme/demo" });
+    expect(missingAmong([gone], "claude")).toBeNull();
+    expect(missingAmong([row("claude", { plugin: undefined })], "claude")).toBeNull();
   });
 
   it("say ready, needs login or not available, with why", () => {
@@ -122,8 +132,7 @@ describe("the providers", () => {
   it("read the state from the status on an older PC", () => {
     const old = row("grok", { state: undefined, provider_id: undefined, status: "not_detected", detected: false });
     expect(providerInfoOf(old)).toMatchObject({ id: "grok", state: "not-installed", models: [], efforts: [] });
-    expect(providerInfoOf(row("mystery"))).toBeNull();
-    expect(providerInfoOf(row("agy"))?.id).toBe("agy");
+    expect(providerInfoOf(row("mystery", { display_name: "Mystery" }))).toMatchObject({ id: "mystery", name: "Mystery", state: "ready" });
   });
 });
 
@@ -152,6 +161,7 @@ describe("the / menu", () => {
     expect(menu?.kind).toBe("args");
     expect(menu?.items.map((entry) => [entry.label, entry.detail, entry.disabled, entry.badge])).toEqual([
       ["claude", "Current", true, "claude"],
+      ["mystery", "Ready", false, "mystery"],
       ["codex", "Needs login", true, "codex"],
       ["pi", "Not available: turned off in Settings", true, "pi"],
       ["qwen", "Not available: not installed on this PC", true, "qwen"],

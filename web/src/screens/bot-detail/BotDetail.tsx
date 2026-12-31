@@ -8,11 +8,11 @@ import { askInDock } from "../../components/dock/dockAsk";
 import { useHarnessRows } from "../chat/useSlash";
 import { guard } from "../runs/client";
 import { runsAddress, scheduleAddress } from "../schedules/addresses";
-import { artOf, harnessIdOf, statusOf } from "../bots/agentsData";
+import { artOf, statusOf } from "../bots/agentsData";
 import type { RenewUi } from "../bots/agents";
-import { providerRowsOf } from "../bots/Agents";
+import { providerRowsOf, sessionRowsOf } from "../bots/Agents";
 import { botsChanged } from "../bots/changed";
-import { canAnswer, availabilityText } from "../chat/providers";
+import { missingAmong } from "../chat/providers";
 import { formatDate } from "../shared/format";
 import { changesOf as agentChanges, type Draft } from "./agentPage";
 import { useAgentPage } from "./useAgentPage";
@@ -222,11 +222,10 @@ export function BotDetail({ api, schedules, now, navigate, id, place, onEnable, 
           page,
           status: statusOf({ enabled: bot.enabled, replying: page.extras?.bot?.replying ?? false, paused: page.extras?.bot?.paused ?? false }),
           avatar: { art: artOf(bot.name, page.extras?.face ?? null), picture: page.extras?.face?.src ?? null } satisfies AvatarValue,
-          harnesses: rows.flatMap((row) => {
-            const harness = harnessIdOf(row.name);
-            return harness ? [{ id: harness, name: row.display_name || row.name, ready: canAnswer(row), reason: canAnswer(row) ? null : availabilityText(row) }] : [];
-          }),
+          harnesses: sessionRowsOf(rows),
           providers: providerRowsOf(rows),
+          missingOf: (harness) => missingAmong(rows, harness),
+          onNavigate: navigate,
           draft,
           saving,
           saved,

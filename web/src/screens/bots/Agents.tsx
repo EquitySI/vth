@@ -2,18 +2,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useReducer, useState, type ComponentType } from "react";
 import { chatSessionNew } from "../../api/chat";
 import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTemplates";
-import type { HarnessId } from "../../design/contract/chatStream";
 import type { ScreenState } from "../../design/contract/common";
-import { providerOf, type ProviderInfo } from "../../design/contract/providers";
-import { Notice, Text, base64Of, useDevice } from "../../design/primitives";
-import { availabilityOf, availabilityText, canAnswer, type HarnessRow } from "../chat/providers";
+import type { ProviderInfo } from "../../design/contract/providers";
+import { Notice, Text, base64Of, useDevice, type SessionHarness } from "../../design/primitives";
+import { availabilityOf, availabilityText, canAnswer, harnessNameIn, missingAmong, missingOf, providerRows, type HarnessRow } from "../chat/providers";
 import { useHarnessRows } from "../chat/useSlash";
 import { formatDate } from "../shared/format";
 import { toErrorView, useResource } from "../shared/resource";
 import { AgentsView } from "./AgentsView";
 import { AppAgentsView, type AppAgentsViewProps } from "./AppAgentsView";
 import { agentsClient, modelIdOf, type AgentsClient } from "./agentsClient";
-import { harnessIdOf, hiredTemplates, templateOf, writtenTint, type AgentsData } from "./agentsData";
+import { hiredTemplates, templateOf, writtenTint, type AgentsData } from "./agentsData";
 import { agentsReducer, createReducer, emptyCreate, initialAgentsUi, nameProblem, teamSize, type CreateForm } from "./agents";
 import { botsChanged } from "./changed";
 import type { BotsManage } from "./manage";
@@ -40,26 +39,24 @@ export interface AgentsProps {
 
 export const agentAddress = (id: string, query = ""): string => `/agents/${encodeURIComponent(id)}${query}`;
 
-/** A harness row as a provider of the selects: ready only when a chat can be sent with it now. */
+/** The harness rows as providers of the selects, the ready ones first: ready only when a chat can be sent with it now. */
 export function providerRowsOf(rows: readonly HarnessRow[]): ProviderInfo[] {
-  return rows.flatMap((row) => {
-    const id = providerOf(row.provider_id ?? row.name);
-    if (id === null) {
-      return [];
-    }
+  return providerRows(rows).map((row) => {
     const availability = availabilityOf(row);
-    return [
-      {
-        id,
-        name: row.display_name || row.name,
-        state: availability === "ready" ? "ready" : availability === "needs-login" ? "needs-login" : "not-installed",
-        hint: availability === "ready" ? null : (row.hint ?? availabilityText(row)),
-        models: (row.models ?? []).map((model) => ({ id: model.id, name: model.name, isDefault: model.is_default })),
-        efforts: row.efforts ?? [],
-      } satisfies ProviderInfo,
-    ];
+    return {
+      id: row.name,
+      name: row.display_name || row.name,
+      state: availability === "ready" ? "ready" : availability === "needs-login" ? "needs-login" : "not-installed",
+      hint: availability === "ready" ? null : (row.hint ?? availabilityText(row)),
+      models: (row.models ?? []).map((model) => ({ id: model.id, name: model.name, isDefault: model.is_default })),
+      efforts: row.efforts ?? [],
+    };
   });
 }
+
+/** The harness rows of New session and of the agent's harness menu, in the same order; one that cannot answer says why. */
+export const sessionRowsOf = (rows: readonly HarnessRow[]): SessionHarness[] =>
+  providerRows(rows).map((row) => ({ id: row.name, name: row.display_name || row.name, ready: canAnswer(row), reason: canAnswer(row) ? null : availabilityText(row) }));
 
 export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0, refreshMs, client = agentsClient, active }: AgentsProps) {
   const app = useDevice().platform === "app";
@@ -101,7 +98,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   };
 
   const hired = hiredTemplates(data);
-  const catalog: AgentTemplate[] = useMemo(() => (templates.state.data ?? []).map(templateOf), [templates.state.data]);
+  const catalog: AgentTemplate[] = useMemo(() => (templates.state.data ?? []).map((row) => templateOf(row, harnessNameIn(rows))), [templates.state.data, rows]);
   const open = catalog.filter((entry) => !hired.has(entry.id) || !entry.available);
   const view: TemplatesView = { items: open, total: open.length };
   const templateState: ScreenState<TemplatesView> = { ...templates.state, data: templates.state.data ? filterTemplates(view, team.query) : null };
@@ -182,7 +179,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
     });
   };
 
-  const startSession = (id: string, harness: HarnessId) => {
+  const startSession = (id: string, harness: string) => {
     dispatch({ type: "sessionFor", id: null });
     chatSessionNew({ bot: id, harness }).then(
       (session) => navigate(`/chat?session=${encodeURIComponent(session.id)}`),
@@ -207,10 +204,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
   };
 
   const providers = providerRowsOf(rows);
-  const sessionRows = rows.flatMap((row) => {
-    const id = harnessIdOf(row.name);
-    return id ? [{ id, name: row.display_name || row.name, ready: canAnswer(row), reason: canAnswer(row) ? null : availabilityText(row) }] : [];
-  });
+  const sessionRows = sessionRowsOf(rows);
   const notReady = rows.filter((row) => !canAnswer(row)).map((row) => row.name);
   const hireUi = team.hire;
   // The ones still to come: a retry hires the ones that failed.
@@ -223,6 +217,7 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
     <View
       active={active}
       state={list.state}
+      harnessName={harnessNameIn(rows)}
       ui={ui}
       until={formatDate(now())}
       manage={manage}
@@ -280,6 +275,8 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
               hire: hireUi,
               templates: catalog,
               notReady,
+              missing: rows.flatMap((row) => missingOf(row) ?? []),
+              onNavigate: navigate,
               onConfirm: () => hire(hireUi.ids, 0, hireUi.ids.length),
               onRetry: () => hire(hireUi.failed, hireUi.hired, hireUi.ids.length),
               onClose: () => dispatchTeam({ type: "close" }),
@@ -297,6 +294,8 @@ export function Agents({ now, navigate, askNew, onNewClosed, manage, version = 0
               form,
               templates: createState,
               providers,
+              missing: missingAmong(rows, form.harness),
+              onNavigate: navigate,
               taken,
               handlers: {
                 onSource: (value) => update({ type: "source", value }),

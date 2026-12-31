@@ -156,7 +156,7 @@ function HarnessPicker(props: { harnesses: readonly HarnessChoice[]; harness: st
   const { harnesses, harness } = props;
   const known = harness === "" || harnesses.some((entry) => entry.name === harness);
   const rows = [
-    ...harnesses.map((entry) => ({ id: entry.name, name: entry.display_name || entry.name, ready: entry.ready, reason: entry.ready ? null : (entry.reason ?? "Not ready") })),
+    ...harnesses.map((entry) => ({ id: entry.name, name: entry.display_name || entry.name, ready: entry.ready, reason: entry.reason ?? (entry.ready ? null : "Not ready") })),
     ...(known ? [] : [{ id: harness, name: harness, ready: true, reason: null }]),
   ];
   return <HarnessMenu current={harness} rows={rows} title="Switch harness for this chat" onPick={props.onPick} disabled={props.disabled || harnesses.length === 0} />;

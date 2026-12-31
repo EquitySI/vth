@@ -1,7 +1,9 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { AgentTemplate, TemplatesView } from "../../design/contract/agentTemplates";
-import { harnessNameOf, type ProviderInfo } from "../../design/contract/providers";
+import type { ProviderInfo } from "../../design/contract/providers";
 import { AgentCard, AvatarPicker, Button, Dialog, Kbd, Notice, ProviderSelect, Segmented, Skeleton, Stack, Text, TextArea, TextField, type AvatarValue } from "../../design/primitives";
+import { PluginNeeded } from "../chat/PluginNeeded";
+import type { MissingHarness } from "../chat/providers";
 import { skillWords } from "./agentsData";
 import { NAME_MAX, nameProblem, type CreateForm } from "./agents";
 
@@ -29,6 +31,10 @@ export interface NewAgentDialogProps {
   templates: ScreenState<TemplatesView>;
   /** The harnesses of this PC with their state: only a ready one can be picked. */
   providers: readonly ProviderInfo[];
+  /** The harness of the form when nothing on this PC serves it: the dialog says which plugin it needs. */
+  missing?: MissingHarness | null | undefined;
+  /** Go to an address of this app (the review of that plugin). */
+  onNavigate?: ((address: string) => void) | undefined;
   /** The names that are taken. */
   taken: readonly string[];
   handlers: NewAgentHandlers;
@@ -75,6 +81,7 @@ function TemplateStep({ form, templates, handlers }: Pick<NewAgentDialogProps, "
                 department={entry.department}
                 art={entry.avatar}
                 harness={entry.harness}
+                harnessName={entry.harness_name}
                 model={entry.model}
                 skills={skillWords(entry.skills)}
                 head={entry.head}
@@ -91,7 +98,7 @@ function TemplateStep({ form, templates, handlers }: Pick<NewAgentDialogProps, "
   );
 }
 
-export function NewAgentDialog({ form, templates, providers, taken, handlers }: NewAgentDialogProps) {
+export function NewAgentDialog({ form, templates, providers, missing, onNavigate, taken, handlers }: NewAgentDialogProps) {
   const creating = form.phase === "creating";
   if (form.step === "template") {
     return (
@@ -157,8 +164,9 @@ export function NewAgentDialog({ form, templates, providers, taken, handlers }: 
           providers={providers}
           defaultLabel="Chat default"
           disabled={creating}
-          onChange={(id) => handlers.onHarness(id === null ? null : harnessNameOf(id))}
+          onChange={handlers.onHarness}
         />
+        {missing && onNavigate ? <PluginNeeded needs="This agent" missing={missing} onNavigate={onNavigate} note="You can also pick another harness." /> : null}
       </Stack>
     </Dialog>
   );

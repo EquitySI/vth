@@ -19,6 +19,24 @@ describe("the harness badge", () => {
     expect(container.querySelector("[data-harness='agy']")?.getAttribute("data-initials")).toBe("AG");
   });
 
+  it.each([
+    ["Demo Harness", "DE"],
+    ["x", "X"],
+    ["one-more-very-long-name-of-a-harness-that-nobody-has-seen-".repeat(6), "ON"],
+    ["数据助手", "数"],
+    ["Ассистент", "АС"],
+    ["🚀🚀", "?"],
+    ["", "?"],
+    ["<b>bold</b>", "BB"],
+  ])("draws any other harness as the neutral mark with its own letters: %s", (name, letters) => {
+    const { container } = render(<HarnessBadge harness={name} />);
+    const badge = container.querySelector("[data-harness]");
+    expect(badge).toHaveAttribute("data-harness", "none");
+    expect(badge).toHaveAttribute("data-initials", letters);
+    expect(container.querySelector("img, b")).toBeNull();
+    expect([...(badge?.classList ?? [])].join(" ")).not.toContain(name || "none");
+  });
+
   it("is hidden from a screen reader beside its name, and named when it stands alone", () => {
     const { rerender } = render(<HarnessBadge harness="claude" />);
     expect(screen.queryByRole("img")).toBeNull();

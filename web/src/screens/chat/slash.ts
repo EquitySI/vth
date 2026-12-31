@@ -102,7 +102,7 @@ function harnessItems(ctx: SlashContext): SlashItem[] {
   return providerRows(ctx.rows).map((row) => {
     const here = row.name === ctx.harness;
     const detail = here ? "Current" : availabilityText(row);
-    return item(`arg:harness:${row.name}`, row.display_name || row.name, "bot", { badge: row.provider_id ?? row.name, detail, disabled: here || availabilityOf(row) !== "ready" });
+    return item(`arg:harness:${row.name}`, row.display_name || row.name, "bot", { badge: row.name, detail, disabled: here || availabilityOf(row) !== "ready" });
   });
 }
 

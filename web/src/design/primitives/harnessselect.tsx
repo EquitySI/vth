@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
-import type { HarnessId } from "../contract/chatStream";
 import { useDevice } from "./device";
-import { HarnessIcon, HARNESS_LABELS } from "./harnessicon";
+import { HarnessIcon, harnessLabel } from "./harnessicon";
 import { Icon } from "./icons";
 import { Portal, usePopup } from "./menu";
 import menu from "./menu.module.css";
 import css from "./harnessselect.module.css";
 
 // A select of harnesses (UX-05 A1), as the Create form and the agent's settings have it: the first row is the chat default,
-// then claude, codex, antigravity and pi agent, each with its brand icon and a state (Ready, or the reason it cannot be
-// picked). It has the look and the keys of every select of the app.
+// then every harness the PC lists, each with its mark and a state (Ready, or the reason it cannot be picked). It has the look and the keys of every select of the app.
 
 export interface HarnessChoiceRow {
-  id: HarnessId;
+  id: string;
+  /** What the PC calls it; left out, the word of its mark, or its name. */
+  name?: string | undefined;
   ready: boolean;
   reason: string | null;
 }
@@ -20,9 +20,9 @@ export interface HarnessChoiceRow {
 export interface HarnessSelectProps {
   label: string;
   /** null: the chat default. */
-  value: HarnessId | null;
+  value: string | null;
   rows: readonly HarnessChoiceRow[];
-  onChange: (value: HarnessId | null) => void;
+  onChange: (value: string | null) => void;
   /** The first row's name: "Chat default". Left out, no such row. */
   defaultLabel?: string | undefined;
   hint?: string | undefined;
@@ -35,7 +35,7 @@ export function HarnessSelect({ label, value, rows, onChange, defaultLabel, hint
   const id = useId();
   const [open, setOpen] = useState(defaultOpen);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  const entries: { id: HarnessId | null; ready: boolean; reason: string | null }[] = [...(defaultLabel ? [{ id: null, ready: true, reason: null }] : []), ...rows];
+  const entries: { id: string | null; name?: string | undefined; ready: boolean; reason: string | null }[] = [...(defaultLabel ? [{ id: null, ready: true, reason: null }] : []), ...rows];
   const usable = entries.flatMap((entry, at) => (entry.ready ? [at] : []));
   const at = Math.max(0, entries.findIndex((entry) => entry.id === value));
   const [active, setActive] = useState(at);
@@ -70,7 +70,7 @@ export function HarnessSelect({ label, value, rows, onChange, defaultLabel, hint
       close();
     }
   };
-  const name = (harness: HarnessId | null): string => (harness === null ? (defaultLabel ?? "") : HARNESS_LABELS[harness]);
+  const name = (harness: string | null): string => (harness === null ? (defaultLabel ?? "") : rows.find((row) => row.id === harness)?.name || harnessLabel(harness));
   return (
     <div className={menu.field} data-touch={platform === "app" || undefined}>
       <span className={menu.label} id={`${id}-label`}>

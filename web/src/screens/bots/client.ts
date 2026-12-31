@@ -160,7 +160,7 @@ export function createBotsApi(): BotsApi {
       }),
 
     harnesses: () =>
-      guard(async (): Promise<HarnessOption[]> => (await chatHarnessesList()).map((harness) => ({ name: harness.name, ready: isReady(harness) }))),
+      guard(async (): Promise<(HarnessOption & { display_name: string })[]> => (await chatHarnessesList()).map((harness) => ({ name: harness.name, display_name: harness.display_name || harness.name, ready: isReady(harness) }))),
 
     saveProfile: (id, changes: BotChanges) =>
       guard(async (): Promise<SaveResult> => {

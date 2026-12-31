@@ -115,7 +115,7 @@ export interface AgentChanges {
   name?: string;
   description?: string;
   avatar?: AvatarArt;
-  /** `name` is the chat's own name for the four it knows (`antigravity`), else the provider's (`devin`). */
+  /** `name` is the harness as `chat harnesses list` names it. */
   harness?: { name: string | null; model: string | null; effort?: string | null | undefined };
   enabled?: boolean;
   paused?: boolean;
@@ -142,9 +142,9 @@ export interface AgentsApi {
   renewHome(id: string, signal?: AbortSignal): Promise<{ old: AgentSession; home: AgentSession }>;
   /** A session with the harness picked in the New session menu; `as` is the chat session that was made for it. */
   newSession(id: string, harness: HarnessId, as?: { id: string; title: string }, signal?: AbortSignal): Promise<AgentSession>;
-  /** The four harnesses with their models, and whether each is signed in. */
+  /** The harnesses with their models, and whether each is signed in. */
   harnesses(signal?: AbortSignal): Promise<HarnessInfo[]>;
-  /** The nine harnesses the app runs, each with its state on this computer, its models and efforts. */
+  /** The harnesses the PC lists, each with its state on this computer, its models and efforts. */
   providers(signal?: AbortSignal): Promise<ProviderInfo[]>;
   skills(id: string, signal?: AbortSignal): Promise<AgentSkillsView>;
   /** `skill` is the id of a row (`own:name`, `shared:name`, `builtin:name`). */

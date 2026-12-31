@@ -15,6 +15,8 @@ import { bytesText, harnessLine, memoryUsage } from "./format";
 
 export interface OverviewProps {
   bot: BotView;
+  /** What the PC calls a harness; left out, its own name. */
+  harnessName?: ((harness: string) => string) | undefined;
   ui: BotDetailUi;
   schedules: SchedulesApi;
   now: () => string;
@@ -24,7 +26,7 @@ export interface OverviewProps {
   onAllRuns: () => void;
 }
 
-function AboutCard({ bot }: { bot: BotView["bot"] }) {
+function AboutCard({ bot, harnessName }: { bot: BotView["bot"]; harnessName: ((harness: string) => string) | undefined }) {
   return (
     <Card title="About" headingLevel={2}>
       <Stack gap={3}>
@@ -33,7 +35,7 @@ function AboutCard({ bot }: { bot: BotView["bot"] }) {
           items={[
             { label: "Department", value: bot.department_name ?? "None" },
             { label: "Role", value: bot.kind === "father" ? "Chief of staff" : bot.is_head ? "Head of its department" : "Member" },
-            { label: "Answers with", value: harnessLine(bot.harness) },
+            { label: "Answers with", value: harnessLine(bot.harness, harnessName) },
             { label: "Template", value: bot.template ?? "None" },
           ]}
         />
@@ -173,7 +175,7 @@ export function Overview(props: OverviewProps) {
       main={
         <>
           <ChatsCard {...props} />
-          <AboutCard bot={props.bot.bot} />
+          <AboutCard bot={props.bot.bot} harnessName={props.harnessName} />
         </>
       }
       side={

@@ -6,8 +6,9 @@ import type { IsoTime } from "./common";
 // composer model holds the harness, the model, the reasoning level, the files and the queued follow-ups. Additive:
 // `contract/chat.ts` keeps working; `ChatView` gains `items` next to `messages`. A field the specs lack is a GAP.
 
-/** The four harnesses a chat can run on; "antigravity" is shown as agy in a narrow place. */
-export type HarnessId = "claude" | "codex" | "antigravity" | "pi";
+/** The name of a harness as `chat harnesses list` has it. A plugin brings its own, so any name can stand here: a screen shows
+ * the `display_name` of the row, or this name when there is no row, and never another harness instead. */
+export type HarnessId = string;
 
 /** Which levels exist depends on the harness: claude low..max, codex low..xhigh, pi off..xhigh, antigravity none. */
 export type ReasoningLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -232,19 +233,19 @@ export function isRunning(phase: TurnPhase): boolean {
   return phase === "sending" || phase === "reasoning" || phase === "tools" || phase === "output";
 }
 
-/** A stored message as a row of the transcript: the person's as a user row, the agent's as an output row. */
+/** A stored message as a row of the transcript: the person's as a user row, the agent's as an output row. It keeps the harness
+ * that wrote it, also one whose plugin is gone; a message without one has the harness of its chat. */
 export function itemOfMessage(message: ChatMessageRow, session: Pick<ChatSession, "harness" | "model">): TranscriptItem {
   if (message.role === "user") {
     return { id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false };
   }
-  const harness: HarnessId = session.harness === "codex" || session.harness === "antigravity" || session.harness === "pi" ? session.harness : "claude";
   return {
     id: message.id,
     kind: "assistant",
     at: message.created_at,
     text: message.content,
     streaming: false,
-    meta: { harness, model: session.model === "default" ? "default" : session.model, level: null, tokens: Math.ceil(message.content.length / 4) },
+    meta: { harness: message.harness ?? session.harness, model: message.model ?? session.model, level: null, tokens: Math.ceil(message.content.length / 4) },
   };
 }
 

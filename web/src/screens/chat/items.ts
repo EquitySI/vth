@@ -216,17 +216,20 @@ export function rowsOfItem(item: StoredItem, id: string, author: AgentRef, bots:
 
 /** "07:56 · claude · Sonnet 5.5 · high · 1.4k tokens": when a reply was written, what wrote it, and what it took. The PC
  * keeps no level, so it is named for the turns of this window. */
-export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | "model" | "usage">, receipt?: Pick<TurnReceipt, "usage" | "level"> | undefined, nameOf?: ModelName | undefined): string {
+export function replyLine(message: Pick<ItemMessage, "created_at" | "harness" | "model" | "usage">, receipt?: Pick<TurnReceipt, "usage" | "level"> | undefined, nameOf?: ModelName | undefined, harnessOf?: HarnessName | undefined): string {
   const harness = message.harness ?? null;
   const model = message.model && message.model !== "default" ? message.model : null;
   const tokens = tokensOf(message.usage) ?? tokensOf(receipt?.usage);
-  return [clockText(message.created_at), harness === "pi" ? "pi agent" : harness, model === null ? null : (nameOf?.(harness ?? "", model) ?? model), receipt?.level || null, tokens === null ? null : tokensText(tokens)]
+  return [clockText(message.created_at), harness === null ? null : (harnessOf?.(harness) ?? (harness === "pi" ? "pi agent" : harness)), model === null ? null : (nameOf?.(harness ?? "", model) ?? model), receipt?.level || null, tokens === null ? null : tokensText(tokens)]
     .filter((part) => part !== null && part !== "")
     .join(" · ");
 }
 
 /** The name of a model as the picker says it. */
 export type ModelName = (harness: string, model: string) => string;
+
+/** The name of a harness as `chat harnesses list` says it: its own name when it has no row. */
+export type HarnessName = (harness: string) => string;
 
 /** The pictures these texts draw (`![alt](img:id)`), each once. A web address is no picture, and code is only text. */
 export function pictureIds(texts: readonly string[]): string[] {
@@ -265,6 +268,7 @@ export interface TranscriptInput {
   /** What a turn this window streamed took, by the reply's id. */
   receipt?: ((replyId: string) => TurnReceipt | undefined) | undefined;
   modelName?: ModelName | undefined;
+  harnessName?: HarnessName | undefined;
   /** The rows this window added, oldest first. */
   notices?: readonly LocalNotice[] | undefined;
   /** What went with the messages this window sent. */
@@ -323,7 +327,7 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
       add(kept[message.id] ?? [], `kept-${message.id}`);
     }
     question = null;
-    rows.push(assistantRow(message.id, message.created_at, message.content, false, { line: replyLine(message, input.receipt?.(message.id), input.modelName) }));
+    rows.push(assistantRow(message.id, message.created_at, message.content, false, { line: replyLine(message, input.receipt?.(message.id), input.modelName, input.harnessName) }));
   }
   if (overlay) {
     // The PC has stored the rows of this turn once a read after it came back: they are drawn from there.
