@@ -1,70 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * Every address of the design's route table and every old address of its redirect table, opened on a real `vth serve`
- * (UX-08o). Each one shows a page inside the layout and never the catch-all "Page not found" or the crash screen
- * "Something went wrong". The detail addresses name what the e2e home holds (the sample dataset, the alpha
- * `sample_momentum`, the agent `analyst-e2e`) where it exists, else an id that does not, whose page says so itself.
+ * Every old address of the design's redirect table, opened on a real `vth serve` (UX-08o). Each one shows a page inside the
+ * layout and never the catch-all "Page not found" or the crash screen "Something went wrong". The pages the web serves today
+ * are in screens.json, which screens.spec.ts opens.
  *
  * Where the web lands an old address somewhere else than the design does, `WEB_LANDS` keeps the web's address with the
  * reason, so a change of either side shows here.
  */
-
-// The route table of the design, one address per route, its parameters filled in.
-const ROUTES = [
-  "/",
-  "/agents",
-  "/agents/analyst-e2e",
-  "/agents/schedules",
-  "/agents/schedules/runs",
-  "/alerts",
-  "/chat",
-  "/devices",
-  "/examples/generate",
-  "/live",
-  "/live/accounts",
-  "/live/connectors",
-  "/ohlcv",
-  "/pair",
-  "/paper",
-  "/plugins",
-  "/plugins/marketplace",
-  "/plugins/acme/nothing",
-  "/research/alphas",
-  "/research/alphas/sample_momentum",
-  "/research/alphas/new",
-  "/research/datasets",
-  "/research/datasets/download",
-  "/research/datasets/sample_panel",
-  "/research/datasets/lists/binance_spot",
-  "/research/optimize",
-  "/research/optimize/job_1",
-  "/research/profiles",
-  "/research/runs",
-  "/research/runs/book",
-  "/research/runs/compare",
-  "/research/runs/r_1",
-  "/research/strategies",
-  "/research/strategies/crypto_core",
-  "/research/strategies/new",
-  "/research/summary",
-  "/settings",
-  "/setup",
-  "/trading/logs",
-  "/trading/orders",
-  "/trading/positions",
-  "/tutorial",
-];
-
-// The design routes that are old addresses of the web too, and the path each one is served at.
-const ROUTE_LANDS: Record<string, string> = {
-  // Schedules is a place of its own on the web (UX11-b7), at `/schedules`.
-  "/agents/schedules": "/schedules",
-  "/agents/schedules/runs": "/schedules/runs",
-  "/ohlcv": "/research/datasets",
-  "/pair": "/devices",
-  "/paper": "/research/runs",
-};
 
 // The redirect table of the design: every old address and where the design serves it.
 const OLD: [string, string][] = [
@@ -172,17 +115,6 @@ test.beforeEach(async ({ page }) => {
       sessionStorage.setItem("seeded", "1");
     }
   });
-});
-
-test("every route of the design opens a page, none the error screen", async ({ page }) => {
-  test.setTimeout(300_000);
-  for (const address of ROUTES) {
-    await test.step(address, async () => {
-      await page.goto(address);
-      await expectAPage(page, address);
-      await expect.soft.poll(() => new URL(page.url()).pathname, address).toBe(ROUTE_LANDS[address] ?? address);
-    });
-  }
 });
 
 test("every old address of the design lands on a page, where the design sends it or WEB_LANDS says", async ({ page }) => {

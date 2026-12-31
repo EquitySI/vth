@@ -339,6 +339,7 @@ DNSE numbers a fill `<order number>-<cumulative quantity>` and may use an order 
 | `FIL-R4` | The key gives no completeness claim: the claim follows `registry.fill_venue` alone. |
 | `FIL-R5` | A page continues a DNSE chain by its anchor only on the DNSE day that the chain started on. |
 | `FIL-R6` | A page that names an order in `incomplete` is stored and moves no state. |
+| `FIL-R7` | While a known fill came with other content on a DNSE day, no read moves `read_through` over that day, in the same process or a new one. The next DNSE day starts without it. |
 
 The code is that of [Spec 33](33_LIVE_CONNECTORS.md) section 5.7; the tests are in
 `tests/logic/test_fill_key_rules.py`. They call the real fill journal for the four connector ids of DNSE.
@@ -346,8 +347,12 @@ FIL-R1, FIL-R2, FIL-R3, FIL-R5 and FIL-R6 draw fills of up to three days, with t
 seconds of a DNSE day and of a UTC day, pages that repeat, journals written before the change, processes
 that start anew, and pages with and without `incomplete`; FIL-R4 is a table over the four ids and
 `binance`, `okx`, `bybit` and `fake`. "The day that the chain started on" is the day of the stored `since`.
-Not covered: a real account; a fill whose time DNSE moves to another day; a claim that a later read makes
-after a page that moved no state, because each read is judged by its own page; and a fill with the anchor's
+FIL-R7 draws up to seven reads on one or more days, each by the same process or a new one, from the stored
+cursor or from the start. Their pages are empty, have new fills, have a known fill with other content or one
+fill with two contents, or name an order. After each read the whole state is compared with the one worked out
+from the case.
+Not covered: a real account; a fill whose time DNSE moves to another day; a read whose state could not be
+written; a read that is stored after the state has moved to a later DNSE day; and a fill with the anchor's
 id from a later day that another reader stored first, while the stored `since` has moved to that day.
 
 A connector may ask the core when each order was sent, to name an order by its number, its day and its send time:

@@ -15,11 +15,14 @@ are on disk. A read is a chain link when its input cursor equals ``cursor`` (no 
 ``null``) or, for the connectors in ``_ANCHORED``, when its page holds the ``anchor`` fill (on DNSE
 only on the day that starts at ``since``, and only a fill that the journal held before). It is none
 when a known DNSE fill came with other content or a DNSE page names an order in ``incomplete``: such
-a read stores its fills and moves nothing. A link with fills moves ``cursor`` to the page's cursor
-and ``anchor`` to its last fill. An empty page at ``cursor`` is a claim: every fill with ``at`` in
-[``since``, ``read_through``] is stored (``since``
-``null``: from the oldest). ``since`` is each venue's reach (``_claim``); a connector without one
-claims nothing. A core sandbox connector follows its venue's rules (``registry.fill_venue``).
+a read stores its fills and moves nothing. Other content also puts the DNSE day of the read in
+doubt: the state is then of version 2 with one more field, ``"doubted"``, the start of that day, and
+no empty page of the day is a claim. The first state written on a later day is of version 1 again. A
+link with fills moves ``cursor`` to the page's cursor and ``anchor`` to its last fill. An empty page
+at ``cursor`` is a claim: every fill with ``at`` in [``since``, ``read_through``] is stored
+(``since`` ``null``: from the oldest). ``since`` is each venue's reach (``_claim``); a connector
+without one claims nothing. A core sandbox connector follows its venue's rules
+(``registry.fill_venue``).
 ``bytes`` and ``sha256`` cover the journal's first bytes when the state was
 written, and ``excused`` lists the offsets of cut lines this code ended with a newline. The state is
 judged against the journal before any append: when the covered bytes are shorter, changed or
@@ -68,6 +71,9 @@ _MONEY: Final = ("qty", "price", "fee")
 _STATE_KEYS: Final = frozenset(
     {"v", "cursor", "anchor", "since", "read_through", "bytes", "sha256", "excused"}
 )
+#: The keys of a state by its version: only one that names a day in doubt is of version 2.
+_DOUBT_VERSION: Final = 2
+_LAYOUTS: Final = {JOURNAL_VERSION: _STATE_KEYS, _DOUBT_VERSION: _STATE_KEYS | {"doubted"}}
 _SHA256: Final = re.compile(r"[0-9a-f]{64}")
 #: Connectors whose pages run in one total order, so a page holding the anchor covers the rest.
 _ANCHORED: Final = frozenset({"fake", "okx", "bybit", "dnse"})
@@ -271,7 +277,7 @@ class FillJournal:
     def state(self) -> FillState:
         """The stored read position; empty when the journal bytes it covers are shorter,
         changed, or hold an unreadable line it does not excuse."""
-        state, cover, _ = self._load()
+        state, cover, _, _ = self._load()
         if state == _EMPTY:
             return state
         try:
@@ -297,7 +303,7 @@ class FillJournal:
         if os.name == "posix":
             with contextlib.suppress(OSError):
                 root.chmod(0o700)
-        old, cover, writable = self._load()
+        old, cover, writable, doubted = self._load()
         created = not os.path.lexists(self.path)
         flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _OPEN
         descriptor = os.open(self.path, flags, 0o600)
@@ -332,9 +338,13 @@ class FillJournal:
             named = self.connector in _DAY_IN_KEY and getattr(page, "incomplete", None)
             if other or named:
                 new = None
+            kept = _doubt(doubted, read_at, bool(other))
+            if kept is not None and not page.fills:  # it would claim a day in doubt
+                new = None
+            moved = (new is not None and new != old) or (bool(other) and kept != doubted)
             repaired = torn if fresh else None
             digest = None
-            if writable and ((new is not None and new != old) or repaired is not None):
+            if writable and (moved or repaired is not None):
                 digest = _verified(descriptor, cover, info.st_size)
             if fresh:
                 added = b"".join(_line(row, read_at) for row in fresh.values())
@@ -352,7 +362,7 @@ class FillJournal:
         finally:
             os.close(descriptor)
         if digest is not None:
-            self._write_state(old if new is None else new, cover)
+            self._write_state(old if new is None else new, cover, kept)
         return len(fresh)
 
     def _scan(self, descriptor: int, info: os.stat_result) -> tuple[_Tail, int | None]:
@@ -382,9 +392,9 @@ class FillJournal:
         start = tail.offset - len(tail.last)
         return _read_at(descriptor, start, len(tail.last)) == tail.last
 
-    def _write_state(self, state: FillState, cover: _Cover) -> None:
+    def _write_state(self, state: FillState, cover: _Cover, doubted: datetime | None) -> None:
         body = {
-            "v": JOURNAL_VERSION,
+            "v": JOURNAL_VERSION if doubted is None else _DOUBT_VERSION,
             "cursor": state.cursor,
             "anchor": state.anchor,
             "since": _stamp(state.since),
@@ -393,29 +403,34 @@ class FillJournal:
             "sha256": cover.sha256,
             "excused": list(cover.excused),
         }
+        if doubted is not None:
+            body["doubted"] = _stamp(doubted)
         atomic_write(self.state_path, (json.dumps(body, separators=(",", ":")) + "\n").encode())
 
-    def _load(self) -> tuple[FillState, _Cover, bool]:
-        """The stored state, what it covers, and whether it may be replaced (not when of
-        another version). With no journal it is empty: a deleted journal starts over."""
+    def _load(self) -> tuple[FillState, _Cover, bool, datetime | None]:
+        """The stored state, what it covers, whether it may be replaced (not when of another
+        version or layout) and the DNSE day in doubt. With no journal it is empty: a deleted
+        journal starts over."""
         try:
             descriptor = os.open(self.state_path, os.O_RDONLY | _OPEN)
         except OSError:
-            return _EMPTY, _Cover(), True
+            return _EMPTY, _Cover(), True, None
         try:
             raw = _read_at(descriptor, 0, 1 << 16)
             present = os.path.lexists(self.path)
             row = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError, UnicodeDecodeError, RecursionError):
-            return _EMPTY, _Cover(), True
+            return _EMPTY, _Cover(), True, None
         finally:
             os.close(descriptor)
         if not isinstance(row, dict):
-            return _EMPTY, _Cover(), True
-        if type(row.get("v")) is int and row["v"] != JOURNAL_VERSION:
-            return _EMPTY, _Cover(), False
+            return _EMPTY, _Cover(), True, None
+        version = row.get("v")
+        known = _LAYOUTS.get(version, frozenset()) if type(version) is int else frozenset()
+        if type(version) is int and version != JOURNAL_VERSION and set(row) != known:
+            return _EMPTY, _Cover(), False, None
         try:
-            if set(row) != _STATE_KEYS or type(row["v"]) is not int:
+            if set(row) != known:
                 raise ValueError("not a state")
             for key in ("cursor", "anchor"):
                 if row[key] is not None and (not isinstance(row[key], str) or not row[key]):
@@ -430,12 +445,13 @@ class FillJournal:
             ):
                 raise ValueError("excused")
             since, through = (_maybe_time(row[key]) for key in ("since", "read_through"))
+            doubted = _time(row["doubted"]) if "doubted" in row else None
         except ValueError:
-            return _EMPTY, _Cover(), True
+            return _EMPTY, _Cover(), True, None
         if not present:
-            return _EMPTY, _Cover(), True
+            return _EMPTY, _Cover(), True, None
         cover = _Cover(row["bytes"], row["sha256"], tuple(excused))
-        return FillState(row["cursor"], through, since, row["anchor"]), cover, True
+        return FillState(row["cursor"], through, since, row["anchor"]), cover, True, doubted
 
 
 def _verified(descriptor: int, cover: _Cover, size: int) -> Any:
@@ -475,6 +491,15 @@ def _venue_day(moment: datetime) -> datetime:
     """The start of the dnse venue day (UTC+7) that holds ``moment``, in UTC."""
     local = moment.astimezone(UTC) + _VENUE_DAY_OFFSET
     return local.replace(hour=0, minute=0, second=0, microsecond=0) - _VENUE_DAY_OFFSET
+
+
+def _doubt(doubted: datetime | None, read_at: datetime, other: bool) -> datetime | None:
+    """The DNSE day in doubt after a read at ``read_at``: its own when a known fill came with
+    ``other`` content, else the stored one until a later day begins."""
+    if doubted is None:
+        return _venue_day(read_at) if other else None
+    day = _venue_day(read_at)
+    return max(doubted, day) if other or doubted >= day else None
 
 
 def _reach(connector: str, read_at: datetime) -> datetime | None:
