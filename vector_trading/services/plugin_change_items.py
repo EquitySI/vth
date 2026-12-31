@@ -1,6 +1,6 @@
-"""The click changes of a Python package, a market profile and a dataset (Spec 41 section 16 as
-changed by CCR-41-11): only for a paired page (``plugin_ui_session``), with the plan, the
-recheck and the job of ``plugin_changes``.
+"""The click changes of a Python package, a market or an execution profile and a dataset (Spec 41
+section 16 as changed by CCR-41-11): only for a paired page (``plugin_ui_session``), with the plan,
+the recheck and the job of ``plugin_changes``.
 
 ``prepare`` is the ``--dry-run`` of ``vth plugins install <id> --version V`` (an install or an
 update) or reads what is installed (a removal). ``work`` runs the same service functions as the
@@ -107,10 +107,7 @@ def _installed(name: str, kind: str) -> tuple[str, str, str | None, bool]:
             raise Refused("NOT_FOUND", "unknown_plugin", f"{name} is not installed")
         pin = plugin_pins.pinned(plugin_packages.identity(key).id)
         return found, key, str(dist.version), pin is not None
-    from vector_trading.services import plugin_datasets, plugin_profiles
-
-    module: Any = plugin_profiles if found == "profile" else plugin_datasets
-    record = module.record_of(key) or {}
+    record = plugin_install._copies_of(found).record_of(key) or {}
     return found, key, record.get("version"), bool(record.get("pinned"))
 
 
@@ -170,11 +167,9 @@ def _run(
         return plugin_packages.install_package(
             package, chosen, dry_run=dry_run, notice=notice, progress=progress
         )
-    if kind == "profile":
-        from vector_trading.services import plugin_profiles
-
-        progress("inspect", 15.0, "reading profile.yaml")
-        return plugin_profiles.install_profile(
+    if kind in ("profile", "execution-profile"):
+        progress("inspect", 15.0, f"reading {kind}.yaml")
+        return plugin_install._store_file(
             item, chosen, settings=settings, dry_run=dry_run, notice=notice, action=action
         )
     if kind == "dataset":
@@ -262,7 +257,7 @@ def work(
 
 
 def pin(request: dict[str, Any], settings: Settings) -> dict[str, Any]:
-    """``changePinResponse`` of a package, profile or dataset."""
+    """``changePinResponse`` of a package, a profile of either kind or a dataset."""
     kind, name, version = request["kind"], request["name"], request["version"]
     found, key, _current_version, _pinned = _installed(name, kind)
     try:

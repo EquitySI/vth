@@ -212,15 +212,18 @@ def _wanted(entry_kind: str, kind: str) -> bool:
 
 
 def _record(kind: str, item_id: str) -> dict[str, Any] | None:
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
 
     if kind == "profile":
         return plugin_profiles.record_of(item_id)
+    if kind == "execution-profile":
+        return plugin_exec_profiles.record_of(item_id)
     return plugin_datasets.record_of(item_id)
 
 
 def _copy_state(kind: str, item_id: str) -> tuple[bool, str | None, bool]:
-    """``(installed, current, pinned)`` of a profile or a dataset, from its install record."""
+    """``(installed, current, pinned)`` of a profile of either kind or a dataset, from its install
+    record."""
     record = _record(kind, item_id)
     if record is None:
         return False, None, False
@@ -234,6 +237,7 @@ KIND_ICONS = {
     "execution": "layers",
     "connector": "plug",
     "profile": "sliders",
+    "execution-profile": "clock",
     "dataset": "grid",
     "harness": "bot",
 }
@@ -242,8 +246,9 @@ KIND_ICONS = {
 def _adds(entry: CatalogEntry, item_id: str) -> str | None:
     """What installing the entry adds to its place's list, from what this machine holds: the
     dataset id a dataset installs into (its name), the market id of a profile (built in, or of its
-    install record), the one venue a connector package ships. ``None`` when the id is only in a
-    file of the source (a profile not installed here) or the package ships no or several venues."""
+    install record), the name of an execution profile, the one venue a connector package ships.
+    ``None`` when the id is only in a file of the source (a profile not installed here) or the
+    package ships no or several venues."""
     from vector_trading.connectors.venues import KNOWN_LIVE, VENUES
     from vector_trading.services import data as data_service
 
@@ -255,6 +260,8 @@ def _adds(entry: CatalogEntry, item_id: str) -> str | None:
         if entry.kind == "profile":
             return next((v.built_in for v in entry.versions if v.built_in), None)
         return entry.name if data_service.ID_RE.match(entry.name) else None
+    if entry.kind == "execution-profile":
+        return entry.name
     if entry.kind == "connector":
         name = ids.pip_key(entry.name)
         venues = [v.venue for v in VENUES if ids.pip_key(KNOWN_LIVE.get(v.live, "")) == name]
@@ -281,8 +288,12 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
     installed_from: dict[str, Any] | None = None
     if entry.kind == "js":
         installed, current, pinned, have = _state(listing.id)
-    elif entry.kind in ("profile", "dataset"):
+    elif entry.kind in ("profile", "execution-profile", "dataset"):
         installed, current, pinned = _copy_state(entry.kind, listing.id)
+        if entry.kind == "execution-profile":  # its versions stand side by side
+            from vector_trading.services import plugin_exec_profiles
+
+            have = tuple(plugin_exec_profiles.versions_of(listing.id))
     else:
         installed, current, installed_from = _python_state(entry.name)
         pinned = _python_pinned(entry.name)
@@ -331,8 +342,9 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     ``released_at`` of a version is when it came out, or null when the source does not say
     (CCR-41-32).
     ``kind`` of an item is its catalog kind under the version 1 names (``js``, ``source``,
-    ``execution``, ``connector``, ``profile``, ``dataset``, ``harness``) and ``plugin_kind`` one of
-    ``PLUGIN_KINDS``; ``wheels`` is always empty (no package installs from a prebuilt wheel).
+    ``execution``, ``connector``, ``profile``, ``dataset``, ``harness``, ``execution-profile``) and
+    ``plugin_kind`` one of ``PLUGIN_KINDS``; ``wheels`` is always empty (no package installs from a
+    prebuilt wheel).
 
     ``left_out`` counts the lines of the catalogs that were read whose kind this vth does not know:
     an update of vth would show them.

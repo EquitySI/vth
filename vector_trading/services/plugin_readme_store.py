@@ -2,7 +2,7 @@
 8.2.1).
 
 An install or an update of any kind keeps, from the release it installs, the ``README.md`` of the
-plugin, the pictures it names and the manifest (of a profile none: it needs nothing), in
+plugin, the pictures it names and the manifest (of a profile of either kind none), in
 ``~/.vector-trading/plugins/readme/<kind>/<owner>/<name>/<version>/`` with a ``kept.json``: the
 ``commit`` of the release, or for a local folder a ``token`` made of the files. The files come
 from the clone the install reads anyway (``look``, called by ``plugin_sources._clone``) or from the
@@ -283,7 +283,8 @@ def keep(
 
 def keep_change(document: dict[str, Any], notice: Notice) -> dict[str, Any]:
     """``keep`` for the ``vt.plugins.change.v1`` document of a package, a profile or a dataset, of
-    which one version is installed at a time. Gives the document back."""
+    which one version is installed at a time but of an execution profile. Gives the document
+    back."""
     after = document.get("after")
     if document.get("status") != "changed" or not after or _READING.get() is None:
         return document
@@ -292,7 +293,8 @@ def keep_change(document: dict[str, Any], notice: Notice) -> dict[str, Any]:
         if plugin is not None and plugin.kind != "page":  # a page keeps its own, as it is placed
             keep(
                 plugin.kind, plugin.owner, plugin.name, str(after["version"]),
-                commit=after["commit"], source=_source(plugin), only=True, notice=notice,
+                commit=after["commit"], source=_source(plugin, str(after["version"])),
+                only=plugin.kind != "execution-profile", notice=notice,
             )  # fmt: skip
     except (ConfigError, DataError, OSError, ValueError) as exc:
         notice(f"the README of {document['name']} was not kept: {str(exc)[:200]}")
@@ -319,22 +321,24 @@ def _installed(text: str) -> names.Named | None:
     return names.exact(text, lookup.installed())
 
 
-def _source(plugin: names.Named) -> dict[str, Any] | None:
-    """The recorded source of an installed package, profile or dataset."""
+def _source(plugin: names.Named, version: str | None = None) -> dict[str, Any] | None:
+    """The recorded source of an installed package, profile or dataset; ``version`` says which one
+    of an execution profile, else it is the version in use."""
     if plugin.package is not None:
         from vector_trading.services import plugin_manager as pm
 
         dist = pm._distribution(plugin.package)
         return None if dist is None else pm._source(dist)
-    record = _record(plugin)
+    record = _record(plugin, version)
     return None if record is None else record.get("source")
 
 
-def _record(plugin: names.Named) -> dict[str, Any] | None:
-    from vector_trading.services import plugin_datasets, plugin_profiles
+def _record(plugin: names.Named, version: str | None = None) -> dict[str, Any] | None:
+    from vector_trading.services import plugin_exec_profiles, plugin_install
 
-    module: Any = plugin_profiles if plugin.kind == "profile" else plugin_datasets
-    record: dict[str, Any] | None = module.record_of(plugin.id)
+    if plugin.kind == "execution-profile" and version is not None:
+        return plugin_exec_profiles.record_at(plugin.id, version)
+    record: dict[str, Any] | None = plugin_install._copies_of(plugin.kind).record_of(plugin.id)
     return record
 
 
@@ -345,6 +349,10 @@ def _versions(plugin: names.Named) -> list[str]:
 
         dist = pm._distribution(plugin.package)
         return [] if dist is None else [dist.version]
+    if plugin.kind == "execution-profile":
+        from vector_trading.services import plugin_exec_profiles
+
+        return plugin_exec_profiles.versions_of(plugin.id)
     if plugin.kind != "page":
         record = _record(plugin)
         return [] if record is None else [str(record["version"])]
@@ -447,9 +455,10 @@ def title(kept: Kept) -> str:
 
 
 def about(kept: Kept) -> dict[str, Any] | None:
-    """``description``, ``changelog``, ``changes``, ``readme``, ``needs`` and ``recipe`` of
-    ``vt.plugins.entry.v1`` from a copy; ``None`` when the copy cannot be read any more. A copy that
-    was kept without the manifest knows neither of the last two."""
+    """``description``, ``changelog``, ``changes``, ``readme``, ``needs``, ``recipe`` and
+    ``execution_profile`` of ``vt.plugins.entry.v1`` from a copy; ``None`` when the copy cannot be
+    read any more. A copy that was kept without the manifest knows neither ``needs`` nor ``recipe``.
+    """
     read = _from_folder(kept.folder)
     try:
         text = readme.split(read(readme.README, README_BYTES))
@@ -471,6 +480,9 @@ def about(kept: Kept) -> dict[str, Any] | None:
             ],
         },
         **entry_facts.kept_facts(catalog_kind(plugin), read),
+        "execution_profile": entry_facts.stored_facts(
+            catalog_kind(plugin), plugin.id, kept.version
+        ),
     }  # fmt: skip
 
 

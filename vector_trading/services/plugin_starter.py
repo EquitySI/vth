@@ -7,11 +7,11 @@ ids it serves, its starter group or none, and one sentence. A chat harness also 
 manifest before the yes.
 
 ``sentence`` and ``refused`` give the one message of a missing connector, data source, market
-profile, algorithm or chat harness; what a home misses is read by ``plugin_needs``. ``review`` reads
-the catalog and the manifest of each plugin, and ``install`` installs what was reviewed, one after
-the other, through ``plugin_install``. Only ``vth plugins install`` and ``vth examples setup`` call
-the last two, after a person's yes; nothing here runs on its own.
-"""
+profile, algorithm, execution profile or chat harness; what a home misses is read by
+``plugin_needs``. ``review`` reads the catalog and the manifest of each plugin, and ``install``
+installs what was reviewed, one after the other, through ``plugin_install``. Only ``vth plugins
+install`` and ``vth examples setup`` call the last two, after a person's yes; nothing here runs on
+its own."""
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ WORDS: Final[Mapping[str, str]] = {
     "dataset": "data source",
     "profile": "market profile",
     "execution": "algorithm",
+    "execution-profile": "execution profile",
     "harness": "harness",
 }
 
@@ -114,8 +115,8 @@ def rows() -> tuple[Row, ...]:
 
 
 def serving(kind: str, item_id: str) -> Row | None:
-    """The plugin that serves the connector, data source, profile, algorithm or chat harness
-    ``item_id``."""
+    """The plugin that serves the connector, data source, market profile, algorithm, execution
+    profile or chat harness ``item_id``."""
     return next((row for row in rows() if row.kind == kind and item_id in row.provides), None)
 
 

@@ -115,7 +115,9 @@ def _resolve(row: Pinned) -> tuple[Item, CatalogVersion]:
             f"the catalog does not list commit {row.commit} for {row.id} {row.version}"
         )
     if item.entry.kind != "profile" and item.entry.kind not in PACKAGE_KINDS:
-        raise ConfigError(f"{row.id} is a {item.entry.label.lower()}, which no program includes")
+        label = item.entry.label.lower()
+        an = "an" if label[0] in "aeio" else "a"
+        raise ConfigError(f"{row.id} is {an} {label}, which no program includes")
     return item, chosen
 
 

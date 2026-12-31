@@ -2,13 +2,13 @@
 
 Every catalog row, then every other installed distribution that registers a group, checked in one
 new process when installed, then every installed profile and dataset (their install records, kind
-``profile`` or ``dataset``), with the catalog, the address or the folder it came from. Each item
-carries its version fields (``latest``, ``update_available``, ``pinned``, ``yanked``) from the local
-copy of the catalog only, so ``list`` sends nothing, and its identity (``owner``, ``slug``,
-``display``, CCR-37-14), ``tier`` and ``display_name`` (CCR-37-23). The tier of what is installed
-follows its recorded source (``names.is_official``); a row that is not installed has the tier of its
-owner. The seams (``_distribution``, ``_install_mode``, ``_check``) are looked up on
-``plugin_manager`` at call time, where the tests replace them.
+``profile``, ``execution-profile`` or ``dataset``), with the catalog, the address or the folder it
+came from. Each item carries its version fields (``latest``, ``update_available``, ``pinned``,
+``yanked``) from the local copy of the catalog only, so ``list`` sends nothing, and its identity
+(``owner``, ``slug``, ``display``, CCR-37-14), ``tier`` and ``display_name`` (CCR-37-23). The tier
+of what is installed follows its recorded source (``names.is_official``); a row that is not
+installed has the tier of its owner. The seams (``_distribution``, ``_install_mode``, ``_check``)
+are looked up on ``plugin_manager`` at call time, where the tests replace them.
 
 ``included`` says that a plugin came with the program: the bundle record names it at the installed
 version and commit (``plugin_bundle``, Spec 37 section 16.6). A frozen build lists those packages
@@ -193,7 +193,8 @@ def _copy_item(kind: str, record: dict[str, Any]) -> dict[str, Any] | None:
         source = {"kind": "folder", "path": str(source.get("path")), "editable": False}
     mark = lookup.official(owner, source)
     shown = source if isinstance(record.get("source"), dict) else None  # an older record names none
-    provides = record.get("market_id" if kind == "profile" else "dataset_id")
+    ids_of = {"profile": record.get("market_id"), "execution-profile": name}
+    provides = ids_of.get(kind, record.get("dataset_id"))
     return {
         "name": item_id, "kind": kind, "group": None, "package": None, "installed": True,
         "version": version, "source": shown, "status": "ok", "error": None,
@@ -210,12 +211,14 @@ def _copy_item(kind: str, record: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _copies() -> list[dict[str, Any]]:
-    """The items of the installed profiles, then datasets, each sorted by its record's file."""
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    """The items of the installed market profiles, execution profiles, then datasets, each sorted
+    by its record's file."""
+    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
 
     out: list[dict[str, Any]] = []
     for kind, records in (
         ("profile", plugin_profiles._records()),
+        ("execution-profile", plugin_exec_profiles.records()),
         ("dataset", plugin_datasets.records()),
     ):
         for record in records:
