@@ -60,7 +60,7 @@ WORDS: Final[Mapping[str, str]] = {
     "dataset": "data source",
     "profile": "market profile",
     "execution": "algorithm",
-    "harness": "chat harness",
+    "harness": "harness",
 }
 
 Notice = Callable[[str], None]

@@ -409,7 +409,6 @@ def test_har_r2_one_package_serves_a_name_and_no_other_harness_takes_a_turn(
         mock.patch.object(harnesses, "KNOWN_DRIVERS", core),
         mock.patch.object(plugin_starter, "rows", return_value=rows),
         mock.patch.object(plugin_starter, "listed", return_value=True),
-        mock.patch.dict(plugin_starter.WORDS, {"harness": "harness"}),
         mock.patch.object(harness_registry, "entry_points", return_value=entries),
         mock.patch.object(harness_registry, "source_problem", return_value=None),
         mock.patch.object(install_proof, "record_origin", return_value=None),

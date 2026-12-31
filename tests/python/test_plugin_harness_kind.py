@@ -423,5 +423,5 @@ def test_a_home_that_names_a_harness_of_the_list_needs_its_plugin(
     fine, said = plugin_needs.summary(settings)
     assert not fine and "missing kimnt93/pi (bot scout)" in said
     assert plugin_starter.sentence("harness", "pi") == (
-        "The chat harness 'pi' is in the plugin 'kimnt93/pi'. Run: vth plugins install kimnt93/pi"
+        "The harness 'pi' is in the plugin 'kimnt93/pi'. Run: vth plugins install kimnt93/pi"
     )
