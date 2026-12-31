@@ -1,0 +1,945 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "opencode",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "step_start",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p0"
+     }
+    },
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "Momentum "
+     }
+    },
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "Momentum is Giá đóng cửa   — xong"
+     }
+    },
+    {
+     "type": "step_finish",
+     "sessionID": "ses_1",
+     "part": {
+      "tokens": {
+       "input": 5,
+       "output": 6,
+       "reasoning": 1,
+       "cache": {
+        "read": 2,
+        "write": 0
+       }
+      },
+      "cost": 0.002
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "What is momentum?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 6,
+      "reasoning_tokens": 1,
+      "cache_read_tokens": 2,
+      "cache_write_tokens": 0,
+      "cost": 0.002
+     },
+     "status": "SUCCESS",
+     "model": "opencode/free-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "vendor/model-two",
+    "effort": "high",
+    "conversation_id": "ses_1",
+    "extra_words": [
+     "--title",
+     "made up"
+    ]
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    },
+    {
+     "type": "step_finish",
+     "sessionID": "ses_1",
+     "part": {
+      "tokens": {
+       "input": 5,
+       "output": 6,
+       "reasoning": 1,
+       "cache": {
+        "read": 2,
+        "write": 0
+       }
+      },
+      "cost": 0.002
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "vendor/model-two#high",
+    "--session",
+    "ses_1",
+    "--title",
+    "made up",
+    "--",
+    "And now?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 6,
+      "reasoning_tokens": 1,
+      "cache_read_tokens": 2,
+      "cache_write_tokens": 0,
+      "cost": 0.002
+     },
+     "status": "SUCCESS",
+     "model": "vendor/model-two"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "-x"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "opencode/free-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "model-not-offered",
+   "turn": {
+    "message": "Hi",
+    "model": "vendor/gone"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [],
+   "words": null,
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ModelNotOffered",
+    "message": "The model 'vendor/gone' is not offered by opencode. See the models it offers with: vth chat models opencode --refresh"
+   }
+  },
+  {
+   "name": "no-list",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/big-pickle",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "opencode/big-pickle"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "custom-provider",
+   "turn": {
+    "message": "Hi",
+    "model": "my-llm/local-one",
+    "effort": "low",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": true
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    },
+    {
+     "type": "step_finish",
+     "sessionID": "ses_1",
+     "part": {
+      "tokens": {
+       "input": 5,
+       "output": 6,
+       "reasoning": 1,
+       "cache": {
+        "read": 2,
+        "write": 0
+       }
+      },
+      "cost": 0.002
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--standalone",
+    "--model",
+    "my-llm/local-one#low",
+    "--",
+    "Hi"
+   ],
+   "environment": {
+    "OPENCODE_CONFIG_CONTENT": "{\"provider\": {\"my-llm\": {\"models\": {\"local-one\": {\"name\": \"local-one\"}}, \"name\": \"my-llm\", \"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"apiKey\": \"{env:VT_PROVIDER_API_KEY}\", \"baseURL\": \"https://llm.example.com/v1\"}}}}",
+    "VT_PROVIDER_API_KEY": "{key}"
+   },
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 6,
+      "reasoning_tokens": 1,
+      "cache_read_tokens": 2,
+      "cache_write_tokens": 0,
+      "cost": 0.002
+     },
+     "status": "SUCCESS",
+     "model": "my-llm/local-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "custom-provider-without-a-key",
+   "turn": {
+    "message": "Hi",
+    "model": "my-llm/local-one",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": false
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--standalone",
+    "--model",
+    "my-llm/local-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {
+    "OPENCODE_CONFIG_CONTENT": "{\"provider\": {\"my-llm\": {\"models\": {\"local-one\": {\"name\": \"local-one\"}}, \"name\": \"my-llm\", \"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"baseURL\": \"https://llm.example.com/v1\"}}}}"
+   },
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "my-llm/local-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "custom-provider-not-used",
+   "turn": {
+    "message": "Hi",
+    "model": "vendor/model-one",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": true
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "vendor/model-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "vendor/model-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "custom-provider-does-not-answer",
+   "turn": {
+    "message": "Hi",
+    "model": "my-llm/local-one",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": true
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "part"
+     }
+    },
+    {
+     "type": "retry",
+     "sessionID": "ses_1",
+     "error": {
+      "type": "connection_error",
+      "message": "refused"
+     }
+    },
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p2",
+      "type": "text",
+      "text": "never read"
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--standalone",
+    "--model",
+    "my-llm/local-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {
+    "OPENCODE_CONFIG_CONTENT": "{\"provider\": {\"my-llm\": {\"models\": {\"local-one\": {\"name\": \"local-one\"}}, \"name\": \"my-llm\", \"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"apiKey\": \"{env:VT_PROVIDER_API_KEY}\", \"baseURL\": \"https://llm.example.com/v1\"}}}}",
+    "VT_PROVIDER_API_KEY": "{key}"
+   },
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'opencode' failed: the provider 'my-llm' did not answer at its base URL (connection_error)"
+   }
+  },
+  {
+   "name": "key-in-the-reply",
+   "turn": {
+    "message": "Hi",
+    "model": "my-llm/local-one",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": true
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "The key is {key}."
+     }
+    },
+    {
+     "type": "step_finish",
+     "sessionID": "ses_1",
+     "part": {
+      "tokens": {
+       "input": 5,
+       "output": 6,
+       "reasoning": 1,
+       "cache": {
+        "read": 2,
+        "write": 0
+       }
+      },
+      "cost": 0.002
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--standalone",
+    "--model",
+    "my-llm/local-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {
+    "OPENCODE_CONFIG_CONTENT": "{\"provider\": {\"my-llm\": {\"models\": {\"local-one\": {\"name\": \"local-one\"}}, \"name\": \"my-llm\", \"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"apiKey\": \"{env:VT_PROVIDER_API_KEY}\", \"baseURL\": \"https://llm.example.com/v1\"}}}}",
+    "VT_PROVIDER_API_KEY": "{key}"
+   },
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "The key is [redacted]."
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "The key is [redacted].",
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 6,
+      "reasoning_tokens": 1,
+      "cache_read_tokens": 2,
+      "cache_write_tokens": 0,
+      "cost": 0.002
+     },
+     "status": "SUCCESS",
+     "model": "my-llm/local-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "key-in-the-errors",
+   "turn": {
+    "message": "Hi",
+    "model": "my-llm/local-one",
+    "provider": {
+     "name": "my-llm",
+     "base_url": "https://llm.example.com/v1",
+     "key": true
+    }
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [],
+   "errors": [
+    "Error: 401 for {key}"
+   ],
+   "exit_code": 1,
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--standalone",
+    "--model",
+    "my-llm/local-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {
+    "OPENCODE_CONFIG_CONTENT": "{\"provider\": {\"my-llm\": {\"models\": {\"local-one\": {\"name\": \"local-one\"}}, \"name\": \"my-llm\", \"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"apiKey\": \"{env:VT_PROVIDER_API_KEY}\", \"baseURL\": \"https://llm.example.com/v1\"}}}}",
+    "VT_PROVIDER_API_KEY": "{key}"
+   },
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'opencode' exited with code 1: Error: 401 for [redacted]"
+   }
+  },
+  {
+   "name": "pieces",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "delta": "One "
+     }
+    },
+    {
+     "type": "text_delta",
+     "delta": "answer"
+    },
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "."
+      }
+     }
+    },
+    {
+     "type": "end",
+     "usage": {
+      "total_tokens": 3
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One "
+    },
+    {
+     "event": "delta",
+     "text": "answer"
+    },
+    {
+     "event": "delta",
+     "text": "."
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "One answer.",
+     "usage": {
+      "total_tokens": 3
+     },
+     "status": "SUCCESS",
+     "model": "opencode/free-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "ok"
+     }
+    },
+    {
+     "type": "new-kind"
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "ses_1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "opencode/free-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "opencode/free-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "error-record",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "error",
+     "sessionID": "ses_1",
+     "error": {
+      "type": "auth",
+      "message": "Sign in first."
+     }
+    }
+   ],
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'opencode' exited with code 0: Sign in first."
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "vendor/model-one",
+    "opencode/free-one",
+    "vendor/model-two"
+   ],
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "ses_1",
+     "part": {
+      "id": "p1",
+      "type": "text",
+      "text": "part"
+     }
+    }
+   ],
+   "errors": [
+    "Error: no network"
+   ],
+   "exit_code": 1,
+   "words": [
+    "run",
+    "--format",
+    "json",
+    "--model",
+    "opencode/free-one",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'opencode' exited with code 1: Error: no network"
+   }
+  }
+ ]
+}

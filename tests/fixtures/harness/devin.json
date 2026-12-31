@@ -1,0 +1,446 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "devin",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    "Momentum is Giá đóng cửa - — xong",
+    "",
+    "The end."
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "What is momentum?"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum is Giá đóng cửa - — xong\n"
+    },
+    {
+     "event": "delta",
+     "text": "The end.\n"
+    },
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "Momentum is Giá đóng cửa - — xong\nThe end.",
+     "status": "SUCCESS",
+     "usage": null
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "devin-made-up",
+    "conversation_id": "sess-1",
+    "extra_words": [
+     "--quiet"
+    ]
+   },
+   "output": [
+    "ok"
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "devin-made-up",
+    "-r",
+    "sess-1",
+    "--quiet",
+    "--",
+    "And now?"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok\n"
+    },
+    {
+     "event": "result",
+     "conversation_id": "sess-1",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": null
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "output": [
+    "ok"
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "-x"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok\n"
+    },
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": null
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "conversation-in-a-line",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "Session ID: sess-42",
+    "ok"
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Session ID: sess-42\n"
+    },
+    {
+     "event": "delta",
+     "text": "ok\n"
+    },
+    {
+     "event": "result",
+     "conversation_id": "sess-42",
+     "response": "Session ID: sess-42\nok",
+     "status": "SUCCESS",
+     "usage": null
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "records",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "session_id": "sess-7",
+     "text": "One "
+    },
+    {
+     "type": "delta",
+     "delta": "answer"
+    },
+    {
+     "type": "part",
+     "part": {
+      "type": "text",
+      "text": "."
+     }
+    },
+    {
+     "type": "end",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 2
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One "
+    },
+    {
+     "event": "delta",
+     "text": "answer"
+    },
+    {
+     "event": "delta",
+     "text": "."
+    },
+    {
+     "event": "result",
+     "conversation_id": "sess-7",
+     "response": "One answer.",
+     "status": "SUCCESS",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 2
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "tokens-of-a-part",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "sessionID": "sess-8",
+     "text": "ok"
+    },
+    {
+     "type": "step",
+     "id": "prt_1",
+     "part": {
+      "type": "step",
+      "tokens": {
+       "input": 4,
+       "output": 6
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "sess-8",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "input_tokens": 4,
+      "output_tokens": 6,
+      "total_tokens": 10
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "error-record",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "text": "part"
+    },
+    {
+     "type": "error",
+     "error": {
+      "message": "The plan has ended."
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "The plan has ended."
+   }
+  },
+  {
+   "name": "asks-to-sign-in",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "How would you like to log in?",
+    "1) browser"
+   ],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Devin is not logged in. Run 'devin auth login' to authenticate."
+   }
+  },
+  {
+   "name": "not-signed-in",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "errors": [
+    "Error: Not logged in"
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Devin is not logged in. Run 'devin auth login' to authenticate."
+   }
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "status": "SUCCESS",
+     "usage": null
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "part"
+   ],
+   "errors": [
+    "Error: no credit left"
+   ],
+   "exit_code": 3,
+   "words": [
+    "-p",
+    "--respect-workspace-trust",
+    "false",
+    "--model",
+    "claude-sonnet-4",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": "{home}/.local/share/devin",
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part\n"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Devin CLI exited with code 3: Error: no credit left"
+   }
+  }
+ ]
+}

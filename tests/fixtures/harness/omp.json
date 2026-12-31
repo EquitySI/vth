@@ -1,0 +1,915 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "omp",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "Momentum "
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "is Giá đóng cửa   — xong"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Momentum is Giá đóng cửa   — xong"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    },
+    {
+     "type": "turn_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Momentum is Giá đóng cửa   — xong"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "What is momentum?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "vendor/made-up",
+    "effort": "high",
+    "conversation_id": "omp-1",
+    "extra_words": [
+     "--no-tools"
+    ]
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "ok"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "vendor/made-up",
+    "--thinking=high",
+    "--resume",
+    "omp-1",
+    "--no-tools",
+    "And now?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "ok",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "\n-x"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "ok",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "steps",
+   "turn": {
+    "message": "Look into it"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "thinking_end",
+      "content": "First the data."
+     }
+    },
+    {
+     "type": "tool_execution_start",
+     "toolCallId": "t1",
+     "toolName": "bash",
+     "args": {
+      "command": "vth data list"
+     }
+    },
+    {
+     "type": "tool_execution_end",
+     "toolCallId": "t1",
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "3 rows"
+       }
+      ]
+     }
+    },
+    {
+     "type": "tool_execution_start",
+     "toolCallId": "t2",
+     "toolName": "read",
+     "args": {
+      "path": "notes.md"
+     }
+    },
+    {
+     "type": "tool_execution_end",
+     "toolCallId": "t2",
+     "isError": true,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "no such file"
+       }
+      ]
+     }
+    },
+    {
+     "type": "tool_execution_start",
+     "toolCallId": "t3",
+     "toolName": "bash",
+     "args": {
+      "command": "vth chat send --bot risk-bot hello"
+     }
+    },
+    {
+     "type": "tool_execution_end",
+     "toolCallId": "t3",
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "fine"
+       }
+      ]
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "Done."
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Done."
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "More."
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Look into it"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "reasoning",
+     "key": "r:b05d72b86b22a6dd",
+     "text": "First the data."
+    },
+    {
+     "event": "tool",
+     "key": "t1",
+     "name": "bash",
+     "input": "vth data list",
+     "state": "running"
+    },
+    {
+     "event": "tool",
+     "key": "t1",
+     "state": "done",
+     "output": "3 rows"
+    },
+    {
+     "event": "tool",
+     "key": "t2",
+     "name": "read",
+     "input": "notes.md",
+     "state": "running"
+    },
+    {
+     "event": "tool",
+     "key": "t2",
+     "state": "failed",
+     "output": "no such file"
+    },
+    {
+     "event": "agent",
+     "key": "t3",
+     "name": "risk-bot",
+     "text": "vth chat send --bot risk-bot hello",
+     "state": "running"
+    },
+    {
+     "event": "agent",
+     "key": "t3",
+     "state": "done",
+     "output": "fine"
+    },
+    {
+     "event": "delta",
+     "text": "Done."
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "Done.",
+     "usage": {
+      "total_cost_usd": 0.002,
+      "input_tokens": 8,
+      "output_tokens": 4,
+      "cache_read_tokens": 2,
+      "cache_write_tokens": 0,
+      "total_tokens": 14
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "tries-again",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "auto_retry_start",
+     "errorMessage": "429 too many requests"
+    },
+    {
+     "type": "auto_retry_start",
+     "errorMessage": "429 too many requests"
+    },
+    {
+     "type": "auto_retry_end",
+     "success": true
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "ok"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "notice",
+     "key": "retry",
+     "message": "oh-my-pi got no answer from the model service and is trying again"
+    },
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "ok",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "result-record",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "result",
+     "result": {
+      "conversation_id": "omp-2",
+      "response": "Only here.",
+      "usage": {
+       "total_tokens": 3
+      },
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-2"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Only here."
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-2",
+     "response": "Only here.",
+     "usage": {
+      "total_tokens": 3
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "new-kind"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "ok"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "omp-1",
+     "response": "ok",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "ended-without-a-reply",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'omp' error: omp ended without a reply"
+   }
+  },
+  {
+   "name": "message-failed",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "part"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "part"
+       }
+      ],
+      "stopReason": "error",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      },
+      "errorMessage": "The service is overloaded."
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'omp' error: The service is overloaded."
+   }
+  },
+  {
+   "name": "gave-up",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "auto_retry_start",
+     "errorMessage": "500 server error"
+    },
+    {
+     "type": "auto_retry_end",
+     "success": false,
+     "finalError": "500 server error"
+    }
+   ],
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [
+    {
+     "event": "notice",
+     "key": "retry",
+     "message": "oh-my-pi got no answer from the model service and is trying again"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'omp' error: 500 server error"
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "omp-1"
+    },
+    {
+     "type": "notice",
+     "errorMessage": "no key is set"
+    }
+   ],
+   "errors": [
+    "Error: cannot start"
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "--mode",
+    "json",
+    "--model",
+    "gemini-2.5-flash",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "omp-1"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'omp' exited with code 1: Error: cannot start (no key is set)"
+   }
+  }
+ ]
+}

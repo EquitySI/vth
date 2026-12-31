@@ -1,0 +1,602 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "agy",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "Momentum "
+     }
+    },
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "is Giá đóng cửa   — xong",
+      "usage": {
+       "total_tokens": 7
+      }
+     }
+    },
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "Momentum is Giá đóng cửa   — xong",
+      "status": "SUCCESS",
+      "usage": {
+       "input_tokens": 4,
+       "output_tokens": 5
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "What is momentum?",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 4,
+      "output_tokens": 5
+     },
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "claude-opus-5-6",
+    "effort": "high",
+    "conversation_id": "conv-a1",
+    "extra_words": [
+     "--sandbox",
+     "off"
+    ]
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "ok"
+     }
+    },
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "ok",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "And now?",
+    "--model",
+    "claude-opus-5-6",
+    "--effort",
+    "high",
+    "--conversation",
+    "conv-a1",
+    "--output-format",
+    "stream-json",
+    "--sandbox",
+    "off"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "claude-opus-5-6"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "ok",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "\n-x",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "default-not-listed",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "other-one  Other",
+    "second-one  Second"
+   ],
+   "output": [
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "ok",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "other-one",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "other-one"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "no-list",
+   "turn": {
+    "message": "Hi",
+    "model": "named-by-hand"
+   },
+   "output": [
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "ok",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "named-by-hand",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "named-by-hand"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "model-not-offered",
+   "turn": {
+    "message": "Hi",
+    "model": "gone-model"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "ok",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": null,
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ModelNotOffered",
+    "message": "The model 'gone-model' is not offered by Antigravity. See the models it offers with: vth chat models agy --refresh"
+   }
+  },
+  {
+   "name": "result-only",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a1",
+      "response": "Only here.",
+      "status": "SUCCESS"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Only here."
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "Only here.",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "plain-json",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "conversation_id": "conv-a2",
+     "response": "Plain.",
+     "status": "SUCCESS",
+     "usage": {
+      "total_tokens": 2
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Plain."
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a2",
+     "response": "Plain.",
+     "usage": {
+      "total_tokens": 2
+     },
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "status-of-the-result",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "conv-a1"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "part"
+     }
+    },
+    {
+     "event": "result",
+     "result": {
+      "conversation_id": "conv-a3",
+      "response": "part",
+      "status": "PARTIAL"
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--conversation",
+    "conv-a1",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a3",
+     "response": "part",
+     "usage": null,
+     "status": "PARTIAL",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "ok"
+     }
+    },
+    {
+     "event": "new-kind"
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "conv-a1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS",
+     "model": "gemini-4-hydrogen-low"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "models": [
+    "gemini-4-hydrogen-high   Gemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)",
+    "claude-opus-5-6   Claude Opus 5.6"
+   ],
+   "output": [
+    {
+     "event": "step_update",
+     "step_update": {
+      "conversation_id": "conv-a1",
+      "text_delta": "part"
+     }
+    }
+   ],
+   "errors": [
+    "Error: quota used up"
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "gemini-4-hydrogen-low",
+    "--output-format",
+    "stream-json"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'agy' exited with code 1: Error: quota used up"
+   }
+  }
+ ]
+}

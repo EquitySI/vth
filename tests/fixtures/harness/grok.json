@@ -1,0 +1,448 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "grok",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    {
+     "type": "thought",
+     "data": "hidden"
+    },
+    {
+     "type": "text",
+     "data": "Momentum ",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "text",
+     "data": "is Giá đóng cửa   — xong",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1",
+     "stopReason": "stop",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "total_cost_usd": 0.01
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "What is momentum?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "g-1",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4,
+      "cost": 0.01
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "grok-made-up",
+    "effort": "high",
+    "conversation_id": "g-1",
+    "extra_words": [
+     "--no-color"
+    ]
+   },
+   "output": [
+    {
+     "type": "text",
+     "data": "ok",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1"
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "-m",
+    "grok-made-up",
+    "--reasoning-effort",
+    "high",
+    "--resume",
+    "g-1",
+    "--no-color",
+    "--",
+    "And now?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "g-1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "output": [
+    {
+     "type": "text",
+     "data": "ok",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1"
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "-x"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "g-1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "other-names",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "g-1"
+   },
+   "output": [
+    {
+     "type": "delta",
+     "text": "One "
+    },
+    {
+     "type": "text_delta",
+     "delta": "answer"
+    },
+    {
+     "type": "usage",
+     "usage": {
+      "input_tokens": 1
+     }
+    },
+    {
+     "type": "end",
+     "session_id": "g-2",
+     "usage": {
+      "output_tokens": 2
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--resume",
+    "g-1",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One "
+    },
+    {
+     "event": "delta",
+     "text": "answer"
+    },
+    {
+     "event": "result",
+     "conversation_id": "g-2",
+     "response": "One answer",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 2
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "text",
+     "data": "ok",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "new-kind"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1"
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "g-1",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "ended-as-cancelled",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "data": "part",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1",
+     "stopReason": "cancelled"
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "CancelledError",
+    "message": "Chat send was cancelled"
+   }
+  },
+  {
+   "name": "error-record",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "error",
+     "message": {
+      "type": "auth",
+      "message": "Sign in first."
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'grok' exited with code 0: Sign in first."
+   }
+  },
+  {
+   "name": "error-in-the-end",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "data": "part",
+     "sessionId": "g-1"
+    },
+    {
+     "type": "end",
+     "sessionId": "g-1",
+     "error": "The limit is reached."
+    }
+   ],
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'grok' exited with code 0: The limit is reached."
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "text",
+     "data": "part",
+     "sessionId": "g-1"
+    }
+   ],
+   "errors": [
+    "Error: no network"
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "--output-format",
+    "streaming-json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'grok' exited with code 1: Error: no network"
+   }
+  }
+ ]
+}
