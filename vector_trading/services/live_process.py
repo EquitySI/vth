@@ -254,6 +254,8 @@ def run(
             if name == "stopped":
                 log.info("%s stopped: %s (%s)", payload["session"], stop["code"], stop["cause"])
                 end(stop)  # still under the runner lock, so no other session is in between
+            elif name == "unseen":
+                log.info("%s", payload["unseen"])
             elif name == "bar":
                 log.info("bar %s %s %s", bar["at"], bar["state"], bar["reason"] or "")
             else:

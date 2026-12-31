@@ -297,6 +297,14 @@ export const trading: Readonly<Record<string, string>> = {
   "The venue needs a sign-in": "Venue cần đăng nhập",
   "An order is not settled yet": "Một lệnh chưa rõ kết quả",
   "The price stream is not there": "Không có luồng giá",
+  "No bar of '{}' came for {n} intervals: nothing follows it. Run 'vth data follow {}' and keep vth serve running.":
+    "'{1}' không có bar mới trong {2} chu kỳ: chưa ai theo dõi dataset này. Chạy 'vth data follow {3}' và giữ vth serve luôn chạy.",
+  "No bar of '{}' came for {n} intervals: no vth serve runs, so its feed does not either. Start vth serve; the feed then goes on by itself.":
+    "'{1}' không có bar mới trong {2} chu kỳ: vth serve không chạy nên luồng dữ liệu cũng dừng. Hãy chạy vth serve; luồng sẽ tự chạy tiếp.",
+  "No bar of '{}' came for {n} intervals: its feed gets no data now and tries again by itself. Check the network of this PC; 'vth data follow --list' shows the last error.":
+    "'{1}' không có bar mới trong {2} chu kỳ: luồng dữ liệu chưa nhận được gì và đang tự thử lại. Hãy kiểm tra mạng của PC này; 'vth data follow --list' cho biết lỗi gần nhất.",
+  "No bar of '{}' came for {n} intervals: the follow list cannot be read. See 'vth data follow --list'.":
+    "'{1}' không có bar mới trong {2} chu kỳ: không đọc được danh sách theo dõi. Xem 'vth data follow --list'.",
   "The session starts again": "Phiên đang được chạy lại",
   "Nothing starts it again: start it when the reason is gone.": "Không có gì chạy lại phiên này: hãy tự bắt đầu lại khi lý do đã hết.",
   "Came back {n} time": "Đã trở lại {} lần",

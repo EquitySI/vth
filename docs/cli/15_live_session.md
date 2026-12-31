@@ -112,9 +112,10 @@ follow btc_1h`. The session runs and waits for bars.
 under a service manager of your own. A bot cannot use it.
 
 **The log.** A session in a process of its own writes `<connector>.<account>.live.log` in the `connectors`
-folder of the vth home, readable by you only: when it started, its bars, and why it ended. It is at most 1 MB,
-with one older file beside it. The process gets the variables that say where the vth home is, those that
-restrict the venues (`VT_DEMO_ONLY`) and `VT_CONNECTORS_*`, and no other `VT_` variable of your shell.
+folder of the vth home, readable by you only: when it started, its bars, the bars that closed while its
+process was away (section 7), and why it ended. It is at most 1 MB, with one older file beside it. The
+process gets the variables that say where the vth home is, those that restrict the venues (`VT_DEMO_ONLY`)
+and `VT_CONNECTORS_*`, and no other `VT_` variable of your shell.
 
 With `--ndjson` the events are `start` and `result` with the document of section 5. With `--foreground`
 there are more between them: `session` when it waits for its first bar, `bar` twice for a decided bar
@@ -203,7 +204,7 @@ A session that lost the venue, its sign-in or its process goes on by itself. Mea
 | `VENUE` | The venue does not answer, or answers with an amount that is no number. The account is read again after 5, 10, 20 s and so on, at most 300 s, or as long as the venue asks for, at most 900 s. | Nothing. After 24 hours without a good answer the session ends. |
 | `SIGN_IN` | The sign-in ended, or the venue refused it. The venue is not asked for anything. | Run `vth connectors auth`. The session sees the new sign-in and goes on. It waits as long as it takes. |
 | `SETTLING` | An order has no known result: the venue gave no answer, or the bar was cut off. The session asks the venue what became of it, by reading only. | Nothing. It takes about 100 s when the venue answers. |
-| `FEED` | No bar came for three intervals, and nothing follows the dataset. | Run `vth data follow` and keep `vth serve` running. |
+| `FEED` | No bar came for three intervals, and the feed of the dataset gets no data. | The message says which: run `vth data follow`; start `vth serve`; or check the network of this PC, `vth data follow --list` shows the last error. A feed that lost the network goes on by itself. |
 | `RESTART` | The process of the session is gone, after a crash or a restart of the PC. | Keep `vth serve` running: it starts the session again (section 7). The message says when no server runs, and names the command that starts the session by hand. |
 
 - Only reads are repeated, and only before a bar is decided. **An order is never sent a second time.**
@@ -211,7 +212,9 @@ A session that lost the venue, its sign-in or its process goes on by itself. Mea
   are skipped, and so is a bar that closed without a sign-in.
 - When an order got no answer, the rest of that bar's orders is dropped. The next bar starts from the positions
   that the account really has.
-- A night or a weekend without bars is no wait while the dataset is followed.
+- A night or a weekend without bars is no wait while the dataset is followed and its source answers.
+- A network that is away is one wait, however often the feed is tried again: one alert after 5 minutes, and one when it
+  is back.
 
 ## 7. After a crash or a restart, and what ends a session
 
@@ -223,7 +226,13 @@ crash. vth adds nothing to the start of your PC: start `vth serve` there yoursel
 - It is the same session: the same account, alpha, parameters and limits. Every check of a start is made again.
 - An order without an answer is settled first (section 6). It is **never sent a second time**, and the rest of
   that bar's orders is dropped.
-- A bar that closed meanwhile is not decided. The next one is.
+- A bar that closed meanwhile is not decided. The next one is. `counts.skipped` goes up by the number of these bars,
+  and the log names them:
+
+```text
+bars 2026-12-30T19:10:00Z to 2026-12-30T19:12:00Z skipped 3 bars closed while the process of the session was away
+```
+
 - `live stop` holds: a session that you stopped, that was halted or that ended for one of the reasons below
   does not come back. Neither does one with `--foreground`.
 - Stopping `vth serve` leaves the sessions running.

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from collections.abc import Iterator
@@ -99,12 +100,35 @@ def test_a_live_feed_survives_a_failed_poll_but_not_five(
     downloads.run_download(settings, body, http=Answers().http())
     down = Http(httpx.MockTransport(lambda r: httpx.Response(503)), sleep=lambda s: None)
     messages: list[str] = []
-    with pytest.raises(DataError):
+    told: list[str | None] = []
+    with pytest.raises(DataError) as last:
         downloads.run_live(
             settings, "vn", _core.CancelToken(), lambda n, d: None, log=messages.append,
-            http=down, max_polls=50, sleep=lambda s: None,
+            http=down, max_polls=50, sleep=lambda s: None, answered=told.append,
         )  # fmt: skip
     assert sum("live update failed" in m for m in messages) == 5
+    assert len(told) == 5 and told[-1] == str(last.value) != ""  # each poll, in the words of it
+
+
+def test_a_feed_tells_after_each_poll_whether_its_source_answered(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the bars come and the question for the prices fails."""
+    synthetic(settings, "feed", days_ago=3)
+    told: list[str | None] = []
+    real, polls = downloads.quotes, itertools.count(1)
+
+    def quotes(*args: Any) -> Any:
+        if next(polls) == 2:
+            raise DataError("no prices now")
+        return real(*args)
+
+    monkeypatch.setattr(downloads, "quotes", quotes)
+    downloads.run_live(
+        settings, "feed", _core.CancelToken(), lambda n, d: None,
+        max_polls=3, sleep=lambda s: None, answered=told.append,
+    )  # fmt: skip
+    assert told == [None, "no prices now", None]
 
 
 def test_a_feed_waits_as_long_as_its_source_asks(
@@ -157,7 +181,7 @@ def test_a_server_starts_the_feed_of_a_followed_dataset_and_of_no_other(tmp_path
     with TestClient(app) as client:
         until(lambda: live("wanted"))
         assert not live("other")
-        assert follows.listing(home)["items"][0]["state"] == "running"
+        until(lambda: follows.listing(home)["items"][0]["state"] == "running")  # it answered
         # a person stops the feed: the supervisor does not start it again
         client.delete("/api/v1/datasets/wanted/live")
         until(lambda: follows.followed(home) == [])
@@ -428,12 +452,32 @@ def test_a_pushed_feed_loads_what_it_missed_before_every_connection(
     monkeypatch.setattr(downloads, "run_download", counted)
     monkeypatch.setattr(pushing, "stream", broken)
     slept: list[float] = []
+    told: list[str | None] = []
     before = ohlcv.catalog(settings)["rows"]
     with pytest.raises(StreamError):
         downloads.run_live(
             settings, "gap1m", Cancel(10_000), lambda kind, payload: None,
-            http=Answers(bars=three_minutes).http(), sleep=slept.append,
+            http=Answers(bars=three_minutes).http(), sleep=slept.append, answered=told.append,
         )  # fmt: skip
+    assert told == [None] * 5  # each load was answered, whatever the link did after it
     assert order == ["load", "connect"] * 5
     assert sum(slept) >= 4 * 14  # history is asked for no faster than a poll
     assert ohlcv.catalog(settings)["rows"] == before  # the same bars again add nothing
+
+
+def test_a_pushed_feed_whose_load_fails_says_so(
+    settings: Settings, pushing: type[PushingVendor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    minutes(settings, "gap1m", "FPT")
+
+    def down(*args: Any, **kwargs: Any) -> Any:
+        raise DataError("no route to the vendor")
+
+    monkeypatch.setattr(downloads, "run_download", down)
+    told: list[str | None] = []
+    with pytest.raises(DataError):
+        downloads.run_live(
+            settings, "gap1m", Cancel(10_000), lambda kind, payload: None,
+            sleep=lambda s: None, answered=told.append,
+        )  # fmt: skip
+    assert told == ["no route to the vendor"] * 5

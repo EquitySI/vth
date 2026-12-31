@@ -616,8 +616,8 @@ $ vth data follow --list --json
 
 | `state` | Meaning |
 |---|---|
-| `running` | Its feed runs. |
-| `starting` | The server starts its feed within a second. |
+| `running` | Its feed runs, and its source answered the last question. |
+| `starting` | The server starts its feed within a second, or the feed has no answer of its source: none yet, or the last question failed (`error`). It tries again by itself. |
 | `waiting` | The feed ended (`error`); it starts again at `next_try`: after 15 s, then twice as long each time, up to 5 min. |
 | `missing` | The dataset is not downloaded. |
 | `stopped` | No `vth serve` runs on this home (`running` is false), so no new bars arrive. |

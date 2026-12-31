@@ -36,7 +36,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -58,9 +58,10 @@ from vector_trading.connectors.errors import (
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.send_journal import Reservation
 from vector_trading.connectors.service import AccountRef
-from vector_trading.errors import ConfigError
+from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
 from vector_trading.services import (
+    downloads,
     follows,
     live,
     live_choice,
@@ -69,6 +70,7 @@ from vector_trading.services import (
     live_wait,
     paper,
 )
+from vector_trading.services.jobs import TERMINAL, Job, JobManager
 from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_session_base import EMPTY, Files, Options, Plan
 from vector_trading.services.live_wait import Call
@@ -168,6 +170,7 @@ class Book:
     calls: Counter[str] = field(default_factory=Counter)
     said: tuple[Any, ...] = ()  # what the state file says, and of which bar
     shown: int = -1
+    skipped: int = 0  # the number of skipped bars in the state file
     now: float = START
     start: int = 0
 
@@ -448,7 +451,15 @@ class World:
             monotonic=self.monotonic,
             sleep=self.sleep,
             comeback=comeback,
+            emit=self.emit,
         )
+
+    def emit(self, name: str, payload: Mapping[str, Any]) -> None:
+        """What the log of the process gets: here only the line of the bars that nobody saw."""
+        if self.dead:
+            raise Died
+        if name == "unseen":
+            self.note("unseen", said=payload["unseen"])
 
     def play(self, starts: int = 12) -> World:
         """Start the session, and again each time its process died."""
@@ -602,6 +613,8 @@ class Feed(paper.DatasetFeed):
 
 #: Which class serves an account: the real answer, looked up once and not at every look.
 resolved = functools.cache(registry.resolve_account)
+#: Who served the classes that ``resolved`` holds: another file on this worker serves its own.
+served: list[Any] = [None]
 url_problem = functools.cache(demo_guard._url_problem)
 
 
@@ -637,6 +650,9 @@ def ports_of(world: World) -> Iterator[None]:
             if said != world.book.said or number != world.book.shown:
                 world.note("state", number, said=said)
             world.book.said, world.book.shown = said, number
+            if (skipped := state["counts"]["skipped"]) != world.book.skipped:
+                world.note("skipped", said=skipped)
+                world.book.skipped = skipped
 
     def write_line(self: Journal, event: Mapping[str, Any]) -> dict[str, Any]:
         with world.port("line") as what:
@@ -672,6 +688,9 @@ def ports_of(world: World) -> Iterator[None]:
         (registry, "resolve_account", resolved),
         (demo_guard, "_url_problem", url_problem),
     ]
+    if served[0] is not registry._entry_points:
+        served[0] = registry._entry_points
+        resolved.cache_clear()
     before = [getattr(owner, name) for owner, name, _ in patches]
     for owner, name, value in patches:
         setattr(owner, name, value)
@@ -690,6 +709,138 @@ def played(story: Story, *, killed: bool = False) -> Iterator[World]:
         yield World(story, home, killed=killed).play()
     finally:
         shutil.rmtree(home, ignore_errors=True)
+
+
+# -- the feed of a dataset, as ``vth serve`` keeps it ----------------------------------------------
+
+
+class Feeds:
+    """One ``vth serve`` that keeps the followed datasets current, on the clock of the test.
+
+    The supervisor, the job of ``start_feed`` and the loop of ``run_live`` are the real ones. The source
+    is scripted: ``reached(at)`` says whether it answers a question that is asked at that time, a question
+    without an answer fails after ``fails`` seconds, and an answer calls ``write(at)``, which puts the
+    bars that closed by then into the dataset. The job has its own thread, which runs only while the
+    test stands still in :meth:`tick`, up to its next wait.
+    """
+
+    def __init__(
+        self,
+        settings: Any,
+        clock: Callable[[], datetime],
+        reached: Callable[[datetime], bool],
+        write: Callable[[datetime], None] = lambda at: None,
+        *,
+        fails: float = 6.6,
+        pushed: bool = False,
+    ) -> None:
+        from vector_trading.server.routes import sources  # it brings the web framework
+
+        self.clock, self.reached, self.write, self.fails = clock, reached, write, fails
+        self.pushed = pushed
+        #: Every question to the source, by the time of its end: whether it was answered.
+        self.asked: list[tuple[datetime, bool]] = []
+        #: Every job of the feed, by the time it began.
+        self.jobs: list[tuple[datetime, Job]] = []
+        self.at = self.due = clock()
+        self.over = False
+        self._go, self._still = threading.Semaphore(0), threading.Semaphore(0)
+        self._context = SimpleNamespace(
+            settings=settings, jobs=JobManager(), make_http=lambda *parts: None,
+            live={}, live_lock=threading.Lock(),
+        )  # fmt: skip
+        self._start_feed = sources.start_feed
+        self.supervisor = follows.FollowSupervisor(
+            settings, self._start, clock=lambda: clock().timestamp(), now=clock
+        )
+
+    # -- the job, on its thread --
+
+    def wait(self, seconds: float) -> None:
+        """The job waits that long: the test goes on meanwhile."""
+        if not self.over:
+            self.due = self.at + timedelta(seconds=seconds)
+            self._still.release()
+            self._go.acquire()
+
+    def question(self, *parts: Any, **named: Any) -> None:
+        """One download of the newest bars."""
+        answered = self.reached(self.at)
+        if not answered:
+            self.wait(self.fails)
+        self.asked.append((self.at, answered))
+        if not answered:
+            raise DataError("the source could not be reached.")
+        self.write(self.at)
+
+    def stream(self, market: Any, symbols: Any, interval: str, cancel: Any) -> Iterator[Any]:
+        """A push that says nothing, as at night, until its network is gone."""
+        while self.reached(self.at):
+            cancel.check()
+            self.wait(1.0)
+            yield []
+        raise DataError("the link broke.")
+
+    # -- the server, on the thread of the test --
+
+    def _start(self, dataset: str) -> Job:
+        self.at = self.clock()
+        job: Job = self._start_feed(self._context, dataset)
+        self.jobs.append((self.at, job))
+        self._stand(job)
+        return job
+
+    def _stand(self, job: Job) -> None:
+        """Until the job waits or is over."""
+        while not self._still.acquire(timeout=0.001):
+            if job.state in TERMINAL:
+                return
+
+    def tick(self) -> None:
+        """The job goes on up to now, then the supervisor looks once. A server that ended does not."""
+        if self.over:
+            return
+        if self.jobs and (job := self.jobs[-1][1]).state not in TERMINAL:
+            while job.state not in TERMINAL and self.due <= self.clock():
+                self.at = self.due
+                self._go.release()
+                self._stand(job)
+        self.supervisor.tick()
+
+    def stop(self) -> None:
+        """The server ends, and so does its job."""
+        self.over = True
+        self.supervisor.stop()
+        self._go.release()
+        self._context.jobs.shutdown()
+
+    @contextmanager
+    def serving(self) -> Iterator[Feeds]:
+        """Put the scripted source where the job reaches for one."""
+        recipe = {"source": "scripted", "market": "spot", "symbols": ["BTCUSDT"], "interval": "1m"}
+        source = SimpleNamespace(streams=True, market=lambda name: None, stream=self.stream)
+        empty = downloads.pl.DataFrame({"symbol": [], "datetime": []})
+        run = functools.partial(downloads.run_live, sleep=self.wait)
+        patches: list[tuple[str, Any]] = [
+            ("check_live", lambda *parts: recipe if self.pushed else {**recipe, "legs": [recipe]}),
+            ("get_source", lambda *parts: source),
+            ("refresh_body", lambda *parts: {}),
+            ("run_download", self.question),
+            ("quotes", lambda *parts: []),
+            ("_poll_seconds", lambda *parts: 15.0),
+            ("_keys", lambda *parts: empty),
+            ("time", SimpleNamespace(monotonic=lambda: self.at.timestamp())),
+            ("run_live", run),
+        ]
+        before = [getattr(downloads, name) for name, _ in patches]
+        for name, value in patches:
+            setattr(downloads, name, value)
+        try:
+            yield self
+        finally:
+            self.stop()
+            for (name, _), value in zip(patches, before, strict=True):
+                setattr(downloads, name, value)
 
 
 # -- the recorded runs -----------------------------------------------------------------------------
