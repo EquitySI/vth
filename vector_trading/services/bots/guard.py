@@ -75,9 +75,9 @@ _RESERVED_NON_FATHER: Final = frozenset(
         *(f"lpt{i}" for i in range(1, 10)),
     }
 )
-_KNOWN_HARNESSES: Final = frozenset(
-    {"agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen"}
-)
+#: The form of a harness name. Whether something serves it is not asked here: a bot whose harness
+#: plugin is not installed is read and kept.
+_HARNESS_NAME: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,63}", re.ASCII)
 _TOP_LEVEL_FIELDS: Final = frozenset(
     {
         "schema",
@@ -204,7 +204,7 @@ def _valid_bot_payload(bot_id: str, payload: dict[str, Any]) -> str | None:
     if not isinstance(harness, dict) or set(harness) != _HARNESS_FIELDS:
         return None
     h_name = harness.get("name")
-    if h_name is not None and (not isinstance(h_name, str) or h_name not in _KNOWN_HARNESSES):
+    if h_name is not None and (not isinstance(h_name, str) or not _HARNESS_NAME.fullmatch(h_name)):
         return None
     h_model = harness.get("model")
     if h_model is not None and (

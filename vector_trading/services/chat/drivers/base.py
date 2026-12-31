@@ -427,10 +427,16 @@ class Driver(ABC):
                 return known[0]
         if not ask:
             return None
-        ids = fetch_model_ids(binary_path, stop)
+        ids = self._ask_model_ids(binary_path, stop)
         with _LIVE_LOCK:
             _LIVE_IDS[key] = (ids, now)
         return ids
+
+    def _ask_model_ids(
+        self, binary_path: str, stop: Callable[[], bool] | None = None
+    ) -> list[str] | None:
+        """The ids the program lists now, or None when it gives no list."""
+        return fetch_model_ids(binary_path, stop)
 
     def at_home(self, home: Path | None) -> Driver:
         """This driver for a harness whose settings folder is ``home`` (Spec 29 section 3 rule 6).

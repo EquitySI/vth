@@ -160,6 +160,7 @@ def set_harness_provider(
 
     A harness whose driver does not accept a provider is ``CONFIG_ERROR``; nothing is written.
     """
+    from vector_trading.services.chat import harness_registry
     from vector_trading.services.chat.harnesses import (
         KNOWN_DRIVERS,
         HarnessConfig,
@@ -169,13 +170,23 @@ def set_harness_provider(
     )
 
     if not get_driver(harness).accepts_provider:
-        takers = sorted(n for n, d in KNOWN_DRIVERS.items() if d.accepts_provider)
+        names = {*KNOWN_DRIVERS, *harness_registry.installed_names()}
+        takers = sorted(n for n in names if _takes_provider(n))
         raise ConfigError(f"harness '{harness}' takes no custom provider; {', '.join(takers)} does")
     cfg = load_config(config_path)
     h_cfg = cfg.harnesses.get(harness, HarnessConfig())
     h_cfg.custom_provider = updated_provider(h_cfg.custom_provider, name, url, key_secret)
     cfg.harnesses[harness] = h_cfg
     save_config(config_path, cfg)
+
+
+def _takes_provider(harness: str) -> bool:
+    from vector_trading.services.chat.harnesses import get_driver
+
+    try:
+        return get_driver(harness).accepts_provider
+    except ConfigError:  # a package that does not run
+        return False
 
 
 def updated_provider(

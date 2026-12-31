@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.services.bots.audit import BotAudit
-from vector_trading.services.bots.guard import FIX_CONFIRM, FIX_FORBIDDEN
+from vector_trading.services.bots.guard import _HARNESS_NAME, FIX_CONFIRM, FIX_FORBIDDEN
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS, get_db_path
@@ -111,12 +111,25 @@ def test_guard_module_imports_nothing_heavy() -> None:
             assert node.module in allowed_vt
 
 
-def test_guard_knows_every_registered_harness() -> None:
-    """The guard keeps its own copy of the harness ids, so a new driver must be added to it."""
-    from vector_trading.services.bots.guard import _KNOWN_HARNESSES
+def test_guard_takes_the_form_of_a_harness_name_and_no_other(tmp_path: Path) -> None:
+    """A harness may come from a plugin, so the guard keeps no list: a bot whose harness is not
+    installed is read. A name with a path or a space in it is a damaged bot."""
+    home, store = _setup_home(tmp_path)
+    store.create("scout", name="Scout", platform_access="read", harness="pi")
+    file = bots_root(home) / "scout" / "bot.json"
+    stored = json.loads(file.read_text(encoding="utf-8"))
 
-    assert set(_KNOWN_HARNESSES) == set(KNOWN_DRIVERS)
-    assert "pi" in _KNOWN_HARNESSES
+    def read_with(name: str) -> int:
+        stored["harness"]["name"] = name
+        file.write_text(json.dumps(stored), encoding="utf-8")
+        return _run_pbt("bots", "show", "scout", "--json", home=home, bot_id="scout").returncode
+
+    for name in ("not-installed-1", "0", "a" * 64):
+        assert read_with(name) == 0, name
+    for name in ("../pi", "/opt/pi", "pi agent", "pi\n", "-pi", "Pi", "", "a" * 65):
+        assert read_with(name) == 1, name
+    for name in KNOWN_DRIVERS:
+        assert _HARNESS_NAME.fullmatch(name), name
 
 
 def test_a_pi_bots_process_is_not_refused_as_an_unknown_bot(tmp_path: Path) -> None:

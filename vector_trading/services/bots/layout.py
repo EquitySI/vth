@@ -20,7 +20,7 @@ import contextlib
 import logging
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -81,7 +81,19 @@ MAX_AGENT_BYTES: Final = 64 * 1024
 
 _BOM: Final = "﻿"
 _STEP_ORDER: Final = ("agent", "soul", "memory", "skills", "copies")
-_COPY_FILES: Final = ("CLAUDE.md", "QWEN.md")
+
+
+class _CopyFiles:
+    """The instruction files that are copies of ``AGENTS.md``: those the harnesses here declare. A
+    file of a harness whose plugin is not installed is not among them, so it is left as it is."""
+
+    def __iter__(self) -> Iterator[str]:
+        from vector_trading.services.chat.harness_registry import instruction_files
+
+        return iter(instruction_files())
+
+
+_COPY_FILES: Final = _CopyFiles()
 
 Direction = Literal["migrate", "rollback"]
 
@@ -346,7 +358,7 @@ def _step_skills(ctx: _Context) -> _Outcome:
 
 def _step_copies(ctx: _Context) -> _Outcome:
     stale: list[str] = []
-    for name in ("CLAUDE.md", "QWEN.md"):
+    for name in _COPY_FILES:
         path = ctx.bdir / name
         info = lstat_or_none(path)
         if info is None or is_link_or_junction(path) or not stat.S_ISREG(info.st_mode):

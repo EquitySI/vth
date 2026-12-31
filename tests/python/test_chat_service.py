@@ -421,7 +421,7 @@ def test_turn_message_is_rebuilt_from_vth_sentences(
         b'{"claude": {"ok": "yes", "at": "2026-11-30T00:00:00Z", "code": null, "message": null}}',
         b'{"claude": {"ok": true, "at": "yesterday", "code": null, "message": null}}',
         b'{"claude": {"ok": true, "at": "2026-11-30T00:00:00Z", "code": 7, "message": null}}',
-        b'{"nosuch": {"ok": true, "at": "2026-11-30T00:00:00Z", "code": null, "message": null}}',
+        b'{"no such": {"ok": true, "at": "2026-11-30T00:00:00Z", "code": null, "message": null}}',
         b'{"claude": {"ok": true, "at": "2026-11-30T00:00:00Z", "message": null}}',
         b" " * (2 * 1024 * 1024),
         b"[" * 200_000,
@@ -440,6 +440,21 @@ def test_a_bad_status_file_reads_as_empty_and_is_rewritten(tmp_path: Path, conte
 
     assert record_turn(tmp_path, "claude", True, None, None)
     assert set(json.loads(_status_file(tmp_path).read_text(encoding="utf-8"))) == {"claude"}
+
+
+def test_a_turn_of_a_harness_that_is_not_here_is_skipped_and_kept(tmp_path: Path) -> None:
+    """Its plugin is not installed: the other turns are still true, and its own is not thrown away
+    (Spec 29 section 10)."""
+    turn = {"ok": True, "at": "2026-11-30T00:00:00Z", "code": None, "message": None}
+    _status_file(tmp_path).parent.mkdir(parents=True)
+    _status_file(tmp_path).write_text(json.dumps({"nosuch": turn, "codex": turn}), encoding="utf-8")
+
+    assert set(load_turns(tmp_path)) == {"codex"}
+    assert record_turn(tmp_path, "claude", True, None, None)
+    assert set(load_turns(tmp_path)) == {"codex", "claude"}
+    stored = json.loads(_status_file(tmp_path).read_text(encoding="utf-8"))
+    assert set(stored) == {"nosuch", "codex", "claude"}
+    assert stored["nosuch"] == turn
 
 
 def test_a_hand_edited_message_reads_as_null(tmp_path: Path) -> None:
