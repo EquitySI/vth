@@ -4,9 +4,9 @@
 |---|---|
 | **Status** | Ready. Living checklist: tick a box in the change that completes it. |
 | **Milestone** | M3 (CLI & services), M4 (Web UI & Desktop), M5 (TUI) |
-| **Decisions** | [D-74](24_DECISIONS_AND_OPEN_QUESTIONS.md) (chat with agent CLIs through `vth chat`), [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface) |
+| **Decisions** | [D-74](24_DECISIONS_AND_OPEN_QUESTIONS.md) (chat with agent CLIs through `vth chat`), [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-157](24_DECISIONS_AND_OPEN_QUESTIONS.md) (a harness can be a plugin) |
 | **Code** | `vector_trading/services/chat/`, `vector_trading/cli/commands/chat.py`, `web/src/pages/Chat.tsx`, `apps/tui/src/` |
-| **Related** | [28 CLI as core interface](28_CLI_CORE_AND_CLIENTS.md), [13 CLI](13_CLI.md), [19 Coding rules](19_CODING_RULES.md) |
+| **Related** | [28 CLI as core interface](28_CLI_CORE_AND_CLIENTS.md), [13 CLI](13_CLI.md), [19 Coding rules](19_CODING_RULES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) (the kind `harness`) |
 
 ---
 
@@ -48,6 +48,10 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `qwen` | `qwen` | Implemented | Print mode (`qwen -p "<text>" [--model <m>] [--resume <id>] --output-format stream-json --include-partial-messages`) |
 
 ---
+
+These nine drivers are in the core. A harness can also be a **plugin** (section 10): the core has one
+contract and one runner for it, and a plugin of one of these names takes the name over once its install
+is proved. Until such a plugin is installed the nine serve their names as this spec describes.
 
 ### 2.1 Antigravity Protocol (`agy`)
 
@@ -385,7 +389,10 @@ A turn names its harness when the person gives `--harness`, the schedule has one
 When nothing names a harness, `default_harness` (`services/chat/default_harness.py`) chooses the first that is **ready** (enabled, and its program found on this computer) in this fixed order:
 
 1. the saved chat default, `default_harness` in `harnesses.json`;
-2. the known drivers: `agy`, `claude`, `codex`, `devin`, `grok`, `omp`, `opencode`, `pi`, `qwen`.
+2. the known drivers: `agy`, `claude`, `codex`, `devin`, `grok`, `omp`, `opencode`, `pi`, `qwen`;
+3. the other installed harness plugins, by name.
+
+A saved default whose plugin is not installed is not skipped: it is the answer, and its send names the plugin to install (section 10.5).
 
 A disabled harness is skipped, also when it is the saved default. With none ready the harness is the saved default, else `agy`, and the send fails as if it was named: `Harness 'agy' is not installed or detected. Set path with: vth chat harnesses set agy --path <PATH>`, or for a disabled one `... Enable it with: vth chat harnesses set agy --enable`.
 
@@ -426,12 +433,12 @@ Which turns are recorded:
 - `Failed to start harness '<h>'`
 - for `devin` only: `Devin CLI exited with code <n>` and `Devin is not logged in. Run 'devin auth login' to authenticate.`
 
-The error's text only chooses the sentence: it must start with the sentence for the current harness id, followed by `:` or the end of the text (the login sentence must match exactly, and `Failed to start harness` must name the harness's resolved path). No other character is copied, so a CLI text that imitates a sentence of another harness, or carries a longer number, stores `null`. A message is at most 200 characters. The error code is always kept.
+The error's text only chooses the sentence: it must start with the sentence for the current harness id, followed by `:` or the end of the text (the login sentence must match exactly, and `Failed to start harness` must name the harness's resolved path). No other character is copied, so a CLI text that imitates a sentence of another harness, or carries a longer number, stores `null`. A message is at most 200 characters. The error code is always kept. A harness plugin may declare more fixed sentences (section 10.4); they are stored in the same way.
 
 Every driver redacts the CLI text of its live error (`vector_trading/services/chat/redact.py`): the text from stderr or from the output's error events, and the note of a failed model list, lose key=value secrets, `Bearer` values, well-known token prefixes and long token-shaped runs, and are cut to 300 characters after the redaction. The error still starts with the sentence above; nothing of the CLI's text is stored after a turn (D-99).
 
 Storage: `<home>/chat/harness_status.json`, an object `{"<harness>": <last_turn>}`, written atomically like `harnesses.json` (§3 rule 2) through a temporary file `harness_status.json.tmp.<random>` in the same folder. It is a record, not configuration:
-- A missing, unreadable or malformed file (not JSON, not UTF-8, larger than 1 MiB, not an object, an unknown harness name or an entry of the wrong shape) reads as empty, and the next recorded turn rewrites it.
+- A missing, unreadable or malformed file (not JSON, not UTF-8, larger than 1 MiB, not an object, a name without the form of a harness name or an entry of the wrong shape) reads as empty, and the next recorded turn rewrites it. An entry of a harness that nothing here serves is left out of the rows and kept in the file: its plugin may come back, and the others are still true.
 - Reading checks a stored `message` the same way: anything that is not exactly one of the sentences above for that row's harness (an old or hand-edited file) reads as `null`, and the row keeps its shape.
 - Writing or reading it never changes a turn: when the folder is not writable or the disk fails, the turn's result, exit code and output are unchanged and `chat harnesses list` still lists every row.
 - Two sends in one process (the gateway) are serialised by a lock. Two processes that finish turns at the same time can lose one harness's update: the last writer wins.
@@ -869,6 +876,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] HUI-01a/HUI-01b: `login_hint` and `last_turn` on harness rows, `harness_status.json`, `delta` on every gateway stream (§4.1, §6, D-99; Issues #504, #505)
 - [x] CHATDIFF-03 to CHATDIFF-06: the evaluation of alpha changes after a turn, its records, the supervisor and its limited steps, the turn hook and the Eval Delta card (section 9, Issue #253)
 - [x] FINAL-18: custom provider URL and key for `opencode` (`--standalone`, the key from the secret store in the environment only) and `MODEL_NOT_OFFERED` instead of a fallback to another model (sections 2.1, 2.3, 2.4; Issue #1101)
+- [x] FINAL-7602: one contract and one runner for every chat harness, the saved answers of the nine drivers, and which package serves a name (section 10, Issue #1400)
 - [ ] HUI-01c/HUI-01d: web, desktop and phone chat that show these fields and send without `--ndjson` from the web (Issue #278)
 
 ---
@@ -1027,3 +1035,127 @@ and profile folders included), network calls, and child processes that leave the
 process group (a new session): the time limit does not kill them, and each only inherits the
 per-process CPU and memory limits, which do not add up across processes. A backtest that needs
 more than 2 GiB ends `failed`; the person can still run it by hand.
+
+## 10. A harness as a plugin
+
+A harness plugin says how its program is called and what its output means. The core finds the
+program, starts it, ends it and guards the keys. The kind, the manifest and the install are in
+[Spec 41](41_EXTENSION_INTERFACES.md) (sections 1.1, 2.5 and 5.4), the rules in
+[Spec 43](43_LOGIC_PROOF.md) (sections 3.20 and 5.8), and the guide is
+[docs/extending/harness.md](../docs/extending/harness.md).
+
+| Module of `services/chat/` | Part |
+|---|---|
+| `harness_contract.py` | the contract, the one module a plugin may import; pure |
+| `harness_find.py` | the program, its version, its model list and the fields of its settings file |
+| `harness_run.py` | the one place that starts a program of a plugin; `KeyGuard` |
+| `harness_driver.py` | the `Driver` interface of the app over a plugin |
+| `harness_registry.py` | which package serves a name, and what of a home names a harness |
+| `harness_lint.py` | the check of a plugin's source |
+
+### 10.1 The contract, revision 1
+
+A harness is one class, a `ChatHarness`. It **declares**, and it **translates** without side effects:
+it starts nothing, reads nothing and keeps nothing between two turns.
+
+| It declares | Used for |
+|---|---|
+| `name` (`[a-z0-9][a-z0-9-]{0,63}`), `display_name`, `contract_revision` | the name in chats, bots and settings |
+| `programs`, `places` (below `~/` or `/opt/`), `version_words` | the core finds the program |
+| `models`, or `models_words` with `parse_models`, or `settings` with `models_of` | `vth chat models` |
+| `default_model`, `efforts`, `live_default` | a turn that names none |
+| `instruction_file` (a plain `.md` file name), `home_variable`, `folder`, `connect_limit` (at most 60 s) | the bot folder, `--harness-home`, the start |
+| `accepts_files`, `accepts_provider`, `environment`, `login_hint`, `sentences`, `sign_in_sentences`, `colour` | the harness row, the start and the stored message |
+
+| It translates | From | To |
+|---|---|---|
+| `start(turn)` | the message, model, effort, conversation id, file paths, the provider's name and URL with the **name** of its key variable, the person's extra words | `Start` (the words after the program's name, and values of declared variables), or a `Failure` |
+| `reader(turn).line(text)` | one line of output | `Text`, `Thinking`, `Tool`, `Agent`, `Notice`, `Conversation`, `Usage`, `Connection`, or `End` |
+| `reader(turn).end(code, errors)` | the exit code and the end of the error output | one `Answer` or one `Failure` |
+
+`contract_problems(cls)` lists what is wrong with a class. A change of the contract raises
+`CONTRACT_REVISION` and is a CCR.
+
+### 10.2 What a plugin gets and never gets
+
+It gets the turn and the lines of its own program. It never gets the value of a key, the environment,
+an account, a connector key, the chat store or the path of the home. A settings file of the program
+is read by the core: the class names one `.json` or `.toml` file below the program's own folder
+(`Settings`), at most 1 MiB, and gets the declared fields only. Of those, a value that is no short word,
+or that looks like a secret, is left out.
+
+A plugin sets only the variables it declares in `environment`. None may start with `VT_`, `LD_`,
+`DYLD_` or `PYTHON`, and `PATH` and `HOME` stay what they are.
+
+### 10.3 The runner
+
+`harness_run.py` is the only code that starts the program of a plugin:
+
+* No shell; standard input closed; a process group of its own; the work folder and the environment of
+  the core's drivers.
+* The output is read as bytes and cut at the line feed only, so a sign of several bytes, a carriage
+  return or a line separator inside a text never cuts a line. The last line needs no line feed. A line
+  over 32 MiB is dropped.
+* The error output is drained all the time, so a program that fills it is never stuck. Its last 64 KiB
+  are kept.
+* The clock of a program that tries to connect runs 60 s, or the `connect_limit` of the class.
+* **It ends the whole process group**: on Stop, also before the first line; when the reader ends the
+  turn early; at the end of the clock; and when a child still holds the output 2 s after the program itself
+  ended. No process is left as a zombie.
+
+### 10.4 Keys, errors and messages
+
+`HAR-R1`: the key of a custom provider is in `VT_PROVIDER_API_KEY` of the child process and nowhere
+else.
+
+* A turn whose words or variables hold the key is refused before a program is started. A variable of
+  the person's own environment that holds it too is left out for that turn.
+* `KeyGuard` takes the key out of everything the program prints before the plugin reads it, and out of
+  everything the plugin says before anybody else does. It finds a key that is cut across two reads or
+  two lines, that has a colour code inside, or that is written with JSON escapes.
+* An exception of a plugin is told by its type only, never by its text.
+* A failed turn has one error: a sentence of the core (`exited with code N`, `failed`, `error`) or one
+  the class declares in `sentences`, then the cleaned text of the program. **Only the sentence is
+  stored** (section 4.1).
+
+### 10.5 Which package serves a name
+
+A package offers a harness with an entry point in the group `vector_trading.harnesses` whose **name is
+the harness name**, so this is decided before any import, and a turn imports its own plugin and no
+other (`HAR-R2`):
+
+1. A name in the list of the core (`services/plugin_starter.json`) belongs to the package of its row.
+   While the core still has a driver of that name, the install must also be proved (`install_proof`, as for
+   a connector); then the plugin serves the name. Else the core's driver goes on to serve it.
+2. A name without a row that the core has is the core's.
+3. Any other name is served by the one package that offers it. **Two packages with one name: neither
+   serves it.**
+
+A package that is refused, whose source the check refuses or whose class breaks the contract is a
+problem with its reason; it breaks nothing else.
+
+**A missing plugin is named and never replaced.** `get_driver` says `The harness 'x' is in the plugin
+'y'. Run: vth plugins install y`, and no turn goes to another harness. A chat, a bot, a schedule or a
+setting that names such a harness is read and kept as it is. `vt.chat.harnesses.v1` has a row for it
+with the status `no_plugin`, the state `not-installed`, that sentence as its `hint` and the field `plugin`
+(the plugin's id, or null when none is known); the row of a harness that a plugin serves has
+`plugin` too. A new bot or schedule must name a harness of the core, an installed one or one of the list.
+
+### 10.6 The check of the source
+
+`lint_harness` reads the source before anything of it is imported, at the install and at the start of vth. A plugin
+may import the contract, its own package and the parts of the standard library that only calculate
+(`harness_lint.ALLOWED`); it opens no process, socket, file or thread, and reads no environment and no
+clock. It is a review gate, as the lint of an execution algorithm is, and **not isolation**: a plugin is
+code that runs with the person's rights, and so is the program it names.
+
+### 10.7 Saved answers
+
+`tests/fixtures/harness/<name>.json` holds the answers of each of the nine drivers
+(`vt.harness.answers.v1`): for every turn what goes in (`turn`, `models`, `home`, `output`, `errors`,
+`exit_code`) and what came out (`words`, `environment`, `folder`, `opened`, `events`, `failure`). They were
+recorded before a driver was touched, and they are the measure for the plugin that takes a name
+over. All lines are made up; `{home}`, `{files}` and `{key}` stand for what differs from run to run.
+`testing.check_harness(cls, answers)` plays such a file against any harness and starts no program. A
+harness package has a file of its own in `tests/harness_answers.json`, which the checker plays
+(`CON-HARNESS`).

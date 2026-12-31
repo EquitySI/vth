@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ import pytest
 
 import vector_trading
 from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.extensions.logic import harness as package_check
+from vector_trading.extensions.manifest import parse_package_manifest
 from vector_trading.extensions.testing import ExtensionCheckError, check_harness
 from vector_trading.services.chat.drivers.base import ProviderEndpoint, SendRequest
 from vector_trading.services.chat.harness_contract import (
@@ -40,6 +43,7 @@ from vector_trading.services.chat.harness_contract import (
 )
 from vector_trading.services.chat.harness_driver import PluginDriver, PluginFault
 from vector_trading.services.chat.harness_find import own_folder, parse_settings, read_settings
+from vector_trading.services.chat.harness_lint import lint_harness
 from vector_trading.services.chat.harness_run import cut_lines
 
 KEY = "mk-9f3Q_marker.key"
@@ -400,3 +404,33 @@ def test_the_check_plays_the_saved_answers_and_names_a_turn_that_differs() -> No
             check_harness(cls, wrong)
     with pytest.raises(ExtensionCheckError, match="subclass of ChatHarness"):
         check_harness(dict)
+
+
+# ----------------------------------------------------------------------------------- the guide
+
+
+def test_the_package_of_the_guide_keeps_every_rule(tmp_path: Path) -> None:
+    """The manifest, the class and the saved turns that ``docs/extending/harness.md`` prints."""
+    guide = Path(__file__).resolve().parents[2] / "docs" / "extending" / "harness.md"
+    printed = re.findall(
+        r"^```(toml|python|json)\n(.*?)^```", guide.read_text("utf-8"), re.MULTILINE | re.DOTALL
+    )
+    assert [kind for kind, _ in printed] == ["toml", "python", "json"]
+    manifest, code, answers = (text for _, text in printed)
+    file = tmp_path / "src/vth/community_alice/demo/__init__.py"
+    for path, text in (
+        (tmp_path / "pyproject.toml", manifest),
+        (file, code),
+        (tmp_path / package_check.ANSWERS_FILE, answers),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    assert parse_package_manifest(manifest).kind == "harness"
+    assert lint_harness(file, "vth.community_alice.demo") == []
+    spec = importlib.util.spec_from_file_location("guide_demo", file)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    check_harness(module.DemoAgent, tmp_path / package_check.ANSWERS_FILE)
+    report = package_check.check(tmp_path, count=50, seed=1)
+    assert (report.findings, report.cases, report.exit_code) == ([], 50, 0)
