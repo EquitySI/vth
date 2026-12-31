@@ -330,21 +330,58 @@ class Window:
         return True
 
 
-def widened(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, list[str]]:
+def _harness_asks(manifest: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """What the table of a chat harness in ``manifest`` asks for (Spec 41 section 5.4), each name
+    once and as a person reads it; three empty lists for every other kind: it has no such table."""
+    table: Mapping[str, Any] = (manifest or {}).get("harness") or {}
+    files = [table[key] for key in ("settings", "models_file") if table.get(key)]
+    asks = {
+        "programs": table.get("programs") or [],
+        "environment": table.get("environment") or [],
+        "reads": [f"~/{f['folder']}/{f['file']}: {name}" for f in files for name in f["fields"]],
+    }
+    return {what: list(dict.fromkeys(map(str, names))) for what, names in asks.items()}
+
+
+def _new_words(
+    old: Mapping[str, Any] | None, new: Mapping[str, Any] | None
+) -> dict[str, str | None] | None:
+    """``{old, new}`` when a chat harness says in other words what is sent, ``old`` null when that
+    of the installed version is not known; other white space alone says nothing else."""
+    if not (new or {}).get("harness"):
+        return None
+    now = str((new or {}).get("sends") or "")
+    before = None if old is None else str(old.get("sends") or "")
+    if before is not None and before.split() == now.split():
+        return None
+    return {"old": before, "new": now}
+
+
+def widened(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, Any]:
     """What the manifest ``new`` asks for that ``old`` does not: permissions, hosts (the ``connect``
-    origins of a page) and credentials. Without ``old`` that is all of it."""
+    origins of a page) and credentials, and of a chat harness also the programs it starts, the
+    variables it sets for them, the fields of the files that are read (``reads``) and other words on
+    what is sent (``sends``, else null). Without ``old`` that is all of it."""
 
     def asked(manifest: dict[str, Any] | None, *keys: str) -> list[str]:
         held = manifest or {}
         return [str(name) for key in keys for name in held.get(key) or []]
 
+    had = _harness_asks(old)
     return {
-        what: [name for name in asked(new, *keys) if name not in asked(old, *keys)]
-        for what, keys in (
-            ("permissions", ("permissions",)),
-            ("hosts", ("connect", "hosts")),
-            ("credentials", ("credentials",)),
-        )
+        **{
+            what: [name for name in asked(new, *keys) if name not in asked(old, *keys)]
+            for what, keys in (
+                ("permissions", ("permissions",)),
+                ("hosts", ("connect", "hosts")),
+                ("credentials", ("credentials",)),
+            )
+        },
+        **{
+            what: [name for name in names if name not in had[what]]
+            for what, names in _harness_asks(new).items()
+        },
+        "sends": _new_words(old, new),
     }
 
 

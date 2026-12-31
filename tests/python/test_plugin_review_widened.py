@@ -1,7 +1,8 @@
 """What a review calls new (Spec 41 section 16.1 as changed by CCR-41-31): the hosts, permissions and
 credentials of the reviewed version that the **installed** version does not have, for every kind.
 When the manifest of the installed version cannot be read, the review lists all of them and says that
-nothing was compared (``compared`` false).
+nothing was compared (``compared`` false). Of a chat harness it also names the programs, the
+variables, the fields of the files that are read and other words on what is sent (CCR-41-40).
 
 The plugins are those of ``test_plugin_release_install``: real git on a local repository, a fake pip,
 a page that is paired. No network.
@@ -19,6 +20,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_plugin_changes import host_validator
 from test_plugin_datasets import HOST, _recipe, vendor  # noqa: F401
+from test_plugin_harness_kind import PYPROJECT as HARNESS
+from test_plugin_harness_kind import SENDS
 from test_plugin_manager import git_home  # noqa: F401
 from test_plugin_manager_folder import PYPROJECT, SOURCE
 from test_plugin_release_install import (  # noqa: F401
@@ -34,11 +37,14 @@ from test_plugin_ui_session import APPLY, PREPARE, UI, Page, pair, post
 from test_plugin_versions_python import world  # noqa: F401
 
 from vector_trading.extensions import ids, release
+from vector_trading.extensions.manifest import parse_package_manifest
 from vector_trading.services import js_plugins
 from vector_trading.services.plugin_change_rules import widened
 
 FUTURES = f"https://{fake_vendor.FUTURES_HOST}"
-NOTHING: dict[str, list[str]] = {"permissions": [], "hosts": [], "credentials": []}
+#: What only a chat harness can fill: empty in the answer for every other kind.
+HARNESS_ONLY: dict[str, Any] = {"programs": [], "environment": [], "reads": [], "sends": None}
+NOTHING: dict[str, Any] = {"permissions": [], "hosts": [], "credentials": [], **HARNESS_ONLY}
 README = b"---\ntitle: An item\n---\nText.\n"
 
 
@@ -238,7 +244,7 @@ def test_a_new_name_is_new_however_it_is_written() -> None:
     new = {"connect": ["https://a.example", "wss://a.example"], "permissions": ["market.read"]}
     assert widened(old, new)["hosts"] == ["wss://a.example"]
     assert widened({"hosts": ["a.example"]}, {"hosts": ["b.example"], "credentials": ["KEY"]}) == {
-        "permissions": [], "hosts": ["b.example"], "credentials": ["KEY"],
+        "permissions": [], "hosts": ["b.example"], "credentials": ["KEY"], **HARNESS_ONLY,
     }  # fmt: skip
     assert widened(None, new) == {
         **NOTHING,
@@ -246,3 +252,111 @@ def test_a_new_name_is_new_however_it_is_written() -> None:
         "permissions": ["market.read"],
     }
     assert widened(old, None) == NOTHING
+
+
+# ------------------------------------------------------------------------------- a chat harness
+
+SETTINGS = "~/.demo-agent/settings.json"
+MODELS = """
+[tool.vth.harness.models_file]
+folder = ".demo-agent"
+file = "models.json"
+fields = ["model"]
+"""
+
+
+def _asks(*changes: tuple[str, str], more: str = "") -> dict[str, Any]:
+    """The manifest of the demo harness with ``changes``, as a review has it."""
+    text = HARNESS
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new)
+    return parse_package_manifest(text + more).to_dict()
+
+
+PROGRAMS, VARIABLES = 'programs = ["demo-agent"]', 'environment = ["DEMO_AGENT_CONFIG"]'
+FIELDS, TWO_FIELDS = 'fields = ["model"]', 'fields = ["effort", "model"]'
+TWO_PROGRAMS = 'programs = ["demo-agent", "other-agent"]'
+
+
+@pytest.mark.parametrize(
+    ("new", "added"),
+    [
+        (_asks((PROGRAMS, TWO_PROGRAMS)), {"programs": ["other-agent"]}),
+        (_asks((PROGRAMS, 'programs = ["other-agent"]')), {"programs": ["other-agent"]}),
+        (
+            _asks((VARIABLES, 'environment = ["DEMO_AGENT_CONFIG", "OTHER_CONFIG"]')),
+            {"environment": ["OTHER_CONFIG"]},
+        ),
+        (_asks((FIELDS, TWO_FIELDS)), {"reads": [f"{SETTINGS}: effort"]}),
+        # the same field of another file is new, also when the first file is no longer read
+        (_asks(("settings.json", "other.json")), {"reads": ["~/.demo-agent/other.json: model"]}),
+        (_asks(('".demo-agent"', '".other"')), {"reads": ["~/.other/settings.json: model"]}),
+        (_asks(more=MODELS), {"reads": ["~/.demo-agent/models.json: model"]}),
+        (_asks((SENDS, "Your words.")), {"sends": {"old": SENDS, "new": "Your words."}}),
+        (
+            _asks((PROGRAMS, TWO_PROGRAMS), (FIELDS, TWO_FIELDS), (SENDS, "Your words.")),
+            {
+                "programs": ["other-agent"],
+                "reads": [f"{SETTINGS}: effort"],
+                "sends": {"old": SENDS, "new": "Your words."},
+            },
+        ),
+    ],
+    ids=[
+        "program", "other program", "variable", "field", "file", "folder", "models file", "sends",
+        "several",
+    ],
+)  # fmt: skip
+def test_what_a_harness_asks_for_in_addition_is_named(
+    new: dict[str, Any], added: dict[str, Any]
+) -> None:
+    assert widened(_asks(), new) == {**NOTHING, **added}
+
+
+def test_a_harness_that_asks_for_less_or_in_another_order_adds_nothing() -> None:
+    more = _asks((PROGRAMS, TWO_PROGRAMS), (FIELDS, TWO_FIELDS), more=MODELS)
+    swapped = _asks(
+        (PROGRAMS, 'programs = ["other-agent", "demo-agent"]'),
+        (FIELDS, 'fields = ["model", "effort"]'),
+        more=MODELS,
+    )
+    for old, new in ((more, _asks()), (more, swapped), (swapped, more), (more, more)):
+        assert widened(old, new) == NOTHING
+    spaced = {**_asks(), "sends": SENDS.replace(" ", "  ") + "\n"}
+    assert widened(_asks(), spaced) == NOTHING, "other white space says nothing else"
+
+
+def test_a_harness_that_cannot_be_compared_lists_all_that_it_asks_for() -> None:
+    assert widened(None, _asks(more=MODELS)) == {
+        **NOTHING,
+        "programs": ["demo-agent"],
+        "environment": ["DEMO_AGENT_CONFIG"],
+        "reads": [f"{SETTINGS}: model", "~/.demo-agent/models.json: model"],
+        "sends": {"old": None, "new": SENDS},
+    }
+
+
+@pytest.mark.parametrize("kind", ["connector", "dataset", "execution", "js"])
+def test_the_answers_for_every_other_kind_are_those_of_before(kind: str) -> None:
+    """The three lists as they were before CCR-41-40, written down, and nothing in the new ones: other
+    words on what is sent are no question for these kinds."""
+    old = {"kind": kind, "hosts": ["a.example"], "credentials": ["KEY"], "sends": "Symbols."}
+    new = {
+        "kind": kind, "hosts": ["b.example", "a.example"], "credentials": ["TOKEN", "KEY"],
+        "permissions": ["market.read"], "sends": "Your orders.", "harness": None,
+    }  # fmt: skip
+    before = {
+        (0, 1): {"permissions": ["market.read"], "hosts": ["b.example"], "credentials": ["TOKEN"]},
+        (1, 0): {"permissions": [], "hosts": [], "credentials": []},
+        (0, 0): {"permissions": [], "hosts": [], "credentials": []},
+        (None, 0): {"permissions": [], "hosts": ["a.example"], "credentials": ["KEY"]},
+        (None, 1): {
+            "permissions": ["market.read"],
+            "hosts": ["b.example", "a.example"],
+            "credentials": ["TOKEN", "KEY"],
+        },
+    }
+    for (was, now), answer in before.items():
+        found = widened(None if was is None else (old, new)[was], (old, new)[now])
+        assert found == {**answer, **HARNESS_ONLY}, (was, now)
