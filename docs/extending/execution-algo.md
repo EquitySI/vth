@@ -94,6 +94,42 @@ is refused before anything is sent.
 An algorithm is pure: no clock (read `snapshot.at`), no connection, no file. The core's lint refuses
 an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random` and any `.now()`.
 
+### Contract revision 2: one step at a time
+
+An [execution profile](execution-profile.md) says how an order is worked: its hours, its pace, its price and its sizes. An
+algorithm that can follow one is of contract revision 2. It keeps the three methods above and adds a fourth pure one,
+`next_step(view)`, and both the class and `[tool.vth]` say `contract_revision = 2`. No run calls `next_step` yet, and
+an algorithm of revision 1 stays valid and needs no change.
+
+`next_step` returns exactly one step: `Place` an order, `TakeBack` an own open order, `Wait` until a time, or `Finish`. For
+an even pace the whole answer is there:
+
+```python
+from vector_trading.services.execution import Step, StepView, follow
+
+
+class AcmeAlgo:
+    contract_revision = 2
+
+    def next_step(self, view: StepView) -> Step:
+        return follow(view)
+```
+
+`follow(view, curve)` takes the weight of each of the `view.slices` slices, whole numbers or `Decimal`, for a pace that is not
+even. To write a step of your own, read the [`StepView`](../../specs/44_EXECUTION_PROFILES.md): `view.may_place` is
+the largest order that may go out now and `view.smallest` the smallest one that the venue takes, `view.passive_price`
+and `view.cross_price` are the prices within the limit of the order, and `view.next_at` is the next time with something new.
+
+The core works out the hours, what is due and the largest order by itself, and asks its hard rules again for your
+answer. One that asks for more, waits for a time that is over or raises is refused with its reason and sends nothing.
+
+```text
+python -m vector_trading.extensions.logic --type execution --entry execution/<you>/acme
+```
+
+This check draws runs, among them lunch breaks, pauses, lost orders and old quotes, and shows the first step that breaks `PKG-EXE-R4`, or a
+run that does not place the whole order (`PKG-EXE-R5`).
+
 ## 5. Write the tests and the README
 
 `tests/test_contract.py` calls `check_algo` (the checks of Spec 35 section 12 and the lint) and runs

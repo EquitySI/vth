@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610), the rules of a run by an execution profile and of a step of an algorithm (FINAL-7611) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -34,14 +34,15 @@ has property tests and planted faults but no Lean proof.
 ## 2. What the proofs cover
 
 - The model counts a quantity and a price in whole units of the smallest decimal place of the case, a
-  notional in units of both, and a time in whole seconds; for the limits of section 3.12 in milliseconds.
+  notional in units of both, and a time in whole seconds; for the limits of section 3.12 in milliseconds. The rules
+  of section 3.22 are worked out in exact fractions, so no digit is lost there.
 - The code calculates with `Decimal`, whose context keeps 28 digits. A result of the proof holds for the
   code while a quantity and a price have at most 12 decimal places and a quantity times a price has at
   most 28 digits. The shared cases stay in that range. Outside it nothing is claimed. The limits of section
   3.12 are worked out with 60 digits, and a result that would have to be rounded there is refused.
 - A Lean statement names the input and the answer in its own words (`Exec/Spec.lean`, `Caps/Spec.lean`,
-  `Limit/Spec.lean`),
-  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`, `Limit/Model.lean`): a mistake there would
+  `Limit/Spec.lean`, `Profile/Spec.lean`),
+  never through a helper of the model (`Exec/Model.lean`, `Caps/Model.lean`, `Limit/Model.lean`, `Profile/Model.lean`): a mistake there would
   change the promise together with the model.
 - Not covered by the Lean proofs: whether a venue fills an order, the journal and the run after the
   plan row (section 3.2), and constraints that change between the plan and a decision.
@@ -847,6 +848,40 @@ Not covered: a loss of power in which the disk loses a write it had confirmed; a
 hash in its record together; whether an algorithm knows the options that a file gives it, which is checked when an order uses
 them.
 
+### 3.22 The rules of a run by an execution profile
+
+| ID | Rule |
+|---|---|
+| `EXP-R4` | Filled + open + unknown + the new order is never more than the order. |
+| `EXP-R5` | In one interval of the pace all orders together are at most the largest slice, by share and by value. An order that was taken back counts with what it filled. |
+| `EXP-R6` | What the run filled in the last `over` of trading time + open + unknown + the new order is at most the share x the volume of the closed 1-minute bars of that time. A minute without a bar counts 0. |
+| `EXP-R7` | No order goes out outside the hours, in a pause, or at or after the latest end; own resting orders are taken back before each of them. |
+| `EXP-R8` | What is due is worked out from trading time and the real position. It never falls while the order stays the same, it is the whole order at the last slice, and a break or a time without data never ends in more than the largest slice at once. |
+| `EXP-R9` | An order goes out only on a quote that is at most `max_quote_age` old, and never on one that the service would refuse. |
+
+The code is `trading_clock.py`, `rules.py`, `step_check.py` and `algos/pace.py` in `services/execution/`
+([Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11), the tests are in `tests/logic/test_exec_profile_rules.py`. No run
+calls them yet: the rules hold for the functions, and a run that hands over its orders, fills and bars is judged with the
+package that builds it.
+
+**The proofs.** `proofs/lean/Profile/` proves EXP-R4, EXP-R5 and EXP-R6 for every list of orders, fills and bars, and the due
+amounts of EXP-R8 for every order, step and number of slices. The model counts in whole units, a share in units of its own
+scale and a time in seconds, and its hours are `always`. The shared cases ask `largest` and `due_qty` the same questions, with
+orders, fills and bars at the edges of an interval and of a minute; the log of the gate counts which rule set the
+answer.
+
+**The property tests** work the answer out by themselves, in whole numbers, and never from the code they test.
+
+* EXP-R4, EXP-R5 and EXP-R6 draw orders in every state. A second test of EXP-R5 follows whole runs and
+  adds up what each interval of the pace held at any moment. A second test of EXP-R6 goes back over breaks, nights and weekends.
+* EXP-R7 draws hours in several time zones, pauses and days, also those of a clock change, and looks a second before, at and after each
+  edge. It works out from the clock on the wall whether the hours are open.
+* EXP-R8 also looks at the even pace after a break, after a time without data and with any position.
+* EXP-R9 draws ages to a microsecond on both sides of `max_quote_age` and of the limit of the service.
+
+Not covered: the holidays, which the file does not know; whether the caller hands over every order and fill that counts; what a run
+does with a refused step or an order without a result; whether a venue fills an order.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot
@@ -927,6 +962,11 @@ python -m vector_trading.extensions.logic --type <kind> --entry <folder>
 | `PKG-EXE-R1` | Pure: the same (parent, constraints) gives the same plan and the same (snapshot, state) the same decision, in two fresh processes |
 | `PKG-EXE-R2` | A package's `validate` refuses a parent off the step with `EXEC_PARAM`, and each plan it returns passes `validate_plan` |
 | `PKG-EXE-R3` | In every state the runtime can present (constraints unchanged since the plan), `decide` returns one Decision and never raises. A Send passes `_decided` and `_check_child`; `Wait(until)` has until > `snapshot.at` |
+| `PKG-EXE-R4` | `next_step` gives exactly one legal step for every view the run can present, never raises, asks for no more than may go out, and gives the same answer in two fresh processes. |
+| `PKG-EXE-R5` | A run comes to an end: when every order fills at once, the whole order is placed inside the window. |
+
+The last two are asked of an algorithm of contract revision 2 only. One of revision 1 is asked exactly what it was asked
+before, and its result does not name them.
 
 An error of `validate` or `plan` that is not an `EXEC_*` error breaks PKG-EXE-R2: the runtime has no
 refusal for it. A refusal with an `EXEC_*` code is always allowed for a parent on the step.
@@ -941,15 +981,18 @@ refusal for it. A refusal with an `EXEC_*` code is always allowed for a parent o
 - A plan is walked as the runtime walks it, a `Wait` followed to its time. Then `decide` is asked about
   states the walk does not reach: a dry run, a second attempt with fills, a reading before and after a
   due time, and the end of the plan.
+- An algorithm of revision 2 is also walked through runs by an execution profile, the examples of the two rules first:
+  100 in which anything may happen to an order and to the quote (PKG-EXE-R4), and 100 in which every order fills at once and
+  nothing but the pace holds the order back (PKG-EXE-R5). With more cases it is a tenth of them for each kind.
 
 ### 5.3 How it runs
 
 - The package's code runs in a child process with an empty home and no variable of the user. It only
   answers; the check draws the cases and judges the answers.
 - The judges are the core's own `check_parent`, `validate_plan`, `_decided` and `_check_child`, and the
-  walk is `run_algo`. No rule is written twice.
+  walk is `run_algo`. A step is judged by `step_check.ask`. No rule is written twice.
 - For PKG-EXE-R1 a second fresh process with another `PYTHONHASHSEED` gets every question again, the
-  last one first. The text of an error is not compared.
+  last one first. The text of an error is not compared. A step that differs breaks PKG-EXE-R4.
 - Like `lint_algo` this is a review gate, not isolation (Spec 35 section 12).
 
 ### 5.4 The result
@@ -968,7 +1011,8 @@ One line per finding, `RULE-ID path:line message`, then a summary with the numbe
 
 `vector_trading/extensions/logic/fixtures/execution/` holds one package per outcome: `good` keeps every
 rule, `not-pure` breaks PKG-EXE-R1, `off-step` and `short-plan` break PKG-EXE-R2, `wait-past` and
-`send-other-slice` break PKG-EXE-R3. They ship in the wheel, so an installed core can run its check on
+`send-other-slice` break PKG-EXE-R3. Five are of contract revision 2: `steps` keeps every rule, `steps-too-much`,
+`steps-wait-past` and `steps-not-pure` break PKG-EXE-R4, and `steps-short` breaks PKG-EXE-R5. They ship in the wheel, so an installed core can run its check on
 them.
 
 ### 5.6 A connector package

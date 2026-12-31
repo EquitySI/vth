@@ -386,8 +386,8 @@ checks each one before anything is planned:
   module or package; after loading, it also reads the file that defines each algorithm's class;
 - `name` matches `[a-z0-9-]+` and is not a built-in name. Only `equitysi.twap`, `equitysi.vwap` and
   `equitysi.best-bid-ask` may declare the name that they are called after;
-- `version` is a non-empty string and `contract_revision` is the core's `EXEC_CONTRACT_REVISION`
-  (`1`);
+- `version` is a non-empty string and `contract_revision` is `1` or `2`; an algorithm of revision 2 also
+  has `next_step`, which no run calls yet;
 - `options_schema` maps `[a-z0-9_]+` keys to `int`, `decimal`, `str` or `enum`, and `validate`,
   `plan` and `decide` are callable;
 - `needs_touch`, when it is there, is `True` or `False`. An algorithm that plans a touch price must declare
