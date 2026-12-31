@@ -1,6 +1,7 @@
-"""Finds the program of a harness plugin and reads its settings file for it (Spec 29 section 10).
+"""Finds the program of a harness plugin and reads its files for it (Spec 29 section 10).
 
-The plugin names its programs, a few more places and one settings file with the fields it needs.
+The plugin names its programs, a few more places, and at most two files with the fields it needs:
+the settings of the program and the list of models that the program keeps.
 Everything is read here: the plugin gets the version text to judge, the text of the model list to
 parse and the declared fields, and never a path or the file.
 """
@@ -21,33 +22,35 @@ from typing import Any
 from vector_trading.services.chat.harness_contract import (
     ChatHarness,
     Settings,
-    names_secret,
 )
-from vector_trading.services.chat.harness_run import ask
-from vector_trading.services.chat.redact import redact
+from vector_trading.services.chat.harness_run import Asked, Run, ask
+from vector_trading.services.chat.redact import may_be_key, redact
 
 __all__ = [
+    "MODELS_BYTES",
     "SETTINGS_BYTES",
     "candidates",
     "fields_of",
     "find_program",
     "models_text",
     "own_folder",
+    "parse_models_file",
     "parse_settings",
     "program_named",
     "program_there",
-    "read_settings",
+    "read_file",
 ]
 
 logger = logging.getLogger(__name__)
 
-#: The largest settings file that is read.
+#: The largest settings file that is read, and the largest list of models.
 SETTINGS_BYTES = 1024 * 1024
+MODELS_BYTES = 8 * 1024 * 1024
 _VERSION_SECONDS = 2.0
-_MODELS_SECONDS = 20.0
-#: The longest value of a field, and how many a ``*`` may give.
+#: The longest value of a field.
 _VALUE_MAX = 200
-_VALUES_MAX = 500
+#: The name of a model: one word, and no option of a command line.
+_MODEL = re.compile(r"[A-Za-z0-9@~][A-Za-z0-9._:/@+-]{0,199}")
 #: A string, which stays, or a comment, which a JSON settings file may have.
 _COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 
@@ -130,63 +133,79 @@ def find_program(harness: ChatHarness, configured: str | None = None) -> tuple[s
 
 
 def models_text(
-    harness: ChatHarness, path: str, stopped: Callable[[], bool] = lambda: False
-) -> tuple[str | None, str]:
-    """``(what the program printed, why there is nothing)`` for its list of models."""
-    answer = ask([path, *harness.models_words], _MODELS_SECONDS, stopped=stopped)
-    if answer is None:
-        return None, "the program did not answer"
-    if answer.code != 0:
-        return None, f"the program ended with code {answer.code}"
-    return answer.output, ""
+    harness: ChatHarness,
+    path: str,
+    stopped: Callable[[], bool] = lambda: False,
+    home: Path | None = None,
+    start: Callable[..., Any] = Run,
+) -> Asked | None:
+    """What the program printed for its list of models; ``None`` when it did not answer. With a
+    ``home`` (``--harness-home``) it lists those of that settings folder, as a turn uses them."""
+    environment = None
+    if home is not None and harness.home_variable is not None:
+        environment = {**os.environ, harness.home_variable: str(home)}
+    return ask(
+        [path, *harness.models_words],
+        harness.models_limit,
+        environment=environment,
+        stopped=stopped,
+        start=start,
+    )
 
 
-# ---- the settings file -------------------------------------------------------------------------
+# ---- the files of the program -------------------------------------------------------------------
 
 
 def own_folder(
     harness: type[ChatHarness], home: Path | None, environment: Mapping[str, str] | None = None
 ) -> Path | None:
     """The program's own settings folder: ``home`` (``--harness-home``), else what its
-    ``home_variable`` names, else its folder in the person's home."""
-    if harness.settings is None:
-        return None
-    if home is not None and harness.home_variable is not None:
-        return home
-    named = os.environ if environment is None else environment
-    if harness.home_variable and (value := named.get(harness.home_variable, "").strip()):
-        return Path(value)
-    return Path.home() / harness.settings.folder
+    ``home_variable`` names, else its folder in the person's home; ``None`` when the class names
+    none."""
+    if harness.home_variable is not None:
+        if home is not None:
+            return home
+        named = os.environ if environment is None else environment
+        if value := named.get(harness.home_variable, "").strip():
+            return Path(value)
+    file = harness.settings or harness.models_file
+    return None if file is None else Path.home() / file.folder
 
 
-def _word(value: Any) -> str | int | float | bool | None:
-    """A value a plugin may have: a short word that ``redact`` finds nothing secret in."""
+def _word(value: Any, model: bool = False) -> str | int | float | bool | None:
+    """A value a plugin may have: a short word that ``redact`` finds nothing secret in. The name of
+    a ``model`` may be as long as a key, but not look like one."""
     if isinstance(value, (bool, int, float)):
         return value
     if not isinstance(value, str) or not value or len(value) > _VALUE_MAX or "://" in value:
         return None
     text = value.strip()
+    if model:
+        return text if _MODEL.fullmatch(text) and not may_be_key(text) else None
     return text if text and text.isprintable() and redact(text) == text else None
 
 
-def _values(data: Any, names: list[str]) -> list[Any]:
+def _values(data: Any, names: list[str], model: bool, table: bool = True) -> list[Any]:
+    """The values of one field. ``table``: a ``*`` of it may still stand for those of a table."""
     if not names:
-        word = _word(data)
+        word = _word(data, model)
         return [] if word is None else [word]
     name, rest = names[0], names[1:]
-    if name == "*":
-        inner: Any = data if isinstance(data, list) else ()
-        if isinstance(data, dict) and rest:  # the plain values of a table need their names
-            inner = [item for key, item in data.items() if not names_secret(str(key))]
-        return [value for item in inner for value in _values(item, rest)]
-    return _values(data[name], rest) if isinstance(data, dict) and name in data else []
+    inner: list[Any] = []
+    if name != "*":
+        inner = [data[name]] if isinstance(data, dict) and name in data else []
+    elif isinstance(data, list):
+        inner = data
+    elif isinstance(data, dict) and rest and table:  # the plain values of a table need their names
+        inner, table = list(data.values()), False
+    return [value for item in inner for value in _values(item, rest, model, table)]
 
 
 def fields_of(data: Any, settings: Settings) -> dict[str, Any]:
     """The declared fields of a read file, and nothing else of it."""
     found: dict[str, Any] = {}
     for name in settings.fields:
-        values = _values(data, name.split("."))[:_VALUES_MAX]
+        values = _values(data, name.split("."), name in settings.models)
         if "*" in name.split("."):
             found[name] = values
         elif values:
@@ -194,36 +213,77 @@ def fields_of(data: Any, settings: Settings) -> dict[str, Any]:
     return found
 
 
-def read_settings(harness: type[ChatHarness], folder: Path | None) -> dict[str, Any]:
-    """The declared fields of the program's settings file in ``folder``; empty when there is no
-    such file, or it is too large or cannot be read."""
-    settings = harness.settings
-    if settings is None or folder is None:
-        return {}
+def read_file(harness: type[ChatHarness], home: Path | None, file: Settings | None) -> bytes:
+    """The bytes of ``file``, one of the two a class declares, in the program's own folder; none
+    when it is not there, is too large or cannot be read."""
+    folder = own_folder(harness, home)
+    if file is None or folder is None:
+        return b""
+    limit = MODELS_BYTES if file is harness.models_file else SETTINGS_BYTES
     try:
-        path = folder / PurePosixPath(settings.file)
+        path = folder / PurePosixPath(file.file)
         if not path.is_file():
-            return {}
+            return b""
         with path.open("rb") as handle:
-            raw = handle.read(SETTINGS_BYTES + 1)
+            raw = handle.read(limit + 1)
     except OSError as exc:
-        logger.debug("harness %s: its settings were not read (%s)", harness.name, _kind(exc))
-        return {}
-    return parse_settings(raw, settings)
+        logger.debug("harness %s: %s was not read (%s)", harness.name, file.file, _kind(exc))
+        return b""
+    return raw if len(raw) <= limit else b""
+
+
+def _data(raw: bytes, file: Settings) -> Any:
+    """What is in the bytes of a file; ``None`` for one that cannot be read."""
+    if not raw:
+        return None
+    try:
+        text = raw.decode("utf-8-sig")
+        if file.file.endswith(".toml"):
+            return tomllib.loads(text)
+        return json.loads(_COMMENT.sub(lambda m: m.group(1) or " ", text))
+    except (ValueError, RecursionError) as exc:
+        logger.debug("the file %s was not read (%s)", file.file, _kind(exc))
+        return None
 
 
 def parse_settings(raw: bytes, settings: Settings) -> dict[str, Any]:
     """The declared fields in the bytes of a settings file; empty for one that cannot be read."""
-    if len(raw) > SETTINGS_BYTES:
-        return {}
-    try:
-        text = raw.decode("utf-8-sig")
-        data = (
-            tomllib.loads(text)
-            if settings.file.endswith(".toml")
-            else json.loads(_COMMENT.sub(lambda m: m.group(1) or " ", text))
-        )
-    except (ValueError, RecursionError) as exc:
-        logger.debug("the settings file %s was not read (%s)", settings.file, _kind(exc))
-        return {}
-    return fields_of(data, settings)
+    data = _data(raw, settings)
+    return {} if data is None else fields_of(data, settings)
+
+
+def _named(key: str) -> bool:
+    """Whether a plugin may have this name of a table: a short one that may be no key."""
+    fine = 0 < len(key) <= _VALUE_MAX and key.isprintable() and "://" not in key
+    return fine and not may_be_key(key)
+
+
+def _kept(data: Any, paths: list[tuple[list[str], bool, bool]]) -> Any:
+    """``data`` with the declared fields only, each in its place; ``None`` when none is there. A
+    path is what is left of the names of a field, whether it holds the name of a model, and whether
+    a ``*`` of it may still stand for the entries of a table."""
+    for names, model, _ in paths:
+        if not names and (word := _word(data, model)) is not None:
+            return word
+    paths = [path for path in paths if path[0]]
+    if isinstance(data, list):
+        inner = [(names[1:], model, table) for names, model, table in paths if names[0] == "*"]
+        items = [kept for item in data if inner and (kept := _kept(item, inner)) is not None]
+        return (
+            items if items or (inner and not data) else None
+        )  # an empty list says: there are none
+    found = {}
+    for key, value in data.items() if isinstance(data, dict) else ():
+        inner = [(n[1:], model, table) for n, model, table in paths if n[0] == key]
+        if _named(key):  # the plugin gets this name too
+            inner += [(n[1:], m, False) for n, m, table in paths if n[0] == "*" and n[1:] and table]
+        if inner and (item := _kept(value, inner)) is not None:
+            found[key] = item
+    return found or None
+
+
+def parse_models_file(raw: bytes, file: Settings) -> str:
+    """The declared fields in the bytes of the program's own list of models, as the JSON text that
+    ``parse_models`` reads; empty when there are none."""
+    kept = _kept(_data(raw, file), [(n.split("."), n in file.models, True) for n in file.fields])
+    return json.dumps(kept) if kept else ""

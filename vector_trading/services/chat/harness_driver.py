@@ -5,8 +5,9 @@ hold the key, gives the plugin the lines of its program and turns what it says i
 the app. ``PluginDriver`` is the driver: it finds the program, lists the models and runs a
 ``Translation`` over a process of ``harness_run``.
 
-The key of a custom provider is in one variable of the child process. What the program prints is
-cleaned before the plugin reads it, and what the plugin says before anybody else does.
+The key of a custom provider is in one variable of the child process, and only in a turn on a model
+of that provider. What the program prints is cleaned before the plugin reads it, and what the plugin
+says before anybody else does.
 """
 
 from __future__ import annotations
@@ -15,19 +16,21 @@ import logging
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 from vector_trading.errors import CancelledError, ConfigError
-from vector_trading.services.chat import harness_find
+from vector_trading.services.chat import harness_find, harness_models
 from vector_trading.services.chat.drivers.base import (
     Driver,
     ListResult,
     ModelInfo,
+    ProviderEndpoint,
     SendRequest,
-    choose_default_model,
+    conversation_id,
     opened_conversation,
 )
 from vector_trading.services.chat.drivers.connection import ConnectionClock
@@ -43,6 +46,7 @@ from vector_trading.services.chat.harness_contract import (
     Model,
     Notice,
     Provider,
+    Settings,
     Start,
     Text,
     Thinking,
@@ -251,6 +255,12 @@ class Translation:
             raise self._failed("gave neither an answer nor an error")
         return value
 
+    def reason(self, failure: Any, code: int) -> str:
+        """The sentence of a ``Failure`` that the plugin gave outside a turn."""
+        if isinstance(error := self._error(self._failure(failure), code), PluginFault):
+            raise error
+        return str(error)
+
     def _error(self, failure: Failure, code: int) -> Any:
         """The one error of a turn: a sentence of the core or a declared one, then the cleaned text
         of the program."""
@@ -286,6 +296,9 @@ class Translation:
         usage = self._tokens(ended.usage) or self._usage
         total = self._tokens(ended.thread_usage)
         status = self._text(ended.status)
+        named = ended.conversation  # one that is no id, or holds the key, is not taken
+        if isinstance(named, str) and self._guard.clean(named) == named:
+            self._conversation = conversation_id(named) or self._conversation
         # Nothing may fail from here on: an answer and an error would be two ends.
         held = self._delta(self._answer.flush())
         if held is not None:
@@ -307,16 +320,18 @@ class Translation:
 
 
 def child_environment(
-    given: Mapping[str, str], extra: Mapping[str, str], key: str | None
+    given: Mapping[str, str], extra: Mapping[str, str], key: str | None, own: bool = True
 ) -> dict[str, str]:
-    """The variables of the program: ``given`` (those of today), then the plugin's. The key is in
-    ``VT_PROVIDER_API_KEY`` and in no other: one that holds it too is left out for this turn."""
+    """The variables of the program: ``given`` (those of today), then the plugin's. No variable
+    holds the ``key`` but ``VT_PROVIDER_API_KEY``, and that one is only there in a turn that runs on
+    a model of the person's ``own`` provider."""
     held = {**given, **extra}
+    held.pop(KEY_VARIABLE, None)  # that of a turn that started this vth
     if not key:
         return held
     guard = KeyGuard(key)
     kept = {n: value for n, value in held.items() if n in _KEPT or not guard.holds(value)}
-    return {**kept, KEY_VARIABLE: key}
+    return {**kept, KEY_VARIABLE: key} if own else kept
 
 
 class PluginDriver(Driver):
@@ -353,24 +368,22 @@ class PluginDriver(Driver):
             return self
         return PluginDriver(self._class, home=home, start=self._run)
 
-    def _fields(self) -> dict[str, Any]:
-        return harness_find.read_settings(
-            self._class, harness_find.own_folder(self._class, self.home)
-        )
+    def _read(self, file: Settings | None) -> bytes:
+        """The bytes of a declared file. ``harness_check`` puts saved ones in their place."""
+        return harness_find.read_file(self._class, self.home, file)
 
     def _configured(self) -> tuple[str | None, list[Model]]:
         """The default model and the models of the program's own settings file."""
-        if self._class.settings is None:
+        file = self._class.settings
+        if file is None:
             return None, []
         try:
-            default, models = self.harness.models_of(self._fields())
-            return default if isinstance(default, str) else None, self._checked(models)
+            fields = harness_find.parse_settings(self._read(file), file)
+            default, models = self.harness.models_of(fields)
+            return default if isinstance(default, str) else None, harness_models.checked(models)
         except Exception as exc:
             self._warn("the settings", exc)
             return None, []
-
-    def _checked(self, models: Any) -> list[Model]:
-        return [m for m in models if isinstance(m, Model) and isinstance(m.id, str) and m.id]
 
     def _warn(self, what: str, exc: Exception) -> None:
         logger.warning("harness %s: its plugin could not read %s", self.name, what)
@@ -381,25 +394,17 @@ class PluginDriver(Driver):
         """The model of the program's own settings, else the declared one."""
         return self._configured()[0] or self._class.default_model
 
-    def _info(self, models: Iterable[Model], default: str) -> list[ModelInfo]:
-        return [
-            ModelInfo(
-                m.id,
-                m.name or m.id,
-                m.description,
-                m.id == default,
-                list(m.efforts or self._class.efforts),
-                m.context_window,
-            )
-            for m in models
-        ]
-
     def models(self, binary_path: str) -> list[ModelInfo]:
         return self.list_models(binary_path).items
 
+    def _kind(self) -> str:
+        """The name of the list: each settings folder of the program has its own."""
+        folder = harness_find.own_folder(self._class, self.home)
+        usual = harness_find.own_folder(self._class, None, {})
+        return "models" if folder == usual else f"models@{folder}"
+
     def models_cache_key(self, binary_path: str, version: str | None) -> str:
-        kind = "models" if self.home is None else f"models@{self.home}"
-        return make_cache_key(self.name, binary_path, version, kind=kind)
+        return make_cache_key(self.name, binary_path, version, kind=self._kind())
 
     @property
     def static_models(self) -> bool:
@@ -409,69 +414,72 @@ class PluginDriver(Driver):
     def list_models(
         self, binary_path: str, refresh: bool = False, cache_dir: Path | None = None
     ) -> ListResult:
-        """The models of the program's command, else of its settings, else the declared ones."""
-        note = None
-        if self._class.models_words:
+        """The models of the program's command, else of its own file, else the last kept ones, else
+        those of its settings, else the declared ones (Spec 29 section 10.8)."""
+        cls, (own, configured) = self._class, self._configured()
+        why: str | None = None
+        if cls.models_words:
             path = get_model_cache_path(resolve_cache_dir(cache_dir))
             key = self.models_cache_key(binary_path, self.detect(binary_path)[1])
-            cached, stale = load_cached(path, key)
-            if cached and not stale and not refresh and (items := self._cached(cached)):
-                return ListResult(items, "live", cached.get("note"))
-            listed, note = self._asked(binary_path)
-            if listed:
-                ids = [m.id for m in listed]
-                default = choose_default_model(ids, self.default_model, self.prefers_model)
-                items = self._info(listed, default)
+            kept, stale = load_cached(path, key)
+            if kept and not stale and not refresh and (items := harness_models.cached(kept)):
+                return ListResult(items, "live", kept.get("note"))
+            models, why, told = self._asked(binary_path)
+            if models:
+                prefers = self.prefers_model if self.live_default else None
+                items = harness_models.shown(cls, models, own, prefers)
                 save_cached(path, key, [item.to_dict() for item in items], source="live")
                 return ListResult(items, "live")
+            if told:  # an answer for now: it is not kept, and no older list hides it
+                return ListResult([], "live", why)
+            if file := cls.models_file:  # empty text gives no models
+                text = harness_find.parse_models_file(self._read(file), file)
+                models = harness_models.parsed(self.harness, text)
+            if models:
+                note = f"the list that {self.display_name} keeps: {why}"
+                return ListResult(harness_models.shown(cls, models, own), "live", note)
             old, _ = load_cached(path, key, ttl=float("inf"))
-            if old and (items := self._cached(old)):
-                return ListResult(items, "live", f"cached, refresh failed: {note}")
-        named, configured = self._configured()
-        default = named or self._class.default_model
+            if old and (items := harness_models.cached(old)):
+                return ListResult(items, "live", f"cached, refresh failed: {why}")
         if configured:
-            said = f"from the settings of {self.display_name}"
-            return ListResult(self._info(configured, default), "live", said)
-        return ListResult(self._info(self._class.models, default), "static", note)
-
-    def _cached(self, entry: Mapping[str, Any]) -> list[ModelInfo]:
-        found = []
-        for item in entry.get("items") or ():
-            if isinstance(item, dict) and item.get("id"):
-                window = item.get("context_window")
-                found.append(
-                    ModelInfo(
-                        str(item["id"]),
-                        str(item.get("name") or item["id"]),
-                        str(item.get("description") or ""),
-                        bool(item.get("is_default")),
-                        [str(level) for level in item.get("reasoning_levels") or ()],
-                        window if isinstance(window, int) else None,
-                    )
-                )
-        return found
+            note = f"from the settings of {self.display_name}" + (f": {why}" if why else "")
+            return ListResult(harness_models.shown(cls, configured, own), "live", note)
+        return ListResult(harness_models.shown(cls, cls.models, own), "static", why)
 
     def _asked(
         self, binary_path: str, stop: Callable[[], bool] = lambda: False
-    ) -> tuple[list[Model], str]:
-        """``(models, why there are none)`` of the command that lists them."""
-        text, why = harness_find.models_text(self.harness, binary_path, stop)
-        if text is None:
-            return [], why
-        return self._parsed(text), "the program listed no model"
-
-    def _parsed(self, text: str) -> list[Model]:
+    ) -> tuple[list[Model], str, bool]:
+        """``(models, why there are none, whether that is the answer of the program)`` of the
+        command that lists them."""
+        given = harness_find.models_text(self.harness, binary_path, stop, self.home, self._run)
+        if given is None:
+            return [], "the program did not answer", False
+        well = given.code == 0
+        if well and (models := harness_models.parsed(self.harness, given.output)):
+            return models, "", False
         try:
-            return self._checked(self.harness.parse_models(text))
+            told = self.harness.no_models(given.output, given.errors)
+            if told is not None:
+                return [], Translation(self.harness, Turn("")).reason(told, given.code), well
         except Exception as exc:
-            self._warn("the list of models", exc)
-            return []
+            self._warn("why there is no list of models", exc)
+        if well:
+            return [], "the program listed no model", False
+        said = error_detail(given.errors.strip() or given.output, limit=100)
+        why = f"the program ended with code {given.code}"
+        return [], f"{why}: {said}" if said else why, False
+
+    def live_model_ids(self, *path: Any, **how: Any) -> list[str] | None:
+        """``Driver`` remembers a list by a name, so the settings folder is a part of it here."""
+        name, ask = f"{self.name}:{self._kind()}", self._ask_model_ids
+        named: Any = SimpleNamespace(name=name, live_default=self.live_default, _ask_model_ids=ask)
+        return Driver.live_model_ids(named, *path, **how)
 
     def _ask_model_ids(
         self, binary_path: str, stop: Callable[[], bool] | None = None
     ) -> list[str] | None:
-        listed, _ = self._asked(binary_path, stop or (lambda: False))
-        return [model.id for model in listed] or None
+        models, *_ = self._asked(binary_path, stop or (lambda: False))
+        return [model.id for model in models] or None
 
     def reasoning_levels(
         self,
@@ -480,12 +488,14 @@ class PluginDriver(Driver):
         refresh: bool = False,
         cache_dir: Path | None = None,
     ) -> ListResult:
-        """The efforts of ``model`` when the list names some, else the declared ones."""
-        listed = self.list_models(binary_path, refresh, cache_dir) if model else None
-        if listed is not None:
-            for item in listed.items:
-                if item.id == model and item.reasoning_levels:
-                    return ListResult(item.reasoning_levels, listed.source, listed.note)
+        """The efforts of ``model``, none when it takes none, and those of the class when it is not
+        listed. No model: those of the one a turn gets then."""
+        if not model and not self.live_default:
+            model = self.default_model
+        if model and self._class.lists_efforts:
+            listed = self.list_models(binary_path, refresh, cache_dir)
+            if (item := harness_models.called(listed.items, model)) is not None:
+                return ListResult(item.reasoning_levels, listed.source, listed.note)
         return ListResult(list(self._class.efforts), "static")
 
     def prefers_model(self, model: str) -> bool:
@@ -497,12 +507,19 @@ class PluginDriver(Driver):
 
     # -- one turn
 
+    def _own(self, request: SendRequest) -> ProviderEndpoint | None:
+        """The person's own provider, in a turn on one of its models: ``<name>/<id>``."""
+        named, model = request.provider, (request.model or "").partition("#")[0]
+        if named is None or not self.accepts_provider:
+            return None
+        name, _, id_ = model.partition("/")
+        return named if name == named.name and id_.strip() else None
+
     def turn_of(self, request: SendRequest, model: str | None) -> Turn:
         """What the plugin gets of a request: no key, no environment, no folder of vth."""
         provider = None
-        if request.provider is not None and self.accepts_provider:
-            named = KEY_VARIABLE if request.provider.key else None
-            provider = Provider(request.provider.name, request.provider.base_url, named)
+        if (own := self._own(request)) is not None:
+            provider = Provider(own.name, own.base_url, KEY_VARIABLE if own.key else None)
         return Turn(
             message=request.prompt,
             model=model,
@@ -547,8 +564,8 @@ class PluginDriver(Driver):
     def _turn(
         self, binary_path: str, request: SendRequest, stopped: Callable[[], bool]
     ) -> Iterator[dict[str, Any]]:
-        model = request.model
-        if self.live_default:
+        model, own = request.model, self._own(request) is not None
+        if self.live_default and not own:  # no program lists the models of a person's provider
             model = self.resolve_model(binary_path, request.model, stopped)
         key = request.provider.key if request.provider is not None else None
         clock = ConnectionClock(self._class.connect_limit)
@@ -564,7 +581,7 @@ class PluginDriver(Driver):
         with self._run(
             [binary_path, *words],
             folder=self._folder(request),
-            environment=child_environment({**os.environ, **(request.env or {})}, extra, key),
+            environment=child_environment({**os.environ, **(request.env or {})}, extra, key, own),
             stopped=stopped,
             clock=clock,
         ) as run:

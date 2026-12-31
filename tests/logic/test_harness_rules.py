@@ -1,6 +1,7 @@
 """The rules of a chat harness (Spec 29 section 10): ``HAR-R1`` where the key of a custom provider
-is, ``HAR-R2`` which package serves a harness name, and the rules of a harness package,
-``PKG-HAR-R1`` to ``PKG-HAR-R3``. A failure starts with the rule.
+is, ``HAR-R2`` which package serves a harness name, ``HAR-R3`` which turn has the person's own
+provider, and the rules of a harness package, ``PKG-HAR-R1`` to ``PKG-HAR-R3``. A failure starts with
+the rule.
 
 What a rule expects is worked out here from the drawn case, never with the code under test. No
 drawn case starts a process: the program is a list of lines.
@@ -23,7 +24,7 @@ import vector_trading
 from logic.every import Drawn, drawn, every
 from vector_trading.connectors import install_proof
 from vector_trading.errors import CancelledError, ConfigError
-from vector_trading.extensions.logic.harness import RULES, check
+from vector_trading.extensions.logic.harness import RULES, check, not_stated
 from vector_trading.extensions.logic.report import BROKEN, HOLDS
 from vector_trading.services import plugin_starter
 from vector_trading.services.chat import harness_registry, harnesses
@@ -147,7 +148,7 @@ class _Leaky:
         self._seen.append(errors)
         match self._case.place:
             case "answer":
-                return Answer(errors, {"input_tokens": 1, "note": errors})
+                return Answer(errors, {"input_tokens": 1, "note": errors}, conversation=errors)
             case "raise-in-end":
                 raise ValueError(errors)
             case "failure":
@@ -235,6 +236,7 @@ REFUSED = frozenset({"word", "two-words", "variable", "undeclared", "message", "
     drawn(_leak),
     *(Leak(KEYS[0], place, "whole", 4, 1000, 1) for place in PLACES),
     *(Leak(KEYS[0], place, "wrapped", 4, 3, 1) for place in ("text", "errors", "failure", "end")),
+    *(Leak(key, "usage", "coloured", 6, 1000, 0) for key in KEYS),
     parts=4,
 )
 def test_har_r1_the_key_is_in_one_variable_and_nowhere_else(case: Leak) -> None:
@@ -445,6 +447,95 @@ def test_har_r2_one_package_serves_a_name_and_no_other_harness_takes_a_turn(
     harness_registry.forget()
 
 
+# ------------------------------------------------------------------- HAR-R3: whose turn it is
+
+#: Names of a provider that begin alike, differ in a capital letter or are that of a listed group.
+PROVIDERS = ("own", "own2", "ow", "Own", "vendor")
+IDS = ("", "#low", "m", "m/x", "local-one", "local-one#low")
+LISTED = ("vendor/m", "own", "plain")
+ADDRESS = "https://llm.example.com/v1"
+
+
+class Asked(NamedTuple):
+    """The provider of a chat, and the model of this turn."""
+
+    provider: str | None
+    has_key: bool
+    model: str | None
+    takes_one: bool = True
+    live: bool = True
+
+
+def _asked(draw: Drawn) -> Asked:
+    before = draw.choice(PROVIDERS)
+    model = draw.choice((None, before, *[f"{before}/{draw.choice(IDS)}"] * 5, "/m", *LISTED))
+    provider = draw.choice((None, *PROVIDERS, before, before, before))
+    has_key, takes_one = draw.randint(0, 3) > 0, draw.randint(0, 3) > 0
+    return Asked(provider, has_key, model, takes_one, live=draw.randint(0, 1) == 1)
+
+
+@every(
+    drawn(_asked),
+    Asked("own", True, "own/local-one"),
+    Asked("own", False, "own/local-one#low"),
+    Asked("own", True, "own2/m1"),
+    Asked("own", True, "own2/m1", live=False),
+    Asked("own", True, None),
+    Asked("own", True, "own/", live=False),
+    Asked("own", True, "own/m", takes_one=False, live=False),
+)
+def test_har_r3_only_a_turn_on_a_model_of_the_provider_has_it(case: Asked) -> None:
+    name, slash, id_ = (case.model or "").partition("/")
+    its = case.takes_one and name == case.provider and slash == "/"
+    its = its and id_.partition("#")[0] != ""
+    turns: list[Turn] = []
+    children: list[dict[str, str]] = []
+
+    class Shows(ChatHarness):
+        name = "shows"
+        display_name = "Shows"
+        programs = ("shows",)
+        models_words = ("models",)
+        live_default = case.live
+        accepts_provider = case.takes_one
+
+        def start(self, turn: Turn) -> Start:
+            turns.append(turn)
+            return Start([turn.message])
+
+        def reader(self, turn: Turn) -> Any:
+            turns.append(turn)
+            return SimpleNamespace(line=lambda text: (), end=lambda code, errors: Answer())
+
+    def start(words: list[str], environment: dict[str, str], **_: Any) -> _Lines:
+        children.append(environment)
+        return _Lines(b"", "", 0, 1000)
+
+    endpoint = None
+    if case.provider is not None:
+        endpoint = ProviderEndpoint(case.provider, ADDRESS, KEYS[0] if case.has_key else None)
+    request = SendRequest("hi", "s", model=case.model, provider=endpoint)
+    told = f"HAR-R3: {case}"
+    refused = ""
+    with mock.patch.object(PluginDriver, "live_model_ids", return_value=list(LISTED)) as asked:
+        try:
+            list(PluginDriver(Shows, start=start).send("/bin/shows", request))
+        except ConfigError as error:
+            refused = str(error)
+    assert not (its and asked.called), f"{told}: its model is looked up in the list"
+    unknown = case.live and not its and case.model not in (None, *LISTED)
+    assert bool(refused) == unknown, f"{told}: {refused or 'it ran'}"
+    assert (len(children), len(turns)) == ((0, 0) if unknown else (1, 2)), told
+    for turn in turns:
+        assert (turn.provider is not None) == its, f"{told}: the plugin sees {turn.provider}"
+        assert its or ADDRESS not in repr(turn), told
+    for environment in children:
+        has = {variable for variable, value in environment.items() if shows(value, KEYS[0])}
+        want = {VARIABLE} if its and case.has_key else set()
+        assert has == want, f"{told}: the key is in {has}"
+        assert its or VARIABLE not in environment, told
+
+
 # ------------------------------------------------------------------- the rules of a package
 
 SEED = 20261231
@@ -477,6 +568,36 @@ def test_pkg_har_r2_a_reader_that_raises_or_never_ends_is_refused(name: str) -> 
 def test_pkg_har_r3_a_class_that_asks_for_more_than_its_manifest_is_refused() -> None:
     got = verdicts("asks-more")
     assert got == broken("PKG-HAR-R3"), f"PKG-HAR-R3: asks-more, expected it broken, got {got}"
+
+
+FILE = {"folder": ".demo", "file": "a.json", "fields": ["a", "b.*.c"]}
+
+
+@pytest.mark.parametrize("which", ["settings", "models_file"])
+@pytest.mark.parametrize(
+    ("stated", "missing"),
+    [
+        (FILE, []),
+        ({**FILE, "fields": ["b.*.c", "a", "d"]}, []),
+        ({**FILE, "fields": ["a"]}, ["'b.*.c'"]),
+        ({**FILE, "fields": []}, ["'a'", "'b.*.c'"]),
+        ({**FILE, "file": "b.json"}, [".demo/a.json"]),
+        ({**FILE, "folder": ".other"}, [".demo/a.json"]),
+        (None, [".demo/a.json"]),
+    ],
+)
+def test_pkg_har_r3_each_file_that_is_read_is_in_the_manifest(
+    which: str, stated: dict[str, Any] | None, missing: list[str]
+) -> None:
+    other = "settings" if which == "models_file" else "models_file"
+    good = {**FILE, "file": "other.json"}
+    asks = {"programs": [], "environment": [], which: FILE, other: good}
+    table = {other: good} if stated is None else {other: good, which: stated}
+    found = not_stated(asks, table)
+    told = f"PKG-HAR-R3: {which}, stated {stated}: {found}"
+    assert len(found) == len(missing), told
+    assert all(part in line for part, line in zip(missing, found, strict=True)), told
+    assert not_stated({**asks, which: None}, table) == [], f"PKG-HAR-R3: {which} is not read"
 
 
 # PKG-HAR-R2 on the side of the core: whatever a reader gives, the turn ends once.

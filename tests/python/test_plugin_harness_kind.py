@@ -155,6 +155,65 @@ def test_a_harness_without_settings_or_variables_says_so() -> None:
     assert harness.sentences() == [SENTENCES[0], "reads: no settings file of that program"]
 
 
+MODELS_FILE = """
+[tool.vth.harness.models_file]
+folder = ".demo-agent"
+file = "models.json"
+fields = ["models.*.id", "models.*.name"]
+"""
+
+
+def test_the_manifest_names_the_programs_own_list_and_the_person_reads_a_second_line() -> None:
+    harness = parse_package_manifest(PYPROJECT + MODELS_FILE).harness
+    assert harness is not None
+    assert harness.to_dict()["models_file"] == {
+        "folder": ".demo-agent", "file": "models.json", "fields": ["models.*.id", "models.*.name"],
+    }  # fmt: skip
+    line = "reads: ~/.demo-agent/models.json, only the fields models.*.id, models.*.name"
+    assert harness.sentences() == [*SENTENCES[:2], line, SENTENCES[2]]
+    alone = PYPROJECT.partition("[tool.vth.harness.settings]")[0] + MODELS_FILE
+    harness = parse_package_manifest(alone).harness
+    assert harness is not None and "settings" not in harness.to_dict()
+    assert harness.sentences() == [SENTENCES[0], line, SENTENCES[2]]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        ('folder = ".demo-agent"', 'folder = ".other"', "in the folder of settings"),
+        ('folder = ".demo-agent"', 'folder = "Documents"', "models_file: the folder"),
+        ('"models.json"', '"../models.json"', "models_file: the file"),
+        ('"models.*.id"', '"models.*.api_key"', "models_file: a field that names a secret"),
+        ("file =", "text = true\nfile =", "models_file: unknown key text"),
+        ("harness.models_file]", "harness.more]", "unknown key more"),
+        ("[tool.vth.harness.models_file]", "[[tool.vth.harness.models_file]]", "must be a table"),
+    ],
+)
+def test_a_second_file_outside_the_rules_is_refused(old: str, new: str, match: str) -> None:
+    assert old in MODELS_FILE
+    with pytest.raises(ConfigError, match=match):
+        parse_package_manifest(PYPROJECT + MODELS_FILE.replace(old, new))
+
+
+def test_a_class_that_reads_a_second_file_which_the_manifest_does_not_state_is_refused(
+    tmp_path: Path,
+) -> None:
+    entry = tmp_path / check_repo.FIXTURE_ENTRY["harness"]
+    shutil.copytree(BASE_ENTRY, entry)
+    code, manifest = entry / CODE, entry / "pyproject.toml"
+    settings = "    settings = Settings("
+    assert code.read_text().count(settings) == 1
+    second = 'models_words = ("models",)\n    models_file = Settings('
+    second += '".demo-agent", "models.json", ("models.*.id", "models.*.name"))\n'
+    code.write_text(code.read_text().replace(settings, f"    {second}{settings}"))
+    found = check.run("harness", entry).findings
+    assert [("PKG-HAR-R3" in f.message, "models.json" in f.message) for f in found] == [
+        (True, True)
+    ], found
+    manifest.write_text(manifest.read_text() + MODELS_FILE)
+    assert not check.run("harness", entry).findings
+
+
 @pytest.mark.parametrize(
     ("old", "new", "match"),
     [

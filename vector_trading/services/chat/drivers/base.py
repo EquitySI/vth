@@ -34,6 +34,7 @@ __all__ = [
     "ProviderEndpoint",
     "SendRequest",
     "choose_default_model",
+    "conversation_id",
     "fetch_model_ids",
     "opened_conversation",
     "read_record",
@@ -169,16 +170,20 @@ def prompt_word(prompt: str) -> str:
 _CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
+def conversation_id(value: Any) -> str | None:
+    """``value`` when it is the id of a conversation, else None."""
+    return value if isinstance(value, str) and _CONVERSATION_ID.fullmatch(value) else None
+
+
 def opened_conversation(request: SendRequest, value: Any) -> str | None:
     """The conversation id a record of the harness names, told to ``request.on_conversation``.
 
     None, and nothing is told, for a value that is not an id.
     """
-    if not isinstance(value, str) or _CONVERSATION_ID.fullmatch(value) is None:
-        return None
-    if request.on_conversation is not None:
-        request.on_conversation(value)
-    return value
+    named = conversation_id(value)
+    if named is not None and request.on_conversation is not None:
+        request.on_conversation(named)
+    return named
 
 
 def read_record(line: str) -> dict[str, Any] | None:
