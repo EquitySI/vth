@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import type { DockState } from "../../api/dock-types";
 import { UpdatingMark } from "../../design/primitives";
@@ -8,6 +8,7 @@ import { useDock } from "../../screens/dock/useDock";
 import { useClock } from "../../screens/schedules/useClock";
 import { NowProvider } from "../../screens/shared/clock";
 import { onDockAsk } from "./dockAsk";
+import { onHomeRenewed } from "./homeRenewed";
 import type { PageContext } from "./usePageContext";
 
 export interface BotDockProps {
@@ -56,6 +57,9 @@ export function useBotDock({ state, patch, page, onBusyChange, maximized = false
       }),
     [patch, setDraft],
   );
+  // A Home renewed on the page beside it. A hidden dock needs no word of it: it reads when it is shown.
+  const renewed = useEffectEvent(dock.homeRenewed);
+  useEffect(() => (state.open ? onHomeRenewed((bot) => renewed(bot)) : undefined), [state.open]);
   useEffect(() => onBusyChange(busyBot), [busyBot, onBusyChange]);
 
   if (!state.open) {
