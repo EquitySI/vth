@@ -583,6 +583,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "remote status": ((), None),
     "remote rename": (("nope", "--name", "Laptop"), None),
     "jobs list": ((), None),
+    "jobs places": (("setup", "--alpha", "sample_momentum", "--dataset", "sample_panel"), None),
     "jobs show": (("jb_000000000000",), None),
     "jobs cancel": (("jb_000000000000",), None),
     "jobs retry": (("jb_000000000000",), None),

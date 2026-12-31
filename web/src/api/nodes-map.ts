@@ -3,22 +3,26 @@
 import type {
   Attempt,
   Job,
+  JobAsk,
   JobDetail,
   JobKind,
   JobState,
   MainNode,
+  PlaceWorker,
   Placement,
+  PlacementOptions,
   PlacementRule,
   PluginMatch,
   ReadyDataset,
   ReadyPlugin,
   ViewedFrom,
   Worker,
+  WorkerFit,
   WorkerReady,
   WorkerState,
 } from "../design/contract/workers";
 import { JOB_STATES, MAIN_TARGET, NOT_AVAILABLE } from "../design/contract/workers";
-import type { JobRow, NodeRow, ReadyReport } from "./nodes-types";
+import type { JobRow, NodeRow, PlacesData, PlacesWorker, ReadyReport } from "./nodes-types";
 
 export { NOT_AVAILABLE };
 
@@ -374,4 +378,55 @@ export function detailOf(
     spooled: row.dispatch?.result_state === "waiting" ? row.dispatch.spooled : null,
     import_failure: row.dispatch?.result_state === "import_failed" ? row.dispatch.import_failure : null,
   };
+}
+
+// -- "Run on" (jobs places) -----------------------------------------------------------------------------------------
+
+/** A setup is one or many backtests; it has no kind of its own. */
+const KIND_OF_FORM: Readonly<Record<JobAsk["kind"], JobKind>> = { setup: "backtest", optimize: "optimize", download: "data_download" };
+
+/** The hash of a fingerprint `vt1:HASH`, as a person compares it. */
+const hashOf = (fingerprint: string) => fingerprint.slice(fingerprint.indexOf(":") + 1);
+
+function fitOf(row: PlacesWorker): WorkerFit {
+  const { missing_dataset: dataset, missing_plugin: plugin } = row;
+  return {
+    worker_id: row.id,
+    checked: row.checked,
+    missing_dataset: dataset && { id: dataset.id, hash: hashOf(dataset.fingerprint), size_bytes: dataset.size_bytes, sent: dataset.sent },
+    missing_plugin: plugin && { id: plugin.name, version: plugin.version, has: plugin.has, install: installCommand(plugin.name) },
+  };
+}
+
+/** A worker that answered and cannot take the job for a reason other than a dataset or a plugin (it keeps credentials,
+ * or does not run this kind) is drawn as incompatible, with its reasons. */
+function placeWorkerOf(row: PlacesWorker): PlaceWorker {
+  const { id, name, load } = row;
+  const state = workerState({ state: row.state, revoked: false });
+  const lacks = row.missing_plugin !== null || row.missing_dataset?.sent === false;
+  if (state === "connected" && row.ok === false && !lacks) {
+    return { id, name, load, state: "incompatible", reason: row.reasons.join("; ") || "not ready" };
+  }
+  return { id, name, load, state, reason: row.reason ?? STATE_REASON[state] };
+}
+
+/** `jobs places` as "Run on" draws it. */
+export function placementOptionsOf(ask: JobAsk, data: PlacesData): PlacementOptions {
+  return {
+    main_name: data.main.name,
+    needs: {
+      kind: KIND_OF_FORM[ask.kind],
+      datasets: data.needs.datasets.map((one) => ({ id: one.id, hash: hashOf(one.fingerprint), size_bytes: one.size_bytes })),
+      plugins: data.needs.plugins.map((one) => ({ id: one.name, version: one.version })),
+      needs_login: data.needs.needs_login,
+    },
+    workers: data.workers.map(placeWorkerOf),
+    fits: data.workers.map(fitOf),
+    refused: false,
+  };
+}
+
+/** This seat may not run `jobs places`: the job runs on the main and there is nothing to choose. */
+export function refusedOptions(ask: JobAsk, mainName: string): PlacementOptions {
+  return { main_name: mainName, needs: { kind: KIND_OF_FORM[ask.kind], datasets: [], plugins: [], needs_login: false }, workers: [], fits: [], refused: true };
 }

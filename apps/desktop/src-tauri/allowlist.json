@@ -732,6 +732,10 @@
     "stream": false
   },
   {
+    "name": "jobs places",
+    "stream": false
+  },
+  {
     "name": "jobs retry",
     "stream": true
   },

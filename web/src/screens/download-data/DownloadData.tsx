@@ -88,8 +88,7 @@ export function DownloadData({ api = downloadApi, now, dataset, onDataset, navig
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row?.id]);
 
-  const ask = useMemo(() => ({ kind: "data_download" as const, datasets: [], source: row?.source ?? row?.broker ?? "" }), [row?.source, row?.broker]);
-  const place = usePlacement(placement, ask);
+  const place = usePlacement(placement, row ? { kind: "download", alpha: null, dataset: row.id } : null);
   const placed = place?.placed;
   const notice = view.log.find((line) => line.startsWith("placement: "));
   const dispatched = (view.result as { dispatch?: unknown } | null)?.dispatch;

@@ -278,7 +278,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "jobs": Entry(
         modules=("jobs",),
-        help="The jobs of the gateway: list, show, cancel, retry and import.",
+        help="The jobs of the gateway: list, show, cancel, retry, import and places.",
         short_help=None,
         hidden=False,
         deprecated=False,

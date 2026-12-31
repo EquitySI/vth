@@ -46,7 +46,8 @@ export function placementReducer(model: PlacementModel, action: PlacementAction)
     case "loaded":
       return { ...model, options: action.options, failed: null };
     case "failed":
-      return { ...model, failed: action.message };
+      // What was read before is of another job: with no answer for this one it runs on the main.
+      return { ...model, options: null, failed: action.message };
     case "pick":
       return { ...model, asked: action.asked };
     case "choose":
@@ -128,13 +129,16 @@ export function nameOfTarget(options: PlacementOptions, target: Target | null): 
   return target === MAIN_TARGET ? options.main_name : (options.workers.find((one) => one.id === target)?.name ?? target);
 }
 
+/** The main's own message may end without a stop; another sentence follows it here. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 export function viewOf(model: PlacementModel): PlacementView {
   const { options } = model;
   if (!options) {
     return {
       decision: null,
       reason: model.failed
-        ? { text: `The workers could not be read: ${model.failed} It runs on this main.`, tone: "warning", aside: null }
+        ? { text: `The workers could not be read: ${sentence(model.failed)} It runs on this main.`, tone: "warning", aside: null }
         : { text: "Reading the workers…", tone: "muted", aside: null },
       ask: [],
       refusal: null,
@@ -143,7 +147,7 @@ export function viewOf(model: PlacementModel): PlacementView {
       where: null,
     };
   }
-  if (options.viewed_from.from === "remote" && !options.needs.needs_login) {
+  if (options.refused) {
     return {
       decision: null,
       reason: { text: `From a remote it runs on ${options.main_name}, the main: the workers are chosen at the main's own console.`, tone: "muted", aside: null },

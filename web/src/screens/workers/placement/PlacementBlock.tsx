@@ -4,8 +4,8 @@ import { placeOptions, type PlacementModel, type PlacementView } from "./model";
 import type { PlacementHandlers } from "./usePlacement";
 
 // "Run on" and the line under it, the same on Optimize and Data download (UX-10 W2): the control, the reason in words,
-// the question of ask once, and the refusals (a plugin to install at the worker's own console; a dataset a worker lacks
-// is sent by the main when the job starts). A download from a source with a login shows only the line: it stays on the
+// the question of ask once, and the refusals (a plugin to install at the worker's own console; a dataset too large for
+// the main to send. Any other dataset a worker lacks is a line: the main sends it when the job starts). A download from a source with a login shows only the line: it stays on the
 // main. A pure view.
 
 export interface PlacementBlockProps {
