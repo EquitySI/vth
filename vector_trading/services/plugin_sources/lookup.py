@@ -153,8 +153,8 @@ def address(url: str, notice: Callable[[str], None] | None = None) -> str:
 
 
 def installed(first: str | None = None) -> tuple[names.Named, ...]:
-    """Every plugin installed here, of all kinds, from the install records: packages, profiles,
-    datasets, then pages, or the kind ``first`` before the others."""
+    """Every plugin installed here, of all kinds, from the install records: packages, profiles of
+    both kinds, datasets, then pages, or the kind ``first`` before the others."""
     former = {line.id: line.former for line in lines()}
 
     def named(
@@ -189,12 +189,13 @@ def _packages() -> list[tuple[str, str, str, str, Any, str]]:
 
 
 def _copies() -> list[tuple[str, str, str, str, Any]]:
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
     from vector_trading.services.plugin_address import source_of
 
     out = []
     for kind, records in (
         ("profile", plugin_profiles._records()),
+        ("execution-profile", plugin_exec_profiles.records()),
         ("dataset", plugin_datasets.records()),
     ):
         for record in records:

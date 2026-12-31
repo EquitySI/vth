@@ -206,7 +206,7 @@ def _about(
         return {"description": None, "changelog": None, "changes": [], "readme": nothing, **facts}
     except DataError:
         away = {**nothing, "state": "offline"}
-        facts = entry_facts.offline_facts(listing.entry.kind)
+        facts = entry_facts.away_facts(listing, release.version)
         return {"description": None, "changelog": None, "changes": [], "readme": away, **facts}
     shown = {file: f"{release.folder}/{file}" for file in readme.pictures(text.body)}
     if release.commit is None:  # the head may change: only what the catalog has a SHA-256 of
@@ -334,7 +334,8 @@ def read_entry(
     """``vt.plugins.entry.v1``: the description and the changelog (``null`` when the item has none),
     its notes by version (``changes``), the images of an item with the URL of each, and of
     ``version`` (the latest without one) its ``commit``, what is known of its ``readme``, what its
-    manifest ``needs`` and the ``recipe`` of a dataset recipe. An installed version answers from the
+    manifest ``needs``, the ``recipe`` of a dataset recipe and the values and rules of an
+    ``execution_profile``, always of the asked version. An installed version answers from the
     copy that was kept with it, without a request; when another version cannot be read, the copy of
     an installed one is given with its own ``readme.version``. ``NotListed`` when the catalog holds
     no such item or version, ``ConfigError`` when a text breaks a rule. ``plugin_id`` is a full id
@@ -348,10 +349,15 @@ def read_entry(
         other = _any_copy(copies)
         if other is None or _cached(other[0].plugin.id, sources) is not None:
             raise
-        return _installed_document(*other)
+        kept, about = other
+        if version not in (None, "latest", kept.version):  # the rules are of the asked version
+            kind = store.catalog_kind(kept.plugin)
+            held = entry_facts.stored_facts(kind, kept.plugin.id, str(version))
+            about = {**about, "execution_profile": held}
+        return _installed_document(kept, about)
     if (document["readme"] or {}).get("state") == "offline" and (other := _any_copy(copies)):
         # the copy is of another version: what the asked one needs or loads is not known from it
-        known = {key: document[key] for key in ("needs", "recipe")}
+        known = {key: document[key] for key in ("needs", "recipe", "execution_profile")}
         return {**document, **other[1], **known}
     return document
 

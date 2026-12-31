@@ -3,10 +3,11 @@ Spec 41 sections 15 to 17).
 
 ``vth plugins install <id> [--version V]`` looks the id up in the catalog of the shipped sources and
 dispatches on the entry's ``kind``: ``js`` to the JS store (``plugin_sources.install``), ``source``,
-``execution`` and ``connector`` to the staged pip install (``plugin_packages``), ``profile`` to a
-copy of one validated YAML (``plugin_profiles``) and ``dataset`` to the existing download job
-(``plugin_datasets``). ``update``, ``remove`` and ``pin`` find the kind from what is installed, so a
-removal reads no catalog. Each result is a ``vt.plugins.change.v1`` document.
+``execution`` and ``connector`` to the staged pip install (``plugin_packages``), ``profile`` and
+``execution-profile`` to a copy of one validated YAML (``plugin_profiles``,
+``plugin_exec_profiles``) and ``dataset`` to the download job (``plugin_datasets``). ``update``,
+``remove`` and ``pin`` find the kind from what is installed, so a removal reads no catalog.
+Each result is a ``vt.plugins.change.v1`` document.
 
 The files of a profile or dataset version are read by ``read_payload``: git over https to the
 repository's host, anonymous, with the settings of Spec 37 section 7, at the commit of the release
@@ -35,6 +36,7 @@ from vector_trading.extensions import names
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion
 from vector_trading.services import plugin_packages, plugin_readme_store
 from vector_trading.services import plugin_sources as rules
+from vector_trading.services.execution.profiles.store import exact_text, in_home
 from vector_trading.services.plugin_sources import lookup
 from vector_trading.services.plugin_sources.base import Listing, PluginSource, SourceCatalog
 from vector_trading.services.settings import Settings
@@ -110,21 +112,29 @@ def read_payload(
     *,
     beside: frozenset[str] = frozenset(),
     commit: str | None = None,
+    exact: bool = False,
 ) -> tuple[str, str]:
     """``(text, commit)``: the one file ``filename`` of ``folder``, read with git at ``commit``
     (a release), or without one at the head of the item's repository (the files of a released
     version never change). The folder holds that
     plain file and nothing else but the folders ``beside`` names (a version 2 profile's
     ``assets``, which are never read here), no link and no Git LFS file; at most ``limit`` bytes
-    of UTF-8."""
+    of UTF-8. ``exact`` keeps every byte: line ends stay, and what is not UTF-8 is refused."""
     url = plugin_packages.git_url(item.source)
     rules._require_git(url)
     commit = rules._resolve_head(url) if commit is None else rules._check_commit(commit)
-    return read_file(url, commit, folder, filename, limit, beside=beside), commit
+    return read_file(url, commit, folder, filename, limit, beside=beside, exact=exact), commit
 
 
 def read_file(
-    url: str, commit: str, folder: str, filename: str, limit: int, *, beside: frozenset[str]
+    url: str,
+    commit: str,
+    folder: str,
+    filename: str,
+    limit: int,
+    *,
+    beside: frozenset[str],
+    exact: bool = False,
 ) -> str:
     """The text of the one file ``filename`` of ``folder`` of ``url`` at ``commit``, under the rules
     of ``read_payload``."""
@@ -144,10 +154,19 @@ def read_file(
             raise rules._git_failed(url, size)
         if int((size.stdout or "0").strip()) > limit:
             raise ConfigError(f"{folder}/{filename} is larger than {limit} bytes")
-        return blob(oid)
+        if not exact:
+            return blob(oid)
+        done = rules._run(["git", "-C", look, "unpack-file", oid], timeout=rules.GIT_TIMEOUT)
+        if done.returncode != 0:
+            raise rules._git_failed(url, done)
+        return exact_text(
+            (Path(look) / Path((done.stdout or "").strip()).name).read_bytes(), filename
+        )
 
 
-def read_local(path: Path, filename: str, limit: int, *, beside: frozenset[str]) -> str:
+def read_local(
+    path: Path, filename: str, limit: int, *, beside: frozenset[str], exact: bool = False
+) -> str:
     """The same of the local folder ``path``; no link is followed."""
     with os.scandir(path) as entries:
         others = {e.name: e.is_dir(follow_symlinks=False) for e in entries if e.name != filename}
@@ -163,7 +182,7 @@ def read_local(path: Path, filename: str, limit: int, *, beside: frozenset[str])
         data = file.read(limit + 1)
     if len(data) > limit:
         raise ConfigError(f"{path / filename} is larger than {limit} bytes")
-    return data.decode("utf-8", "replace")
+    return exact_text(data, filename) if exact else data.decode("utf-8", "replace")
 
 
 def _change_doc(doc: dict[str, Any]) -> dict[str, Any]:
@@ -182,6 +201,7 @@ def _change_doc(doc: dict[str, Any]) -> dict[str, Any]:
     }  # fmt: skip
 
 
+@in_home
 def install(
     text: str,
     version: str | None,
@@ -209,6 +229,7 @@ def install(
     return {**doc, "display_name": item.display_name}
 
 
+@in_home
 def install_from(typed: str | None, *, dry_run: bool, notice: Notice, **how: Any) -> dict[str, Any]:
     """``plugin_address.install``: the plugin at an address or in a local folder, of any kind, whose
     README is kept with it as ``install`` keeps it."""
@@ -242,12 +263,8 @@ def _install_item(
         return plugin_packages.install_package(
             package, chosen, dry_run=dry_run, notice=notice, progress=progress
         )
-    if kind == "profile":
-        from vector_trading.services import plugin_profiles
-
-        return plugin_profiles.install_profile(
-            item, chosen, settings=settings, dry_run=dry_run, notice=notice
-        )
+    if kind in ("profile", "execution-profile"):
+        return _store_file(item, chosen, settings=settings, dry_run=dry_run, notice=notice)
     if kind == "dataset":
         from vector_trading.services import plugin_datasets
 
@@ -314,12 +331,20 @@ def shown_installed(kind: str, key: str) -> str:
 
 
 def _copies_of(kind: str) -> Any:
-    """The module that installs profiles, or the one that installs datasets."""
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    """The module that installs the plugins of a kind of plain files that is no page."""
+    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
 
-    return plugin_profiles if kind == "profile" else plugin_datasets
+    files = {"profile": plugin_profiles, "execution-profile": plugin_exec_profiles}
+    return files.get(kind, plugin_datasets)
 
 
+def _store_file(item: Item, chosen: CatalogVersion, **how: Any) -> dict[str, Any]:
+    """The install of a market or an execution profile."""
+    doc: dict[str, Any] = _copies_of(item.entry.kind).install_profile(item, chosen, **how)
+    return doc
+
+
+@in_home
 def update(
     text: str,
     version: str | None,
@@ -372,7 +397,7 @@ def _update(
             emit=lambda _doc: None, sources=sources, commit=commit, allow_yanked=allow_yanked,
         )  # fmt: skip
         return _change_doc(doc)
-    from vector_trading.services import plugin_address, plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_address, plugin_datasets
 
     record = _copies_of(kind).record_of(key)
     if record is not None and record.get("pinned") and version is None:
@@ -389,8 +414,8 @@ def _update(
         raise ConfigError("--commit works only for a plugin installed from a git URL")
     item = find_item(key, sources)
     chosen = choose(item, version, allow_yanked)
-    if kind == "profile":
-        return plugin_profiles.install_profile(
+    if kind in ("profile", "execution-profile"):
+        return _store_file(
             item, chosen, settings=settings, dry_run=False, notice=notice, action="update"
         )
     return plugin_datasets.install_dataset(
@@ -435,6 +460,7 @@ def _update_copy(
         )  # fmt: skip
 
 
+@in_home
 def remove(text: str, *, settings: Settings, notice: Notice, progress: Progress) -> dict[str, Any]:
     """Remove what is installed under ``text``; reads no catalog and sends nothing."""
     kind, key = _typed_kind(text, "remove", notice)
@@ -442,15 +468,15 @@ def remove(text: str, *, settings: Settings, notice: Notice, progress: Progress)
         from vector_trading.services import plugin_js_versions
 
         return _change_doc(plugin_js_versions.js_remove(key, notice=notice, progress=progress))
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_datasets
     from vector_trading.services import plugin_manager as pm
 
     shown = shown_installed(kind, key)
     known = names.exact(key, lookup.installed())
     if kind == "python":
         doc = pm.remove(key, notice=notice, progress=progress)
-    elif kind == "profile":
-        doc = plugin_profiles.remove_profile(key, settings=settings, notice=notice)
+    elif kind in ("profile", "execution-profile"):
+        doc = _copies_of(kind).remove_profile(key, settings=settings, notice=notice)
     else:
         doc = plugin_datasets.remove_dataset(key, settings=settings, notice=notice)
     if known is not None:
@@ -458,6 +484,7 @@ def remove(text: str, *, settings: Settings, notice: Notice, progress: Progress)
     return {**doc, "display_name": shown}
 
 
+@in_home
 def pin(
     text: str,
     version: str | None,

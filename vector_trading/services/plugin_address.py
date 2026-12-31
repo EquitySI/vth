@@ -2,11 +2,10 @@
 
 ``install`` finds the one plugin at a git address or in a folder, says whose it is and which
 version, and hands it to the installer of its kind: the staged pip install of ``plugin_manager`` for
-a package, the store of ``plugin_js_versions`` for a page, ``plugin_profiles`` and
-``plugin_datasets`` for a market profile and a recipe. Which commit is taken, where the plugin is in
-it and what it is called are the pure rules of ``plugin_sources.releases``. The record of what is
-installed names the address and the folder of the plugin in it, or the local folder; ``follow``
-reads that again for an update.
+a package, the store of ``plugin_js_versions`` for a page, ``plugin_profiles``, ``plugin_datasets``
+and ``plugin_exec_profiles`` for a file. Which commit is taken, where the plugin is in it and what
+it is called are the pure rules of ``plugin_sources.releases``. The record of what is installed
+names the address and the plugin's folder in it, or the local folder; ``follow`` reads it again.
 
 Everything here runs under the plugin lock, for a person at a terminal only. git reads the names of
 the release tags and the files of the plugin from the typed address and from no other host; nothing
@@ -54,13 +53,13 @@ Progress = Callable[..., None]
 
 #: The largest manifest that is read to find a plugin; the installer of its kind has its own limit.
 MANIFEST_BYTES: Final = 1_000_000
-#: What a person calls each shape, and the kind of the top folder it may have in a repository of
-#: many owners (``dataset/`` holds recipes and data sources).
-KINDS: Final[dict[Shape, str]] = {"page": "page", "profile": "profile", "recipe": "dataset"}
+#: What a person calls each shape, and the top folder it may have in a repository of many owners.
+KINDS: Final = {s: s for s in ("page", "profile", "execution-profile")} | {"recipe": "dataset"}
 _TOPS: Final[dict[Shape, frozenset[str]]] = {
     "page": frozenset({"page", "plugins"}),
     "profile": frozenset({"profile"}),
     "recipe": frozenset({"dataset"}),
+    "execution-profile": frozenset({"execution-profile"}),
     "package": frozenset({"connector", "dataset", "execution", "harness", "data", "broker"}),
 }
 
@@ -240,10 +239,12 @@ def _record_of(shape: Shape, plugin_id: str, version: str) -> tuple[dict[str, An
         folder = _folder_of(plugin_id, must_exist=False) / version
         record = _host().read_record(folder) if folder.is_dir() else None
         return (record or {}).get("source") or {}, (record or {}).get("commit")
-    from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
 
     module: Any = plugin_profiles if shape == "profile" else plugin_datasets
     record = module.record_of(plugin_id)
+    if shape == "execution-profile":  # its versions stand side by side
+        record = plugin_exec_profiles.record_at(plugin_id, version)
     if record is None or record.get("version") != version:
         return {}, None
     return source_of(record), record.get("commit")
@@ -279,7 +280,7 @@ def announce(found: Found, plugin_id: str, notice: Notice) -> None:
     notice(f"version: {found.version or 'what the build says'}")
     if found.commit is not None:
         notice(f"commit: {found.commit}")
-    if found.shape == "profile":
+    if found.shape in ("profile", "execution-profile"):
         notice("hosts: none")
         notice("sends: nothing")
     if found.shape != "package":
@@ -313,9 +314,15 @@ def place(
         )
     if found.shape == "page":
         return _place_page(found, plugin_id, dry_run=dry_run, notice=notice, progress=progress)
+    settings = settings or load_settings()
+    if found.shape == "execution-profile":
+        from vector_trading.services import plugin_exec_profiles
+
+        return plugin_exec_profiles.place_found(
+            action, found, plugin_id, settings=settings, dry_run=dry_run, notice=notice
+        )
     from vector_trading.services import plugin_datasets, plugin_install, plugin_profiles
 
-    settings = settings or load_settings()
     profile = found.shape == "profile"
     filename = "profile.yaml" if profile else "dataset.json"
     limit = plugin_profiles.PROFILE_BYTES if profile else plugin_datasets.RECIPE_BYTES

@@ -60,7 +60,7 @@ REQUESTED_BY = "vth-ui"
 #: The environment of a bot, a worker of the scheduler or a chat turn's harness (Spec 32).
 BOT_ENV = ("VT_BOT_ID", "VT_BOT_DIR", "VT_BOT_ORIGIN")
 PYTHON_KINDS = frozenset({"python", "source", "execution", "connector", "harness"})
-KINDS = frozenset({"js", "profile", "dataset"}) | PYTHON_KINDS
+KINDS = frozenset({"js", "profile", "execution-profile", "dataset"}) | PYTHON_KINDS
 ACTIONS = ("install", "update", "remove", "use")
 MAX_AUDIT_BYTES = 5 * 1024 * 1024
 #: The stages of ``changeJob``; a job keeps its last ``LOG_LINES`` lines of ``LINE_CHARS`` each.
@@ -498,7 +498,13 @@ def offered(*, local: bool, ui: Mapping[str, Any] | None = None) -> dict[str, An
         "local": local,
         "install_mode": mode,
         "git": None if have is None else f"{have[0]}.{have[1]}",
-        "kinds": {"js": js, "python": python, "profile": copy, "dataset": copy},
+        "kinds": {
+            "js": js,
+            "python": python,
+            "profile": copy,
+            "execution-profile": copy,
+            "dataset": copy,
+        },
         "ui_session": session,
         "confirm_seconds": int(CONFIRM_SECONDS),
         "limits": {"prepare_per_minute": PREPARE_LIMIT, "apply_per_hour": APPLY_LIMIT},
