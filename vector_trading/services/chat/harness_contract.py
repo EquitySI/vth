@@ -48,6 +48,7 @@ __all__ = [
     "is_harness_name",
     "is_program_name",
     "names_secret",
+    "same_folder",
     "settings_problems",
     "variable_problem",
     "word_of",
@@ -111,28 +112,35 @@ class Start:
 
 @dataclass(frozen=True)
 class Model:
-    """A model of the program."""
+    """A model of the program.
+
+    ``efforts`` are those it takes: ``()`` when it takes none, and ``None`` when the program does
+    not say, which means those of the class. ``is_default``: the program itself calls it its
+    default. It is marked so when neither the settings nor the class name a listed model."""
 
     id: str
     name: str = ""
     description: str = ""
-    efforts: tuple[str, ...] = ()
+    efforts: tuple[str, ...] | None = None
     context_window: int | None = None
+    is_default: bool = False
 
 
 @dataclass(frozen=True)
 class Settings:
-    """The fields of one settings file of the program that the core reads for the plugin.
+    """The fields of one file of the program that the core reads for the plugin.
 
     ``folder`` is the program's own folder in the person's home (``.demo``) and ``file`` a file in
-    it, JSON (comments allowed) or TOML by its ending, at most 1 MiB. A field is a path of names
-    with dots (``model.name``); ``*`` stands for every entry of a list, or, before another name, of
-    a table, and gives a list. Only short words come back: a value that looks like a secret, or has
-    the name of one, is left out."""
+    it, JSON (comments allowed) or TOML by its ending, at most 1 MiB (8 MiB as ``models_file``). A
+    field is a path of names with dots (``model.name``). ``*`` stands for every entry of a list and
+    gives a list; one ``*`` of a field, before another name, may stand for those of a table. Only
+    short words come back, and none that looks like a secret. ``models`` are those of ``fields``
+    that hold the name of a model: it may be long, as long as it does not look like a key."""
 
     folder: str
     file: str
     fields: tuple[str, ...]
+    models: tuple[str, ...] = ()
 
 
 # ---- what comes out ----------------------------------------------------------------------------
@@ -186,7 +194,9 @@ class Notice:
 
 @dataclass(frozen=True)
 class Conversation:
-    """The id the program gives this conversation; the next turn gets it."""
+    """The id the program gives this conversation. The next turn gets it, also when this one fails
+    or is stopped, so it is for a program that can go on with a turn that was cut off. Any other
+    names its conversation in ``Answer``."""
 
     id: str
 
@@ -227,12 +237,15 @@ class Answer:
     """The turn ended well.
 
     ``response`` is the whole answer when it is not the joined ``Text`` pieces; the core sends it
-    as one piece when there was none. ``usage`` takes the place of the last ``Usage``."""
+    as one piece when there was none. ``usage`` takes the place of the last ``Usage``.
+    ``conversation`` is the id for the next turn. A turn that fails or is stopped has no answer, so
+    the chat stays on the conversation it had."""
 
     response: str | None = None
     usage: Mapping[str, Any] | None = None
     status: str = "SUCCESS"
     thread_usage: Mapping[str, Any] | None = None
+    conversation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -265,7 +278,8 @@ class ChatHarness:
     #: The name in chats, bots and settings: ``[a-z0-9][a-z0-9-]{0,63}``.
     name: ClassVar[str]
     display_name: ClassVar[str]
-    contract_revision: ClassVar[int] = CONTRACT_REVISION
+    #: The number, not the constant: a later revision must not change what this class says.
+    contract_revision: ClassVar[int] = 1
 
     #: The names the program may have. The core looks on ``PATH`` and in the usual folders.
     programs: ClassVar[tuple[str, ...]]
@@ -278,11 +292,20 @@ class ChatHarness:
     models: ClassVar[tuple[Model, ...]] = ()
     #: The words that print the models (``parse_models`` reads them); empty: there is no command.
     models_words: ClassVar[tuple[str, ...]] = ()
+    #: The seconds the program may take to print the models; at most 60.
+    models_limit: ClassVar[float] = 10.0
     settings: ClassVar[Settings | None] = None
+    #: Where the program keeps its own copy of what ``models_words`` prints, in the folder of
+    #: ``settings``. It is read when the command gives no list: ``parse_models`` gets the declared
+    #: fields, each in its place, as JSON text.
+    models_file: ClassVar[Settings | None] = None
     #: The model of a turn that names none, when neither the settings nor the live list says it.
     default_model: ClassVar[str] = ""
-    #: The efforts of a model that names none itself.
+    #: The efforts of a model that does not say its own (``Model.efforts`` is ``None``).
     efforts: ClassVar[tuple[str, ...]] = ()
+    #: Whether the list of models says which efforts one takes. ``False``: every model takes
+    #: ``efforts``, and the program is not started to ask for them.
+    lists_efforts: ClassVar[bool] = True
     #: The default is chosen from the program's own list at run time, and a model that is not in
     #: it is refused.
     live_default: ClassVar[bool] = False
@@ -326,6 +349,11 @@ class ChatHarness:
     def parse_models(self, output: str) -> Sequence[Model]:
         """The models in what ``models_words`` printed."""
         return ()
+
+    def no_models(self, output: str, errors: str) -> Failure | None:
+        """Why ``models_words`` listed no model, when the program says so in what it printed, such
+        as that nobody is signed in. ``None``: the core says it."""
+        return None
 
     def models_of(self, settings: Mapping[str, Any]) -> tuple[str | None, Sequence[Model]]:
         """``(default model, models)`` of the fields of ``settings``. A field that is not in the
@@ -413,20 +441,28 @@ def _all(value: object, good: Any, least: int = 0, most: int = 32) -> bool:
     return isinstance(value, tuple) and least <= len(value) <= most and all(map(good, value))
 
 
-def settings_problems(folder: object, file: object, fields: object) -> list[str]:
-    """What is wrong with the settings file a plugin asks for."""
+def settings_problems(
+    folder: object, file: object, fields: object, what: str = "settings"
+) -> list[str]:
+    """What is wrong with a file that a plugin asks for; ``what``: its ``settings`` or its
+    ``models_file``."""
     found = []
     if not _below(folder) or not str(folder).startswith("."):
-        found.append("settings: the folder must be the program's own, such as .demo, in the home")
+        found.append("the folder must be the program's own, such as .demo, in the home")
     if not _below(file) or not str(file).endswith((".json", ".toml")):
-        found.append("settings: the file must be a .json or .toml file below that folder")
+        found.append("the file must be a .json or .toml file below that folder")
     if not _all(fields, lambda name: isinstance(name, str) and _FIELD.fullmatch(name), 1):
-        found.append("settings: the fields must be 1 to 32 names such as model.name")
+        found.append("the fields must be 1 to 32 names such as model.name")
     elif any(names_secret(name) for name in fields):  # type: ignore[attr-defined]
-        found.append("settings: a field that names a secret is never read")
+        found.append("a field that names a secret is never read")
     elif any(set(name.split(".")) == {"*"} for name in fields):  # type: ignore[attr-defined]
-        found.append("settings: a field must name something, not only '*'")
-    return found
+        found.append("a field must name something, not only '*'")
+    return [f"{what}: {problem}" for problem in found]
+
+
+def same_folder(settings: Any, models_file: Any) -> bool:
+    """Whether the files that are declared are in one folder, the one ``--harness-home`` moves."""
+    return None in (settings, models_file) or settings.folder == models_file.folder
 
 
 def _model(value: object) -> bool:
@@ -434,7 +470,8 @@ def _model(value: object) -> bool:
         isinstance(value, Model)
         and _line(value.id)
         and not value.id.startswith("-")
-        and _all(value.efforts, _line)
+        and (value.efforts is None or _all(value.efforts, _line))
+        and isinstance(value.is_default, bool)
     )
 
 
@@ -464,13 +501,26 @@ def _finding(cls: Any) -> Iterator[str]:
         yield "default_model and efforts must be short words"
     if cls.live_default and not cls.models_words:
         yield "live_default needs models_words, the command that prints the models"
-    if cls.settings is not None:
-        if isinstance(cls.settings, Settings):
-            yield from settings_problems(
-                cls.settings.folder, cls.settings.file, cls.settings.fields
-            )
-        else:
-            yield "settings must be a Settings"
+    if type(cls.models_limit) not in (int, float) or not 0 < cls.models_limit <= 60:
+        yield "models_limit must be more than 0 and at most 60 seconds"
+    yield from _reading(cls)
+
+
+def _reading(cls: Any) -> Iterator[str]:
+    files = {"settings": cls.settings, "models_file": cls.models_file}
+    for what, file in files.items():
+        if file is None:
+            continue
+        if not isinstance(file, Settings):
+            yield f"{what} must be a Settings"
+            return
+        yield from settings_problems(file.folder, file.file, file.fields, what)
+        if not _all(file.models, lambda name, of=file.fields: name in of):
+            yield f"{what}: models must be some of its fields"
+    if cls.models_file is not None and not cls.models_words:
+        yield "models_file needs models_words, the command whose list it stands in for"
+    if not same_folder(cls.settings, cls.models_file):
+        yield "models_file must be in the folder of settings"
 
 
 def _starting(cls: Any) -> Iterator[str]:
@@ -512,7 +562,7 @@ def _telling(cls: Any) -> Iterator[str]:
         yield "sentences must be single lines; only {code} may stand in one, once"
     elif not _all(cls.sign_in_sentences, lambda text: text in cls.sentences):
         yield "sign_in_sentences must be some of sentences"
-    for name in ("live_default", "accepts_files", "accepts_provider"):
+    for name in ("live_default", "lists_efforts", "accepts_files", "accepts_provider"):
         if not isinstance(getattr(cls, name), bool):
             yield f"{name} must be True or False"
 

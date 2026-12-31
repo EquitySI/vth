@@ -1062,3 +1062,157 @@ def test_after_its_removal_the_row_names_the_plugin_and_no_other_harness_answers
     kept = pbt("chat", "sessions", "show", session, "--json").json()["data"]
     assert kept["session"]["harness"] == "demo-harness"
     assert len((demo_agent / "starts").read_text(encoding="utf-8").splitlines()) == 1
+
+
+#: A harness with a settings folder that can be moved and with models of its own program. It takes a
+#: person's own provider, and its program cannot go on with a turn that failed.
+_MOVES = """
+from vector_trading.services.chat.harness_contract import (
+    Answer, ChatHarness, Failure, Model, Settings, Start, Text
+)
+
+
+class Lines:
+    def __init__(self):
+        self.id = None
+
+    def line(self, text):
+        kind, _, rest = text.partition(" ")
+        if kind == "session":
+            self.id = rest
+        else:
+            yield Text(text)
+
+    def end(self, code, errors):
+        return Answer(conversation=self.id) if code == 0 else Failure("exit", errors)
+
+
+class Demo(ChatHarness):
+    name = "demo-harness"
+    display_name = "Demo Agent"
+    programs = ("demo-agent",)
+    models_words = ("models",)
+    home_variable = "DEMO_HOME"
+    settings = Settings(".demo", "settings.json", ("model",), ("model",))
+    live_default = accepts_provider = True
+
+    def models_of(self, settings):
+        return settings.get("model"), ()
+
+    def parse_models(self, output):
+        return [Model(name) for name in output.split()]
+
+    def start(self, turn):
+        words = ["run", "--model", turn.model]
+        if turn.provider:
+            words += ["--url", turn.provider.base_url]
+        if turn.conversation_id:
+            words += ["--resume", turn.conversation_id]
+        return Start([*words, turn.message])
+
+    def reader(self, turn):
+        return Lines()
+"""
+#: It knows a conversation only when the turn that began it ended well, as some programs do.
+_MOVES_AGENT = f"""#!{sys.executable} -IS
+import os, sys
+here = os.path.dirname(__file__)
+if "--version" in sys.argv:
+    print("1.0.0")
+    sys.exit(0)
+home = os.environ.get("DEMO_HOME") or os.path.join(os.environ["HOME"], ".demo")
+if sys.argv[1:] == ["models"]:
+    print(open(os.path.join(home, "models")).read())
+    sys.exit(0)
+known = os.path.join(here, "known")
+held = open(known).read().split() if os.path.exists(known) else []
+with open(os.path.join(here, "starts"), "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if "--resume" in sys.argv and sys.argv[sys.argv.index("--resume") + 1] not in held:
+    sys.exit("no such conversation")
+session = f"c-{{len(open(os.path.join(here, 'starts')).readlines())}}"
+print("session", session, flush=True)
+if sys.argv[-1] == "fail":
+    sys.exit("the service is away")
+with open(known, "a") as log:
+    log.write(session + "\\n")
+print("model", sys.argv[3], "key", "VT_PROVIDER_API_KEY" in os.environ, end="")
+"""
+
+
+@pytest.fixture
+def moves(site: Site, home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The harness of ``_MOVES`` is installed; the usual folder of its program lists ``usual/m``."""
+    folder = home / "programs"
+    folder.mkdir()
+    program = folder / "demo-agent"
+    program.write_text(_MOVES_AGENT, encoding="utf-8")
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
+    monkeypatch.setenv("PYTHONPATH", str(site.folder))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("DEMO_HOME", raising=False)
+    (home / ".demo").mkdir()
+    (home / ".demo" / "models").write_text("usual/m\n", encoding="utf-8")
+    demo_package(site, source=_MOVES)
+    return folder
+
+
+@posix_only
+def test_an_installed_harness_uses_the_folder_and_the_provider_that_were_set(
+    pbt: Callable[..., Out], home: Path, moves: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = home / "work"
+    work.mkdir()
+    (work / "models").write_text("vendor/one\nvendor/two\n", encoding="utf-8")
+    (work / "settings.json").write_text('{"model": "vendor/two"}', encoding="utf-8")
+
+    def models() -> list[tuple[str, bool]]:
+        found = pbt("chat", "models", "demo-harness", "--json").json()["data"]["items"]
+        return [(item["id"], item["is_default"]) for item in found]
+
+    assert models() == [("usual/m", True)]
+    url = "http://127.0.0.1:9/v1"
+    words = (
+        "chat", "harnesses", "set", "demo-harness", "--harness-home", str(work),
+        "--provider-name", "own", "--provider-url", url,
+    )  # fmt: skip
+    as_person(monkeypatch, *words)
+    done = pbt(*words)
+    assert done.code == 0, done.stdout + done.stderr
+    assert models() == [("vendor/one", False), ("vendor/two", True)]
+
+    def turn(model: str) -> Out:
+        words = ("--harness", "demo-harness", "--model", model, "--new", "new", "hi")
+        return pbt("chat", "send", *words)
+
+    listed, own = turn("vendor/one"), turn("own/local-one")
+    assert (listed.code, listed.stdout) == (0, "model vendor/one key False\n"), listed.stderr
+    assert (own.code, own.stdout) == (0, "model own/local-one key False\n"), own.stderr
+    assert (moves / "starts").read_text().splitlines() == [
+        "run --model vendor/one hi",
+        f"run --model own/local-one --url {url} hi",
+    ]
+    refused = turn("own2/m1")
+    assert refused.code != 0
+    assert "'own2/m1' is not offered by Demo Agent" in refused.stdout + refused.stderr
+
+
+@posix_only
+def test_a_chat_whose_first_turn_failed_answers_in_a_new_conversation(
+    pbt: Callable[..., Out], moves: Path
+) -> None:
+    failed = pbt("chat", "send", "--harness", "demo-harness", "--new", "--json", "new", "fail")
+    assert failed.code != 0
+    assert "the service is away" in failed.json()["error"]["message"]
+    (row,) = pbt("chat", "sessions", "list", "--json").json()["data"]["items"]
+    for message in ("second", "third", "fail", "fifth"):
+        sent = pbt("chat", "send", row["id"], message)
+        assert (sent.code == 0) == (message != "fail"), sent.stdout + sent.stderr
+    assert (moves / "starts").read_text().splitlines() == [
+        "run --model usual/m fail",
+        "run --model usual/m second",
+        "run --model usual/m --resume c-2 third",
+        "run --model usual/m --resume c-3 fail",
+        "run --model usual/m --resume c-3 fifth",
+    ]

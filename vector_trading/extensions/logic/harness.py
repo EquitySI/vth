@@ -57,22 +57,24 @@ def _listed(table: Mapping[str, Any], name: str) -> set[str]:
 
 
 def not_stated(asks: Mapping[str, Any], table: Mapping[str, Any]) -> list[str]:
-    """What a class asks for that ``[tool.vth.harness]`` does not state: a program, a variable, the
-    settings file or a field of it. Empty when the manifest states all of it."""
+    """What a class asks for that ``[tool.vth.harness]`` does not state: a program, a variable, a
+    file or a field of it. Empty when the manifest states all of it."""
     found = [
         f"the {what} {item!r}"
         for name, what in (("programs", "program"), ("environment", "variable"))
         for item in sorted(_listed(asks, name) - _listed(table, name))
     ]
-    settings = asks.get("settings")
-    if settings is None:
-        return found
-    stated = table.get("settings")
-    stated = stated if isinstance(stated, Mapping) else {}
-    if any(settings[name] != stated.get(name) for name in ("folder", "file")):
-        return [*found, f"the settings file {settings['folder']}/{settings['file']}"]
-    fields = sorted(_listed(settings, "fields") - _listed(stated, "fields"))
-    return [*found, *(f"the settings field {item!r}" for item in fields)]
+    for name in ("settings", "models_file"):
+        file, stated = asks.get(name), table.get(name)
+        if file is None:
+            continue
+        what, stated = name.replace("_file", ""), stated if isinstance(stated, Mapping) else {}
+        if any(file[part] != stated.get(part) for part in ("folder", "file")):
+            found.append(f"the {what} file {file['folder']}/{file['file']}")
+            continue
+        fields = sorted(_listed(file, "fields") - _listed(stated, "fields"))
+        found += [f"the {what} field {item!r}" for item in fields]
+    return found
 
 
 def _table(file: Path) -> Mapping[str, Any]:

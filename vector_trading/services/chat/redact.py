@@ -17,6 +17,7 @@ __all__ = [
     "REDACTED",
     "clean_cli_text",
     "error_detail",
+    "may_be_key",
     "redact",
 ]
 
@@ -58,6 +59,9 @@ _BASIC = re.compile(
 )
 _PREFIXED = re.compile(r"\b(?:eyJ|sk-|ghp_|github_pat_|xox|AKIA)[\w.+/=-]*")
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
+#: Where a run goes on with another kind of sign: ``k2``, ``35B``, ``aB``. ``Ab`` is no change: so
+#: begins a word.
+_CHANGE = re.compile(r"[a-z](?=[A-Z0-9])|[A-Z](?=[0-9])|[0-9](?=[A-Za-z])")
 
 
 def redact(text: str) -> str:
@@ -76,6 +80,19 @@ def redact(text: str) -> str:
     text = _BASIC.sub(f"Basic {REDACTED}", text)
     text = _PREFIXED.sub(REDACTED, text)
     return _LONG_RUN.sub(REDACTED, text)
+
+
+def may_be_key(name: str) -> bool:
+    """Whether the name of a model may be a key instead.
+
+    It is when :func:`redact` finds one of its known forms in it. A long run of token characters
+    alone is not enough, since a model may have a long name: it counts when it looks random, so
+    when the kind of sign changes more than once in five signs. A name is made of words, as in
+    ``accounts/x/models/qwen3-coder-480b-a35b-instruct``.
+    """
+    if any(form.search(name) for form in (_COOKIE, _KEY_VALUE, _BEARER, _BASIC, _PREFIXED)):
+        return True
+    return any(5 * len(_CHANGE.findall(run)) > len(run) for run in _LONG_RUN.findall(name))
 
 
 def clean_cli_text(text: str, limit: int = DETAIL_LIMIT) -> str:

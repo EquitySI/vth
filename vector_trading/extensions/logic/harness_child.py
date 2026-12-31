@@ -22,6 +22,7 @@ from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.harness_contract import (
     ChatHarness,
     Provider,
+    Settings,
     Turn,
     contract_problems,
 )
@@ -42,13 +43,17 @@ def _where(cls: type, name: str) -> list[Any]:
 
 def asked(cls: type[ChatHarness]) -> dict[str, Any]:
     """What the class asks for, in the form of ``[tool.vth.harness]``."""
-    settings = cls.settings
+
+    def of(file: Settings | None) -> dict[str, Any] | None:
+        if file is None:
+            return None
+        return {"folder": file.folder, "file": file.file, "fields": list(file.fields)}
+
     return {
         "programs": list(cls.programs),
         "environment": list(cls.environment),
-        "settings": None
-        if settings is None
-        else {"folder": settings.folder, "file": settings.file, "fields": list(settings.fields)},
+        "settings": of(cls.settings),
+        "models_file": of(cls.models_file),
     }
 
 

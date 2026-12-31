@@ -264,6 +264,15 @@ def test_a_clock_that_was_cleared_lets_the_program_go_on() -> None:
     assert run.ended is None
 
 
+def test_a_carriage_return_in_the_error_output_is_the_end_of_a_line() -> None:
+    body = "import sys; sys.stderr.buffer.write(b'10%\\r90%\\r\\nbad key\\nend\\r')"
+    with Run(words(body)) as run:
+        assert list(run.lines()) == []
+        assert run.end() == (0, "10%\n90%\nbad key\nend\n")
+    asked = ask(words(body), 20.0)
+    assert asked is not None and asked.errors == "10%\n90%\nbad key\nend\n"
+
+
 # ------------------------------------------------------------------------------------ one question
 
 

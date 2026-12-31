@@ -33,7 +33,16 @@ from vector_trading.services.chat.drivers.base import terminate_process_tree
 from vector_trading.services.chat.drivers.connection import ConnectionClock
 from vector_trading.services.chat.redact import REDACTED
 
-__all__ = ["ERRORS_KEPT", "LINE_LIMIT", "Asked", "KeyGuard", "Run", "ask", "cut_lines"]
+__all__ = [
+    "ERRORS_KEPT",
+    "LINE_LIMIT",
+    "Asked",
+    "KeyGuard",
+    "Run",
+    "ask",
+    "cut_lines",
+    "error_text",
+]
 
 #: The bytes of the error output that are kept: its end.
 ERRORS_KEPT = 64 * 1024
@@ -237,6 +246,13 @@ class _Pipe:
         self._thread.join(seconds)
 
 
+def error_text(raw: bytes) -> str:
+    """The error output as text. A carriage return, alone or before a line feed, ends a line: so a
+    program writes its progress over and over."""
+    text = raw.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class Run:
     """One start of a program. ``with Run(...) as run`` starts it, ``run.lines()`` reads it, and
     leaving the block ends whatever is left of its group."""
@@ -387,7 +403,7 @@ class Run:
         self._over.set()
         self._err.join(1.0)
         self._code = code
-        return code, self._errors.decode("utf-8", errors="replace")
+        return code, error_text(self._errors)
 
     def _wait_exit(self) -> None:
         """Wait for a program that closed its output and still runs; Stop and the clock count."""
@@ -411,11 +427,12 @@ def ask(
     *,
     environment: Mapping[str, str] | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    start: Callable[..., Any] = Run,
 ) -> Asked | None:
     """Run a program that answers and ends; ``None`` when it does not start or takes longer than
     ``seconds``. A Stop ends it at once and is ``CancelledError``."""
     try:
-        with Run(words, environment=environment, stopped=stopped, limit=seconds) as run:
+        with start(words, environment=environment, stopped=stopped, limit=seconds) as run:
             output = b"\n".join(run.lines())
             code, errors = run.end()
             ended = run.ended

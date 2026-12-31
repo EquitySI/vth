@@ -1296,7 +1296,12 @@ def test_the_schema_holds_the_manifest_of_a_harness_and_that_of_every_other_pack
     )
     package.validate(bare.to_dict())
     asked = written["harness"]
+    second = {"folder": ".demo-agent", "file": "models.json", "fields": ["models.*.id"]}
+    package.validate({**written, "harness": {**asked, "models_file": second}})
     for broken in (
+        {**asked, "models_file": {**second, "text": "all of it"}},
+        {**asked, "models_file": {**second, "folder": "Documents"}},
+        {**asked, "models_file": {**second, "fields": []}},
         {**asked, "shell": True},
         {**asked, "settings": {**asked["settings"], "text": "all of it"}},
         {**asked, "programs": []},

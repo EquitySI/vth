@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import importlib
 import inspect
-import itertools
 import json
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -440,8 +439,6 @@ def check_connector(cls: type[Connector]) -> None:
 
 # ---- a chat harness ----------------------------------------------------------------------------
 
-_PLAYS = itertools.count(1)
-
 
 def _chat(name: str) -> Any:
     """A module of the chat, loaded by its name only: the contract of a connector follows the
@@ -449,117 +446,11 @@ def _chat(name: str) -> Any:
     return importlib.import_module(f"vector_trading.services.chat.{name}")
 
 
-class _Played:
-    """A program that is not started: it "prints" the saved output of one turn."""
-
-    ended = None
-
-    def __init__(self, turn: Mapping[str, Any]) -> None:
-        self._turn = turn
-        self.words: list[str] | None = None
-        self.added: dict[str, str] = {}
-
-    def __call__(self, words: list[str], *, environment: dict[str, str], **_: Any) -> _Played:
-        import os
-
-        self.words = words[1:]
-        self.added = {k: v for k, v in environment.items() if os.environ.get(k) != v}
-        return self
-
-    def __enter__(self) -> _Played:
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        return None
-
-    def text(self, name: str, end: str = "\n") -> str:
-        lines = self._turn.get(name) or []
-        shown = [line if isinstance(line, str) else json.dumps(line) for line in lines]
-        return ("\n".join(shown) + (end if shown else "")).replace("{key}", HARNESS_KEY)
-
-    def lines(self) -> Iterator[bytes]:
-        cut_lines = _chat("harness_run").cut_lines
-        output = self.text("output", self._turn.get("last_line_end", "\n"))
-        yield from cut_lines(iter([output.encode("utf-8")]))
-
-    def end(self) -> tuple[int, str]:
-        return int(self._turn.get("exit_code", 0)), self.text("errors")
-
-
-def _played(cls: Any, turn: Mapping[str, Any]) -> dict[str, Any]:
-    """What a harness class makes of one saved turn, in the form of the saved answers."""
-    from vector_trading.errors import CancelledError
-
-    base, parse_settings = _chat("drivers.base"), _chat("harness_find").parse_settings
-
-    program = _Played(turn)
-
-    class Player(_chat("harness_driver").PluginDriver):  # type: ignore[misc]
-        def _ask_model_ids(self, binary_path: str, stop: Any = None) -> list[str] | None:
-            return [model.id for model in self._parsed(program.text("models"))] or None
-
-        def _fields(self) -> dict[str, Any]:
-            settings = cls.settings
-            path = f"{settings.folder}/{settings.file}" if settings is not None else ""
-            text = (turn.get("home") or {}).get(path)
-            return {} if text is None else parse_settings(text.encode("utf-8"), settings)
-
-        def _folder(self, request: Any) -> Path | None:
-            return None  # a check makes no folder
-
-    asked = turn["turn"]
-    provider = asked.get("provider")
-    endpoint = None
-    if provider:
-        key = HARNESS_KEY if provider["key"] else None
-        endpoint = base.ProviderEndpoint(provider["name"], provider["base_url"], key)
-    opened: list[str] = []
-    request = base.SendRequest(
-        prompt=asked["message"],
-        session_id="s_1",
-        model=asked.get("model"),
-        reasoning=asked.get("effort"),
-        conversation_id=asked.get("conversation_id"),
-        extra_args=list(asked.get("extra_words") or ()),
-        files=[Path("{files}") / name for name in asked.get("files") or ()],
-        provider=endpoint,
-        on_conversation=opened.append,
-        thread_usage=asked.get("thread_usage"),
-    )
-    events: list[dict[str, Any]] = []
-    failure = None
-    try:
-        # A path of its own for each turn: a list of models is remembered by the program's path.
-        for event in Player(cls, start=program).send(f"saved-answers-{next(_PLAYS)}", request):
-            events.append(event)
-    except (ConfigError, CancelledError) as error:
-        failure = {"error": type(error).__name__, "message": str(error)}
-    started = program.words is not None
-    return {
-        "words": program.words,
-        "environment": program.added,
-        "folder": f"{{home}}/{cls.folder}" if started and cls.folder else None,
-        "opened": opened,
-        "events": events,
-        "failure": failure,
-    }
-
-
-def _plain(value: Any) -> Any:
-    """``value`` as the saved answers have it: the key as a name, and no field that says nothing."""
-    if isinstance(value, str):
-        return value.replace(HARNESS_KEY, "{key}")
-    if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items() if item is not None}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
-
-
 def check_harness(cls: Any, answers: Path | Mapping[str, Any] | None = None) -> None:
-    """The declarations of a chat harness, and every turn of its saved ``answers``: the words, the
-    variables, the folder, the events and the one error must be the saved ones. No program is
-    started and no file but ``answers`` is read (Spec 29 section 10)."""
+    """The declarations of a chat harness, and its saved ``answers``. In every turn the words, the
+    variables, the folder, the conversation, the events and the one error must be the saved ones,
+    and so must every saved list of models. No program is started and no file but ``answers`` is
+    read (Spec 29 section 10)."""
     problems: list[str] = _chat("harness_contract").contract_problems(cls)
     if problems or answers is None:
         _finish("chat harness", _name(cls), problems)
@@ -570,14 +461,6 @@ def check_harness(cls: Any, answers: Path | Mapping[str, Any] | None = None) -> 
         problems.append(f"the saved answers must be {HARNESS_ANSWERS_SCHEMA} with some turns")
     elif document.get("harness") != cls.name:
         problems.append(f"the saved answers are those of {document.get('harness')!r}")
-    for turn in turns or () if not problems else ():
-        got = _plain(_played(cls, turn))
-        names = ["words", "environment", "folder", "events", "failure"]
-        wanted = _plain({name: turn.get(name) for name in (*names, "opened")})
-        if wanted.get("opened"):  # else it is only in the answer
-            names.append("opened")
-        for name in names:
-            if got.get(name) != wanted.get(name):
-                shown = f"{str(got.get(name))[:600]}, not the saved {str(wanted.get(name))[:600]}"
-                problems.append(f"turn {turn.get('name')!r}: {name} is {shown}")
+    else:
+        problems += _chat("harness_check").differences(cls, document, HARNESS_KEY)
     _finish("chat harness", _name(cls), problems)
