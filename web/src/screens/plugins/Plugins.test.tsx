@@ -55,7 +55,7 @@ async function openVersion(name: string, version: string) {
 }
 
 describe("the kinds", () => {
-  it("shows exactly the five kinds on the marketplace: its filter and every card's chip", async () => {
+  it("shows exactly the kinds on the marketplace: its filter and every card's chip", async () => {
     // A listing of every catalog kind: a page (js), a package dataset (source), a connector, an execution
     // algorithm, profiles and a dataset recipe.
     const entries = [...listing().entries, item({ id: "kimnt93.dnse", name: "kimnt93.dnse", kind: "source", title: "DNSE source", folder: "dataset/kimnt93/dnse" }), item({ id: "kimnt93.ssi", name: "kimnt93.ssi", kind: "connector", title: "SSI connector", folder: "connector/kimnt93/ssi" })];
@@ -64,7 +64,8 @@ describe("the kinds", () => {
     const words = within(filter)
       .getAllByRole("button")
       .map((button) => button.textContent?.replace(/\d+$/, ""));
-    expect(words).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+    // No entry is an execution profile, so its filter is not offered.
+    expect(words).toEqual(["Market profile", "Connector", "Dataset", "Execution algorithm", "Chat harness", "Page"]);
     const chips = [...document.querySelectorAll("[data-kind]")].map((chip) => chip.getAttribute("data-kind"));
     expect(new Set(chips)).toEqual(new Set(["profile", "connector", "dataset", "execution", "page"]));
     expect(document.body.textContent).not.toMatch(/\bBroker\b|\bJS\b/);

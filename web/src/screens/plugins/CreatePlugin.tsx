@@ -3,7 +3,7 @@ import { Badge, Button, Card, ChoiceGroups, CodeView, CopyCode, Notice, RowList,
 import { KIND_GROUPS, PLUGIN_COMMANDS, PLUGIN_RULES, TEMPLATE_HOLDS, TEMPLATE_TEXT, isKind, templateCommands, type PluginCommand } from "./createPlugin";
 import { KIND_LABEL } from "./model";
 
-// Create a plugin (UX-07e, FINAL-04-D): the choice of one of the five kinds, each with what its template holds, and the
+// Create a plugin (UX-07e, FINAL-04-D): the choice of one of the kinds, each with what its template holds, and the
 // commands that start one. A page can also be written with Vite, React and TypeScript: what works today (build the dist
 // folder, install it on this PC), what does not exist yet (each says so), the layout of the project, the commands with
 // Copy, the rules as a checklist and the one warning that matters. A section of the Plugins page, PC only; nothing here

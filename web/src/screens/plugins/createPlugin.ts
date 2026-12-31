@@ -1,6 +1,6 @@
 import { PLUGIN_KINDS, type PluginKind } from "../../api/plugins";
 
-// What the "Create a plugin" panel says (UX-07e): the five kinds with what the template of each holds and the two commands
+// What the "Create a plugin" panel says (UX-07e): the kinds with what the template of each holds and the two commands
 // that start one, and for a page the layout of a Vite project, its commands and the rules, as data, so the panel draws them
 // and a test reads them. The templates are those of the community repository, `_template/<kind>/`: `make new` at the root of a
 // copy of it writes `<kind>/<login>/<name>/`. The layout and the build output are those of the community repository's
@@ -10,8 +10,8 @@ import { PLUGIN_KINDS, type PluginKind } from "../../api/plugins";
 
 /** The kinds in two groups: what is Python code and what is not. */
 export const KIND_GROUPS: readonly { label: string; kinds: readonly PluginKind[] }[] = [
-  { label: "No Python code", kinds: ["profile", "page"] },
-  { label: "Python code", kinds: ["connector", "dataset", "execution"] },
+  { label: "No Python code", kinds: ["profile", "execution-profile", "page"] },
+  { label: "Python code", kinds: ["connector", "dataset", "execution", "harness"] },
 ];
 
 /** What the template of each kind holds, one line each. */
@@ -20,6 +20,8 @@ export const TEMPLATE_HOLDS: Readonly<Record<PluginKind, string>> = {
   connector: "A Python package for one venue: orders, balances, positions and fills, with the contract test.",
   dataset: "A Python package that downloads bars from one source, with a test on a saved answer. A recipe needs no code.",
   execution: "A Python package with one algorithm that splits a parent order into child orders, with its test.",
+  "execution-profile": "One file, execution-profile.yaml: how an order is worked, with its algorithm, timing, price, sizes and the age of the data.",
+  harness: "A Python package that starts one agent program and reads its answers, so Chat can offer it, with a test on saved answers.",
   page: "A web page in its own tab: index.html, main.js, style.css and vth-plugin.json, with a test.",
 };
 

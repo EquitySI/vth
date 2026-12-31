@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { readCatalog, readOffers, type CatalogItem, type ChangeOffers } from "../../api/plugins";
 import { usePluginsAvailable } from "../../plugins/available";
 import { pluginsAddress } from "../plugins/address";
-import { NOT_LOCAL, cliLine, familyOf, isClickable, offerOf, spelled } from "../plugins/model";
+import { NOT_LOCAL, cliLine, isClickable, itemOffer, spelled } from "../plugins/model";
 
 // What the page can offer for a plugin that a chat or an agent needs: the same rules as the Plugins page, which owns the
 // review and the install. Here a press only opens that review; nothing here installs.
@@ -32,7 +32,7 @@ export function pluginOffer(entry: CatalogItem | null, offers: ChangeOffers | nu
   if (entry === null) {
     return { state: "unlisted" };
   }
-  const offer = offerOf(offers, familyOf(entry.kind));
+  const offer = itemOffer(offers, entry);
   if (isClickable(offer)) {
     return { state: "install", address: pluginsAddress({ change: { action: "install", id: entry.id, version: entry.latest } }) };
   }

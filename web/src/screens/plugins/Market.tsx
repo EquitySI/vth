@@ -1,9 +1,9 @@
-import { pluginKindOf, type CatalogItem, type PluginKind } from "../../api/plugins";
+import { knownKindOf, pluginKindOf, type CatalogItem, type PluginKind } from "../../api/plugins";
 import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, Checkbox, CopyCode, Icon, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
 import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
 import { filterCatalog, NoMatch } from "./Catalog";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, primaryOf, releasedAt, statusOf, versionChoices } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, offeredKinds, primaryOf, releasedAt, statusOf, UNKNOWN_KIND, versionChoices } from "./model";
 import { addsText } from "./news";
 import { KindChip, KindFilter, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 import { Cover } from "./parts/Pictures";
@@ -90,7 +90,7 @@ export function MarketBody({ items, address, context, fresh, navigate, onToggleY
         </Text>
       </Stack>
       <Stack direction="row" gap={4} align="center" wrap>
-        <KindFilter label="Kind" kinds={KINDS} selected={filters.kinds} counts={counts} onToggle={toggle} />
+        <KindFilter label="Kind" kinds={offeredKinds(items, filters.kinds)} selected={filters.kinds} counts={counts} onToggle={toggle} />
         <Checkbox label="Installed only" checked={filters.installed} onChange={(installed) => set({ installed })} />
       </Stack>
       {kept.length === 0 ? (
@@ -128,7 +128,9 @@ function EntryCard({ item, address, context, fresh, navigate, onToggleYanked, on
   const job = context.jobs[item.id];
   const detail = marketAddress({ ...address, change: null, item: item.id, version: null });
   // A kind that does not change by click here: its command, on the card's whole width (the button column is narrow).
-  const line = !isBuiltIn(item) && !isClickable(context.offerOf(item)) ? cliLine(item, item.latest) : null;
+  // A kind that this page does not know has no command either: why, in its place.
+  const known = knownKindOf(item) !== null;
+  const line = known && !isBuiltIn(item) && !isClickable(context.offerOf(item)) ? cliLine(item, item.latest) : null;
   const text = addsText(item.kind);
   const adds = [
     text ? (
@@ -139,6 +141,11 @@ function EntryCard({ item, address, context, fresh, navigate, onToggleYanked, on
         </Text>
       </Stack>
     ) : null,
+    known ? null : (
+      <Text key="unknown" size="sm">
+        {UNKNOWN_KIND}
+      </Text>
+    ),
     line ? <CopyCode key="line" label={`Install command for ${shownName(item.id, item.tier)}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} /> : null,
   ].filter((part) => part !== null);
   return (

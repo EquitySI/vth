@@ -27,6 +27,7 @@ import {
   reviewTitle,
   secondsLeft,
   sizeText,
+  STOPS_LIMIT,
   stopsOf,
   titleOf,
   versionText,
@@ -39,13 +40,13 @@ import {
   type Ticks,
 } from "./change";
 import { JobProgress } from "./JobProgress";
-import { familyOf, ownerOf, slugOf } from "./model";
+import { familyOf, isSettingsFile, ownerOf, slugOf } from "./model";
 import { addsFact, RESTART_TEXT } from "./news";
 import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
 import { HostChips, HostList, IconLine, Quote } from "./parts/Hosts";
-import { ProfileBody, ProfileFile, RecipeBody } from "./ReviewBodies";
+import { ExecutionProfileBody, HarnessBody, ProfileBody, ProfileFile, PROGRAM_HOSTS_NOTE, RecipeBody } from "./ReviewBodies";
 
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
@@ -323,6 +324,8 @@ function Access({ review, tier, copied, onCopy }: { review: Review; tier: Catalo
   return (
     <Stack gap={4}>
       {review.kind === "profile" ? <ProfileBody review={review} copied={copied} onCopy={onCopy} /> : null}
+      {review.kind === "execution-profile" ? <ExecutionProfileBody review={review} copied={copied} onCopy={onCopy} /> : null}
+      {review.harness === null ? null : <HarnessBody review={review} harness={review.harness} />}
       {review.recipe === null ? null : <RecipeBody review={review} recipe={review.recipe} tier={tier} />}
       {review.kind === "js" ? (
       <Stack gap={2}>
@@ -359,10 +362,11 @@ function Access({ review, tier, copied, onCopy }: { review: Review; tier: Catalo
       <Stack gap={2}>
         <Heading level={3}>Connects to</Heading>
         <HostList label={`${shownName(review.id, tier)} connects to`} hosts={review.connect} reach={reachOf(review.kind)} />
+        {review.harness === null ? null : <Text>{PROGRAM_HOSTS_NOTE}</Text>}
       </Stack>
-      {review.kind === "profile" ? null : (
+      {isSettingsFile(review.kind) ? null : (
         <Stack gap={2}>
-          <Heading level={3}>Sends</Heading>
+          <Heading level={3}>{review.harness === null ? "Sends" : "What the program sends, and to whom"}</Heading>
           {review.sends.trim() === "" ? (
             <Text tone="danger">{review.kind === "js" || review.kind === "dataset" ? "The plugin did not say what it sends, or to whom." : "The package did not say what it sends, or to whom."}</Text>
           ) : (
@@ -426,11 +430,13 @@ function Stops({ review, item }: { review: Review; item: ChangeDialogProps["item
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      {stopsOf(review).map((line) => (
-        <IconLine key={line} icon="close" tone="danger">
+      {/* Two chats may have one title: the place in the list is the key, so none is dropped. */}
+      {stopsOf(review).map((line, at) => (
+        <IconLine key={`${at}:${line}`} icon="close" tone="danger">
           {line}
         </IconLine>
       ))}
+      {review.stops.length >= STOPS_LIMIT ? <Text tone="warning">{`The PC names at most ${STOPS_LIMIT}: there may be more.`}</Text> : null}
       {file === null ? null : (
         <>
           <Heading level={3}>It deletes</Heading>
@@ -438,7 +444,7 @@ function Stops({ review, item }: { review: Review; item: ChangeDialogProps["item
           <Text tone="muted">{REMOVES_NOTE}</Text>
         </>
       )}
-      {["js", "profile", "dataset"].includes(review.kind) ? null : <Text tone="muted">{RESTART_TEXT}</Text>}
+      {["js", "dataset"].includes(review.kind) || isSettingsFile(review.kind) ? null : <Text tone="muted">{RESTART_TEXT}</Text>}
     </Stack>
   );
 }

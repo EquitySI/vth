@@ -1,11 +1,13 @@
 import { useState } from "react";
-import type { CatalogTier, EntryRecipe } from "../../api/plugins";
+import type { CatalogTier, EntryRecipe, HarnessFacts } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Heading, Notice, Stack, Text } from "../../design/primitives";
 import { WRITES_NOTE, type Review } from "./change";
+import { IconLine } from "./parts/Hosts";
 import { RecipeTable } from "./Recipe";
 
-// The review of a market profile and of a dataset (FINAL-6705). A profile says that no code runs, where its one file is
+// The review of a market profile and of a dataset (FINAL-6705), of an execution profile and of a chat harness
+// (FINAL-7609). A profile says that no code runs, where its one file is
 // written and what the file holds, all of it. A dataset lists the downloads that it runs and how much of a recipe's limit
 // they use. An answer of an older server has neither, and shows the file's name and the hosts alone.
 
@@ -56,6 +58,89 @@ export function ProfileBody({ review, ...copying }: { review: Review } & Copying
     </Stack>
   );
 }
+
+/** What an execution profile is, the one file it writes, and the text of that file. */
+export function ExecutionProfileBody({ review, ...copying }: { review: Review } & Copying) {
+  return (
+    <Stack gap={4}>
+      <Notice tone="info" icon="shield" title="No code runs">
+        {NO_CODE_NOTE}
+      </Notice>
+      <Stack gap={2}>
+        <Heading level={3}>What it changes</Heading>
+        <Text>It adds one set of rules for how an order is worked. No order and no choice of an account changes.</Text>
+        {review.file === null ? null : (
+          <>
+            <Heading level={3}>It writes</Heading>
+            <Text variant="mono" verbatim>
+              {review.path ?? review.file}
+            </Text>
+            <Text tone="muted">{WRITES_NOTE}</Text>
+          </>
+        )}
+      </Stack>
+      {review.text === null ? null : <FileText name={review.file ?? "execution-profile.yaml"} text={review.text} {...copying} />}
+    </Stack>
+  );
+}
+
+export const PROGRAM_NOTE = "It runs on this PC with your rights: it can do here what you can do. The plugin does not install it and signs in nowhere.";
+export const PROGRAM_HOSTS_NOTE = "The program makes its own connections. This list does not name them.";
+export const HARNESS_NOT_COMPARED = "vth does not say which programs, settings fields or variables are new in this version. Read all of them here.";
+
+/** The names that the manifest gives, each on its own line as the text it is; `none` in place of an empty list. */
+function Names({ names, icon, none }: { names: readonly string[]; icon: "terminal" | "file" | "sliders"; none: string }) {
+  return names.length === 0 ? (
+    <Text>{none}</Text>
+  ) : (
+    names.map((name) => (
+      <IconLine key={name} icon={icon} tone="muted">
+        <Text variant="mono" verbatim>
+          {name}
+        </Text>
+      </IconLine>
+    ))
+  );
+}
+
+/** What a chat harness does on this PC: the program it starts, the settings of that program it reads, and the variables it
+ *  sets for it. An update says that these are not compared with the installed version. */
+export function HarnessBody({ review, harness }: { review: Review; harness: HarnessFacts }) {
+  const settings = harness.settings ?? null;
+  return (
+    <Stack gap={4}>
+      {review.from === null || review.from === review.to ? null : <Notice tone="info" icon="info" title={HARNESS_NOT_COMPARED} />}
+      <Stack gap={2}>
+        <Heading level={3}>{harness.programs.length > 1 ? "The programs it starts" : "The program it starts"}</Heading>
+        <Names names={harness.programs} icon="terminal" none="The package did not say which program it starts." />
+        {harness.programs.length === 0 ? null : <Text tone="muted">{PROGRAM_NOTE}</Text>}
+      </Stack>
+      <Stack gap={2}>
+        <Heading level={3}>The settings it reads</Heading>
+        {settings === null ? (
+          <Text>It reads no settings of the program.</Text>
+        ) : (
+          <>
+            <Text variant="mono" verbatim>
+              {settingsPath(settings)}
+            </Text>
+            <Text tone="muted">Only these fields of that file:</Text>
+            <Names names={settings.fields} icon="sliders" none="None." />
+          </>
+        )}
+      </Stack>
+      {harness.environment && harness.environment.length > 0 ? (
+        <Stack gap={2}>
+          <Heading level={3}>The variables it sets for the program</Heading>
+          <Names names={harness.environment} icon="sliders" none="None." />
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}
+
+/** `~/.claude/settings.json`: the folder is below the person's home folder. */
+export const settingsPath = ({ folder, file }: { folder: string; file: string }): string => `~/${folder}/${file}`;
 
 /** The text of the file as characters, its first lines until asked for all of it; Copy takes all of it. */
 function FileText({ name, text, copied, onCopy }: { name: string; text: string } & Copying) {

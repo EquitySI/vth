@@ -3,7 +3,7 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 
 // The addresses of the Plugins pages: the URL and its query are the view, so a reload or a pasted link brings it back.
 //
-//   /plugins                                    every plugin installed on this PC, of all five kinds: one list, no tabs
+//   /plugins                                    every plugin installed on this PC, of every kind: one list, no tabs
 //   /plugins?kind=dataset,page                  the same with these kinds only
 //   /plugins?create=1                           the same with the Create a plugin section open, at a page
 //   /plugins?create=1&kind=connector            the section at another kind, over the list of that kind
@@ -15,11 +15,11 @@ import { changeText, parseChange, type ChangeAddress } from "./change";
 //   /plugins/marketplace?q=dnse&kind=page,dataset&source=community&installed=1&sort=newest&page=2
 //   /plugins/marketplace?item=kimnt93/dnse-data  the detail of one entry; the change modal opens over either
 //
-// `kind=` takes the five kinds (profile, connector, dataset, execution, page); a link of before them that names a
+// `kind=` takes the ids of the kinds (profile, connector, dataset, execution, execution-profile, harness, page); a link of before them that names a
 // catalog kind (`js`, `source`) reads as the kind it is. The old tabs of one Plugins page
 // (`?tab=js|python|profile|dataset|all`) replace themselves: the JS tab is the list, the others are the marketplace with
 // the filters they had. So does `/plugins` with another filter of the marketplace, or with a `kind=` that is not only the
-// five names.
+// names of the kinds.
 
 export const PLUGINS_PATH = "/plugins";
 export const MARKETPLACE_PATH = "/plugins/marketplace";
@@ -75,23 +75,23 @@ export const NO_ADDRESS: PluginsAddress = {
   version: null,
 };
 
-/** The five kinds a `kind=` names, in chip order: a catalog kind of before them is the kind it is. */
+/** The kinds a `kind=` names, in chip order: a catalog kind of before them is the kind it is. */
 function kindsOf(text: string): PluginKind[] {
   const words = text.split(",");
   const named = new Set<PluginKind>([...PLUGIN_KINDS.filter((kind) => words.includes(kind)), ...CATALOG_KINDS.filter((kind) => words.includes(kind)).map(pluginKindOfCatalog)]);
   return PLUGIN_KINDS.filter((kind) => named.has(kind));
 }
 
-/** The kinds of the list: `kind=` with only the five names. Null for anything else: that address was the marketplace's. */
+/** The kinds of the list: `kind=` with only names of the kinds. Null for anything else: that address was the marketplace's. */
 function listKinds(query: URLSearchParams): PluginKind[] | null {
   const words = (query.get("kind") ?? "").split(",");
   return words.every((word) => PLUGIN_KINDS.some((kind) => kind === word)) ? kindsOf(words.join(",")) : null;
 }
 
-/** The kinds after a press on one of them, in chip order. All five are every kind, so none is on then. */
-export function toggledKinds(kinds: readonly PluginKind[], kind: PluginKind): PluginKind[] {
+/** The kinds after a press on one of them, in chip order. All that the filter offers are every kind, so none is on then. */
+export function toggledKinds(kinds: readonly PluginKind[], kind: PluginKind, offered: readonly PluginKind[] = PLUGIN_KINDS): PluginKind[] {
   const next = PLUGIN_KINDS.filter((candidate) => (candidate === kind) !== kinds.includes(candidate));
-  return next.length === PLUGIN_KINDS.length ? [] : next;
+  return offered.every((candidate) => next.includes(candidate)) ? [] : next;
 }
 
 function filtersOf(query: URLSearchParams): ListFilters {
@@ -152,8 +152,8 @@ export function pluginsAddress(view: Partial<PluginsAddress> = {}): string {
 export const marketAddress = (view: Partial<PluginsAddress> = {}): string => pluginsAddress({ ...view, page: "market" });
 
 /** Where an old address of the one Plugins page with tabs lands now, or null when it is not one. The JS tab is the
- * list; the other tabs, and the filters of the All tab, are the marketplace. A `kind=` with only the five names is the
- * list of today. */
+ * list; the other tabs, and the filters of the All tab, are the marketplace. A `kind=` with only names of the kinds is
+ * the list of today. */
 export function movedPluginsAddress(pathname: string, search: string): string | null {
   if (pageOfPath(pathname) !== "list" || pathname.replace(/\/+$/, "") !== PLUGINS_PATH) {
     return null;

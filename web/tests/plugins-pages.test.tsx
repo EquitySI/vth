@@ -279,23 +279,25 @@ describe("the create-plugin panel", () => {
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
-  it("asks which of the five kinds to create, in two groups, and says what the template of each holds", () => {
+  it("asks which of the kinds to create, in two groups, and says what the template of each holds", () => {
     const api = fakeApi();
     api.catalog.mockImplementation(never);
     view(api, "/plugins?create=1");
     const choice = screen.getByRole("group", { name: "What will you create?" });
     const words = (label: string) => within(within(choice).getByRole("group", { name: label })).getAllByRole("radio").map((one) => (one as HTMLInputElement).value);
-    expect(words("No Python code")).toEqual(["profile", "page"]);
-    expect(words("Python code")).toEqual(["connector", "dataset", "execution"]);
+    expect(words("No Python code")).toEqual(["profile", "execution-profile", "page"]);
+    expect(words("Python code")).toEqual(["connector", "dataset", "execution", "harness"]);
     for (const line of Object.values(TEMPLATE_HOLDS)) expect(within(choice).getByText(line)).toBeInTheDocument();
     expect(within(choice).getByRole("radio", { name: /^Page/ })).toBeChecked();
   });
 
   it.each([
-    ["profile", "Profile"],
+    ["profile", "Market profile"],
     ["connector", "Connector"],
     ["dataset", "Dataset"],
-    ["execution", "Execution"],
+    ["execution", "Execution algorithm"],
+    ["execution-profile", "Execution profile"],
+    ["harness", "Chat harness"],
     ["page", "Page"],
   ])("gives the two commands of the template of %s, and the Vite part for a page only", async (kind, word) => {
     const api = fakeApi();
@@ -523,7 +525,7 @@ describe("words", () => {
     const cases: [PluginsApi, string, string?][] = [
       [fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE]) }), "/plugins?create=1"],
       [fakeApi({ catalog: listing([]) }), "/plugins"],
-      ...(["profile", "connector", "dataset", "execution", "page", "profile,page"].map((kinds) => [fakeApi({ catalog: listing([]) }), `/plugins?create=1&kind=${kinds}`]) as [PluginsApi, string][]),
+      ...(["profile", "connector", "dataset", "execution", "execution-profile", "harness", "page", "profile,page"].map((kinds) => [fakeApi({ catalog: listing([]) }), `/plugins?create=1&kind=${kinds}`]) as [PluginsApi, string][]),
       ...(["dataset", "execution", "page"].map((kind) => [fakeApi({ catalog: listing([INSTALLED_YAHOO, { ...EXEC, installed: true, current: "0.1.0" }]) }), `/plugins?kind=${kind}`]) as [PluginsApi, string][]),
       [failing, "/plugins"],
       [failing, "/plugins/marketplace"],

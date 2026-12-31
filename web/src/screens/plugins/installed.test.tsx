@@ -194,15 +194,15 @@ describe("the kinds of the Plugins page", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Datasets" })).toBeInTheDocument();
   });
 
-  it("has a chip for each of the five kinds with its number, 0 as well, once the numbers are known", async () => {
+  it("has a chip for each of the kinds with its number, 0 as well, once the numbers are known", async () => {
     open("/plugins");
     await screen.findByText("14 installed");
-    expect(chips().map((one) => one.textContent)).toEqual(["Profile2", "Connector5", "Dataset3", "Execution2", "Page2"]);
+    expect(chips().map((one) => one.textContent)).toEqual(["Market profile2", "Connector5", "Dataset3", "Execution algorithm2", "Chat harness0", "Page2"]);
     expect(chips().every((one) => one.getAttribute("aria-pressed") === "false")).toBe(true);
     cleanup();
     view(fakeApi({ catalog: FEW.catalog }), "/plugins", FEW.rows);
     await screen.findByText("1 installed");
-    expect(chips().map((one) => one.textContent)).toEqual(["Profile1", "Connector0", "Dataset0", "Execution0", "Page0"]);
+    expect(chips().map((one) => one.textContent)).toEqual(["Market profile1", "Connector0", "Dataset0", "Execution algorithm0", "Chat harness0", "Page0"]);
   });
 
   it("turns kinds on and off in the address, with every number kept, and Back takes the last press back", async () => {
@@ -224,15 +224,15 @@ describe("the kinds of the Plugins page", () => {
     expect(await titles()).toHaveLength(14);
   });
 
-  it("takes the fifth kind as every kind", async () => {
-    open("/plugins?kind=profile,connector,dataset,execution");
+  it("takes the last kind the filter offers as every kind", async () => {
+    open("/plugins?kind=profile,connector,dataset,execution,harness");
     await screen.findByText("14 installed");
     fireEvent.click(chip("Page"));
     expect(where()).toBe("/plugins");
   });
 
   it.each([
-    ["profile", "Profiles", "Hồ sơ"],
+    ["profile", "Market profiles", "Hồ sơ thị trường"],
     ["connector", "Connectors", "Connector"],
     ["dataset", "Datasets", "Dataset"],
     ["execution", "Execution algorithms", "Thuật toán khớp lệnh"],
@@ -255,7 +255,7 @@ describe("the kinds of the Plugins page", () => {
     view(fakeApi({ catalog: FEW.catalog }), `/plugins?kind=${kinds}`, FEW.rows);
     expect(await screen.findByRole("heading", { level: 2, name: en })).toBeInTheDocument();
     expect(screen.getByText("The Marketplace lists what you can install.")).toBeInTheDocument();
-    expect(chip("Profile")).toHaveTextContent("1");
+    expect(chip("Market profile")).toHaveTextContent("1");
     fireEvent.click(screen.getByRole("button", { name: "Open the Marketplace" }));
     expect(where()).toBe(`/plugins/marketplace?kind=${kinds}`);
     cleanup();
@@ -266,9 +266,9 @@ describe("the kinds of the Plugins page", () => {
 
   it("stays on the list that asks for a kind with nothing installed at all, and opens the marketplace without one", async () => {
     view(fakeApi({ catalog: listing([DNSE]) }), "/plugins?kind=profile");
-    expect(await screen.findByRole("heading", { level: 2, name: "No profile is installed" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "No market profile is installed" })).toBeInTheDocument();
     expect(where()).toBe("/plugins?kind=profile");
-    fireEvent.click(chip("Profile"));
+    fireEvent.click(chip("Market profile"));
     await waitFor(() => expect(where()).toBe("/plugins/marketplace"));
   });
 
@@ -278,7 +278,7 @@ describe("the kinds of the Plugins page", () => {
     view(api, "/plugins?kind=page", FEW.rows);
     expect(await screen.findByText("Some installed plugins could not be read")).toBeInTheDocument();
     expect(screen.queryByText("No page is installed")).toBeNull();
-    expect(chips().map((one) => one.textContent)).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+    expect(chips().map((one) => one.textContent)).toEqual(["Market profile", "Connector", "Dataset", "Execution algorithm", "Chat harness", "Page"]);
   });
 
   it("keeps the kinds under a detail and a change", async () => {

@@ -1,10 +1,11 @@
-import { KIND_ICON, KIND_LABEL, type CatalogKind } from "../contract/communityCatalog";
-import { MARKET_KIND_LABEL, type MarketKind } from "../contract/marketplace";
+import { KIND_ICON, KIND_LABEL, knownKind, type CatalogKind } from "../contract/communityCatalog";
+import type { MarketKind } from "../contract/marketplace";
 import { Icon, isIconName } from "./icons";
 import css from "./kindchip.module.css";
 
 // What an entry of the community catalog is (PLG-29): a word and a shape, never colour alone. It sits beside the tier
-// badge on every row and on the detail page. The six kinds: Plugin, Data, Execution, Broker, Profile, Dataset.
+// badge on every row and on the detail page. The words are those of the contract's one list of kinds. A kind that this page
+// does not know has its own id as its word: outside text, shown as it is and never translated.
 
 export interface KindChipProps {
   kind: CatalogKind;
@@ -87,24 +88,32 @@ export function ChipFilter({ label, options, selected, onToggle }: ChipFilterPro
   );
 }
 
-const MARKET_KIND_ICON: Record<MarketKind, string> = { profile: "sliders", connector: "plug", dataset: "database", execution: "layers", page: "puzzle" };
-
 export interface MarketKindChipProps {
-  kind: MarketKind;
+  /** One of the kinds, or the id of a kind that this page does not know. */
+  kind: string;
   /** A word after the kind: a page that adds a tab says "board". */
   note?: string | undefined;
 }
 
-/** The kind of a marketplace entry: one of the five kinds, a word and a shape. */
+/** A chip does not wrap: an id of a later vth that is longer is cut, and its title has all of it. */
+const LONGEST_ID = 32;
+
+/** The kind of a marketplace entry: a word and a shape. */
 export function MarketKindChip({ kind, note }: MarketKindChipProps) {
-  const icon = MARKET_KIND_ICON[kind];
+  const known = knownKind(kind);
   return (
-    <span className={css.chip} data-kind={kind}>
-      {isIconName(icon) ? <Icon name={icon} size={14} /> : null}
-      <span>{MARKET_KIND_LABEL[kind]}</span>
+    <span className={css.chip} data-kind={known ?? "unknown"}>
+      <Icon name={known === null ? "info" : KIND_ICON[known]} size={14} />
+      {known === null ? (
+        <span translate="no" dir="ltr" title={kind}>
+          {kind.length > LONGEST_ID ? `${kind.slice(0, LONGEST_ID - 1)}\u2026` : kind}
+        </span>
+      ) : (
+        <span>{KIND_LABEL[known]}</span>
+      )}
       {note ? <span className={css.count}>{note}</span> : null}
     </span>
   );
 }
 
-export const marketKindOption = (kind: MarketKind, count?: number): ChipFilterOption => ({ id: kind, label: MARKET_KIND_LABEL[kind], icon: MARKET_KIND_ICON[kind], count });
+export const marketKindOption = (kind: MarketKind, count?: number): ChipFilterOption => ({ id: kind, label: KIND_LABEL[kind], icon: KIND_ICON[kind], count });

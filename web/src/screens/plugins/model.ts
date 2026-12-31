@@ -1,5 +1,7 @@
-import { PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogTier, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
+import { knownKindOf, PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type CatalogTier, type CatalogVersion, type ChangeAction, type ChangeOffers, type KindOffer, type PluginKind } from "../../api/plugins";
 import { displayId } from "../../design/contract/pluginIds";
+
+export { KIND_ICON, KIND_LABEL } from "../../design/contract/communityCatalog";
 
 export { displayId, ownerOf, slugOf } from "../../design/contract/pluginIds";
 
@@ -10,10 +12,10 @@ export { displayId, ownerOf, slugOf } from "../../design/contract/pluginIds";
 /** The owner of the official items: the lower-cased login of the EquitySI organisation. */
 export const OFFICIAL_OWNER = "equitysi";
 
-/** The four groups the change API knows a catalog kind by (`kinds` of `plugins/changes`, `kind` of a change): `js` is
- * a page, `python` every package (a connector, a package dataset, an execution algorithm). Never shown: the page shows
- * the five kinds. */
-export type Family = "js" | "python" | "profile" | "dataset";
+/** The groups the change API knows a catalog kind by (`kinds` of `plugins/changes`, `kind` of a change): `js` is a page,
+ * `python` every package (a connector, a package dataset, an execution algorithm, a chat harness), and a market profile,
+ * an execution profile and a dataset are their own. Never shown: the page shows the kinds. */
+export type Family = "js" | "python" | "profile" | "dataset" | "execution-profile";
 
 export function familyOf(kind: CatalogKind): Family {
   switch (kind) {
@@ -23,29 +25,32 @@ export function familyOf(kind: CatalogKind): Family {
       return "profile";
     case "dataset":
       return "dataset";
+    case "execution-profile":
+      return "execution-profile";
     default:
       return "python";
   }
 }
 
-/** The five kinds the page shows, in chip order. */
+/** Whether a change of the family is a file of settings: no code of the plugin runs, and nothing has to restart. */
+export const isSettingsFile = (family: string): boolean => family === "profile" || family === "execution-profile";
+
+/** The kinds the page shows, in chip order. */
 export const KINDS: readonly PluginKind[] = PLUGIN_KINDS;
 
-/** The word on a kind's chip. */
-export const KIND_LABEL: Record<PluginKind, string> = {
-  profile: "Profile",
-  connector: "Connector",
-  dataset: "Dataset",
-  execution: "Execution",
-  page: "Page",
-};
+/** The kinds a filter offers for `items`, in chip order. An execution profile is offered once the server lists one (or the
+ * address asks for it): a vth that does not know them has nothing to show under it. */
+export const offeredKinds = (items: readonly Pick<CatalogItem, "kind" | "plugin_kind">[], asked: readonly PluginKind[] = []): PluginKind[] =>
+  KINDS.filter((kind) => kind !== "execution-profile" || asked.includes(kind) || items.some((item) => pluginKindOf(item) === kind));
 
 /** The name of a list that holds one kind. */
 export const KIND_HEADING: Record<PluginKind, string> = {
-  profile: "Profiles",
+  profile: "Market profiles",
   connector: "Connectors",
   dataset: "Datasets",
   execution: "Execution algorithms",
+  "execution-profile": "Execution profiles",
+  harness: "Chat harnesses",
   page: "Pages",
 };
 
@@ -54,23 +59,16 @@ export const PAGES_HEADING_KEY = "Pages (a kind of plugin)";
 
 /** What the list says when nothing of its one kind is installed. */
 export const NONE_INSTALLED: Record<PluginKind, string> = {
-  profile: "No profile is installed",
+  profile: "No market profile is installed",
   connector: "No connector is installed",
   dataset: "No dataset is installed",
   execution: "No execution algorithm is installed",
+  "execution-profile": "No execution profile is installed",
+  harness: "No chat harness is installed",
   page: "No page is installed",
 };
 
-/** The icon beside it: a shape as well as the word, never colour alone. */
-export const KIND_ICON = {
-  profile: "sliders",
-  connector: "plug",
-  dataset: "database",
-  execution: "layers",
-  page: "puzzle",
-} as const satisfies Record<PluginKind, string>;
-
-/** The kind an item or a catalog kind is shown as: one of the five. */
+/** The kind an item or a catalog kind is shown as; one that this page does not know keeps its own id. */
 export const shownKind = (of: CatalogKind | PluginKind | Pick<CatalogItem, "kind" | "plugin_kind">): PluginKind =>
   typeof of === "string" ? pluginKindOfCatalog(of) : pluginKindOf(of);
 
@@ -146,13 +144,21 @@ export function offerOf(offers: ChangeOffers | null, family: Family): Offer {
   if (offers === null || !offers.local) {
     return { state: "none", reason: NOT_LOCAL };
   }
-  const offer = offers.kinds[family];
+  // A server that gives an execution profile no offer of its own changes it as it changes a market profile.
+  const offer = family === "execution-profile" ? (offers.kinds["execution-profile"] ?? offers.kinds.profile) : offers.kinds[family];
   if (offer.changes === "click") {
     return { state: "click" };
   }
   // A package, a profile or a dataset needs a paired page: `pair` when this server can show the code.
   return family !== "js" && offer.changes === "pair" ? { state: "pair" } : { state: "command", reason: reasonOf(offer, offers) };
 }
+
+/** Why an entry of a kind from a later vth has no button and no command. */
+export const UNKNOWN_KIND = "This vth does not know this kind of plugin and cannot install it.";
+
+/** What this machine offers for one item: nothing for a kind that this page does not know, whatever its family would get. */
+export const itemOffer = (offers: ChangeOffers | null, item: Pick<CatalogItem, "kind"> & Partial<Pick<CatalogItem, "plugin_kind">>): Offer =>
+  knownKindOf(item) === null ? { state: "none", reason: UNKNOWN_KIND } : offerOf(offers, familyOf(item.kind));
 
 // ---- how an item stands ----
 
@@ -273,7 +279,7 @@ export const INSTALL_WITHDRAWN = "Install a withdrawn version";
 /** The row's main button: Install (the latest), Install again (a page that does not load), Update to the latest, or
  * nothing. */
 export function primaryOf(item: CatalogItem, broken = false): RowPrimary | null {
-  if (isBuiltIn(item)) {
+  if (isBuiltIn(item) || knownKindOf(item) === null) {
     return null;
   }
   if (!item.installed) {

@@ -67,10 +67,10 @@ describe("the review", () => {
       const general = stops(kind);
       expect(general.length).toBeGreaterThan(0);
       expect(stops(kind, [])).toEqual(general);
-      // A kind that this page does not know is of a newer server.
-      expect(stops(kind, [{ kind: "toString", name: "x" }])).toEqual(general);
+      // A kind that this page does not know is of a newer server: it is named with the server's word, never left out.
+      expect(stops(kind, [{ kind: "toString", name: "x" }])).toEqual(["Also affected: toString x"]);
     }
-    expect(stops("connector")).toEqual(["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"]);
+    expect(stops("connector")).toEqual(["What it adds to vth: its connector, dataset source, execution algorithms or chat harness", "The package in the Python environment of vth"]);
   });
   it("names what uses the plugin, and what could not be checked", () => {
     const stops = (named: unknown, accounts?: string[]) => stopsOf(review({ kind: "connector", stops: named as never, accounts }, "remove"));

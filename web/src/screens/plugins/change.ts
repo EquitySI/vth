@@ -1,8 +1,8 @@
-import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type JobDownload, type StoppedItem } from "../../api/plugins";
+import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type HarnessFacts, type JobDownload, type StoppedItem } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
 import { formatCount, plural } from "../shared/format";
-import { compareVersions, familyOf, KIND_LABEL, shortCommit } from "./model";
+import { compareVersions, familyOf, KIND_LABEL, shortCommit, shownKind } from "./model";
 import { pairingStep, type Pairing, type PairingAction } from "./pairing";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
@@ -80,6 +80,7 @@ const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
   connector: (name) => `The connector ${name}`,
   source: (name) => `The data source ${name}`,
   execution: (name) => `The execution algorithm ${name}`,
+  harness: (name) => `The chat harness ${name}`,
   market: (name) => `The market profile ${name}: a backtest that names it no longer runs`,
   dataset: (name) => `The dataset ${name} and its bars: a backtest that reads it no longer runs`,
   account: (name) => `The account ${name}: it becomes unavailable`,
@@ -88,16 +89,30 @@ const STOPS: Readonly<Record<StoppedItem["kind"], (name: string) => string>> = {
   follow: (name) => `The updates of the followed dataset ${name}`,
   alpha: (name) => `The alpha ${name}, which names it`,
   strategy: (name) => `The saved strategy ${name}, which names it`,
+  agent: (name) => `The agent ${name}, which chats with it`,
+  chat: (name) => `The chat ${name}, which it answers: its messages stay`,
+  default: (name) => `The saved chat default, which is ${name}`,
   bot: (name) => `The agent command ${name}, which uses it`,
   schedule: (name) => `The schedule ${name}, which uses it`,
   unread: (name) => `Could not be checked: ${name}`,
 };
 
-/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. An account
+/** What follows an execution profile: it is not worked in another way when the profile goes. */
+const FOLLOWS: Partial<typeof STOPS> = {
+  account: (name) => `The account ${name}, which follows it: its next order is refused`,
+  strategy: (name) => `The saved strategy ${name}, which follows it: its next order is refused`,
+};
+
+/** The most things that the server names in one removal (docs/api/plugins-changes.md). */
+export const STOPS_LIMIT = 50;
+
+/** What a remove takes away: a sentence for each thing the server names, else what the kind says in general. A thing of a
+ *  kind that this page has no sentence for is named with the server's own word: nothing it names is left out. An account
  *  that the review lists in `accounts` has its own notice below and is not said twice. */
 export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "stops" | "accounts">>): readonly string[] {
+  const said = review.kind === "execution-profile" ? { ...STOPS, ...FOLLOWS } : STOPS;
   const named = (review.stops ?? []).flatMap(({ kind, name }) =>
-    Object.hasOwn(STOPS, kind) && !(kind === "account" && review.accounts?.includes(name)) ? [STOPS[kind](name)] : [],
+    kind === "account" && review.accounts?.includes(name) ? [] : [Object.hasOwn(said, kind) ? said[kind](name) : `Also affected: ${kind} ${name}`],
   );
   if (named.length > 0) {
     return named;
@@ -109,16 +124,21 @@ export function stopsOf(review: Pick<Review, "kind"> & Partial<Pick<Review, "sto
       return ["Its market profile in your profiles folder: a backtest that names its market no longer runs"];
     case "dataset":
       return ["The dataset it made, and its bars: a backtest that reads it no longer runs"];
+    case "execution-profile":
+      return ["Its execution profile on this PC: an order that follows it is refused"];
     default:
-      return ["What it adds to vth: its connector, dataset source or execution algorithms", "The package in the Python environment of vth"];
+      return ["What it adds to vth: its connector, dataset source, execution algorithms or chat harness", "The package in the Python environment of vth"];
   }
 }
 
-/** The kind of a review, in words: one of the five kinds, the item's own when the page knows the item. A package the
- * page does not know (the review names only `python`) is a connector, a dataset or an execution algorithm. */
+/** The kind of a review, in words: the item's own when the page knows the item. A package the page does not know (the
+ * review names only `python`) is a connector, a dataset, an execution algorithm or a chat harness. */
 export function kindText(kind: string, item?: Pick<CatalogItem, "kind"> & Partial<Pick<CatalogItem, "plugin_kind">> | null): string {
   if (item) {
     return KIND_LABEL[pluginKindOf(item)];
+  }
+  if (kind === "harness" || kind === "execution" || kind === "connector" || kind === "source" || kind === "execution-profile") {
+    return KIND_LABEL[shownKind(kind)];
   }
   switch (kind) {
     case "js":
@@ -128,7 +148,7 @@ export function kindText(kind: string, item?: Pick<CatalogItem, "kind"> & Partia
     case "dataset":
       return KIND_LABEL.dataset;
     default:
-      return "Connector, dataset or execution package";
+      return "Connector, dataset, execution algorithm or chat harness";
   }
 }
 
@@ -172,6 +192,8 @@ export interface Review {
   distribution: string | null;
   imports_as: string | null;
   contract_revision: number | null;
+  /** A chat harness: the programs it starts, the variables it sets for them and the settings it reads. */
+  harness: HarnessFacts | null;
   /** A removal: the accounts it makes unavailable, or why the server cannot name them. */
   accounts: string[];
   accounts_error: string | null;
@@ -216,6 +238,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     distribution: review.distribution ?? null,
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,
+    harness: manifest.harness ?? null,
     accounts: review.accounts ?? [],
     accounts_error: review.accounts_error ?? null,
     stops: review.stops ?? [],
@@ -354,6 +377,7 @@ const NO_HOST = {
   python: `It names no host. ${LIST_NOTE}`,
   dataset: "It names no host.",
   profile: "Nothing: it is a file of settings.",
+  "execution-profile": "Nothing: it is a file of settings.",
 } as const;
 
 /** What to say of the hosts of a kind: `none` in place of an empty list, and `note` under a list. */
@@ -483,7 +507,7 @@ export function refusedTitle(error: ErrorView, kind: string): string | null {
   if (error.code !== "INVALID" || refusalReason(error) !== "check_failed") {
     return null;
   }
-  const word = kind === "js" ? "page" : kind === "profile" ? "profile" : kind === "dataset" ? "dataset" : "package";
+  const word = kind === "js" ? "page" : kind === "profile" ? "profile" : kind === "dataset" ? "dataset" : kind === "execution-profile" ? "execution profile" : "package";
   if (kind === "profile" && error.message.includes("is the id of a built-in profile")) {
     return "This profile cannot be installed: its id is a built-in one";
   }

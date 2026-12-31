@@ -14,6 +14,7 @@
  *  The desktop app has no REST API: there every read runs as a read-only `plugins` command (`plugins-desktop.ts`) and
  *  every change call is refused before it reaches anything, as `plugins offers` tells the page. */
 import { ApiError, type ErrorView } from "../design/contract/common";
+import { CATALOG_KINDS as KINDS, knownKind, type CatalogKind as PluginKind } from "../design/contract/communityCatalog";
 import { tierOf } from "../design/contract/pluginIds";
 import { ApiError as CliError, run } from "./cli";
 import type { ProfileRow } from "../design/contract/profiles";
@@ -22,14 +23,14 @@ import { isDesktop } from "./desktop";
 import * as desktop from "./plugins-desktop";
 
 /** The catalog kind of an entry under its version 1 name (`kind` of the listing): the change API reads it. */
-export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset";
+export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset" | "harness" | "execution-profile";
 
-export const CATALOG_KINDS: readonly CatalogKind[] = ["js", "source", "execution", "connector", "profile", "dataset"];
+export const CATALOG_KINDS: readonly CatalogKind[] = ["js", "source", "execution", "connector", "profile", "dataset", "harness", "execution-profile"];
 
-/** The five plugin kinds (`plugin_kind` of the listing, Spec 41 CCR-41-16): every page shows these. */
-export type PluginKind = "profile" | "connector" | "dataset" | "execution" | "page";
+/** The plugin kinds (`plugin_kind` of the listing, Spec 41 CCR-41-16): every page shows these. */
+export type { PluginKind };
 
-export const PLUGIN_KINDS: readonly PluginKind[] = ["profile", "connector", "dataset", "execution", "page"];
+export const PLUGIN_KINDS: readonly PluginKind[] = KINDS;
 
 /** The plugin kind a catalog kind is: `js` is `page`, `source` is `dataset`; the others keep their name. */
 export const pluginKindOfCatalog = (kind: CatalogKind | PluginKind): PluginKind => (kind === "js" ? "page" : kind === "source" ? "dataset" : kind);
@@ -37,6 +38,9 @@ export const pluginKindOfCatalog = (kind: CatalogKind | PluginKind): PluginKind 
 /** An entry's plugin kind: the server's `plugin_kind`, else the one its catalog kind maps to. */
 export const pluginKindOf = (item: Pick<CatalogItem, "kind"> & { plugin_kind?: PluginKind | undefined }): PluginKind =>
   item.plugin_kind ?? pluginKindOfCatalog(item.kind);
+
+/** The same, or null when the server lists a kind that this page does not know: the entry is shown and never changed. */
+export const knownKindOf = (item: Parameters<typeof pluginKindOf>[0]): PluginKind | null => knownKind(pluginKindOf(item));
 
 /** Official exactly when the owner is `equitysi` (the server derives it from the owner, never from the author). */
 export type CatalogTier = "official" | "community";
@@ -65,7 +69,7 @@ export interface CatalogItem {
   title: string;
   /** The catalog kind under its version 1 name. */
   kind: CatalogKind;
-  /** One of the five plugin kinds: `js` is `page`, `source` is `dataset`. */
+  /** One of the plugin kinds: `js` is `page`, `source` is `dataset`. A later vth may name one that this page does not know. */
   plugin_kind: PluginKind;
   summary: string;
   tags: string[];
@@ -110,6 +114,9 @@ export interface CatalogListing {
   changes: string;
   /** `as of <time>, offline` when the catalog is the last good copy of a failed read. */
   reason: string | null;
+  /** How many lines of the catalog this vth left out, because their kind is of a later vth (CCR-41-37); an older server has
+   *  no such field. */
+  left_out?: number | undefined;
   entries: CatalogItem[];
 }
 
@@ -136,7 +143,8 @@ export interface ChangeOffers {
   local: boolean;
   install_mode: string;
   git: string | null;
-  kinds: { js: KindOffer; python: KindOffer; profile: KindOffer; dataset: KindOffer };
+  /** An execution profile is one file, as a market profile is: a server that gives it no offer of its own changes both alike. */
+  kinds: { js: KindOffer; python: KindOffer; profile: KindOffer; dataset: KindOffer; "execution-profile"?: KindOffer | undefined };
   ui_session: UiSession;
   confirm_seconds: number;
 }
@@ -185,6 +193,20 @@ export interface EntryRecipe {
   limits: { requests: number; symbols: number };
 }
 
+/** One rule of an execution profile, in the words of the server. `hard` is never broken, `aim` is what is tried. */
+export interface ExecutionRule {
+  /** The field of the file, such as `timing.window`. */
+  field: string;
+  kind: "hard" | "aim";
+  text: string;
+}
+
+/** The rules of an execution profile (`execution_profile`): the values of its file, and one row for each field. */
+export interface EntryExecutionProfile {
+  file: Readonly<Record<string, unknown>>;
+  rules: ExecutionRule[];
+}
+
 /** `vt.plugins.entry.v1` of one version: the README without its front matter as `description` (markdown, drawn without
  *  HTML), the changelog as one text and as `changes` (a note per version, newest first), what the version `needs` (null when
  *  its manifest is not known), the `recipe` of a dataset recipe (null for any other kind, and when it is not known) and the images by the asset route. `readme` is null for an entry of a version 1 catalog, which has
@@ -203,6 +225,9 @@ export interface CatalogEntryText {
   changes?: { version: string; text: string }[] | undefined;
   needs?: EntryNeeds | null | undefined;
   recipe?: EntryRecipe | null | undefined;
+  /** The rules of an execution profile. Null for every other kind and when they cannot be read; a server that cannot read
+   *  them at all has no such key, which says the same. */
+  execution_profile?: EntryExecutionProfile | null | undefined;
   cover: { url: string; alt: string } | null;
   screenshots: { url: string; alt: string }[];
 }
@@ -210,7 +235,7 @@ export interface CatalogEntryText {
 export type ChangeAction = "install" | "update" | "use" | "remove";
 
 /** The kind a change names: `python` stands for every package kind. */
-export type ChangeKind = "js" | "python" | "profile" | "dataset";
+export type ChangeKind = "js" | "python" | "profile" | "dataset" | "execution-profile";
 
 /** `changePrepareRequest`: there is no url, path or commit; `name` is the item's id. */
 export interface ChangeRequest {
@@ -221,14 +246,24 @@ export interface ChangeRequest {
   allow_yanked?: boolean;
 }
 
-export type StoppedKind = "account" | "alpha" | "bot" | "connector" | "dataset" | "download" | "execution" | "follow" | "market" | "profile" | "schedule" | "source" | "strategy" | "tab" | "unread";
+export type StoppedKind = "account" | "agent" | "alpha" | "bot" | "chat" | "connector" | "dataset" | "default" | "download" | "execution" | "follow" | "harness" | "market" | "profile" | "schedule" | "source" | "strategy" | "tab" | "unread";
 
 /** One thing that a removal stops, by name: `market` is a market profile, `tab` a page's tab in the left bar. What this
  *  home uses of the plugin is named too (CCR-41-36): `download` is a dataset that came from it, `profile` a market
- *  profile that extends it, and `unread` a store that could not be checked. */
+ *  profile that extends it, and `unread` a store that could not be checked. Of a chat harness, `agent` is a bot that chats
+ *  with it, `chat` a chat by its title and `default` the harness of a new chat (CCR-41-37). */
 export interface StoppedItem {
   kind: StoppedKind;
   name: string;
+}
+
+/** What a chat harness does on this PC, from its manifest: the programs it starts with the person's rights, the variables it
+ *  sets for them, and the one settings file of the program that it reads with the fields it reads there (left out when it
+ *  reads none). */
+export interface HarnessFacts {
+  programs: string[];
+  environment?: string[] | undefined;
+  settings?: { folder: string; file: string; fields: string[] } | null | undefined;
 }
 
 /** `changeReview`: everything the person reads before the one button that applies it. */
@@ -254,6 +289,7 @@ export interface ChangeReview {
     text?: string;
     recipe?: EntryRecipe;
     symbols?: number | null;
+    harness?: HarnessFacts;
   } | null;
   widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
   /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
@@ -355,7 +391,7 @@ const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
 export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> =>
   isDesktop() ? desktop.desktopCatalog() : call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
 
-/** The kinds a place lists: the five kinds, and `python` for every package kind. */
+/** The kinds a place lists: the plugin kinds, and `python` for every package kind. */
 export type ListingKind = PluginKind | "python";
 
 /** A refused command of the desktop app, as the screens show errors. */
