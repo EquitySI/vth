@@ -461,13 +461,16 @@ test("the Run section of a sandbox account: nothing runs, then the five steps sh
   await dialog.getByRole("button", { name: "Next", exact: true }).click();
   await dialog.getByRole("button", { name: "Next", exact: true }).click();
 
-  // Mode: the sandbox needs Reproduce (the second test ran it) and 14 paper days, which no live feed gave here: it is locked.
-  await expect(dialog.getByText("Sandbox is locked")).toBeVisible();
+  // Mode: the sandbox needs Reproduce (the second test ran it) and 14 paper days, which no live feed gave here: Live is locked.
+  // Paper sends no order and needs no gate, so the next step is open.
+  await expect(dialog.getByText("Live is locked")).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: "Live" })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: "Paper" })).toBeChecked();
   const gates = dialog.getByRole("table", { name: "Gates of the pick" });
   await expect(gates.getByText("0 of 14 days")).toBeVisible();
   await expect(gates.getByText("Reproduced", { exact: true })).toBeVisible();
   await expect(gates.getByText("Not started")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
   await shot(page, "run-slot-change-mode-locked");
   // No control skips a gate, and no command was sent with one.
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
