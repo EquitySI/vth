@@ -1,10 +1,8 @@
 import type { BotSession, BotView } from "../../design/contract/bots";
-import type { HarnessId } from "../../design/contract/chatStream";
-import { Button, HarnessBadge, HarnessMenu, Menu, NewSessionMenu, Stack, StatusChip, Text, type AvatarValue, type SessionHarness } from "../../design/primitives";
+import { Button, HarnessMenu, Menu, NewSessionMenu, Stack, StatusChip, Text, isDrawnHarness, type AvatarValue, type SessionHarness } from "../../design/primitives";
 import { AvatarField } from "../../components/bots/AvatarField";
 import { STATUS_ICON, STATUS_TONE, STATUS_WORD } from "../bots/agents";
 import type { AgentStatus } from "../../design/contract/agents";
-import { harnessIdOf } from "../bots/agentsData";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
 
@@ -25,20 +23,16 @@ const modelLine = (bot: BotView["bot"]): string => [bot.harness.model ?? "Harnes
 
 export function AgentIdentity({ bot, status, avatar, harnesses, onAvatar, onHarness }: AgentIdentityProps) {
   const harness = bot.harness.name;
-  const id = harnessIdOf(harness);
+  // A mark of its own says which harness it is; the neutral one has only two letters, so the name stands beside it.
+  const name = harness === null || isDrawnHarness(harness) ? null : (harnesses.find((row) => row.id === harness)?.name ?? harness);
   return (
     <Stack direction="row" gap={4} align="center" wrap>
       <AvatarField name={bot.name} value={avatar} size={72} caption="Change" onSave={onAvatar} />
       <Stack direction="row" gap={2} align="center" wrap>
-        {id ? (
+        {harness ? (
           <>
-            <HarnessMenu current={id} rows={harnesses} title="Default harness of this agent" onPick={onHarness} disabled={bot.kind === "father"} />
-            <Text>{modelLine(bot)}</Text>
-          </>
-        ) : harness ? (
-          <>
-            <HarnessBadge harness={harness} size={20} label={`Answers with ${harness}`} />
-            <Text weight="medium">{harness}</Text>
+            <HarnessMenu current={harness} rows={harnesses} title="Default harness of this agent" onPick={onHarness} disabled={bot.kind === "father"} />
+            {name ? <Text weight="medium">{name}</Text> : null}
             <Text>{modelLine(bot)}</Text>
           </>
         ) : (
@@ -56,7 +50,7 @@ export interface AgentAsideProps {
   harnesses: readonly SessionHarness[];
   /** Its Home chat, or a new one when it has none. */
   onChat: () => void;
-  onNewSession: (harness: HarnessId) => void;
+  onNewSession: (harness: string) => void;
   onAskRenew: () => void;
   onOpenSession: (id: string) => void;
   onSettings: () => void;

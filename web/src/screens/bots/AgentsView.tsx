@@ -24,7 +24,6 @@ import {
   type DataColumn,
   type SessionHarness,
 } from "../../design/primitives";
-import type { HarnessId } from "../../design/contract/chatStream";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, plural } from "../shared/format";
 import { AgentTemplates, type AgentTemplatesProps } from "./AgentTemplates";
@@ -71,10 +70,12 @@ export interface AgentsHandlers {
 export interface RowSessionProps {
   harnesses: readonly SessionHarness[];
   onRenew: (id: string) => void;
-  onNew: (id: string, harness: HarnessId) => void;
+  onNew: (id: string, harness: string) => void;
 }
 
 export interface AgentsViewProps {
+  /** What the PC calls a harness; left out, its own name. */
+  harnessName?: ((harness: string) => string) | undefined;
   state: ScreenState<AgentsData>;
   ui: AgentsUi;
   handlers: AgentsHandlers;
@@ -110,7 +111,7 @@ const COLUMNS = [
 
 const AVATAR_STATUS = { replying: "replying", off: "off" } as const;
 
-function columnsOf(handlers: AgentsHandlers, now: Date): DataColumn<AgentItem>[] {
+function columnsOf(handlers: AgentsHandlers, now: Date, harnessName: (harness: string) => string): DataColumn<AgentItem>[] {
   return [
     {
       id: "agent",
@@ -144,14 +145,14 @@ function columnsOf(handlers: AgentsHandlers, now: Date): DataColumn<AgentItem>[]
       priority: 2,
       width: 190,
       sortable: true,
-      title: (agent) => modelText(agent),
+      title: (agent) => (agent.harness.name === null ? modelText(agent) : [...new Set([harnessName(agent.harness.name), modelText(agent, harnessName)])].join(" · ")),
       render: (agent) =>
         agent.harness.name === null ? (
           <CellText tone="muted">Chat default</CellText>
         ) : (
           <CellLine>
             <HarnessBadge harness={agent.harness.name} size={16} />
-            <CellText>{modelText(agent)}</CellText>
+            <CellText>{modelText(agent, harnessName)}</CellText>
           </CellLine>
         ),
     },
@@ -180,7 +181,7 @@ const sortKeyOf = (id: string): AgentSortKey | null => (id === "agent" ? "name" 
 const columnOf = (key: AgentSortKey | null): string | null => (key === "name" ? "agent" : key);
 
 export function AgentsView(props: AgentsViewProps) {
-  const { state, ui, handlers, team, manage } = props;
+  const { state, ui, handlers, team, manage, harnessName = (name: string) => name } = props;
   const now = useNow();
   const data = state.data;
   const loading = state.status === "loading";
@@ -191,7 +192,7 @@ export function AgentsView(props: AgentsViewProps) {
   const replying = data?.items.filter((agent) => agent.status === "replying").length ?? 0;
   const departments = new Set(data?.items.filter((agent) => agent.kind === "bot").map((agent) => agent.department).filter((id) => id !== null)).size;
   const subtitle = loading ? "Loading the agents" : data ? `${plural(data.items.length, "agent")} in ${plural(departments, "department")}${replying > 0 ? `, ${replying} replying` : ""}` : undefined;
-  const harnessOptions = [...new Set((data?.items ?? []).map((agent) => agent.harness.name).filter((name): name is string => name !== null))].sort().map((value) => ({ value, label: value }));
+  const harnessOptions = [...new Set((data?.items ?? []).map((agent) => agent.harness.name).filter((name): name is string => name !== null))].map((value) => ({ value, label: harnessName(value) })).sort((a, b) => a.label.localeCompare(b.label, "en"));
 
   const aside = (
     <>
@@ -261,7 +262,7 @@ export function AgentsView(props: AgentsViewProps) {
   const table = (list: readonly AgentItem[], label: string, last: boolean) => (
     <DataTable
       label={label}
-      columns={columnsOf(handlers, now)}
+      columns={columnsOf(handlers, now, harnessName)}
       rows={list}
       rowKey={(agent) => agent.id}
       choice={choice}

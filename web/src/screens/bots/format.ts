@@ -29,4 +29,5 @@ export function lastSessionText(bot: Pick<BotListItem, "latest_session">, now: D
 }
 
 /** `Sonnet 5.5`, `gpt-5-codex`: the model it answers with, the harness's name when it has none, or the chat default. */
-export const modelText = (agent: { harness: BotHarness; model_name: string | null }): string => (agent.harness.name === null ? "Chat default" : (agent.model_name ?? agent.harness.name));
+export const modelText = (agent: { harness: BotHarness; model_name: string | null }, nameOf?: (harness: string) => string): string =>
+  agent.harness.name === null ? "Chat default" : (agent.model_name ?? nameOf?.(agent.harness.name) ?? agent.harness.name);

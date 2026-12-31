@@ -11,6 +11,9 @@ import { runningElsewhere, turnOf, type ChatUi } from "./chat";
 import { chatAddress } from "./context";
 import { botName, harnessText, isRunning } from "./format";
 import { engineOf, sessionPicker } from "./pickers";
+import type { ScopedView } from "./client";
+import { NoHarness } from "./NoHarness";
+import { harnessNameIn } from "./providers";
 import { tabsOf } from "./tabs";
 
 // S-24: Chat (Spec 16 section 18.24, UX11-22). One conversation in a centred column with the composer under it. The
@@ -79,7 +82,7 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
   const { platform } = useDevice();
   const now = useNow();
   const data = state.data;
-  const dialogs = <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} handlers={dialog} />;
+  const dialogs = <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} handlers={dialog} onNavigate={handlers.onNavigate} />;
 
   if (state.status === "loading") {
     return (
@@ -98,12 +101,14 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
     );
   }
   if (state.status === "empty") {
+    const none = (data as ScopedView).no_harness === true;
     return (
       <>
         <ChatFrame title="Chat" embedded={embedded}>
-          <EmptyState icon="message" title="No conversations yet" headingLevel={2} action={{ label: "New chat", onPress: handlers.onNew }}>
-            Ask anything. A chat can be with an agent or with the harness alone.
+          <EmptyState icon="message" title="No conversations yet" headingLevel={2} action={{ label: "New chat", onPress: handlers.onNew, ...(none ? { variant: "secondary" as const } : {}) }}>
+            {none ? "A chat needs a harness plugin: it starts an AI program on this PC and passes your messages to it." : "Ask anything. A chat can be with an agent or with the harness alone."}
           </EmptyState>
+          {none ? <NoHarness onNavigate={handlers.onNavigate} /> : null}
         </ChatFrame>
         {dialogs}
       </>
@@ -138,7 +143,7 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
       : null;
   const bot = data.bots.find((entry) => entry.id === shown?.bot_id);
   const name = shown ? botName(data.bots, shown.bot_id) : "Chat";
-  const label = shown ? harnessText(engineOf(shown, ui.engines)) : null;
+  const label = shown ? harnessText(engineOf(shown, ui.engines), harnessNameIn(data.harnesses)) : null;
   const badges = shown ? (
     <>
       {shown.schedule_id ? (

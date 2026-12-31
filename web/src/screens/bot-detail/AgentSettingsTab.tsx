@@ -1,7 +1,9 @@
 import type { BotView } from "../../design/contract/bots";
-import { PROVIDER_STATE_WORD, harnessNameOf, providerOf, type ProviderInfo } from "../../design/contract/providers";
+import { PROVIDER_STATE_WORD, sameHarness, type ProviderInfo } from "../../design/contract/providers";
 import { AvatarField } from "../../components/bots/AvatarField";
 import { Button, Grid, HarnessBadge, Notice, ProviderSelect, Select, SettingList, SettingRow, SettingSection, Stack, StatusChip, Text, TextArea, TextField, type AvatarValue } from "../../design/primitives";
+import { PluginNeeded } from "../chat/PluginNeeded";
+import type { MissingHarness } from "../chat/providers";
 import { draftOf, draftProblem, isDirty, type Draft } from "./agentPage";
 
 // The Settings tab of an agent (UX11-35, design agent-page): an inline form (the name, what it does, the harness, the
@@ -18,6 +20,10 @@ export interface AgentSettingsTabProps {
   taken: readonly string[];
   /** The harnesses with their state on this PC. */
   providers: readonly ProviderInfo[];
+  /** What a harness that nothing on this PC serves needs, or null. */
+  missingOf?: ((harness: string | null) => MissingHarness | null) | undefined;
+  /** Go to an address of this app (the review of that plugin). */
+  onNavigate?: ((address: string) => void) | undefined;
   saving: boolean;
   saved: boolean;
   /** What `bots edit` refused, word for word. */
@@ -37,10 +43,11 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
   const dirty = isDirty(bot, props.draft);
   const problem = draftProblem(draft, props.taken);
   const chief = bot.kind === "father";
-  const provider = providers.find((entry) => entry.id === providerOf(draft.harness)) ?? null;
+  const provider = providers.find((entry) => sameHarness(entry.id, draft.harness)) ?? null;
   const models = provider?.models ?? [];
   const efforts = provider?.efforts ?? [];
-  const unready = provider !== null && provider.state !== "ready";
+  const missing = props.missingOf?.(draft.harness) ?? null;
+  const unready = provider !== null && provider.state !== "ready" && missing === null;
   return (
     <Stack gap={5}>
       <SettingSection id="who" title="Who it is">
@@ -56,6 +63,8 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
       </SettingSection>
       <SettingSection id="answers" title="How it answers" note="The default for new sessions. A chat can switch for itself.">
         <Stack gap={3}>
+          {/* The page says it of the harness the agent has; here it is said of another one that was picked. */}
+          {missing && props.onNavigate && draft.harness !== bot.harness.name ? <PluginNeeded needs="This agent" missing={missing} onNavigate={props.onNavigate} /> : null}
           {unready && provider ? (
             <Notice tone="warning" title={`${provider.name} ${provider.state === "not-installed" ? "is not installed" : "needs a sign-in"}`}>
               <Stack gap={1}>
@@ -71,7 +80,7 @@ export function AgentSettingsTab(props: AgentSettingsTabProps) {
               value={draft.harness}
               providers={providers}
               defaultLabel={bot.harness.name === null ? "Chat default" : undefined}
-              onChange={(id) => props.onDraft({ harness: id === null ? null : harnessNameOf(id), model: null, effort: null })}
+              onChange={(id) => props.onDraft({ harness: id, model: null, effort: null })}
             />
             {draft.harness && models.length > 0 ? (
               <Select

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../../i18n";
-import type { HarnessId } from "../contract/chatStream";
 import { useDevice } from "./device";
 import { HarnessIcon } from "./harnessicon";
 import { Icon } from "./icons";
@@ -10,11 +9,11 @@ import css from "./sessionmenu.module.css";
 
 // The New session menu (UX-05 A1), on the agent's page and as the choices of a row's New session. On top a search field
 // for the agent's sessions. Then "Renew Home session - starts fresh" (a Home session is never deleted or renamed, only
-// renewed), then "New session with:" and the four harnesses, each the brand icon, the name and a state: Ready, or the
+// renewed), then "New session with:" and the harnesses the PC lists, each its mark, the name and a state: Ready, or the
 // reason it cannot be picked ("Sign in on the PC"), disabled.
 
 export interface SessionHarness {
-  id: HarnessId;
+  id: string;
   name: string;
   ready: boolean;
   reason: string | null;
@@ -34,7 +33,7 @@ export interface SessionChoicesProps {
   /** Renew is not offered (a list row of an agent without a Home). */
   noRenew?: boolean | undefined;
   onRenew: () => void;
-  onNew: (harness: HarnessId) => void;
+  onNew: (harness: string) => void;
   onOpen?: ((id: string) => void) | undefined;
   /** The search text and what it found are held by the caller (the gallery draws a search). */
   query?: string | undefined;
@@ -45,7 +44,7 @@ export interface SessionChoicesProps {
   onDone?: (() => void) | undefined;
 }
 
-type Choice = { kind: "renew" } | { kind: "harness"; id: HarnessId } | { kind: "session"; id: string };
+type Choice = { kind: "renew" } | { kind: "harness"; id: string } | { kind: "session"; id: string };
 
 /** The list of choices, for a popup or a dialog. */
 export function SessionChoices(props: SessionChoicesProps) {

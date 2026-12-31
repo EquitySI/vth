@@ -1,7 +1,9 @@
-import type { ChatBotChoice } from "../../design/contract/chat";
+import type { ChatBotChoice, HarnessChoice } from "../../design/contract/chat";
 import { Button, Dialog, Notice, Select, Skeleton, Stack, Text, TextField } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type NewChatForm, type RenameForm, type RenewForm } from "./chat";
+import type { ChatHarness } from "./client";
+import { PluginNeeded } from "./PluginNeeded";
 
 // The questions of Chat: New chat (an agent, or a plain chat with a harness), Rename, Delete and Renew Home. A refusal
 // of the command shows in the dialog, word for word.
@@ -23,8 +25,14 @@ function Refusal({ title, message }: { title: string; message: string | null }) 
   ) : null;
 }
 
-function NewChat({ form, bots, handlers }: { form: NewChatForm; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers }) {
+/** The plugin a refusal is about: the PC refuses a chat whose harness nothing serves with the words of that harness's row. */
+const neededBy = (refusal: string | null, harnesses: readonly HarnessChoice[] | null) =>
+  refusal === null ? null : ((harnesses ?? []).map((entry) => (entry as ChatHarness).missing).find((missing) => missing?.hint === refusal) ?? null);
+
+function NewChat({ form, bots, handlers, onNavigate }: { form: NewChatForm; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers; onNavigate: (address: string) => void }) {
   const plain = form.bot === "";
+  const missing = neededBy(form.refusal, form.harnesses);
+  const none = plain && form.harnesses !== null && !form.harnesses.some((harness) => harness.ready);
   const waiting = plain && (form.harnesses === null || form.harness === "");
   return (
     <Dialog
@@ -39,7 +47,7 @@ function NewChat({ form, bots, handlers }: { form: NewChatForm; bots: readonly C
       }
     >
       <Stack gap={4}>
-        <Refusal title="The chat was not started" message={form.refusal} />
+        {missing ? <PluginNeeded needs="This chat" missing={missing} onNavigate={onNavigate} /> : <Refusal title="The chat was not started" message={form.refusal} />}
         <Select
           label="Agent"
           value={form.bot}
@@ -64,6 +72,7 @@ function NewChat({ form, bots, handlers }: { form: NewChatForm; bots: readonly C
                 disabled: !harness.ready,
                 detail: harness.ready ? undefined : (harness.reason ?? "not ready"),
               }))}
+              hint={none ? "No harness is ready on this computer." : undefined}
             />
           )
         ) : (
@@ -142,13 +151,13 @@ function Renew({ form, handlers }: { form: RenewForm; handlers: ChatDialogHandle
   );
 }
 
-export function ChatDialogs({ dialog, bots, handlers }: { dialog: ChatDialog | null; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers }) {
+export function ChatDialogs({ dialog, bots, handlers, onNavigate }: { dialog: ChatDialog | null; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers; onNavigate: (address: string) => void }) {
   if (!dialog) {
     return null;
   }
   switch (dialog.kind) {
     case "new":
-      return <NewChat form={dialog} bots={bots} handlers={handlers} />;
+      return <NewChat form={dialog} bots={bots} handlers={handlers} onNavigate={onNavigate} />;
     case "rename":
       return <Rename form={dialog} handlers={handlers} />;
     case "delete":

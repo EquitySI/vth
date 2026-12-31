@@ -1,4 +1,3 @@
-import type { HarnessId } from "../../design/contract/chatStream";
 import {
   AgentListCard,
   Button,
@@ -54,8 +53,8 @@ export function AppAgentsView(props: AppAgentsViewProps) {
       art={agent.avatar}
       src={agent.picture ?? undefined}
       mark={agent.status === "replying" ? "replying" : agent.status === "off" ? "off" : undefined}
-      harness={agent.harness.name as HarnessId | null}
-      engine={modelText(agent)}
+      harness={agent.harness.name}
+      engine={modelText(agent, props.harnessName)}
       role={agent.kind === "father" ? "Chief of staff" : undefined}
       status={<StatusChip label={STATUS_WORD[agent.status]} tone={STATUS_TONE[agent.status]} icon={STATUS_ICON[agent.status]} />}
       current={agent.id === active}

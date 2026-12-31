@@ -12,7 +12,10 @@ export interface AgentTemplate {
   name: string;
   /** One line: what it does. */
   job: string;
+  /** The name of its harness; "" when the PC names none. */
   harness: HarnessId;
+  /** The harness as the PC shows it (its `display_name`); left out, its name. */
+  harness_name?: string | undefined;
   /** The model's name as the picker says it. */
   model: string;
   skills: SkillId[];

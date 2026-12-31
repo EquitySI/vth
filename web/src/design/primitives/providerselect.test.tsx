@@ -50,6 +50,12 @@ describe("the harness choice of an agent", () => {
     expect(screen.getByRole("option", { name: /^grok/ })).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("shows a harness that no row lists under its own name", () => {
+    render(<Host value="demo-harness" />);
+    expect(trigger()).toHaveAccessibleName(/demo-harness/);
+    expect(trigger()).not.toHaveTextContent(/claude|Chat default/);
+  });
+
   it("closes on Escape and on a press outside and the focus goes back to the trigger", async () => {
     render(<Host />);
     act(() => trigger().focus());

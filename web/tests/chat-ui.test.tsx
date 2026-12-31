@@ -224,7 +224,7 @@ describe("the conversations and the open one", () => {
   it("shows the server under the composer, with the harness and model the chat sends with", async () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat();
-    expect(await screen.findByText(/workstation/)).toHaveTextContent("claude · m1");
+    expect(await screen.findByText(/workstation/)).toHaveTextContent("CLAUDE · m1");
   });
 });
 
@@ -270,7 +270,7 @@ describe("the composer", () => {
     renderChat("/chat?session=s_1");
     await screen.findByRole("textbox", { name: "Message" });
     expect(await screen.findByText("claude login")).toBeInTheDocument();
-    expect(screen.getByText("Sign in to claude to send messages")).toBeInTheDocument();
+    expect(screen.getByText("Sign in to CLAUDE to send messages")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "hi" } });
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.getByText("Sign in to send")).toBeInTheDocument();

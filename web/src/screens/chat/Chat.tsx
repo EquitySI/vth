@@ -12,6 +12,7 @@ import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
 import { authorName, failedReply } from "./format";
 import { engineOf, engineValue } from "./pickers";
+import { harnessNameIn } from "./providers";
 import { SessionNotice } from "./SessionNotice";
 import { lineOf, ranText, switchedText, type SlashName } from "./slash";
 import {
@@ -289,7 +290,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     }
   };
 
-  const harnessName = (name: string) => data?.harnesses.find((entry) => entry.name === name)?.display_name || name;
+  const harnessName = harnessNameIn(data?.harnesses ?? []);
   // Only an agent has a default, and only where the PC takes it from here.
   const asDefault = (harness: string) => (api.useAsDefault && active?.session.bot_id ? { makeDefault: { harness, model: "default" } } : {});
 
@@ -304,7 +305,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     if (name === "clear") {
       dispatch({ type: "clear", session: id, count: active.messages.length });
     }
-    say(id, { text: name === "harness" ? switchedText(harnessName(arg), harnessSwitched(active.messages, arg, active.session.harness)) : ranText(name, arg, authorName(data?.bots ?? [], active.session)), command: lineOf(name, arg), ...(name === "harness" ? asDefault(arg) : {}) });
+    say(id, { text: name === "harness" ? switchedText(harnessName(arg), harnessSwitched(active.messages, arg, active.session.harness)) : ranText(name, arg, authorName(data?.bots ?? [], active.session, harnessName)), command: lineOf(name, arg), ...(name === "harness" ? asDefault(arg) : {}) });
     if (name === "harness") {
       dispatch({ type: "engine", session: id, value: engineValue({ harness: arg, model: "default" }) });
     } else if (name === "model") {

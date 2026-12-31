@@ -12,6 +12,8 @@ export function agoText(iso: string, now: Date): string {
   return formatAgo(iso, now).replaceAll(" ", NBSP);
 }
 
+const same = (name: string): string => name;
+
 /** Who answers a chat: the bot's name, or "Plain chat" for a chat without a bot. */
 export function botName(bots: readonly ChatBotChoice[], id: string | null): string {
   if (id === null) {
@@ -20,17 +22,23 @@ export function botName(bots: readonly ChatBotChoice[], id: string | null): stri
   return bots.find((bot) => bot.id === id)?.name ?? id;
 }
 
-/** The name an answer is signed with: the bot's, or the harness's for a plain chat (claude is Claude). */
-export function authorName(bots: readonly ChatBotChoice[], session: Pick<ChatSession, "bot_id" | "harness">): string {
+/** The name an answer is signed with: the bot's, or the harness's for a plain chat (with no row that names it, claude is
+ * Claude). */
+export function authorName(bots: readonly ChatBotChoice[], session: Pick<ChatSession, "bot_id" | "harness">, nameOf: (harness: string) => string = same): string {
   if (session.bot_id !== null) {
     return botName(bots, session.bot_id);
+  }
+  const named = nameOf(session.harness);
+  if (named !== session.harness) {
+    return named;
   }
   return session.harness.slice(0, 1).toUpperCase() + session.harness.slice(1);
 }
 
-/** `claude · sonnet`; the model "default" is the harness's own, so it is not named. */
-export function harnessText(session: Pick<ChatSession, "harness" | "model">): string {
-  return session.model === "default" || session.model === "" ? session.harness : `${session.harness}${DOT}${session.model}`;
+/** `Claude Code · sonnet`; the model "default" is the harness's own, so it is not named. */
+export function harnessText(session: Pick<ChatSession, "harness" | "model">, nameOf: (harness: string) => string = same): string {
+  const harness = nameOf(session.harness);
+  return session.model === "default" || session.model === "" ? harness : `${harness}${DOT}${session.model}`;
 }
 
 /** How long ago, as short as a row of a list needs it: "now", "12 min", "2 h", "3 d". */
@@ -105,9 +113,9 @@ export function tokensOf(usage: TurnUsage | null | undefined): number | null {
 }
 
 /** The line under the composer: the PC (not named while null), the harness and the model. */
-export function footnoteText(serverName: string | null | undefined, engine: Pick<ChatSession, "harness" | "model">): string {
+export function footnoteText(serverName: string | null | undefined, engine: Pick<ChatSession, "harness" | "model">, nameOf: (harness: string) => string = same): string {
   const model = engine.model === "default" || engine.model === "" ? "default model" : engine.model;
-  return [serverName, engine.harness, model].filter(Boolean).join(DOT);
+  return [serverName, nameOf(engine.harness), model].filter(Boolean).join(DOT);
 }
 
 export function limitText(length: number, limit: number): string {

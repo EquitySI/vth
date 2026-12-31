@@ -45,6 +45,7 @@ import { facesOf } from "../bots/agentsClient";
 import { artOf, type AgentFace } from "../bots/agentsData";
 import { NBSP } from "./format";
 import { itemOfEvent, rowKey, storedItems } from "./items";
+import { isMissing, missingOf, providerRows, stateOf, type HarnessRow, type MissingHarness } from "./providers";
 
 // The design's `ChatApi` over the commands of Chat (Spec 16 section 18.24, Spec 29): `chat sessions list|show|new|
 // rename|delete|renew`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send` with the rows of
@@ -155,7 +156,11 @@ const isReady = (harness: HarnessInfo): boolean => harness.status === "ready";
 
 function reasonOf(harness: HarnessInfo): string | null {
   if (isReady(harness)) {
-    return null;
+    // The last turn said that nobody is signed in: it can be tried again, and the lists say so.
+    return stateOf(harness) === "needs-login" ? "Sign-in needed" : null;
+  }
+  if (isMissing(harness)) {
+    return "Its plugin is not installed";
   }
   if (harness.status === "disabled" || harness.enabled === false) {
     return "Turned off in Settings";
@@ -182,11 +187,19 @@ function detailOf(model: { id: string; name?: string; description?: string; is_d
   };
 }
 
-/** The harnesses with their models: "default" first, then the ids of `chat models` for a harness that can answer. */
-export async function harnessChoices(): Promise<HarnessChoice[]> {
-  const harnesses = await chatHarnessesList();
+/** A harness of the pickers; one whose plugin is not here says which plugin has it. */
+export type ChatHarness = HarnessChoice & { missing?: MissingHarness | undefined };
+
+/** The plugin a harness of the page needs, or null when something here serves it. */
+export const missingIn = (harnesses: readonly HarnessChoice[], name: string): MissingHarness | null =>
+  (harnesses.find((entry) => entry.name === name) as ChatHarness | undefined)?.missing ?? null;
+
+/** The harnesses with their models, the ready ones first: "default", then the ids of `chat models` for a harness that can
+ * answer. */
+export async function harnessChoices(): Promise<ChatHarness[]> {
+  const harnesses = providerRows((await chatHarnessesList()) as HarnessRow[]);
   return Promise.all(
-    harnesses.map(async (harness): Promise<HarnessChoice> => {
+    harnesses.map(async (harness): Promise<ChatHarness> => {
       const details = isReady(harness)
         ? await chatModels(harness.name).then(
             (found) => found.items.map(detailOf),
@@ -195,12 +208,13 @@ export async function harnessChoices(): Promise<HarnessChoice[]> {
         : [];
       return {
         name: harness.name,
-        display_name: harness.display_name,
+        display_name: harness.display_name || harness.name,
         ready: isReady(harness),
         reason: reasonOf(harness),
         login_hint: harness.login_hint ?? null,
         models: ["default", ...details.map((model) => model.id).filter((id) => id !== "default")],
         model_details: details,
+        ...(missingOf(harness) ? { missing: missingOf(harness) ?? undefined } : {}),
       };
     }),
   );
@@ -272,19 +286,21 @@ async function scheduleOf(session: CliSession, triggers: Known["triggers"]): Pro
   return { name: found?.name ?? id, trigger: triggers.get(session.id) ?? "schedule" };
 }
 
-/** The chats, and with the chat of one agent the session of another agent that was asked for and is not shown. */
-export type ScopedView = ChatView & { instead_of?: string | null | undefined };
+/** The chats, and with the chat of one agent the session of another agent that was asked for and is not shown.
+ * `no_harness`: the PC serves no harness at all, so no chat can be answered; a read that failed does not say so. */
+export type ScopedView = ChatView & { instead_of?: string | null | undefined; no_harness?: boolean | undefined };
 
 /** The chats and the open one. `asked` null opens the newest; an id past the newest 100 is read on its own. `only` narrows
  * it to the chats of one agent. */
 async function view(asked: string | null, known: Known, only?: string): Promise<ScopedView> {
-  const [{ items: listed, suggestions }, harnesses, bots, remote, contexts] = await Promise.all([
+  const [{ items: listed, suggestions }, served, bots, remote, contexts] = await Promise.all([
     chatSessions(SESSION_LIMIT, only),
-    harnessChoices().catch(() => [] as HarnessChoice[]),
+    harnessChoices().catch(() => null),
     botChoices(known.faces, only).catch(() => [] as ChatBotChoice[]),
     readRemote().then((found) => found.server?.name ?? null, () => null),
     pageContexts().catch(() => [] as PageContextChoice[]),
   ]);
+  const harnesses = served ?? [];
   // The chat of one agent opens its Home, and never the session of another agent that an address names.
   const first = (only === undefined ? undefined : listed.find((item) => sessionOf(item).home)) ?? listed[0];
   const read = asked === null ? null : await chatSessionShow(asked);
@@ -303,6 +319,7 @@ async function view(asked: string | null, known: Known, only?: string): Promise<
   const sessionsShown = active && !sessions.some((item) => item.id === active.session.id) ? [active.session, ...sessions] : sessions;
   return {
     ...(read !== null && !mine ? { instead_of: asked } : {}),
+    ...(served?.every((harness) => harness.missing !== undefined) ? { no_harness: true } : {}),
     sessions: sessionsShown,
     active,
     turn: shown && isWorking(shown.session) ? WORKING_TURN : IDLE_TURN,

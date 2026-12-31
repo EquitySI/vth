@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ChatSession, ChatView as ChatData } from "../../design/contract/chat";
-import { Avatar, BottomSheet, Button, GroupList, HarnessIcon, Notice, Section, Text, isDrawnHarness } from "../../design/primitives";
+import { Avatar, BottomSheet, Button, GroupList, HarnessIcon, Notice, Section, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { plural } from "../shared/format";
 import type { ChatUi } from "./chat";
@@ -68,9 +68,9 @@ export function AppChatSwitch({ data, shown, ui, running = false, step, onStep, 
             label="Harnesses"
             rows={data.harnesses.map((entry) => ({
               id: entry.name,
-              lead: isDrawnHarness(entry.name) ? <HarnessIcon harness={entry.name} size={24} decorative /> : undefined,
+              lead: <HarnessIcon harness={entry.name} size={24} decorative />,
               title: entry.display_name,
-              second: starting === entry.name ? "Starting the session…" : entry.ready ? "Ready" : (entry.reason ?? "Sign in on the PC"),
+              second: starting === entry.name ? "Starting the session…" : (entry.reason ?? (entry.ready ? "Ready" : "Sign in on the PC")),
               muted: !entry.ready,
               disabled: !entry.ready || busy,
               onPress: () => {

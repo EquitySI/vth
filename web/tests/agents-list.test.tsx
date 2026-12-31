@@ -425,7 +425,12 @@ describe("the list as data", () => {
 
   it("marks a template that is not available, with its reason", () => {
     expect(templateOf(TEMPLATES[2]!)).toMatchObject({ name: "Compliance", available: false, reason: "Needs the audit file." });
-    expect(templateOf(template("x", "X", { harness: "unknown" }))).toMatchObject({ available: false });
+  });
+
+  it("keeps the harness of a template whatever its name is, and shows the name the PC has for it", () => {
+    expect(templateOf(template("x", "X", { harness: "demo-harness" }))).toMatchObject({ harness: "demo-harness", available: true, reason: null });
+    expect(templateOf(template("x", "X", { harness: "demo-harness" }), () => "Demo harness")).toMatchObject({ harness: "demo-harness", harness_name: "Demo harness" });
+    expect(templateOf(template("x", "X", { harness: null }))).toMatchObject({ harness: "", available: true });
   });
 
   it("checks a name: empty, taken (any case) and too long", () => {

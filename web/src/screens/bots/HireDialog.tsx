@@ -1,6 +1,9 @@
 import type { AgentTemplate } from "../../design/contract/agentTemplates";
-import { Avatar, Button, Dialog, HarnessIcon, Notice, ProgressBar, RowList, Stack, Text, HARNESS_LABELS } from "../../design/primitives";
+import { Avatar, Button, Dialog, HarnessIcon, Notice, ProgressBar, RowList, Stack, Text } from "../../design/primitives";
+import { harnessLabel } from "../../design/primitives/harnessicon";
 import { plural } from "../shared/format";
+import { PluginNeeded } from "../chat/PluginNeeded";
+import type { MissingHarness } from "../chat/providers";
 import type { HireUi } from "./team";
 
 // The Hire dialog (UX11-34, design agent-hire): it lists who is hired and on which harness, then shows "Hiring 3 of 8", then "Hired 8", or
@@ -12,6 +15,10 @@ export interface HireDialogProps {
   templates: readonly AgentTemplate[];
   /** Which harnesses are signed in: a role on one that is not says so. */
   notReady?: readonly string[] | undefined;
+  /** The harnesses whose plugin is not on this PC: a role on one cannot be hired before it is installed. */
+  missing?: readonly MissingHarness[] | undefined;
+  /** Go to an address of this app (the review of such a plugin). */
+  onNavigate?: ((address: string) => void) | undefined;
   onConfirm: () => void;
   onRetry: () => void;
   onClose: () => void;
@@ -20,7 +27,10 @@ export interface HireDialogProps {
 
 const SHOWN = 8;
 
-export function HireDialog({ hire, templates, notReady = [], onConfirm, onRetry, onClose, onDone }: HireDialogProps) {
+/** "Claude Code · Opus 5.5": the harness as the PC names it, and the model. */
+const engineText = (entry: AgentTemplate): string => [entry.harness_name || harnessLabel(entry.harness), entry.model].filter((part) => part !== "").join(" · ");
+
+export function HireDialog({ hire, templates, notReady = [], missing = [], onNavigate, onConfirm, onRetry, onClose, onDone }: HireDialogProps) {
   const chosen = hire.ids.map((id) => templates.find((entry) => entry.id === id)).filter((entry): entry is AgentTemplate => entry !== undefined);
   const shown = chosen.slice(0, SHOWN);
   const rest = chosen.length - shown.length;
@@ -40,8 +50,8 @@ export function HireDialog({ hire, templates, notReady = [], onConfirm, onRetry,
           trailing: (
             <Stack direction="row" gap={2} align="center">
               {hire.failed.includes(entry.id) ? <Text size="sm" tone="danger">Failed</Text> : null}
-              <HarnessIcon harness={entry.harness} size={16} decorative />
-              <Text size="sm" tone="muted">{`${HARNESS_LABELS[entry.harness]} · ${entry.model}`}</Text>
+              {entry.harness === "" ? null : <HarnessIcon harness={entry.harness} size={16} decorative />}
+              <Text size="sm" tone="muted">{engineText(entry)}</Text>
             </Stack>
           ),
         })),
@@ -49,7 +59,8 @@ export function HireDialog({ hire, templates, notReady = [], onConfirm, onRetry,
       ]}
     />
   );
-  const warn = chosen.filter((entry) => notReady.includes(entry.harness));
+  const needed = missing.filter((one) => chosen.some((entry) => entry.harness === one.name));
+  const warn = chosen.filter((entry) => notReady.includes(entry.harness) && !needed.some((one) => one.name === entry.harness));
   if (hire.phase === "done") {
     return (
       <Dialog title="Team hired" icon="check" onClose={onDone} actions={<Button label="Open the team" onPress={onDone} />}>
@@ -106,6 +117,9 @@ export function HireDialog({ hire, templates, notReady = [], onConfirm, onRetry,
           <Text tone="muted">{`${plural(chosen.length, "agent")} will join your team, each on the harness and model shown. You can change them later.`}</Text>
         ) : null}
         {list}
+        {hire.phase !== "hiring" && onNavigate
+          ? needed.map((one) => <PluginNeeded key={one.name} needs={chosen.filter((entry) => entry.harness === one.name).length === 1 ? "This agent" : "These agents"} missing={one} onNavigate={onNavigate} note={chosen.filter((entry) => entry.harness === one.name).map((entry) => entry.name).join(", ")} />)
+          : null}
         {hire.phase === "confirm" && warn.length > 0 ? (
           <Notice tone="warning" title="A harness is not signed in">
             {`${warn.map((entry) => entry.name).join(", ")} start on a harness that is not signed in on the PC. They are hired and cannot answer until you sign in.`}
