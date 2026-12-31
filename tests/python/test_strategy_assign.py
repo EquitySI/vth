@@ -13,17 +13,35 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from test_strategy_fit import alone, make_home, small_request
 
 import vector_trading
+from tests.python import venue_double
+from vector_trading.connectors.credentials import AccountDocument
+from vector_trading.connectors.errors import (
+    ConnectorConfigError,
+    ConnectorError,
+    ConstraintViolation,
+    VenueUnavailable,
+)
+from vector_trading.connectors.models import Environment
 from vector_trading.host import registry
 from vector_trading.services import check, paper, strategy_run
 from vector_trading.services import data as data_service
 from vector_trading.services.settings import load_settings
-from vector_trading.services.strategies import assign, db, decide, evidence, reproduce, versions
+from vector_trading.services.strategies import (
+    assign,
+    choice,
+    db,
+    decide,
+    evidence,
+    reproduce,
+    versions,
+)
 from vector_trading.services.strategies.errors import (
     StrategyGate,
     StrategyInvalid,
@@ -93,6 +111,24 @@ class Quiet:
         self.others: list[dict[str, Any]] = []
         self.fills: dict[str, list[dict[str, Any]]] = {}
         self.reads = 0
+        #: The one stored account, as the proof of a demo account reads it.
+        self.store = SimpleNamespace(load=self._document)
+        #: The symbols a person asked for, and what the venue answers instead of an instrument.
+        self.asked: list[str] = []
+        self.refusal: Exception | None = None
+
+    def _document(self, connector: str, account: str) -> AccountDocument:
+        assert f"{connector}:{account}" == self.key
+        return AccountDocument(
+            connector=connector, account=account, environment=Environment(self.environment),
+            created_at=NOW, updated_at=NOW,
+        )  # fmt: skip
+
+    async def instrument(self, target: str, symbol: str) -> dict[str, Any]:
+        self.asked.append(symbol)
+        if self.refusal is not None:
+            raise self.refusal
+        return {"symbol": symbol}
 
     def view(self) -> dict[str, Any]:
         return {
@@ -222,6 +258,10 @@ def to(ref: str) -> assign.Target:
     return assign.Target(assign.ASSIGN, ref)
 
 
+#: ``blend@1`` without a choice: the row of a command without ``--mode`` and ``--symbol``.
+BLEND = {"strategy": "blend", "version": 1, "run_mode": None, "symbols": None}
+
+
 def names(document: dict[str, Any]) -> list[str]:
     return [gate["gate"] for gate in document["gates"]]
 
@@ -303,7 +343,7 @@ def test_a_preview_changes_nothing_and_names_the_sandbox_gates_in_order(home: An
                             "no_open_orders"]  # fmt: skip
     assert shown["account"] == "fake:main" and shown["environment"] == "SANDBOX"
     assert (shown["action"], shown["from"], shown["to"]) == (
-        "assign", None, {"strategy": "blend", "version": 1},
+        "assign", None, BLEND,
     )  # fmt: skip
     assert shown["preview_id"].startswith("ap_") and len(shown["preview_id"]) == 19
     assert shown["effective_from"] == NEXT_BAR
@@ -732,8 +772,8 @@ def test_roll_back_takes_the_version_before(home: Any) -> None:
     shown = preview(home, service, assign.Target(assign.ROLLBACK), now=later)
 
     assert shown["action"] == "rollback"
-    assert shown["from"] == {"strategy": "other", "version": 1}
-    assert shown["to"] == {"strategy": "blend", "version": 1}
+    assert shown["from"] == {**BLEND, "strategy": "other"}
+    assert shown["to"] == BLEND
     assert names(shown) == [
         "reproducible",
         "results_shown",
@@ -796,6 +836,300 @@ def test_the_history_only_grows_and_names_who_and_when(home: Any) -> None:
     assert [i["action"] for i in document["items"]] == ["rollback", "assign", "assign"]
     assert all(i["by"] == "terminal:t" and i["at"] for i in document["items"])
     assert [g["gate"] for g in document["items"][0]["gates"]] == names(shown)
+
+
+# -- Paper or Live, and the symbol (section 10.6) --------------------------------------------------
+
+DEMO = "binance-demo"  # a demo account: a change to live needs a proved one
+
+
+@pytest.fixture
+def demo(home: Any, monkeypatch: pytest.MonkeyPatch) -> Quiet:
+    venue_double.serve(monkeypatch, *venue_double.CLASSES.values())
+    return fake(home, connector=DEMO)
+
+
+def on(ref: str, mode: str | None = None, *symbols: str) -> assign.Target:
+    return assign.Target(assign.ASSIGN, ref, mode, symbols or None)
+
+
+def ran(settings: Any, account: str, *rows_: tuple[int, str, str | None, Any]) -> None:
+    """Earlier confirmed changes: ``(days ago, version, mode, symbols)``."""
+    for days, ref, mode, symbols in rows_:
+        name, number = versions.parse_ref(ref)
+        since = db.stamp(NOW - timedelta(days=days))
+        with db.connect(settings) as conn:
+            db.add_assignment(conn, account, "assign", (name, number), since, "ap_seed", [],
+                              "terminal:t", since, run_mode=mode, symbols=symbols)  # fmt: skip
+
+
+def choices_of(settings: Any) -> list[tuple[str | None, str | None]]:
+    return [(row["run_mode"], row["symbols_json"]) for row in rows(settings)]
+
+
+def test_paper_asks_for_three_gates_and_is_stored_as_paper(home: Any, demo: Quiet) -> None:
+    demo.open = [{"client_order_id": "c1"}]  # it sends nothing, so an open order is no gate
+    demo.cap = "1"  # nor is a limit of its orders
+
+    shown = preview(home, demo, on("blend@1", "paper"))
+
+    assert names(shown) == ["reproducible", "results_shown", "trade_diff"] and shown["ok"]
+    assert shown["to"] == {**BLEND, "run_mode": "paper"}
+    assert "it would send, on paper none is sent" in gate(shown, "trade_diff")["detail"]
+    confirm(home, demo, on("blend@1", "paper"), shown["preview_id"])
+    assert choices_of(home) == [("paper", None)]
+    (item,) = versions.history(home, demo.key, 10)["items"]
+    assert (item["run_mode"], item["symbols"]) == ("paper", None)
+
+
+def test_paper_runs_on_a_real_account_too(home: Any) -> None:
+    shown = preview(
+        home, fake(home, environment="LIVE", connector="binance"), on("blend@1", "paper")
+    )
+
+    assert names(shown) == ["reproducible", "results_shown", "trade_diff"] and shown["ok"]
+
+
+def test_paper_needs_a_reproduced_version(home: Any, demo: Quiet, monkeypatch: Any) -> None:
+    monkeypatch.setattr(vector_trading, "__version__", "9.9.9")
+    shown = preview(home, demo, on("blend@1", "paper"))
+
+    assert shown["ok"] is False
+    with pytest.raises(StrategyGate, match="reproduced on engine"):
+        confirm(home, demo, on("blend@1", "paper"), shown["preview_id"])
+    assert rows(home) == []
+
+
+def test_live_asks_for_the_gates_of_a_change_without_a_mode(home: Any, demo: Quiet) -> None:
+    old, new = preview(home, demo, to("blend@1")), preview(home, demo, on("blend@1", "live"))
+
+    assert new["gates"] == old["gates"] and new["ok"] is False
+    assert new["preview_id"] != old["preview_id"]
+    with pytest.raises(StrategyGate, match="Paper stage: no paper session"):
+        confirm(home, demo, on("blend@1", "live"), new["preview_id"])
+    paper_session(home, "blend@1", 20)
+    confirm(
+        home, demo, on("blend@1", "live"), preview(home, demo, on("blend@1", "live"))["preview_id"]
+    )
+    assert choices_of(home) == [("live", None)]
+
+
+def test_live_is_refused_on_a_real_account_with_every_gate_passed(home: Any) -> None:
+    service = seeded_sandbox(home, "solo@1", days=9, fills=12)
+    paper_session(home, "solo@1", 120)
+    assert preview(home, service, to("solo@1"))["ok"] is True
+    before = len(rows(home))
+
+    with pytest.raises(ConnectorError, match="is not proved to be a demo account") as caught:
+        preview(home, service, on("solo@1", "live"))
+    with pytest.raises(ConnectorError) as again:
+        confirm(home, service, on("solo@1", "live"), "ap_0123456789abcdef")
+
+    assert caught.value.code == again.value.code == "LIVE_SESSION_DEMO_ONLY"
+    assert len(rows(home)) == before
+
+
+def test_a_mode_nobody_knows_is_refused(home: Any, demo: Quiet) -> None:
+    with pytest.raises(StrategyInvalid, match="'wet' is not paper or live"):
+        preview(home, demo, on("blend@1", "wet"))
+
+
+def test_a_chosen_symbol_is_the_only_one_with_a_target(home: Any, demo: Quiet) -> None:
+    whole = preview(home, demo, to("solo@1"))
+    picked = next(t for t in whole["trades"])
+    symbol = picked["symbol"]
+
+    shown = preview(home, demo, on("solo@1", "paper", symbol, symbol))
+
+    assert shown["to"]["symbols"] == [symbol] and demo.asked == [symbol]
+    assert shown["trades"] == [picked]  # the same order: the weight stays
+    confirm(home, demo, on("solo@1", "paper", symbol), shown["preview_id"])
+    assert choices_of(home) == [("paper", json.dumps([symbol]))]
+
+
+def test_symbols_keep_one_order_whatever_the_command_says(home: Any, demo: Quiet) -> None:
+    first, second = symbols_of(home)[:2]
+
+    one = preview(home, demo, on("solo@1", "paper", first, second))
+    other = preview(home, demo, on("solo@1", "paper", second, first))
+
+    assert one["preview_id"] == other["preview_id"]
+    assert one["to"]["symbols"] == [first, second]
+
+
+def test_a_symbol_is_refused_where_the_version_fixes_its_own(home: Any, demo: Quiet) -> None:
+    with pytest.raises(StrategyInvalid, match="blend@1 has its symbols fixed") as caught:
+        preview(home, demo, on("blend@1", "paper", symbols_of(home)[0]))
+    assert [p["field"] for p in caught.value.problems] == ["--symbol"]
+    assert demo.asked == []
+
+
+@pytest.mark.parametrize("declared", ['targets=["SYM"]', 'legs={"y": "SYM", "x": "OTHER"}'])
+def test_a_source_that_names_its_symbols_leaves_none_open(home: Any, declared: str) -> None:
+    held = list(symbols_of(home))
+    with db.connect(home) as conn:
+        pins = db.version(conn, "solo", 1)["pins"]
+        assert choice.leaves_open(conn, pins, held)
+        assert not choice.leaves_open(conn, pins, held[:1])  # one symbol is no choice
+        assert not choice.leaves_open(conn, {"members": pins["members"] * 2}, held)
+        named = declared.replace("OTHER", held[1]).replace("SYM", held[0])
+        source = db.source(conn, pins["members"][0]["source_hash"])["source"]
+        changed = source.replace('description="a test alpha"', f'description="a", {named}')
+        assert changed != source
+        conn.execute("UPDATE alpha_sources SET source = ?", (changed,))
+        assert not choice.leaves_open(conn, pins, held)
+        conn.execute("UPDATE alpha_sources SET source = 'def ('")
+        assert not choice.leaves_open(conn, pins, held)  # a source nobody can read fixes them
+
+
+def test_a_symbol_that_the_dataset_does_not_hold_is_refused(home: Any, demo: Quiet) -> None:
+    with pytest.raises(StrategyInvalid, match="'NOPE' is not in the dataset 'daily' of solo@1"):
+        preview(home, demo, on("solo@1", "paper", "NOPE"))
+    assert demo.asked == [] and rows(home) == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        ConstraintViolation("the venue lists no such symbol."),
+        ConnectorConfigError("it is no spot."),
+    ],
+)
+def test_a_symbol_the_account_cannot_trade_is_refused_with_its_words(
+    home: Any, demo: Quiet, refusal: Exception
+) -> None:
+    demo.refusal, symbol = refusal, symbols_of(home)[0]
+
+    with pytest.raises(StrategyInvalid) as caught:
+        preview(home, demo, on("solo@1", "live", symbol))
+
+    assert str(refusal) in str(caught.value) and f"cannot trade '{symbol}'" in str(caught.value)
+    assert rows(home) == []
+
+
+def test_a_venue_that_is_away_is_no_word_about_the_symbol(home: Any, demo: Quiet) -> None:
+    demo.refusal = VenueUnavailable("no answer.")
+
+    with pytest.raises(VenueUnavailable):
+        preview(home, demo, on("solo@1", "paper", symbols_of(home)[0]))
+
+
+def test_a_confirm_with_another_choice_than_its_preview_is_refused(home: Any, demo: Quiet) -> None:
+    first, second = symbols_of(home)[:2]
+    paper_session(home, "solo@1", 20)
+    held = {
+        target: preview(home, demo, target)["preview_id"]
+        for target in (
+            on("solo@1"), on("solo@1", "live"), on("solo@1", "paper"),
+            on("solo@1", "live", first), on("solo@1", "paper", first), on("solo@1", "paper", second),
+        )
+    }  # fmt: skip
+    assert len(set(held.values())) == len(held)
+
+    for target in held:
+        for other, ident in held.items():
+            if other != target:
+                with pytest.raises(StrategyGate, match="the mode, the symbols"):
+                    confirm(home, demo, target, ident)
+    assert rows(home) == []
+
+
+def test_only_a_change_of_what_runs_is_a_change(home: Any, demo: Quiet) -> None:
+    ran(home, demo.key, (3, "solo@1", None, None))
+    first = symbols_of(home)[0]
+
+    for same in (on("solo@1"), on("solo@1", "live")):  # a row without a mode runs live
+        with pytest.raises(StrategyInvalid, match="already runs solo@1"):
+            preview(home, demo, same)
+    for other in (on("solo@1", "paper"), on("solo@1", "live", first), on("solo@1", None, first)):
+        assert preview(home, demo, other)["from"] == {
+            "strategy": "solo", "version": 1, "run_mode": None, "symbols": None,
+        }  # fmt: skip
+
+
+def test_the_change_from_paper_to_live_asks_for_every_gate_again(home: Any, demo: Quiet) -> None:
+    ran(home, demo.key, (30, "blend@1", "paper", None))
+
+    shown = preview(home, demo, on("blend@1", "live"))
+
+    assert names(shown) == ["reproducible", "results_shown", "paper_stage", "trade_diff", "limits",
+                            "no_open_orders"]  # fmt: skip
+    assert gate(shown, "paper_stage")["ok"] is False  # 30 days on paper are no `vth paper start`
+
+
+def test_a_roll_back_gives_the_mode_and_the_symbols_of_its_row(home: Any, demo: Quiet) -> None:
+    first = symbols_of(home)[0]
+    ran(home, demo.key, (5, "solo@1", "paper", [first]), (3, "blend@1", "live", None))
+    back = assign.Target(assign.ROLLBACK)
+
+    shown = preview(home, demo, back)
+    confirm(home, demo, back, shown["preview_id"])
+
+    assert shown["to"] == {
+        "strategy": "solo", "version": 1, "run_mode": "paper", "symbols": [first],
+    }  # fmt: skip
+    last = rows(home)[-1]
+    assert (last["action"], last["run_mode"], last["symbols_json"]) == (
+        "rollback", "paper", json.dumps([first]),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("extra", [{"run_mode": "live"}, {"symbols": ("BTCUSDT",)}])
+def test_a_roll_back_and_an_unassign_take_no_choice(home: Any, demo: Quiet, extra: Any) -> None:
+    ran(home, demo.key, (5, "solo@1", "paper", None), (3, "blend@1", None, None))
+
+    for action in (assign.ROLLBACK, assign.UNASSIGN):
+        with pytest.raises(StrategyInvalid, match=f"do not go with --{action}"):
+            preview(home, demo, assign.Target(action, **extra))
+
+
+def test_a_confirm_that_ends_after_the_decision_bar_records_nothing(home: Any, demo: Quiet) -> None:
+    """The reads of a confirm take time. A row for a bar that the row before may have decided by now
+    would change what is said of its orders."""
+    target = on("blend@1", "paper")
+    ident = preview(home, demo, target)["preview_id"]
+    times = iter([NOW, NOW + timedelta(hours=12)])
+
+    with pytest.raises(StrategyGate, match=r"\(the decision bar\)"):
+        run(assign.confirm(home, demo, demo.key, target, ident, "terminal:t",
+                           clock=lambda: next(times)))  # fmt: skip
+
+    assert rows(home) == []
+
+
+def sandbox_days(settings: Any, service: Quiet, target: assign.Target) -> str:
+    return str(gate(preview(settings, service, target), "sandbox_stage")["detail"])
+
+
+def test_the_sandbox_stage_counts_the_time_that_ran_live_on_the_symbols(home: Any) -> None:
+    first, second = symbols_of(home)[:2]
+    service = seeded_sandbox(home, "solo@1", days=20, fills=12)
+    key = service.others[0]["key"]
+    with db.connect(home) as conn:
+        conn.execute("DELETE FROM account_assignments")
+    ran(home, key, (20, "solo@1", None, None), (15, "solo@1", "paper", None),
+        (10, "solo@1", "live", [first]), (6, "solo@1", "live", [first, second]))  # fmt: skip
+
+    assert "5 of 7 days" in sandbox_days(home, service, to("solo@1"))
+    assert "15 days" in sandbox_days(home, service, on("solo@1", None, first))
+    assert "11 days" in sandbox_days(home, service, on("solo@1", None, second))
+
+
+def test_the_shadow_stage_compares_the_chosen_symbols_only(home: Any, demo: Quiet) -> None:
+    """A refit on one symbol: its shadow decisions hold that symbol's targets alone."""
+    first, second = symbols_of(home)[:2]
+    held = decide.targets_by_bar(home, strategy_run.load(home, "solo@1"))
+    with db.connect(home) as conn:
+        for bar in [moment for moment in sorted(held) if moment <= NOW][-5:]:
+            chosen = {s: w if s == first else 0.0 for s, w in held[bar].items()}
+            db.add_decision(conn, demo.key, db.stamp(bar), True, ("solo", 1), chosen, {}, 0, 0,
+                            db.stamp(NOW))  # fmt: skip
+    with db.connect(home) as conn:
+        ctx = evidence.Context(home, NOW, demo.accounts(), lambda key: [])
+
+        assert evidence.shadow_stage(ctx, conn, demo.key, "solo", 1, (first,))[0] is True
+        assert evidence.shadow_stage(ctx, conn, demo.key, "solo", 1, (second,))[0] is False
+        assert evidence.shadow_stage(ctx, conn, demo.key, "solo", 1)[0] is False
 
 
 # -- which version an account runs, and when --------------------------------------------------------

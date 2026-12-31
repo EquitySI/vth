@@ -41,7 +41,9 @@ vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
    1-based pending index).
 7. Writes one `vt.live.run.v1` document.
 
-`--dry-run` is the default; `--live` is the only way to clear it. The connector service is the only
+`--dry-run` is the default; `--live` is the only way to clear it. An account whose version was assigned with
+`vth strategies assign ... --mode paper` sends nothing, also with `--live`: the run is a dry run, and its text says
+`paper: no order is sent` ([Spec 40](../../specs/40_STRATEGIES.md) section 10.6). The connector service is the only
 live guard: `submit` checks the halt file, `live_enabled`, the account's `max_order_value` and the
 daily caps at send time. A dry run reports a failing guard as `would_submit: false` and the failing
 `checks`, and exits 0; a live run records the first failure in `errors`, sends nothing for it, and
@@ -56,6 +58,7 @@ sending after the first connector error; the order audit row is already written 
 | `alpha` | string | Alpha name. |
 | `account` | string | `<connector>:<account>`; never a secret. |
 | `dry_run` | bool | `true` when nothing was sent. |
+| `run_mode` | string or null | On an account with a strategy version: `paper` or `live`, from its assignment at the bar. `null` with `--alpha` and in a shadow run (`--strategy NAME@V --dry-run`). |
 | `limits` | object | `max_order_value`, `max_orders_per_bar` (the Rust limits), `environment`, `live_enabled`, `account_max_order_value`, `max_orders_per_day`, `max_notional_per_day` (the account document, for context). Money caps are strings; the run limits are numbers. |
 | `intents` | array | Every pending intent: `client_order_id`, `symbol`, `delta_qty`, `reason`, `reference_price` (the decision close; `null` when the symbol has no close). |
 | `accepted` | array | The `OrderRequest` documents that passed the local constraint check. |

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Ready; built.** The commands of section 11 exist; section 10.5 says how the assign and its gates are built ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
+| **Status** | **Ready; built.** The commands of section 11 exist; section 10.5 says how the assign and its gates are built and section 10.6 how a person picks Paper or Live and the symbol ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
 | **Milestone** | Not on a milestone yet |
 | **Owner lane** | OPT (the fit, versions and the store), LIV and CON (paper sessions and accounts), WEB (the screens of [Spec 16](16_WEB_UI.md) sections 18.36 to 18.39) |
 | **Code** | `vector_trading/services/strategies/` (the fit, versions, assignments), `vector_trading/cli/commands/strategies.py`, `crates/vt-core/src/blend.rs` (the weight methods and limits), `vector_trading/services/alphas.py` (the source store), `vector_trading/services/migrations/0005_strategies.sql` |
@@ -470,6 +470,7 @@ next decision bar. Otherwise it is refused, and the person previews again.
 - **Change**: assign another version, of the same strategy or of another one.
 - **Roll back**: `--rollback` in place of `NAME@V` assigns the version that was active before the
   current one.
+- **Choose**: `--mode paper|live` and `--symbol S` with an assign (10.6).
 - **Unassign**: `vth strategies unassign ACCOUNT` (a preview, then `--confirm`). The account runs no
   version, and its positions stay as they are; the preview says so.
 - **When**: the change takes effect at the first decision bar that closes after the confirm. At that
@@ -559,6 +560,58 @@ The points the sections above leave to the build:
 None of these commands joins the `mobile` scope, and none can be acted on over the live export
 ([Spec 38](38_LIVE_EXPORT.md)).
 
+### 10.6 Paper or Live, and the symbol
+
+> Built (FINAL-64, #1308): `vector_trading/services/strategies/choice.py` and
+> `vector_trading/services/live_choice.py`. The rules `LIV-R25` to `LIV-R31` are in
+> [Spec 43](43_LOGIC_PROOF.md) section 3.19.
+
+**What is stored.** `account_assignments` has two more columns (migration 8), both null in every row of
+before: `run_mode`, `paper` or `live`, and `symbols_json`, a sorted JSON list. A row without a mode runs
+`live` and a row without symbols runs on all of them, so it decides, sends and is previewed as before, with
+the same `preview_id`. A mode that vth does not know sends nothing.
+
+**The mode.** A slot on `paper` decides on every bar and sends no order, whatever its caller asks: `live run
+--live` answers `dry_run: true` with `run_mode: "paper"`, and the decision is stored with `dry_run = 1`.
+
+| Change to | Gates |
+|---|---|
+| `live`, or without `--mode` | those of 10.3 |
+| `paper` | `reproducible`, `results_shown`, `trade_diff` (the orders it would send) |
+| `--rollback` | those of 10.3; the row before gives the mode and the symbols too. `--mode` and `--symbol` are refused |
+
+- `--mode live`, and a roll back to a row that says `live`, are refused with `LIVE_SESSION_DEMO_ONLY` when the
+  account is not proved to be a demo account ([Spec 33](33_LIVE_CONNECTORS.md) section 14.8). A real account takes
+  a version without `--mode`, with every gate, as before.
+- "Already runs" compares the version, the mode and the symbols, so from `paper` to `live` is a change with
+  every gate.
+- The mode and the symbols are part of the `preview_id`: `--confirm` needs the same ones.
+- A confirm whose reads last until its decision bar closes is refused: a row is never stored for a bar that may
+  be decided already.
+
+**The symbol.** A version leaves the symbol open (`targets.mode` is `pick`, else `fixed`) when it has one
+member, the `@register_alpha` of its pinned source names no `targets` and no `legs`, and its pinned dataset has
+two symbols or more. The source is read and never run. `--symbol` (repeatable) is refused on a `fixed` version,
+for a symbol that the dataset does not hold and for one that the account cannot trade
+(`ConnectorService.instrument`), at the preview and at the confirm. A venue that does not answer keeps its own
+error: ask again.
+
+The version decides as before on its whole dataset; then every symbol that was not chosen gets the target 0, and
+the weight of a chosen one stays. A holding in another symbol is sold, and the trades of the preview show it.
+
+**A change.** Live waits for open orders (10.2). When the row before is on paper nothing decides while it waits.
+A change to paper does not wait. What a running session does is in [Spec 33](33_LIVE_CONNECTORS.md) section 14.13.
+
+**Evidence.** The time of a row on paper never counts for `sandbox_stage`. For a change with symbols only the
+time whose row ran all of them counts there, and `shadow_stage` compares these symbols only. `paper_stage` counts a
+session of `vth paper start`; a slot on paper does not count for it.
+
+**The slot.** `vth live slot ACCOUNT` (`vt.live.slot.v1`) has `slot.run_mode` and `slot.picked`,
+`pending.run_mode` and `pending.picked`, `choices[].targets.mode` and `.futures` (the pinned profile has the kind
+`future`; no venue is asked), and `modes`: `[{mode, available, reason}]`, what the account allows. `slot.mode` keeps
+its meaning, the kind of the account. On paper `slot.last_signal` is that of the newest dry run. `--choices
+portfolio` gives no choice; the row of the portfolio in `sources` says why.
+
 A fit and a look are runs (9.1), and the `runs` commands of the `mobile` scope keep them off the
 tablet and the phone (owner, 2026-12-08). When a call's origin is `remote`, a paired device's call
 through the gateway in remote mode or a `vth` call of a chat turn that a paired device started
@@ -588,9 +641,9 @@ is not filtered ([Spec 31](31_BOT_MODE.md) section 4.2).
 | `strategies show NAME [--version V]` | `vt.strategies.show.v1` | one version (the newest by default), its stages, accounts and paper sessions, and the list of versions |
 | `strategies diff NAME@A NAME@B` | `vt.strategies.diff.v1` | what differs between two versions |
 | `strategies reproduce NAME@V` | `vt.strategies.fit.v1` | a job (8.3), with `reproduced` set |
-| `strategies assign ACCOUNT NAME@V` or `--rollback`, `[--confirm ID]` | `vt.strategies.assign.v1` | 10.2 |
+| `strategies assign ACCOUNT NAME@V [--mode paper\|live] [--symbol S ...]` or `--rollback`, `[--confirm ID]` | `vt.strategies.assign.v1` | 10.2, 10.6 |
 | `strategies unassign ACCOUNT [--confirm ID]` | `vt.strategies.assign.v1` | 10.2 |
-| `strategies history ACCOUNT [--limit N]` | `vt.strategies.history.v1` | the account's changes, newest first (50 by default) |
+| `strategies history ACCOUNT [--limit N]` | `vt.strategies.history.v1` | the account's changes, newest first (50 by default), each with its `run_mode` and `symbols` |
 | `alphas versions NAME`; `alphas source NAME --hash H` | `vt.alphas.versions.v1`; `vt.alphas.source.v1` as today | 8.2 |
 | `backtest --strategy NAME@V` | `vt.backtest.v1` | a backtest of the version on its dataset, over any `--from` and `--to` |
 | `paper start --strategy NAME@V` | as today | 10.1 |
@@ -956,8 +1009,8 @@ interface AssignPreview {              // vt.strategies.assign.v1
   preview_id: string;                  // "ap_" and 16 hex: a hash of what the preview shows
   account: string; environment: "SANDBOX" | "LIVE";
   action: "assign" | "rollback" | "unassign";
-  from: { strategy: string; version: number } | null;
-  to: { strategy: string; version: number } | null;
+  from: AssignedVersion | null;
+  to: AssignedVersion | null;
   effective_from: string;              // the decision bar it would take effect at
   gates: { gate: string; ok: boolean; detail: string }[];   // the gates of 10.3 for this target
   results: { metrics: StrategyVersion["metrics"]; warnings: FitWarning[] } | null;   // of the target; null to unassign
@@ -965,6 +1018,11 @@ interface AssignPreview {              // vt.strategies.assign.v1
   est_cost: string; currency: string;  // the sum of est_cost
   confirmed: { by: string; at: string } | null;   // set by --confirm
   ok: boolean;                         // every gate passed
+}
+interface AssignedVersion {
+  strategy: string; version: number;
+  run_mode: "paper" | "live" | null;   // null: not chosen, it runs live (10.6)
+  symbols: string[] | null;            // null: every symbol of the version
 }
 ```
 
@@ -1036,7 +1094,10 @@ home's settings, and the build's tests check the rules, not that these values ar
   target, passing and failing, with its message; a confirm with a stale `preview_id` is refused; the
   switch takes effect at the next decision bar and is deferred by an open order; roll back; `--alpha`
   refused on an assigned account; a refit's shadow stage; the history is only inserted; a bot and the
-  `mobile` scope are refused `strategies assign`, and a bot `strategies list`, `show` and `history`.
+  `mobile` scope are refused `strategies assign`, and a bot `strategies list`, `show` and `history`. Paper, Live and
+  the symbol (10.6): the gates of each mode, a symbol that is fixed, not in the dataset or not tradable, a confirm with
+  another choice than its preview, a roll back to a row on paper, the time that counts for the sandbox stage.
+- **Logic** (`tests/logic/test_slot_choice_rules.py`): `LIV-R25` to `LIV-R31`.
 - **Python** (`tests/cli/test_runs_phone.py`): with a backtest, a fit and a look stored, under the
   `remote` origin (the gateway in remote mode, and a `vth` process with `VT_BOT_ORIGIN=remote`)
   `runs list` shows and counts only the backtest, and nothing with `--kind strategy_fit`;

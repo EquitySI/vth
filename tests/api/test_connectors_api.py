@@ -528,7 +528,7 @@ def test_a_route_call_that_needs_a_sign_in_raises_one_alert(
     (alert,) = box.list()["items"]
     assert (alert["kind"], alert["ref"], alert["count"]) == ("needs_sign_in", "fake-two:desk", 1)
     assert alert["details"]["cause"] == "required"
-    assert alert["link"] == "/connectors?account=fake-two:desk"
+    assert alert["link"] == "/live/accounts?account=fake-two:desk"
 
 
 def test_a_plugin_broker_read_that_needs_a_sign_in_raises_the_alert(

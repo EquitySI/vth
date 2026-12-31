@@ -108,6 +108,23 @@ export const runslot: Readonly<Record<string, string>> = {
   "Paper first: it sends no order. It decides on every bar as if it traded, and the gates count it.": "Paper trước: không gửi lệnh nào. Nó quyết định ở mỗi bar như thể đã giao dịch, và các cổng tính nó.",
   "Live sends real orders to {}, within its limits.": "Live gửi lệnh thật tới {}, trong hạn mức của nó.",
   "Paper is off until the alpha reproduces its result.": "Paper tắt cho đến khi alpha tái lập được kết quả.",
+
+  // the choice of a symbol and of Paper or Live
+  "Search symbols": "Tìm symbol",
+  "Futures": "Futures",
+  "It decides on every symbol of its dataset and trades the chosen one only, with its weight as it is. A position in another symbol is sold.":
+    "Nó quyết định trên mọi symbol của dataset và chỉ giao dịch symbol đã chọn, giữ nguyên tỷ trọng. Vị thế ở symbol khác sẽ được bán.",
+  "It decides on every bar and sends no order. The Paper gate counts a session of vth paper start, not this run.":
+    "Nó quyết định ở mỗi bar và không gửi lệnh nào. Cổng Paper tính một phiên của vth paper start, không tính lượt chạy này.",
+  "Live sends orders to {}, within its limits. This is a demo account: no real money.":
+    "Live gửi lệnh tới {}, trong hạn mức của nó. Đây là tài khoản demo: không có tiền thật.",
+  "Paper is off until the version reproduces its result.": "Paper tắt cho đến khi phiên bản tái lập được kết quả.",
+  "Live is locked until every gate has passed: {}.": "Live bị khoá cho đến khi mọi cổng đã đạt: {}.",
+  "{} is not available on this account.": "{} không dùng được trên tài khoản này.",
+  "account '{}' is not proved to be a demo account, and only a demo account may trade without a person: {}, each on its own demo host. No setting changes this. Nothing was sent.":
+    "chưa chứng minh được tài khoản '{}' là tài khoản demo, và chỉ tài khoản demo mới được giao dịch khi không có người: {}, mỗi loại trên máy chủ demo riêng. Không có cài đặt nào thay đổi điều này. Không có gì được gửi.",
+  "Live: orders go to the demo venue": "Live: lệnh đi tới sàn demo",
+  "These are the orders it would send. On paper none of them is sent.": "Đây là các lệnh nó sẽ gửi. Ở paper không lệnh nào được gửi.",
   "Gates of the pick": "Các cổng của mục đã chọn",
   "The account": "Tài khoản",
   "Run directly, with no gates": "Chạy thẳng, không qua cổng nào",

@@ -2915,15 +2915,15 @@ The PC sends nothing on its own; a client asks.
 
 | Kind | Raised when | Severity | `ref` | `link` |
 |---|---|---|---|---|
-| `live_halted` | an account's halt file is written (`connectors halt`, at the PC or from the phone, 13.2); halting an account that is already halted raises nothing | `critical` for a `LIVE` account, `warning` for a `SANDBOX` one | the account key | `/connectors?account=<key>` |
-| `live_session_waiting` | a live session has waited 5 minutes for its venue (reasons `VENUE` and `SETTLING`, which are one wait) or for the feed of its dataset (`FEED`) ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9). A wait for a sign-in raises `needs_sign_in` in its place, at once | `warning` | the account key | `/connectors?account=<key>` |
-| `live_session_back` | a live session goes on after a wait that raised an alert, or came back by itself after a crash or a restart (`RESTART`). A shorter wait raises nothing, neither at its begin nor at its end | `info` | the account key | `/connectors?account=<key>` |
-| `live_session_stopped` | a live session ends and no person or bot asked for it: an error, a halt, 24 hours without the venue, or a signal that ended its process. So does one that `vth serve` does not bring back after its process is gone: it crashed 5 times within 60 minutes, it ran with `--foreground`, or a file of it cannot be read. `vth live stop`, a newer start and `Ctrl-C` on `--foreground` raise nothing | `critical` | the account key | `/connectors?account=<key>` |
-| `paper_stopped` | a paper session ends: its controls or the STOP file stopped it (`stopped`), its feed ran out of bars, as a replay does at its end (`data_end`), its command was cancelled (`cancelled`), or an error ended it (`error`) | `info` for `stopped` and `data_end`, `warning` for `cancelled`, `critical` for `error` | the session id | `/paper` |
-| `paper_paused` | the engine pauses a session after `MAX_ALPHA_ERRORS` (3) alpha errors in a row | `warning` | the session id | `/paper` |
-| `needs_sign_in` | an account needs a person to sign in again: a call needed it and a sign-in step is pending (`required`), its stored credentials were refused (`failed`), or its stored session expired (`expired`) | `warning` | the account key | `/connectors?account=<key>` |
-| `run_finished` | a run ends `succeeded` | `info` | the run id | `/runs/<id>` |
-| `run_failed` | a run ends `failed` | `warning` | the run id | `/runs/<id>` |
+| `live_halted` | an account's halt file is written (`connectors halt`, at the PC or from the phone, 13.2); halting an account that is already halted raises nothing | `critical` for a `LIVE` account, `warning` for a `SANDBOX` one | the account key | `/live/accounts?account=<key>` |
+| `live_session_waiting` | a live session has waited 5 minutes for its venue (reasons `VENUE` and `SETTLING`, which are one wait) or for the feed of its dataset (`FEED`) ([Spec 33](33_LIVE_CONNECTORS.md) section 14.9). A wait for a sign-in raises `needs_sign_in` in its place, at once | `warning` | the account key | `/live/accounts?account=<key>` |
+| `live_session_back` | a live session goes on after a wait that raised an alert, or came back by itself after a crash or a restart (`RESTART`). A shorter wait raises nothing, neither at its begin nor at its end | `info` | the account key | `/live/accounts?account=<key>` |
+| `live_session_stopped` | a live session ends and no person or bot asked for it: an error, a halt, 24 hours without the venue, or a signal that ended its process. So does one that `vth serve` does not bring back after its process is gone: it crashed 5 times within 60 minutes, it ran with `--foreground`, or a file of it cannot be read. `vth live stop`, a newer start and `Ctrl-C` on `--foreground` raise nothing | `critical` | the account key | `/live/accounts?account=<key>` |
+| `paper_stopped` | a paper session ends: its controls or the STOP file stopped it (`stopped`), its feed ran out of bars, as a replay does at its end (`data_end`), its command was cancelled (`cancelled`), or an error ended it (`error`) | `info` for `stopped` and `data_end`, `warning` for `cancelled`, `critical` for `error` | the session id | `/research/runs?kind=paper` |
+| `paper_paused` | the engine pauses a session after `MAX_ALPHA_ERRORS` (3) alpha errors in a row | `warning` | the session id | `/research/runs?kind=paper` |
+| `needs_sign_in` | an account needs a person to sign in again: a call needed it and a sign-in step is pending (`required`), its stored credentials were refused (`failed`), or its stored session expired (`expired`) | `warning` | the account key | `/live/accounts?account=<key>` |
+| `run_finished` | a run ends `succeeded` | `info` | the run id | `/research/runs/<id>` |
+| `run_failed` | a run ends `failed` | `warning` | the run id | `/research/runs/<id>` |
 | `examples_done` | `vth examples generate` ends after running its steps ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | `info`, or `warning` when a step failed | `examples` | `/` |
 
 A run that ends `cancelled` raises nothing: a person cancelled it. The runs that `vth examples
@@ -2995,7 +2995,7 @@ The gaps in the ids are alerts that were replaced (14.5).
 {"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
  "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
  "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
- "ref": "binance:main", "link": "/connectors?account=binance:main",
+ "ref": "binance:main", "link": "/live/accounts?account=binance:main",
  "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}
 ```
 
@@ -3006,7 +3006,7 @@ A live session that waits for its venue, is back, and ends:
  "subject": "binance-demo:main waits",
  "message": "The venue has not answered since 10:00 UTC. Nothing is sent. The session goes on by itself when it answers, and ends after 24 hours.",
  "time": "2026-12-06T10:05:03Z", "read": false, "read_at": null, "count": 1,
- "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "ref": "binance-demo:main", "link": "/live/accounts?account=binance-demo:main",
  "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e", "reason": "VENUE",
              "bar": "2026-12-06T09:00:00Z"}}
 ```
@@ -3016,7 +3016,7 @@ A live session that waits for its venue, is back, and ends:
  "subject": "binance-demo:main trades again",
  "message": "The session came back at 10:12 UTC. Bars that closed meanwhile were not traded.",
  "time": "2026-12-06T10:12:08Z", "read": false, "read_at": null, "count": 1,
- "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "ref": "binance-demo:main", "link": "/live/accounts?account=binance-demo:main",
  "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e", "reason": "VENUE",
              "bar": "2026-12-06T09:00:00Z"}}
 ```
@@ -3026,7 +3026,7 @@ A live session that waits for its venue, is back, and ends:
  "subject": "binance-demo:main stopped",
  "message": "The account is halted. Code LIVE_SESSION_HALTED. Start it again with vth live start binance-demo:main",
  "time": "2026-12-06T11:30:41Z", "read": false, "read_at": null, "count": 1,
- "ref": "binance-demo:main", "link": "/connectors?account=binance-demo:main",
+ "ref": "binance-demo:main", "link": "/live/accounts?account=binance-demo:main",
  "details": {"account": "binance-demo:main", "session": "l_5b1f0c2e",
              "code": "LIVE_SESSION_HALTED", "bar": "2026-12-06T11:00:00Z"}}
 ```
@@ -3040,7 +3040,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "Paper session p_406287ca stopped",
  "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
  "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
- "ref": "p_406287ca", "link": "/paper",
+ "ref": "p_406287ca", "link": "/research/runs?kind=paper",
  "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
              "error": null, "equity": 8578.57, "bars": 1204}}
 ```
@@ -3050,7 +3050,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "Paper session p_1b9e3d70 stopped on an error",
  "message": "The paper loop ended on an error: the live feed timed out after 30 s. Start the session again on the PC.",
  "time": "2026-12-06T08:15:30Z", "read": true, "read_at": "2026-12-06T08:20:02Z", "count": 1,
- "ref": "p_1b9e3d70", "link": "/paper",
+ "ref": "p_1b9e3d70", "link": "/research/runs?kind=paper",
  "details": {"session": "p_1b9e3d70", "alpha": "demo_trend", "reason": "error", "by": null,
              "error": "the live feed timed out after 30 s", "equity": 10112.4, "bars": 311}}
 ```
@@ -3062,7 +3062,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "Paper session p_406287ca paused itself",
  "message": "3 alpha errors in a row; the last: name 'lookbak' is not defined. The session waits, paused.",
  "time": "2026-12-06T09:05:12Z", "read": false, "read_at": null, "count": 1,
- "ref": "p_406287ca", "link": "/paper",
+ "ref": "p_406287ca", "link": "/research/runs?kind=paper",
  "details": {"session": "p_406287ca", "alpha": "mom_demo", "errors": 3,
              "last_error": "name 'lookbak' is not defined"}}
 ```
@@ -3074,7 +3074,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "dnse:main needs a sign-in",
  "message": "Its stored session expired. Sign in again on the PC: Accounts, dnse:main.",
  "time": "2026-12-06T08:40:00Z", "read": true, "read_at": "2026-12-06T08:52:19Z", "count": 1,
- "ref": "dnse:main", "link": "/connectors?account=dnse:main",
+ "ref": "dnse:main", "link": "/live/accounts?account=dnse:main",
  "details": {"account": "dnse:main", "environment": "LIVE", "cause": "expired"}}
 ```
 
@@ -3085,7 +3085,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "3 runs of mom_demo finished",
  "message": "The newest, a backtest on sample_panel, took 2m 41s: total return +18.34%, Sharpe 1.42.",
  "time": "2026-12-06T09:12:30Z", "read": false, "read_at": null, "count": 3,
- "ref": "5c1e9a07d3b24f86", "link": "/runs/5c1e9a07d3b24f86",
+ "ref": "5c1e9a07d3b24f86", "link": "/research/runs/5c1e9a07d3b24f86",
  "details": {"run_kind": "backtest", "alpha": "mom_demo", "dataset": "sample_panel",
              "duration_ms": 161000, "total_return": 0.1834, "sharpe_ratio": 1.42, "error": null}}
 ```
@@ -3097,7 +3097,7 @@ The text of a wait for the feed is "No new bar of btc-1h since 10:00 UTC. Check:
  "subject": "Optimization of demo_reversion failed",
  "message": "After 12 s: dataset 'example_sim' not found.",
  "time": "2026-12-06T09:20:31Z", "read": false, "read_at": null, "count": 1,
- "ref": "e07f4b623d8a1c90", "link": "/runs/e07f4b623d8a1c90",
+ "ref": "e07f4b623d8a1c90", "link": "/research/runs/e07f4b623d8a1c90",
  "details": {"run_kind": "optimization", "alpha": "demo_reversion", "dataset": "example_sim",
              "duration_ms": 12400, "total_return": null, "sharpe_ratio": null,
              "error": "dataset 'example_sim' not found"}}
@@ -3228,13 +3228,13 @@ unread  5  total  8  next  al_1046
      "subject": "Paper session p_406287ca stopped",
      "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
      "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
-     "ref": "p_406287ca", "link": "/paper",
+     "ref": "p_406287ca", "link": "/research/runs?kind=paper",
      "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
                  "error": null, "equity": 8578.57, "bars": 1204}},
     {"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
      "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
      "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
-     "ref": "binance:main", "link": "/connectors?account=binance:main",
+     "ref": "binance:main", "link": "/live/accounts?account=binance:main",
      "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}]}}
 ```
 
@@ -3328,9 +3328,9 @@ has a card with the newest unread alerts (6.10.2). What a person sees is in [Spe
 
 | Item | Opens |
 |---|---|
-| an alert with `/connectors?account=<key>` | the account in Live, `/live?account=<key>` |
+| an alert with `/live/accounts?account=<key>`, or the older `/connectors?account=<key>` | the account in Live, `/live?account=<key>` |
 | an alert with `/bots/schedules` | the schedule its details name, `/agents/schedules?schedule=<bot>:<id>`, else Schedules |
-| an alert with `/paper`, `/runs/<id>`, `/` or any other link | its text in Activity, which says "Open this on the PC" |
+| an alert with `/research/runs?kind=paper`, `/research/runs/<id>`, the older `/paper` and `/runs/<id>`, `/` or any other link | its text in Activity, which says "Open this on the PC" |
 | an agent's event with a chat | the chat: "Answer in the chat" for a question, else "Open the chat" |
 | an agent's event with a schedule and no chat | the schedule |
 
@@ -3339,6 +3339,9 @@ error is said in the app's own words, built from `kind` and `details` (`apps/mob
 a live session, its wait for a bar, and what a scheduled run left. The Feed and Activity use the same words: a list says why,
 and the opened alert also what to do. The app holds a
 list of the kinds; a test compares it with the enum of `vt.alerts.list.v1.json`, so a new kind there needs its words here.
+
+**Older alerts.** An alert keeps the link it was stored with; vth never rewrites one. The older links above open on
+the PC and in the app as before (FINAL-64).
 
 **Old addresses.** Each address of the app before still opens, for a saved link or a chat may hold one: `/alerts` leads to
 Activity, `/bots` and what is under it to Agents and Schedules, `/connectors` and `/paper` to Live, and `/research`,

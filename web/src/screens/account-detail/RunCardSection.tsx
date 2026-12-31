@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { LiveSlot } from "../../api/liveSlot";
+import type { LiveSlot, SlotMode } from "../../api/liveSlot";
 import type { AccountHead, AccountSnapshot } from "../../design/contract/connectors";
 import { Button, Dialog, Stack, Text } from "../../design/primitives";
 import { limitLines } from "../connectors/format";
@@ -28,8 +28,9 @@ export interface RunCardSectionProps {
   switched?: number | undefined;
 }
 
-/** What the change flow reads of the account: the row the page has, its balances when they loaded, and its limits in words. */
-export function runAccountOf(head: AccountHead, snapshot: AccountSnapshot | null): RunAccount {
+/** What the change flow reads of the account: the row the page has, its balances when they loaded, its limits in words, and
+ * the modes that `live slot` allows. */
+export function runAccountOf(head: AccountHead, snapshot: AccountSnapshot | null, modes?: SlotMode[]): RunAccount {
   return {
     key: head.key,
     environment: head.environment,
@@ -38,6 +39,7 @@ export function runAccountOf(head: AccountHead, snapshot: AccountSnapshot | null
     cash: snapshot?.cash ?? "0",
     buying_power: snapshot?.buying_power ?? "0",
     limits: limitLines(head),
+    modes,
   };
 }
 
@@ -97,10 +99,10 @@ export function RunCardSection({ api, head, snapshot, now, changing, onChanging,
         onRollBack={onRollBack}
         onRetry={slot.retry}
       />
-      {changing ? (
+      {changing && !(running?.later ?? false) ? (
         <ChangeDialog
           api={api}
-          account={runAccountOf(head, snapshot)}
+          account={runAccountOf(head, snapshot, slot.state.data?.modes)}
           now={now}
           laterReason={later}
           onClose={() => onChanging(false)}

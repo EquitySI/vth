@@ -1,5 +1,5 @@
 import { liveSlot, type LiveSlot, type SlotChoice, type SlotSource } from "../../api/liveSlot";
-import type { AssignPreview } from "../../design/contract/strategies";
+import type { AssignChoice, AssignPreview } from "../../design/contract/strategies";
 import { asScreenError } from "../strategy-shared/client";
 import { createSwitchClient, validAccount, type SwitchClient } from "./client";
 import { apiError } from "../../design/contract/common";
@@ -11,10 +11,10 @@ import { apiError } from "../../design/contract/common";
 export interface RunSlotClient {
   slot: (account: string, signal?: AbortSignal) => Promise<LiveSlot>;
   choices: (account: string, source: SlotSource, query: string, signal?: AbortSignal) => Promise<SlotChoice[]>;
-  /** The preview of running `ref` ("NAME@V") on the account; it changes nothing. */
-  preview: (account: string, ref: string, signal?: AbortSignal) => Promise<AssignPreview>;
-  /** Records the change of the preview `previewId`, when every gate still passes. */
-  confirm: (account: string, ref: string, previewId: string) => Promise<AssignPreview>;
+  /** The preview of running `ref` ("NAME@V") on the account; it changes nothing. A vth without the choice gets none. */
+  preview: (account: string, ref: string, signal?: AbortSignal, choice?: AssignChoice) => Promise<AssignPreview>;
+  /** Records the change of the preview `previewId`, with the same choice, when every gate still passes. */
+  confirm: (account: string, ref: string, previewId: string, choice?: AssignChoice) => Promise<AssignPreview>;
   /** The stop: `strategies unassign KEY`, previewed then confirmed with that preview's id. */
   stop: (account: string) => Promise<AssignPreview>;
 }
@@ -39,8 +39,8 @@ export function createRunSlotClient(switches: SwitchClient = createSwitchClient(
   return {
     slot: (account, signal) => guard(() => liveSlot(checked(account)), "live slot", signal),
     choices: (account, source, query, signal) => guard(async () => (await liveSlot(checked(account), source, query)).choices, "live slot", signal),
-    preview: (account, ref, signal) => switches.assignPreview(account, ref, signal),
-    confirm: (account, ref, previewId) => switches.assignConfirm(account, ref, previewId),
+    preview: (account, ref, signal, choice) => switches.assignPreview(account, ref, signal, choice),
+    confirm: (account, ref, previewId, choice) => switches.assignConfirm(account, ref, previewId, undefined, choice),
     stop: async (account) => {
       const preview = await switches.assignPreview(account, "none");
       return switches.assignConfirm(account, "none", preview.preview_id);

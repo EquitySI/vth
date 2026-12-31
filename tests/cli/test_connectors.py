@@ -523,7 +523,7 @@ def test_a_scheduled_sign_in_exits_6_and_raises_one_alert(
 
     (alert,) = code_alerts(home)
     assert alert["subject"].endswith(" needs your code")
-    assert alert["link"] == "/connectors?account=fake-otp:main"
+    assert alert["link"] == "/live/accounts?account=fake-otp:main"
     assert alert["severity"] == "warning"
 
     # A retry in the same run finds the step waiting: no second challenge, no second alert.
@@ -1582,7 +1582,7 @@ def test_the_schedule_of_a_dnse_sign_in_raises_one_alert_and_asks_for_no_code(
         waiting(step("connectors", "auth", DNSE, "--json", run_id="run-monday"))
     (alert,) = code_alerts(home)
     assert (alert["subject"], alert["count"]) == ("dnse-sandbox needs your code", 1)
-    assert alert["link"] == f"/connectors?account={DNSE}"
+    assert alert["link"] == f"/live/accounts?account={DNSE}"
     assert desk.sign_ins == (0, 0)
 
 

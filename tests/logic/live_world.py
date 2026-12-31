@@ -58,10 +58,12 @@ from vector_trading.connectors.errors import (
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.send_journal import Reservation
 from vector_trading.connectors.service import AccountRef
+from vector_trading.errors import ConfigError
 from vector_trading.services import data as data_service
 from vector_trading.services import (
     follows,
     live,
+    live_choice,
     live_session,
     live_session_base,
     live_wait,
@@ -71,6 +73,7 @@ from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_session_base import EMPTY, Files, Options, Plan
 from vector_trading.services.live_wait import Call
 from vector_trading.services.live_want import Want
+from vector_trading.services.strategies import db as strategy_db
 
 KEY = "dnse-sandbox:main"  # its sign-in ends, and a person must renew it
 REF = AccountRef.parse(KEY)
@@ -117,6 +120,17 @@ class Died(BaseException):
     """Not an ``Exception``, so no handler of the session survives it: a dead process runs nothing."""
 
 
+class Slot(NamedTuple):
+    """An assignment of the account: what it runs from the close of the bar ``since`` on. With
+    ``stored`` it is in the store only from that call of a port on, as ``("account", 3)``."""
+
+    since: int
+    ref: str = "core@1"
+    mode: str | None = None
+    symbols: tuple[str, ...] | None = None
+    stored: tuple[str, int] | None = None
+
+
 class Story(NamedTuple):
     """What goes wrong. The times are seconds since the bar 0; ``away`` and ``out`` hold when the
     venue does not answer and when the account has no live sign-in, each ``(from, to)``."""
@@ -129,6 +143,7 @@ class Story(NamedTuple):
     step: int = 600  # the shortest sleep: a busy PC wakes late
     down: int = 120  # how long a dead process stays away
     feed: bool = True  # whether ``vth data follow --list`` shows the feed at work
+    slots: tuple[Slot, ...] = ()  # what the account runs; without one the session runs an alpha
 
 
 class Event(NamedTuple):
@@ -193,10 +208,12 @@ class World:
 
     def __init__(self, story: Story, home: Path, *, killed: bool = False) -> None:
         self.story, self.home, self.killed = story, home, killed
+        self.settings: Any = SimpleNamespace(home=home, db_path=home / "vt.db")
         self.end = story.bars * HOUR + 4500
         self.book = Book()
         self.dead = False
         self.stop: dict[str, Any] | None = None
+        self.refused: str | None = None  # why a comeback did not start
         self._asked = (0.0, 0)  # how often the session asked for a stop at that time
         self.spins = False
         self.hangs = threading.Event()  # the last call of the session hangs, as the story says
@@ -355,14 +372,53 @@ class World:
             )
             self.note("answer", bar, number, code or "acked")
 
+    # -- what the account runs --
+
+    def slot(self, seconds: float) -> Slot | None:
+        """The assignment in force at that time."""
+        return next(
+            (row for row in reversed(self.story.slots) if row.since * HOUR <= seconds), None
+        )
+
+    def in_force(self, settings: Any, key: str, at: datetime) -> dict[str, Any] | None:
+        """The row of the store: the session looks before each bar and before each order."""
+        seconds, calls = (at - T0).total_seconds(), self.book.calls
+        row = next(
+            (row for row in reversed(self.story.slots) if row.since * HOUR <= seconds
+             and (row.stored is None or calls.get(row.stored[0], 0) >= row.stored[1])), None,
+        )  # fmt: skip
+        if row is None:
+            return None
+        name, _, version = row.ref.partition("@")
+        return {"strategy": name, "version": int(version), "run_mode": row.mode,
+                "symbols": row.symbols}  # fmt: skip
+
+    def plan(self) -> Plan:
+        """The plan of a start now, by the evidence of the paper stage or of a slot on paper."""
+        row = self.slot(self.book.now)
+        return PLAN if row is None else Plan("feed", "100 decided bars", strategy=row.ref)
+
+    def options(self) -> Options:
+        named = {} if self.story.slots else {"alpha": "steady", "dataset": "feed"}
+        return Options(target=KEY, max_order_value=1000.0, **named)
+
     # -- the session --
 
-    async def run_live(self, settings: Any, *, service: Service, bar: datetime, **rest: Any) -> Any:
-        """The decision of one bar: it reads the account, then it sends the orders of the bar."""
-        self.note("decide", int((bar - T0).total_seconds()) // HOUR)
+    async def run_live(
+        self, settings: Any, *, service: Service, bar: datetime, dry_run: bool = False, **rest: Any
+    ) -> Any:
+        """The decision of one bar: it reads the account, then it sends the orders of the bar. It
+        does not look at the assignment as the real one does: only the session keeps back what it
+        must not send."""
+        number = int((bar - T0).total_seconds()) // HOUR
+        self.note("decide", number, said=dry_run)
         orders: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
         await service.account_snapshot(KEY)
+        if dry_run:
+            orders = [{"dry_run": True} for _ in range(self.story.orders)]
+            return {"bar": live._iso(bar), "account": KEY, "dry_run": True, "run_mode": "paper",
+                    "orders": orders, "errors": errors}  # fmt: skip
         for number in range(1, self.story.orders + 1):
             order_id = live.client_order_id(REF, bar, "HPG", number)
             try:
@@ -384,8 +440,8 @@ class World:
         self.held = None  # the process that asked is gone
         self.note("start")
         return live_session.start(
-            SimpleNamespace(home=self.home),  # type: ignore[arg-type]
-            Options(target=KEY, max_order_value=1000.0, alpha="steady", dataset="feed"),
+            self.settings,
+            self.options(),
             self.service,  # type: ignore[arg-type]
             cancel=self,
             clock=self.clock,
@@ -398,7 +454,9 @@ class World:
         """Start the session, and again each time its process died."""
         with ports_of(self):
             want = Want(self.home, REF, clock=self.clock)
-            want.ask_running(Options(KEY, 1000.0, "steady", "feed"), PLAN, "user")
+            make = live_session.make_plan
+            asked = live_choice.plan_of(self.settings, KEY, self.options(), self.clock(), make)
+            want.ask_running(self.options(), asked, "user")
             for number in range(starts):
                 self.book.start = number
                 if self.killed:
@@ -409,6 +467,8 @@ class World:
                         self.stop = {}  # it ended; the state on disk says how
                     except Died:
                         self.dead = False
+                    except ConfigError as error:  # the process ends the request with these words
+                        self.refused, self.stop = str(error), {}
                 assert not self.spins, f"the session goes round, no time passes: {self.story}"
                 if self.stop is not None:
                     self.stop = (Files(self.home, REF).read() or EMPTY)["stop"]
@@ -599,7 +659,9 @@ def ports_of(world: World) -> Iterator[None]:
         (live_session_base, "write_synced", write_synced),
         (Journal, "append", write_line),
         (live, "run_live", world.run_live),
-        (live_session, "make_plan", lambda *args: PLAN),
+        (live_session, "make_plan", lambda *args: world.plan()),
+        (live_choice, "_paper_plan", lambda *args: world.plan()),
+        (strategy_db, "in_force", world.in_force),
         (live_session, "DatasetFeed", type("Bars", (Feed,), {"world": world})),
         (data_service, "load_panel", panel),
         (follows, "listing", lambda settings: rows),

@@ -544,7 +544,7 @@ def test_a_finished_run_raises_run_finished(path: Path, clock: Clock, box: Alert
         "read_at": None,
         "count": 1,
         "ref": "5c1e9a07",
-        "link": "/runs/5c1e9a07",
+        "link": "/research/runs/5c1e9a07",
         "details": {
             "run_kind": "backtest",
             "alpha": "mom_demo",
@@ -725,7 +725,7 @@ def test_a_session_at_the_end_of_its_data_raises_paper_stopped(
     out = run(settings, options(settings), clock)
     (item,) = listed(settings)
     assert (item["kind"], item["severity"]) == ("paper_stopped", "info")
-    assert item["ref"] == out["session"] and item["link"] == "/paper"
+    assert item["ref"] == out["session"] and item["link"] == "/research/runs?kind=paper"
     assert item["subject"] == f"Paper session {out['session']} stopped"
     assert item["time"] == "2026-12-06T09:00:00Z"
     bars = out["bars_processed"]

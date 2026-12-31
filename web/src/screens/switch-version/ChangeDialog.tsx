@@ -3,7 +3,7 @@ import type { SlotChoice } from "../../api/liveSlot";
 import type { AssignPreview } from "../../design/contract/strategies";
 import { toErrorView, useResource } from "../shared/resource";
 import { ChangeView } from "./ChangeView";
-import { changeReducer, choosable, initialChange, type ChangeStep, type RunAccount } from "./run";
+import { assignChoice, changeReducer, choosable, initialChange, type ChangeStep, type RunAccount } from "./run";
 import type { RunSlotClient } from "./runClient";
 import { ORDERS_PAGE } from "./screen";
 
@@ -32,7 +32,8 @@ function Change({ api, account, now, laterReason, onClose, onAssigned }: ChangeD
   const { retry, refresh } = choices;
   // The review previews the pick; any other step asks for nothing.
   const ref = ui.step === "review" && picked && choosable(picked) ? picked.assign : null;
-  const preview = useResource<AssignPreview | null>((signal) => (ref ? api.preview(account.key, ref, signal) : NOTHING), { now });
+  const chosen = picked ? assignChoice(ui, picked, account) : undefined;
+  const preview = useResource<AssignPreview | null>((signal) => (ref ? api.preview(account.key, ref, signal, chosen) : NOTHING), { now });
 
   // Another source is another list; a word typed narrows the one shown without clearing it.
   const first = useRef(true);
@@ -63,7 +64,7 @@ function Change({ api, account, now, laterReason, onClose, onAssigned }: ChangeD
       return;
     }
     dispatch({ type: "assign" });
-    return api.confirm(account.key, picked.assign, found.preview_id).then(
+    return api.confirm(account.key, picked.assign, found.preview_id, chosen).then(
       (done) => {
         dispatch({ type: "assigned", preview: done });
         onAssigned(done);
@@ -90,6 +91,9 @@ function Change({ api, account, now, laterReason, onClose, onAssigned }: ChangeD
         setPicked(choices.state.data?.find((choice) => choice.name === name) ?? null);
         dispatch({ type: "pick", name });
       }}
+      onSymbolQuery={(value) => dispatch({ type: "symbolQuery", value })}
+      onSymbol={(symbol) => dispatch({ type: "symbol", symbol })}
+      onMode={(mode) => dispatch({ type: "mode", mode })}
       onType={(value) => dispatch({ type: "typed", value })}
       onGo={(step: ChangeStep) => dispatch({ type: "go", step })}
       onAssign={assign}

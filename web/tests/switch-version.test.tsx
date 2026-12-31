@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveSlot } from "../src/api/liveSlot";
+import type { LiveSlot, SlotChoice, SlotGate, SlotMode, SlotRun } from "../src/api/liveSlot";
 import { assignArgv, assignConfirmArgv } from "../src/api/strategies";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { AccountStrategy, AssignPreview, AssignmentRow, Gate, StrategyRow } from "../src/design/contract/strategies";
@@ -10,9 +10,11 @@ import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { tradingRoutes } from "../src/routes/trading";
-import { validAccount, validTarget } from "../src/screens/switch-version/client";
+import { validAccount, validChoice, validTarget } from "../src/screens/switch-version/client";
+import { changeReducer, initialChange, modeLock, pendingText as slotPendingText, stepBlockedText, stepReady, type RunAccount } from "../src/screens/switch-version/run";
 import { blockedText, canConfirm, initialSwitchUi, switchReducer, typedMatches } from "../src/screens/switch-version/screen";
 import { activeText, changeText, pendingText, rollbackTarget, versionOptions, versionSentence } from "../src/screens/switch-version/versions";
+import { missing, textsOf } from "./i18n-words";
 
 // The switch dialog (S-42, Spec 16 section 18.39) over the account detail and a strategy's runs view, the version lines of the
 // account center and the account detail, on a fake PC that answers `connectors` and `strategies` with recorded documents.
@@ -139,6 +141,11 @@ interface Pc {
   /** The id of the newest preview of each account and target: only this one is confirmed, as the service does. */
   issued: Map<string, string>;
   count: number;
+  /** What `live slot` says of Paper and Live; undefined: a vth from before the choice. */
+  modes: SlotMode[] | undefined;
+  choices: SlotChoice[];
+  /** Laid over what runs in the answer of `live slot`. */
+  running: Partial<SlotRun>;
 }
 
 let pc: Pc;
@@ -148,8 +155,18 @@ const isConfirm = (argv: string[]) => argv.includes("--confirm");
 const previews = () => pc.calls.filter((argv) => (words(argv) === "strategies assign" || words(argv) === "strategies unassign") && !isConfirm(argv));
 const confirms = () => pc.calls.filter((argv) => (words(argv) === "strategies assign" || words(argv) === "strategies unassign") && isConfirm(argv));
 
+const optionOf = (argv: string[], name: string) => (argv.includes(name) ? (argv[argv.indexOf(name) + 1] ?? null) : null);
+
 function targetOf(argv: string[]): string {
   return argv[1] === "unassign" ? "none" : argv.includes("--rollback") ? "rollback" : (argv[3] ?? "");
+}
+
+/** The version of the preview, with the choice of the command when it has one. */
+function versionOf(target: string, argv: string[]): AssignPreview["to"] {
+  const mode = optionOf(argv, "--mode");
+  const symbol = optionOf(argv, "--symbol");
+  const [strategy = "", version = "0"] = target.split("@");
+  return { strategy, version: Number(version), ...(mode ? { run_mode: mode as "paper" | "live", symbols: symbol ? [symbol] : null } : {}) };
 }
 
 function previewOf(argv: string[], id: string, confirmed: boolean): AssignPreview {
@@ -158,7 +175,7 @@ function previewOf(argv: string[], id: string, confirmed: boolean): AssignPrevie
   const live = pc.accounts.find((row) => row.key === account)?.environment === "LIVE";
   const from = pc.strategy[account]?.active ?? null;
   const gates = pc.gates[account] ?? (live ? LIVE_GATES : SANDBOX_GATES);
-  const to = target === "none" ? null : target === "rollback" ? { strategy: "crypto_core", version: 1 } : { strategy: "crypto_core", version: Number(target.split("@")[1]) };
+  const to = target === "none" ? null : target === "rollback" ? { strategy: "crypto_core", version: 1 } : versionOf(target, argv);
   return {
     preview_id: id,
     account,
@@ -189,13 +206,14 @@ function slotOf(account: string): LiveSlot {
     slot: active
       ? {
           account, source: "strategy", name: active.name, strategy: `${active.name}@${active.version}`, version: active.version, members: 2, member_names: ["mom_demo", "rev_demo"],
-          symbols: [], mode: live ? "live" : "paper", since: active.since, last_signal: null, record: null, gates: [], can_roll_back: (pc.history[account] ?? []).length > 1, later: false,
+          symbols: [], mode: live ? "live" : "paper", since: active.since, last_signal: null, record: null, gates: [], can_roll_back: (pc.history[account] ?? []).length > 1, later: false, ...pc.running,
         }
       : null,
     pending: pending ? { strategy: pending.name, version: pending.version, effective_from: pending.effective_from } : null,
     sources: [],
+    ...(pc.modes ? { modes: pc.modes } : {}),
     source: null,
-    choices: [],
+    choices: pc.choices,
     change: { assign: "strategies assign", stop: "strategies unassign", no_gates: false },
   };
 }
@@ -288,6 +306,9 @@ function fresh(partial: Partial<Pc> = {}) {
     previewFails: null,
     issued: new Map(),
     count: 0,
+    modes: undefined,
+    choices: [],
+    running: {},
     ...partial,
   };
   setTransport(transport);
@@ -1032,5 +1053,200 @@ describe("the strategy detail's runs view", () => {
     await waitFor(() => expect(callsOf("connectors accounts").length).toBeGreaterThan(0));
     expect(screen.getByRole("button", { name: /Switch an account/ })).toBeDisabled();
     expect(assignCalls()).toHaveLength(0);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ the symbol, and Paper or Live
+
+describe("the choice of a symbol and of Paper or Live", () => {
+  const part = (unit: "days" | "fills", done: number, total: number) => ({ unit, done, total });
+  const slotGate = (gate: SlotGate["gate"], passed: boolean, parts: SlotGate["parts"] = []): SlotGate => ({ gate, ok: passed, parts, passed_on: passed ? "2026-12-01" : null, missing: passed ? null : "not yet" });
+  const PASSED = [slotGate("reproduce", true), slotGate("paper", true, [part("days", 14, 14)])];
+  const OPEN = [slotGate("reproduce", true), slotGate("paper", false, [part("days", 9, 14)])];
+  const NEVER = [slotGate("reproduce", false), slotGate("paper", false, [part("days", 0, 14)])];
+  const BOTH: SlotMode[] = [{ mode: "paper", available: true, reason: null }, { mode: "live", available: true, reason: null }];
+  const REASON =
+    "account 'fake:main' is not proved to be a demo account, and only a demo account may trade without a person: fake, binance-sandbox, each on its own demo host. No setting changes this. Nothing was sent.";
+  const PAPER_ONLY: SlotMode[] = [{ mode: "paper", available: true, reason: null }, { mode: "live", available: false, reason: REASON }];
+
+  const pickOf = (gates: SlotGate[], targets: SlotChoice["targets"] = { mode: "pick", symbols: ["BTCUSDT", "ETHUSDT", "VN30F1M"], futures: false }): SlotChoice => ({
+    source: "strategy", name: "crypto_core", version: 3, strategy: "crypto_core@3", assign: "crypto_core@3", description: "", members: 1,
+    metrics: { sharpe_ratio: 1.2, total_return: 0.4, max_drawdown: -0.16, win_rate: 0.53 }, targets, research_only: false, gates,
+  });
+  const account: RunAccount = { key: "fake:main", environment: "SANDBOX", halted: false, currency: "USDT", cash: "1000", buying_power: "1000", limits: [], modes: BOTH };
+  const next = (inside: ReturnType<typeof within>) => inside.getByRole("button", { name: "Next" });
+
+  /** The flow at its Target step, with crypto_core@3 picked. */
+  async function toTarget(partial: Partial<Pc>) {
+    open("/live/accounts?account=fake:main&run=change", partial);
+    const inside = await dialog();
+    fireEvent.click(inside.getByRole("radio", { name: "Strategy" }));
+    press("Next", inside);
+    fireEvent.click(inside.getByRole("button", { name: /^Choose a strategy/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /crypto_core@3/ }));
+    press("Next", inside);
+    return inside;
+  }
+  async function pickSymbol(inside: ReturnType<typeof within>, symbol: string) {
+    fireEvent.click(inside.getByRole("button", { name: /^Choose the symbol/ }));
+    fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^${symbol}`) }));
+  }
+
+  it("takes a symbol of the version only, and forgets the symbol and the mode when the pick changes", () => {
+    const choice = pickOf(PASSED);
+    let ui = changeReducer(initialChange("strategy"), { type: "pick", name: "crypto_core" });
+    expect(ui).toMatchObject({ mode: "paper", symbol: null });
+    expect(stepReady("target", ui, choice, account)).toBe(false);
+    expect(stepBlockedText("target", ui, choice, account)).toBe("Choose the symbol it trades.");
+    expect(stepReady("target", { ...ui, symbol: "DOGEUSDT" }, choice, account)).toBe(false);
+    ui = changeReducer(changeReducer(ui, { type: "symbol", symbol: "ETHUSDT" }), { type: "mode", mode: "live" });
+    expect(stepReady("target", ui, choice, account)).toBe(true);
+    expect(changeReducer(ui, { type: "pick", name: "crypto_core" })).toMatchObject({ symbol: "ETHUSDT", mode: "live" });
+    expect(changeReducer(ui, { type: "pick", name: "other" })).toMatchObject({ symbol: null, mode: "paper" });
+    expect(changeReducer(ui, { type: "source", source: "alpha" })).toMatchObject({ symbol: null, mode: "paper" });
+    // A version with one fixed list, and a vth from before the choice, ask for no symbol.
+    expect(stepReady("target", { ...ui, symbol: null }, pickOf(PASSED, { mode: "fixed", symbols: ["BTCUSDT"], futures: false }), account)).toBe(true);
+    expect(stepReady("target", { ...ui, symbol: null }, choice, { ...account, modes: undefined })).toBe(true);
+  });
+
+  it("locks Paper until the version is reproduced, and Live until every gate passed and the account allows it", () => {
+    expect(modeLock("paper", pickOf(OPEN), account)).toBeNull();
+    expect(modeLock("paper", pickOf(NEVER), account)).toBe("Paper is off until the version reproduces its result.");
+    expect(modeLock("live", pickOf(PASSED), account)).toBeNull();
+    expect(modeLock("live", pickOf(OPEN), account)).toBe("Live is locked until every gate has passed: Paper 9 of 14 days.");
+    // No gate that passed opens an account that is not a demo account, and a mode the PC does not name is off.
+    expect(modeLock("live", pickOf(PASSED), { ...account, modes: PAPER_ONLY })).toBe(REASON);
+    expect(modeLock("live", pickOf(PASSED), { ...account, modes: [] })).toBe("Live is not available on this account.");
+    const live = { ...initialChange("strategy"), picked: "crypto_core", symbol: "BTCUSDT", mode: "live" as const };
+    expect(stepReady("review", live, pickOf(OPEN), account, true)).toBe(false);
+    expect(stepReady("review", live, pickOf(PASSED), account, true)).toBe(true);
+    expect(stepReady("review", { ...live, mode: "paper" }, pickOf(OPEN), account, true)).toBe(true);
+  });
+
+  it("builds the argv with the choice; a roll back and the stop take none, and a symbol that reads as an option is refused", () => {
+    const choice = { mode: "paper" as const, symbol: "ETHUSDT" };
+    const argv = assignArgv("fake:main", "crypto_core@3", choice);
+    expect(argv.slice(0, 4)).toEqual(["strategies", "assign", "fake:main", "crypto_core@3"]);
+    expect(optionOf(argv, "--mode")).toBe("paper");
+    expect(optionOf(argv, "--symbol")).toBe("ETHUSDT");
+    expect(assignArgv("fake:main", "crypto_core@3", { mode: "live", symbol: null })).not.toContain("--symbol");
+    expect(assignConfirmArgv("fake:main", "crypto_core@3", "ap_1", choice)).toEqual([...argv, "--confirm", "ap_1"]);
+    expect(assignArgv("fake:main", "rollback", choice)).toEqual(["strategies", "assign", "fake:main", "--rollback"]);
+    expect(assignArgv("fake:main", "none", choice)).toEqual(["strategies", "unassign", "fake:main"]);
+    for (const symbol of ["--confirm", "-x", "", "BTC USDT"]) expect(validChoice({ mode: "paper", symbol }), symbol).toBe(false);
+    expect(validChoice({ mode: "paper", symbol: "BTCUSDT" })).toBe(true);
+  });
+
+  it("goes through with one symbol on Paper while the paper gate is open, and sends the same choice with the preview and the confirm", async () => {
+    const inside = await toTarget({ modes: BOTH, choices: [pickOf(OPEN)], effective: false });
+    expect(next(inside)).toBeDisabled();
+    // The search is over the symbols of the version.
+    fireEvent.click(inside.getByRole("button", { name: /^Choose the symbol/ }));
+    fireEvent.change(await screen.findByLabelText("Search Choose the symbol"), { target: { value: "eth" } });
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("ETHUSDT")]);
+    fireEvent.click(screen.getByRole("option", { name: /^ETHUSDT/ }));
+    expect(inside.getByRole("button", { name: /^Choose the symbol/ })).toHaveTextContent("ETHUSDT");
+    press("Next", inside);
+
+    // Paper is chosen at first; Live says what is still open.
+    expect(inside.getByRole("radio", { name: "Paper" })).toBeChecked();
+    expect(inside.getByRole("radio", { name: "Live" })).toBeDisabled();
+    expect(inside.getByText("It decides on every bar and sends no order. The Paper gate counts a session of vth paper start, not this run.")).toBeInTheDocument();
+    expect(inside.getByText("Live is locked")).toBeInTheDocument();
+    expect(inside.getAllByText("9 of 14 days").length).toBeGreaterThan(0);
+    press("Next", inside);
+
+    expect(await inside.findByRole("table", { name: "Gates of this switch" })).toBeInTheDocument();
+    expect(inside.getByText("Paper: no order is sent").parentElement).toHaveTextContent("ETHUSDT");
+    expect(inside.getByText("These are the orders it would send. On paper none of them is sent.")).toBeInTheDocument();
+    press(/^Assign/, inside);
+    expect(await inside.findByText("Assigned")).toBeInTheDocument();
+    const asked = previews();
+    expect(asked).toEqual([assignArgv("fake:main", "crypto_core@3", { mode: "paper", symbol: "ETHUSDT" })]);
+    expect(confirms()).toEqual([[...(asked[0] ?? []), "--confirm", "ap_0000000000000001"]]);
+  });
+
+  it("offers Live on a demo account once every gate passed, with what it does", async () => {
+    const inside = await toTarget({ modes: BOTH, choices: [pickOf(PASSED, { mode: "pick", symbols: ["VN30F1M"], futures: true })] });
+    await pickSymbol(inside, "VN30F1M");
+    expect(inside.getByText("Futures")).toBeInTheDocument();
+    press("Next", inside);
+    expect(inside.getByRole("radio", { name: "Paper" })).toBeChecked();
+    fireEvent.click(inside.getByRole("radio", { name: "Live" }));
+    expect(inside.getByText("Live sends orders to fake:main, within its limits. This is a demo account: no real money.")).toBeInTheDocument();
+    expect(inside.queryByText("Live is locked")).toBeNull();
+    press("Next", inside);
+    await inside.findByRole("table", { name: "Gates of this switch" });
+    expect(inside.getByText("Live: orders go to the demo venue")).toBeInTheDocument();
+    expect(inside.queryByText(/On paper none of them is sent/)).toBeNull();
+    expect(previews()).toEqual([assignArgv("fake:main", "crypto_core@3", { mode: "live", symbol: "VN30F1M" })]);
+  });
+
+  it("locks both while the version is not reproduced: Next stays off, with the reason", async () => {
+    const inside = await toTarget({ modes: BOTH, choices: [pickOf(NEVER)] });
+    await pickSymbol(inside, "BTCUSDT");
+    press("Next", inside);
+    expect(inside.getByRole("radio", { name: "Paper" })).toBeDisabled();
+    expect(inside.getByRole("radio", { name: "Live" })).toBeDisabled();
+    expect(inside.getByText("Paper is off until the version reproduces its result.")).toBeInTheDocument();
+    expect(next(inside)).toBeDisabled();
+    expect(previews()).toHaveLength(0);
+  });
+
+  it("locks Live with the PC's reason on an account that is not a demo account, whatever its gates say", async () => {
+    const inside = await toTarget({ modes: PAPER_ONLY, choices: [pickOf(PASSED, { mode: "fixed", symbols: ["BTCUSDT"], futures: false })] });
+    // One fixed list: the symbols are read only, as before.
+    expect(inside.getByText("This strategy trades 1 symbol.")).toBeInTheDocument();
+    press("Next", inside);
+    expect(inside.getByRole("radio", { name: "Live" })).toBeDisabled();
+    expect(inside.getByText(REASON)).toBeInTheDocument();
+    press("Next", inside);
+    await inside.findByRole("table", { name: "Gates of this switch" });
+    expect(previews()).toEqual([assignArgv("fake:main", "crypto_core@3", { mode: "paper", symbol: null })]);
+  });
+
+  it("gives the steps of today for a vth without the choice: no picker, no mode, and the argv of before", async () => {
+    const inside = await toTarget({ modes: undefined, choices: [pickOf(PASSED)] });
+    expect(inside.queryByRole("button", { name: /^Choose the symbol/ })).toBeNull();
+    expect(inside.getByText("BTCUSDT")).toBeInTheDocument();
+    press("Next", inside);
+    expect(inside.queryByRole("radio", { name: "Paper" })).toBeNull();
+    expect(inside.getByText(/^The mode is the account's: a sandbox account asks for/)).toBeInTheDocument();
+    press("Next", inside);
+    await inside.findByRole("table", { name: "Gates of this switch" });
+    expect(inside.queryByText(/no order is sent|demo venue/)).toBeNull();
+    expect(previews()).toEqual([["strategies", "assign", "fake:main", "crypto_core@3"]]);
+  });
+
+  it("words a change that waits with its mode and its symbol, and one of an older vth without", () => {
+    const at = "2026-12-12T00:00:00Z";
+    expect(slotPendingText({ strategy: "crypto_core", version: 3, effective_from: at, run_mode: "paper", picked: ["ETHUSDT"] })).toMatch(/^Next: crypto_core@3 \(Paper ETHUSDT\), from the bar that closes at /);
+    expect(slotPendingText({ strategy: "crypto_core", version: 3, effective_from: at, run_mode: "live", picked: null })).toMatch(/^Next: crypto_core@3 \(Live\), from /);
+    expect(slotPendingText({ strategy: "crypto_core", version: 3, effective_from: at })).toMatch(/^Next: crypto_core@3, from /);
+    expect(slotPendingText({ strategy: null, version: null, effective_from: at, run_mode: null, picked: null })).toMatch(/^Next: nothing \(stopped\), from /);
+  });
+
+  it("has a Vietnamese entry for every text of the new steps", async () => {
+    const DATA = /^(fake:main|crypto_core.*|BTCUSDT|ETHUSDT|SOLUSDT|VN30F1M|USDT|SELL|BUY|not yet|ap_\w+|r_\w+.*|\d+ (orders|warning|days|of 14).*|no open orders|The out-of-sample Sharpe is low\.)$/;
+    const seen: string[] = [];
+    const look = () => seen.push(...textsOf(window.document.querySelector("[role=dialog]") ?? window.document.body));
+    for (const [modes, gates] of [[BOTH, OPEN], [BOTH, NEVER], [PAPER_ONLY, PASSED], [BOTH, PASSED]] as const) {
+      const inside = await toTarget({ modes, choices: [pickOf(gates, { mode: "pick", symbols: ["BTCUSDT"], futures: true })] });
+      look();
+      await pickSymbol(inside, "BTCUSDT");
+      look();
+      press("Next", inside);
+      look();
+      const live = inside.getByRole("radio", { name: "Live" });
+      if (!(live as HTMLInputElement).disabled) fireEvent.click(live);
+      look();
+      if (gates !== NEVER) {
+        press("Next", inside);
+        await inside.findByRole("table", { name: "Gates of this switch" });
+        look();
+      }
+      cleanup();
+    }
+    expect(missing([...new Set(seen)].filter((text) => !DATA.test(text)))).toEqual([]);
   });
 });

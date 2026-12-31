@@ -4,6 +4,7 @@
 import { type CliEvent, opt, run } from "./cli";
 import { type Job, startJob } from "./jobs";
 import type {
+  AssignChoice,
   AssignHistory,
   AssignPreview,
   MetricsBlock,
@@ -133,28 +134,30 @@ export const strategiesMethodCheck = (source: string) => run<MethodCheck>(["stra
 /** What an account is to run: "NAME@V", "rollback" (the version before the current one) or "none" (unassign). */
 export type SwitchTarget = string;
 
-/** The argv of a preview: `strategies assign KEY NAME@V`, `strategies assign KEY --rollback` or `strategies unassign KEY`.
- *  Nothing else starts with `strategies assign` or `strategies unassign`. */
-export const assignArgv = (account: string, target: SwitchTarget): string[] =>
+/** The argv of a preview: `strategies assign KEY NAME@V [--mode M [--symbol S]]`, `strategies assign KEY --rollback` or
+ *  `strategies unassign KEY`. Nothing else starts with `strategies assign` or `strategies unassign`. Only a version takes a
+ *  choice: a roll back gives the mode and the symbols of the row before. */
+export const assignArgv = (account: string, target: SwitchTarget, choice?: AssignChoice): string[] =>
   target === "none"
     ? ["strategies", "unassign", account]
     : target === "rollback"
       ? ["strategies", "assign", account, "--rollback"]
-      : ["strategies", "assign", account, target];
+      : ["strategies", "assign", account, target, ...(choice ? [...opt("mode", choice.mode), ...opt("symbol", choice.symbol)] : [])];
 
 /** The confirm: the same argv with `--confirm PREVIEW_ID`. */
-export const assignConfirmArgv = (account: string, target: SwitchTarget, previewId: string): string[] => [
-  ...assignArgv(account, target),
+export const assignConfirmArgv = (account: string, target: SwitchTarget, previewId: string, choice?: AssignChoice): string[] => [
+  ...assignArgv(account, target, choice),
   "--confirm",
   previewId,
 ];
 
 /** `strategies assign|unassign KEY ...` without `--confirm` (`vt.strategies.assign.v1`): reads the account and changes nothing. */
-export const strategiesAssign = (account: string, target: SwitchTarget) => run<AssignPreview>(assignArgv(account, target));
+export const strategiesAssign = (account: string, target: SwitchTarget, choice?: AssignChoice) =>
+  run<AssignPreview>(assignArgv(account, target, choice));
 
 /** The same with `--confirm PREVIEW_ID`: records the change when no gate failed and nothing moved since the preview. */
-export const strategiesAssignConfirm = (account: string, target: SwitchTarget, previewId: string) =>
-  run<AssignPreview>(assignConfirmArgv(account, target, previewId));
+export const strategiesAssignConfirm = (account: string, target: SwitchTarget, previewId: string, choice?: AssignChoice) =>
+  run<AssignPreview>(assignConfirmArgv(account, target, previewId, choice));
 
 /** `strategies unassign KEY`: the preview of taking the account's version away; its positions stay as they are. */
 export const strategiesUnassign = (account: string) => strategiesAssign(account, "none");
