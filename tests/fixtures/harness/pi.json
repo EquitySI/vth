@@ -1,0 +1,841 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "pi",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "role": "assistant"
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "Momentum "
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "is Giá đóng cửa   — xong"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Momentum is Giá đóng cửa   — xong"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "What is momentum?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "vendor/made-up",
+    "effort": "high",
+    "conversation_id": "11111111-2222-4333-8444-555555555555",
+    "extra_words": [
+     "--no-tools"
+    ]
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "role": "assistant"
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "ok"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--model",
+    "vendor/made-up",
+    "--thinking",
+    "high",
+    "--session",
+    "11111111-2222-4333-8444-555555555555",
+    "--no-tools",
+    "--",
+    "And now?"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "-x"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "at-sign",
+   "turn": {
+    "message": "@notes tell me"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "\n@notes tell me"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "two-messages",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "role": "assistant"
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "One."
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "One."
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "role": "assistant"
+     }
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "Two."
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Two."
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Three."
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One."
+    },
+    {
+     "event": "delta",
+     "text": "\n\n"
+    },
+    {
+     "event": "delta",
+     "text": "Two."
+    },
+    {
+     "event": "delta",
+     "text": "\n\n"
+    },
+    {
+     "event": "delta",
+     "text": "Three."
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "One.\n\nTwo.\n\nThree.",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.003,
+      "input_tokens": 12,
+      "output_tokens": 6,
+      "cache_read_tokens": 3,
+      "cache_write_tokens": 0,
+      "total_tokens": 21
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "other-conversation",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "11111111-2222-4333-8444-555555555555"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "99999999-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--session",
+    "11111111-2222-4333-8444-555555555555",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "99999999-2222-4333-8444-555555555555",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "bad-effort",
+   "turn": {
+    "message": "Hi",
+    "effort": "very"
+   },
+   "output": [],
+   "words": null,
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: reasoning level 'very' is not one of off, minimal, low, medium, high, xhigh, max"
+   }
+  },
+  {
+   "name": "bad-conversation",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "-r"
+   },
+   "output": [],
+   "words": null,
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: this chat's pi session id is not valid; start a new chat"
+   }
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "new-kind"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "ok"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ok"
+       }
+      ],
+      "stopReason": "stop",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "status": "SUCCESS",
+     "usage": {
+      "total_cost_usd": 0.001,
+      "input_tokens": 4,
+      "output_tokens": 2,
+      "cache_read_tokens": 1,
+      "cache_write_tokens": 0,
+      "total_tokens": 7
+     }
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: pi ended without a reply"
+   }
+  },
+  {
+   "name": "other-folder",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "11111111-2222-4333-8444-555555555555"
+   },
+   "output": [],
+   "errors": [
+    "Session found in different project: other"
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--session",
+    "11111111-2222-4333-8444-555555555555",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: this chat's pi session belongs to another folder; send from that folder or start a new chat"
+   }
+  },
+  {
+   "name": "message-failed",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_update",
+     "assistantMessageEvent": {
+      "type": "text_delta",
+      "delta": "part"
+     }
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "part"
+       }
+      ],
+      "stopReason": "error",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      },
+      "errorMessage": "The service is overloaded."
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: The service is overloaded."
+   }
+  },
+  {
+   "name": "message-aborted",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "message_end",
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": ""
+       }
+      ],
+      "stopReason": "aborted",
+      "usage": {
+       "input": 4,
+       "output": 2,
+       "cacheRead": 1,
+       "cacheWrite": 0,
+       "totalTokens": 7,
+       "cost": {
+        "total": 0.001
+       }
+      }
+     }
+    }
+   ],
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' error: pi stopped the reply (aborted)"
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "session",
+     "id": "11111111-2222-4333-8444-555555555555"
+    }
+   ],
+   "errors": [
+    "Error: No API key found for vendor."
+   ],
+   "exit_code": 1,
+   "words": [
+    "--mode",
+    "json",
+    "--",
+    "Hi"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'pi' exited with code 1: No API key found for vendor. Sign pi in on this PC: pi auth login vendor"
+   }
+  }
+ ]
+}

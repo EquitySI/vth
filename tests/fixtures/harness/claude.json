@@ -1,0 +1,927 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "claude",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "model": "haiku"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "Momentum "
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "is Giá đóng cửa   — xong"
+      }
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Momentum is Giá đóng cửa   — xong"
+       }
+      ]
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "Momentum is Giá đóng cửa   — xong",
+     "is_error": false,
+     "usage": {
+      "input_tokens": 12,
+      "output_tokens": 5
+     },
+     "total_cost_usd": 0.0021
+    }
+   ],
+   "words": [
+    "-p",
+    "What is momentum?",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 12,
+      "output_tokens": 5,
+      "total_cost_usd": 0.0021
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "opus",
+    "effort": "high",
+    "conversation_id": "11111111-2222-4333-8444-555555555555",
+    "extra_words": [
+     "--max-turns",
+     "3"
+    ]
+   },
+   "output": [
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "ok",
+     "is_error": false,
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 1
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "And now?",
+    "--model",
+    "opus",
+    "--effort",
+    "high",
+    "--resume",
+    "11111111-2222-4333-8444-555555555555",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages",
+    "--max-turns",
+    "3"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 1
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "files",
+   "turn": {
+    "message": "Read them.",
+    "files": [
+     "b.csv",
+     "a.png"
+    ]
+   },
+   "output": [
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "read",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "Read them.",
+    "--model",
+    "haiku",
+    "--add-dir",
+    "{files}",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "read"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "read",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "--help me"
+   },
+   "output": [
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "ok",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "\n--help me",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "steps",
+   "turn": {
+    "message": "Look into it"
+   },
+   "output": [
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "First the data."
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "First the data."
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "Bash",
+        "input": {
+         "command": "vth data list"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "user",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": "3 rows",
+        "is_error": false
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t2",
+        "name": "Read",
+        "input": {
+         "file_path": "notes.md"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "user",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t2",
+        "content": [
+         {
+          "type": "text",
+          "text": "no such file"
+         }
+        ],
+        "is_error": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t3",
+        "name": "Task",
+        "input": {
+         "subagent_type": "explorer",
+         "description": "find the alphas"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t4",
+        "name": "Bash",
+        "input": {
+         "command": "ls"
+        }
+       }
+      ]
+     },
+     "parent_tool_use_id": "t3"
+    },
+    {
+     "type": "user",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t3",
+        "content": "two alphas",
+        "is_error": false
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t5",
+        "name": "Bash",
+        "input": {
+         "command": "vth chat send --bot risk-bot hello"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "user",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t5",
+        "content": "fine",
+        "is_error": false
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t6",
+        "name": "Custom",
+        "input": {
+         "b": 2,
+         "a": 1
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "Done."
+      }
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "Done.",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "Look into it",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "reasoning",
+     "key": "r:b05d72b86b22a6dd",
+     "text": "First the data."
+    },
+    {
+     "event": "reasoning",
+     "key": "r:b05d72b86b22a6dd",
+     "text": "First the data."
+    },
+    {
+     "event": "tool",
+     "key": "t1",
+     "name": "Bash",
+     "input": "vth data list"
+    },
+    {
+     "event": "tool",
+     "key": "t1",
+     "state": "done",
+     "output": "3 rows"
+    },
+    {
+     "event": "tool",
+     "key": "t2",
+     "name": "Read",
+     "input": "notes.md"
+    },
+    {
+     "event": "tool",
+     "key": "t2",
+     "state": "failed",
+     "output": "no such file"
+    },
+    {
+     "event": "agent",
+     "key": "t3",
+     "name": "explorer",
+     "text": "find the alphas"
+    },
+    {
+     "event": "agent",
+     "key": "t3",
+     "state": "done",
+     "output": "two alphas"
+    },
+    {
+     "event": "agent",
+     "key": "t5",
+     "name": "risk-bot",
+     "text": "vth chat send --bot risk-bot hello"
+    },
+    {
+     "event": "agent",
+     "key": "t5",
+     "state": "done",
+     "output": "fine"
+    },
+    {
+     "event": "tool",
+     "key": "t6",
+     "name": "Custom",
+     "input": "{\"a\": 1, \"b\": 2}"
+    },
+    {
+     "event": "delta",
+     "text": "Done."
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "Done.",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "no-pieces",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "text",
+        "text": "One "
+       },
+       {
+        "type": "text",
+        "text": "answer."
+       }
+      ]
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "One answer.",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One answer."
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "One answer.",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "result-only",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "Only here.",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Only here."
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "Only here.",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "other-conversation",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "11111111-2222-4333-8444-555555555555"
+   },
+   "output": [
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "99999999-2222-4333-8444-555555555555",
+     "result": "ok",
+     "is_error": false
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--resume",
+    "11111111-2222-4333-8444-555555555555",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "99999999-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "new-kind",
+     "x": 1
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "result": "ok",
+     "is_error": false
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "refused-in-the-result",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "result",
+     "subtype": "error",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": true,
+     "result": "The model is overloaded."
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'claude' exited with code 0: The model is overloaded."
+   }
+  },
+  {
+   "name": "not-signed-in",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": true,
+     "result": "Invalid API key · Please run /login"
+    }
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'claude' exited with code 1: Invalid API key · Please run /login"
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "part"
+      }
+     }
+    }
+   ],
+   "errors": [
+    "warning: old version",
+    "Error: no credit left"
+   ],
+   "exit_code": 2,
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "haiku",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "delta",
+     "text": "part"
+    }
+   ],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'claude' exited with code 2: warning: old version\nError: no credit left"
+   }
+  }
+ ]
+}

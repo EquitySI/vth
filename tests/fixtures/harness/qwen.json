@@ -1,0 +1,979 @@
+{
+ "schema": "vt.harness.answers.v1",
+ "harness": "qwen",
+ "turns": [
+  {
+   "name": "first",
+   "turn": {
+    "message": "What is momentum?"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "Momentum "
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "is Giá đóng cửa   — xong"
+      }
+     }
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Momentum is Giá đóng cửa   — xong"
+       }
+      ]
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "What is momentum?",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "Momentum "
+    },
+    {
+     "event": "delta",
+     "text": "is Giá đóng cửa   — xong"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "Momentum is Giá đóng cửa   — xong",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "everything-named",
+   "turn": {
+    "message": "And now?",
+    "model": "made-up-coder",
+    "conversation_id": "11111111-2222-4333-8444-555555555555",
+    "extra_words": [
+     "--sandbox",
+     "false"
+    ]
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "And now?",
+    "--model",
+    "made-up-coder",
+    "--resume",
+    "11111111-2222-4333-8444-555555555555",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages",
+    "--sandbox",
+    "false"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "model-of-the-settings",
+   "turn": {
+    "message": "Hi"
+   },
+   "home": {
+    ".qwen/settings.json": "{\n  // the models of this person\n  \"model\": {\"name\": \"made-up-coder\"},\n  \"modelProviders\": {\"openai\": [{\"id\": \"other-coder\", \"envKey\": \"SOME_KEY\"}]}\n}\n"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "made-up-coder",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "dash",
+   "turn": {
+    "message": "-x"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "\n-x",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "no-pieces",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "assistant",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "message": {
+      "content": [
+       {
+        "type": "text",
+        "text": "One "
+       },
+       {
+        "type": "text",
+        "text": "answer."
+       }
+      ]
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "One answer.",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "One answer."
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "One answer.",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "other-conversation",
+   "turn": {
+    "message": "Hi",
+    "conversation_id": "11111111-2222-4333-8444-555555555555"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "99999999-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "result",
+     "session_id": "99999999-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--resume",
+    "11111111-2222-4333-8444-555555555555",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "99999999-2222-4333-8444-555555555555",
+    "99999999-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "99999999-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "tries-again",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "[API Error: 429]"
+      }
+     }
+    },
+    {
+     "type": "system",
+     "subtype": "retry",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "data": {
+      "attempt": 1,
+      "max_retries": 3,
+      "error_status": 429
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "notice",
+     "key": "retry",
+     "message": "Qwen Code got no answer and is trying again"
+    },
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "a-reply-that-starts-like-an-error",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "[API "
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "Error: is what it prints]"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "[API Error: is what it prints]",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "[API Error: is what it prints]"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "[API Error: is what it prints]",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "effort-refused",
+   "turn": {
+    "message": "Hi",
+    "effort": "high"
+   },
+   "output": [],
+   "words": null,
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'qwen' error: Qwen Code has no reasoning level; remove it from this chat"
+   }
+  },
+  {
+   "name": "noise",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    "",
+    "a line that is no record",
+    "[1, 2]",
+    "{\"cut\": ",
+    "\"text\"",
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "new-kind"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": false,
+     "result": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     }
+    }
+   ],
+   "last_line_end": "",
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": {
+      "input_tokens": 3,
+      "output_tokens": 4
+     },
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "nothing",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [],
+   "events": [
+    {
+     "event": "result",
+     "conversation_id": null,
+     "response": "",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "ended-without-a-reply",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'qwen' failed: Qwen Code ended without a reply"
+   }
+  },
+  {
+   "name": "ended-without-a-result",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "ok"
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [
+    {
+     "event": "delta",
+     "text": "ok"
+    },
+    {
+     "event": "result",
+     "conversation_id": "11111111-2222-4333-8444-555555555555",
+     "response": "ok",
+     "usage": null,
+     "status": "SUCCESS"
+    }
+   ],
+   "failure": null
+  },
+  {
+   "name": "error-sent-as-text",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_start"
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "[API Error: 401 "
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "event": {
+      "type": "content_block_delta",
+      "delta": {
+       "type": "text_delta",
+       "text": "bad key]"
+      }
+     }
+    }
+   ],
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'qwen' exited with code 0: [API Error: 401 bad key]"
+   }
+  },
+  {
+   "name": "refused-in-the-result",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    },
+    {
+     "type": "result",
+     "session_id": "11111111-2222-4333-8444-555555555555",
+     "is_error": true,
+     "error": {
+      "message": "The limit is reached."
+     }
+    }
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'qwen' exited with code 1: The limit is reached."
+   }
+  },
+  {
+   "name": "exit-with-errors",
+   "turn": {
+    "message": "Hi"
+   },
+   "output": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "session_id": "11111111-2222-4333-8444-555555555555"
+    }
+   ],
+   "errors": [
+    "Error: no network"
+   ],
+   "exit_code": 1,
+   "words": [
+    "-p",
+    "Hi",
+    "--model",
+    "coder-model",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+   ],
+   "environment": {},
+   "folder": null,
+   "opened": [
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "events": [],
+   "failure": {
+    "error": "ConfigError",
+    "message": "Harness 'qwen' exited with code 1: Error: no network"
+   }
+  }
+ ]
+}
