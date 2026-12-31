@@ -4,10 +4,12 @@ import type { AvatarArt } from "../contract/agents";
 import { unmarked, useT } from "../i18n";
 import { app, layout, radius, space, target } from "../tokens/tokens";
 import { Avatar } from "./avatar";
+import { useViewportWidth } from "./device";
 import { Icon } from "./icons";
 import { KeyboardRoom } from "./keyboard";
 import { HostLine } from "./layout";
 import { InkContext, size as scale, useColors, weight } from "./theme";
+import { useRoom, useTitleFit } from "./titlefit";
 
 // The pieces of a chat on the phone and the tablet: its page, the one button that says which model answers, and the calm
 // start of a new chat.
@@ -25,9 +27,11 @@ export interface ChatPageProps {
 /** The page of a chat: its title with the computer it runs on under it, the room for what is said, and the message box. */
 export function ChatPage({ title, back, children, footer }: ChatPageProps) {
   const colors = useColors();
+  const [head, onHead] = useRoom(useViewportWidth());
+  const fit = useTitleFit(title, app.sheetTitle, head - 2 * space[4] - (back ? target.touch + space[3] : 0));
   return (
     <KeyboardRoom style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
-      <View style={{ alignItems: "center", flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2] }}>
+      <View onLayout={onHead} style={{ alignItems: "center", flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2] }}>
         {back ? (
           <Pressable
             accessibilityRole="button"
@@ -39,7 +43,7 @@ export function ChatPage({ title, back, children, footer }: ChatPageProps) {
           </Pressable>
         ) : null}
         <View style={{ flexShrink: 1, minHeight: target.touch, justifyContent: "center", minWidth: 0 }}>
-          <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.sheetTitle, fontWeight: weight.bold }}>
+          <NativeText accessibilityRole="header" maxFontSizeMultiplier={fit.maxFontSizeMultiplier} style={{ color: colors.text.default, fontSize: fit.fontSize, fontWeight: weight.bold }}>
             {title}
           </NativeText>
           <HostLine />
@@ -124,10 +128,16 @@ export interface ChatStartProps {
 export function ChatStart({ name, art, greeting, onAgent, agentLabel, suggestions, onSuggestion, disabled = false }: ChatStartProps) {
   const colors = useColors();
   const t = useT();
+  const [room, onRoom] = useRoom(Math.min(useViewportWidth() - 2 * space[4], layout.sheet));
+  const fit = useTitleFit(greeting, app.title, room);
   return (
-    <View testID="chat-start" style={{ alignItems: "center", alignSelf: "center", flexGrow: 1, gap: space[3], justifyContent: "center", maxWidth: layout.sheet, paddingVertical: space[5], width: "100%" }}>
+    <View testID="chat-start" onLayout={onRoom} style={{ alignItems: "center", alignSelf: "center", flexGrow: 1, gap: space[3], justifyContent: "center", maxWidth: layout.sheet, paddingVertical: space[5], width: "100%" }}>
       <Avatar name={unmarked(name)} size={72} art={art} />
-      <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weight.bold, lineHeight: Math.round(app.title * 1.2), marginTop: space[3], textAlign: "center" }}>
+      <NativeText
+        accessibilityRole="header"
+        maxFontSizeMultiplier={fit.maxFontSizeMultiplier}
+        style={{ color: colors.text.default, fontSize: fit.fontSize, fontWeight: weight.bold, lineHeight: Math.round(fit.fontSize * 1.2), marginTop: space[3], textAlign: "center" }}
+      >
         {greeting}
       </NativeText>
       <Pressable
