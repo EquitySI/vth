@@ -446,3 +446,15 @@ def test_a_second_run_on_the_bar_never_sends_the_cut_order_again(desk: Counter) 
     with pytest.raises(ConnectorError) as caught:
         desk.hand(order)
     assert (caught.value.code, desk.sent) == ("ORDER_DUPLICATE", ["0.00099"])
+
+
+def test_an_order_that_went_out_whole_is_not_sent_again_when_it_is_too_dear_later(
+    desk: Counter,
+) -> None:
+    order = desk.order()
+    desk.venue.bids = ["9990.00"]  # type: ignore[attr-defined]
+    assert desk.hand(order).reduced is None
+    desk.venue.bids = ["10010.00"]  # type: ignore[attr-defined]
+    with pytest.raises(ConnectorError) as caught:
+        desk.hand(order)
+    assert (caught.value.code, desk.sent) == ("ORDER_DUPLICATE", ["0.001"])

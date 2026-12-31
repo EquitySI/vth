@@ -122,9 +122,9 @@ and one `<connector>:<account>` name, the connector service hands each id to the
 and the same id with different content is `ORDER_DUPLICATE`; for both, reconcile at the venue first
 and use a new id only once the venue shows no order for this one.
 
-An order that was cut is cut again in a second run on the same bar, at the price of that moment. The same
-quantity is a repeat (`duplicate: true`). Another quantity is other content under the same id:
-`ORDER_DUPLICATE`, nothing is sent, and the run stops. The order audit holds two rows for a cut order: the
+A second run on the same bar compares and cuts again, at the price of that moment, whether the first run cut the
+order or sent it whole. The same quantity is a repeat (`duplicate: true`). Another quantity is other content
+under the same id: `ORDER_DUPLICATE`, nothing is sent, and the run stops. The order audit holds two rows for a cut order: the
 quantity that was asked for with `sent: false`, and the one that went out. The bundled `fake` keeps its order
 book in `$VT_HOME/connectors/<stem>.fake.json` (the account's stem of Spec 33 section 5.6:
 `fake-main.fake.json` for `fake:main`), so two separate command invocations show the book does not
