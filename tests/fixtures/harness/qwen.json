@@ -975,5 +975,268 @@
     "message": "Harness 'qwen' exited with code 1: Error: no network"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-settings",
+   "home": {
+    ".qwen/settings.json": "{\"model\": {\"name\": \"b\"}, \"modelProviders\": {\"openai\": [{\"id\": \"a\"}, {\"id\": \"b\"}]}}"
+   },
+   "efforts_of": [
+    "a",
+    null
+   ],
+   "words": null,
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "b",
+     "name": "b",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [],
+    []
+   ]
+  },
+  {
+   "name": "my-model-is-not-listed",
+   "home": {
+    ".qwen/settings.json": "{\"model\": {\"name\": \"mine\"}, \"modelProviders\": {\"openai\": [{\"id\": \"a\"}]}}"
+   },
+   "words": null,
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "mine",
+     "name": "mine",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "groups-with-the-name-of-a-secret",
+   "home": {
+    ".qwen/settings.json": "{\"modelProviders\": {\"qwen-oauth\": [{\"id\": \"coder\"}], \"auth-proxy\": [{\"id\": \"a\"}], \"my-token\": [{\"id\": \"c\"}]}}"
+   },
+   "words": null,
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "coder",
+     "name": "coder",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "c",
+     "name": "c",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "long-names",
+   "home": {
+    ".qwen/settings.json": "{\"model\": {\"name\": \"accounts/fireworks/models/qwen3-coder-480b-a35b-instruct\"}, \"modelProviders\": {\"openai\": [{\"id\": \"Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo\"}, {\"id\": \"a\"}]}}"
+   },
+   "words": null,
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
+     "name": "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo",
+     "name": "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "a-table-is-no-list",
+   "home": {
+    ".qwen/settings.json": "{\"modelProviders\": {\"openai\": {\"x\": {\"id\": \"a\"}}, \"other\": [{\"id\": \"b\"}]}}"
+   },
+   "words": null,
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "b",
+     "name": "b",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-settings",
+   "efforts_of": [
+    null
+   ],
+   "words": null,
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "coder-model",
+     "name": "coder-model",
+     "description": "Qwen 3.7 Max hybrid coder model",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.7-max",
+     "name": "qwen3.7-max",
+     "description": "Qwen 3.7 Max flagship coder model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.8-max",
+     "name": "qwen3.8-max",
+     "description": "Qwen 3.8 Max subscription model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.8-plus",
+     "name": "qwen3.8-plus",
+     "description": "Qwen 3.8 Plus balanced model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.5-plus",
+     "name": "qwen3.5-plus",
+     "description": "Qwen 3.5 Plus standard model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    []
+   ]
+  },
+  {
+   "name": "settings-that-cannot-be-read",
+   "home": {
+    ".qwen/settings.json": "{"
+   },
+   "words": null,
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "coder-model",
+     "name": "coder-model",
+     "description": "Qwen 3.7 Max hybrid coder model",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.7-max",
+     "name": "qwen3.7-max",
+     "description": "Qwen 3.7 Max flagship coder model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.8-max",
+     "name": "qwen3.8-max",
+     "description": "Qwen 3.8 Max subscription model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.8-plus",
+     "name": "qwen3.8-plus",
+     "description": "Qwen 3.8 Plus balanced model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "qwen3.5-plus",
+     "name": "qwen3.5-plus",
+     "description": "Qwen 3.5 Plus standard model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }

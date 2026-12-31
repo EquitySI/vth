@@ -1018,5 +1018,1155 @@
     "message": "Harness 'codex' exited with code 1: Error: not signed in"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-list",
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6.1-sol",
+       "display_name": "GPT-6.1 Sol",
+       "description": "made up",
+       "context_window": 500000,
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        },
+        {
+         "effort": "ultra",
+         "description": "ultra"
+        }
+       ]
+      },
+      {
+       "slug": "hidden-one",
+       "display_name": "Hidden",
+       "visibility": "hide",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "no-levels-said"
+      }
+     ]
+    }
+   ],
+   "efforts_of": [
+    "gpt-6-luna",
+    "no-levels-said",
+    "typed-by-hand",
+    null
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ],
+    [
+     "low",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "without-the-default",
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "efforts_of": [
+    null
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "gpt-6.1-sol",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "my-model",
+   "home": {
+    ".codex/config.toml": "model = \"gpt-6-luna\"\n"
+   },
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6.1-sol",
+       "display_name": "GPT-6.1 Sol",
+       "description": "made up",
+       "context_window": 500000,
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        },
+        {
+         "effort": "ultra",
+         "description": "ultra"
+        }
+       ]
+      },
+      {
+       "slug": "hidden-one",
+       "display_name": "Hidden",
+       "visibility": "hide",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "no-levels-said"
+      }
+     ]
+    }
+   ],
+   "efforts_of": [
+    null
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low"
+    ]
+   ]
+  },
+  {
+   "name": "my-model-is-not-listed",
+   "home": {
+    ".codex/config.toml": "model = \"my-own\"\n"
+   },
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6.1-sol",
+       "display_name": "GPT-6.1 Sol",
+       "description": "made up",
+       "context_window": 500000,
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        },
+        {
+         "effort": "ultra",
+         "description": "ultra"
+        }
+       ]
+      },
+      {
+       "slug": "hidden-one",
+       "display_name": "Hidden",
+       "visibility": "hide",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "no-levels-said"
+      }
+     ]
+    }
+   ],
+   "efforts_of": [
+    "my-own",
+    null
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "my-own",
+     "name": "my-own",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "my-model-has-a-long-name",
+   "home": {
+    ".codex/config.toml": "model = \"accounts/fireworks/models/qwen3-coder-480b-a35b-instruct\"\n"
+   },
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6.1-sol",
+       "display_name": "GPT-6.1 Sol",
+       "description": "made up",
+       "context_window": 500000,
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        },
+        {
+         "effort": "ultra",
+         "description": "ultra"
+        }
+       ]
+      },
+      {
+       "slug": "hidden-one",
+       "display_name": "Hidden",
+       "visibility": "hide",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "no-levels-said"
+      }
+     ]
+    }
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
+     "name": "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "another-folder",
+   "harness_home": "work",
+   "home": {
+    ".codex/config.toml": "model = \"of-the-usual-folder\"\n",
+    "work/config.toml": "model = \"gpt-6-luna\"\n"
+   },
+   "models": [
+    {
+     "models": [
+      {
+       "slug": "gpt-6.1-sol",
+       "display_name": "GPT-6.1 Sol",
+       "description": "made up",
+       "context_window": 500000,
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        },
+        {
+         "effort": "ultra",
+         "description": "ultra"
+        }
+       ]
+      },
+      {
+       "slug": "hidden-one",
+       "display_name": "Hidden",
+       "visibility": "hide",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "gpt-6-luna",
+       "supported_reasoning_levels": [
+        {
+         "effort": "low",
+         "description": "low"
+        }
+       ]
+      },
+      {
+       "slug": "no-levels-said"
+      }
+     ]
+    }
+   ],
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {
+    "CODEX_HOME": "{home}/work"
+   },
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "its-own-file",
+   "home": {
+    ".codex/config.toml": "model = \"gpt-6-luna\"\n",
+    ".codex/models_cache.json": "{\"fetched_at\": \"2026-12-31T00:00:00Z\", \"models\": [{\"slug\": \"gpt-6.1-sol\", \"display_name\": \"GPT-6.1 Sol\", \"description\": \"made up\", \"context_window\": 500000, \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}, {\"effort\": \"ultra\", \"description\": \"ultra\"}]}, {\"slug\": \"hidden-one\", \"display_name\": \"Hidden\", \"visibility\": \"hide\", \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}]}, {\"slug\": \"gpt-6-luna\", \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}]}, {\"slug\": \"no-levels-said\"}]}"
+   },
+   "errors": [
+    "boom"
+   ],
+   "exit_code": 1,
+   "efforts_of": [
+    "gpt-6.1-sol",
+    "no-levels-said"
+   ],
+   "says": "boom",
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "ultra"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "its-own-file-in-another-folder",
+   "harness_home": "work",
+   "home": {
+    "work/models_cache.json": "{\"fetched_at\": \"2026-12-31T00:00:00Z\", \"models\": [{\"slug\": \"gpt-6.1-sol\", \"display_name\": \"GPT-6.1 Sol\", \"description\": \"made up\", \"context_window\": 500000, \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}, {\"effort\": \"ultra\", \"description\": \"ultra\"}]}, {\"slug\": \"hidden-one\", \"display_name\": \"Hidden\", \"visibility\": \"hide\", \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}]}, {\"slug\": \"gpt-6-luna\", \"supported_reasoning_levels\": [{\"effort\": \"low\", \"description\": \"low\"}]}, {\"slug\": \"no-levels-said\"}]}",
+    ".codex/config.toml": "model = \"of-the-usual-folder\"\n"
+   },
+   "exit_code": 1,
+   "efforts_of": [
+    null
+   ],
+   "says": "code 1",
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {
+    "CODEX_HOME": "{home}/work"
+   },
+   "source": "live",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "made up",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "gpt-6-luna",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "no-levels-said",
+     "name": "no-levels-said",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "error: unrecognized subcommand 'debug'"
+   ],
+   "exit_code": 2,
+   "efforts_of": [
+    null
+   ],
+   "says": "unrecognized subcommand",
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "Latest workhorse model for coding and everyday work.",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-astra",
+     "name": "GPT-6 Astra",
+     "description": "Flagship model with deep reasoning",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-6-sol",
+     "name": "GPT-6 Sol",
+     "description": "Workhorse model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "GPT-6 Luna",
+     "description": "Fast and affordable model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-sol",
+     "name": "GPT-5.6 Sol",
+     "description": "Previous generation workhorse",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-terra",
+     "name": "GPT-5.6 Terra",
+     "description": "Previous generation balanced",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-luna",
+     "name": "GPT-5.6 Luna",
+     "description": "Previous generation fast",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.4",
+     "name": "GPT-5.4",
+     "description": "Legacy model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.4-mini",
+     "name": "GPT-5.4 Mini",
+     "description": "Legacy fast model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.3-codex-spark",
+     "name": "GPT-5.3 Codex Spark",
+     "description": "Legacy spark model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ]
+   ]
+  },
+  {
+   "name": "no-list-and-my-model",
+   "home": {
+    ".codex/config.toml": "model = \"my-own\"\n"
+   },
+   "errors": [
+    "boom"
+   ],
+   "exit_code": 1,
+   "efforts_of": [
+    "my-own"
+   ],
+   "says": "boom",
+   "words": [
+    "debug",
+    "models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "my-own",
+     "name": "my-own",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1 Sol",
+     "description": "Latest workhorse model for coding and everyday work.",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 500000
+    },
+    {
+     "id": "gpt-6-astra",
+     "name": "GPT-6 Astra",
+     "description": "Flagship model with deep reasoning",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-6-sol",
+     "name": "GPT-6 Sol",
+     "description": "Workhorse model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "GPT-6 Luna",
+     "description": "Fast and affordable model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-sol",
+     "name": "GPT-5.6 Sol",
+     "description": "Previous generation workhorse",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-terra",
+     "name": "GPT-5.6 Terra",
+     "description": "Previous generation balanced",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.6-luna",
+     "name": "GPT-5.6 Luna",
+     "description": "Previous generation fast",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": 272000
+    },
+    {
+     "id": "gpt-5.4",
+     "name": "GPT-5.4",
+     "description": "Legacy model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.4-mini",
+     "name": "GPT-5.4 Mini",
+     "description": "Legacy fast model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.3-codex-spark",
+     "name": "GPT-5.3 Codex Spark",
+     "description": "Legacy spark model",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ]
+   ]
+  }
  ]
 }

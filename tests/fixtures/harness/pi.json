@@ -837,5 +837,157 @@
     "message": "Harness 'pi' exited with code 1: No API key found for vendor. Sign pi in on this PC: pi auth login vendor"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "with-and-without-thinking",
+   "models": [
+    "provider  model      context  max-out  thinking  images",
+    "vendor    think-one  200K     64K      yes       yes",
+    "vendor    plain-one  128K     8K       no        no",
+    "other     plain-one  128K     8K       yes       no"
+   ],
+   "efforts_of": [
+    "vendor/think-one",
+    "vendor/plain-one",
+    "plain-one",
+    "typed-by-hand",
+    null
+   ],
+   "words": [
+    "--offline",
+    "--list-models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "vendor/think-one",
+     "name": "think-one",
+     "description": "vendor, context 200K, max output 64K",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "vendor/plain-one",
+     "name": "plain-one",
+     "description": "vendor, context 128K, max output 8K",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "other/plain-one",
+     "name": "plain-one",
+     "description": "other, context 128K, max output 8K",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [],
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ]
+   ]
+  },
+  {
+   "name": "nobody-signed-in",
+   "models": [
+    "No models available. Use /login or set an API key."
+   ],
+   "says": "pi auth login",
+   "words": [
+    "--offline",
+    "--list-models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [],
+   "efforts": []
+  },
+  {
+   "name": "the-sign-in-is-over",
+   "errors": [
+    "Error: OAuth refresh failed for vendor: 401 invalid_grant"
+   ],
+   "exit_code": 1,
+   "says": "OAuth refresh failed",
+   "words": [
+    "--offline",
+    "--list-models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "--offline",
+    "--list-models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [],
+   "efforts": []
+  }
  ]
 }

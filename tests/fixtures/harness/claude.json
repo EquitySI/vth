@@ -923,5 +923,99 @@
     "message": "Harness 'claude' exited with code 2: warning: old version\nError: no credit left"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-models",
+   "efforts_of": [
+    "opus",
+    "claude-opus-5-6",
+    null
+   ],
+   "words": null,
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "fable",
+     "name": "Claude Fable (smartest)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": 200000
+    },
+    {
+     "id": "opus",
+     "name": "Claude Opus (powerful)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": 200000
+    },
+    {
+     "id": "sonnet",
+     "name": "Claude Sonnet (balanced)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": 200000
+    },
+    {
+     "id": "haiku",
+     "name": "Claude Haiku (fast and cheap)",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": 200000
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ]
+   ]
+  }
  ]
 }

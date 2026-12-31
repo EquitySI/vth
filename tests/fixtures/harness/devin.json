@@ -442,5 +442,198 @@
     "message": "Devin CLI exited with code 3: Error: no credit left"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-list",
+   "models": [
+    [
+     {
+      "model_uid": "claude-opus-4.6",
+      "label": "Claude Opus 4.6"
+     },
+     {
+      "model_uid": "claude-sonnet-4",
+      "label": "Claude Sonnet 4"
+     }
+    ]
+   ],
+   "efforts_of": [
+    "claude-sonnet-4",
+    null
+   ],
+   "words": [
+    "models",
+    "list",
+    "--format",
+    "json"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "claude-opus-4.6",
+     "name": "Claude Opus 4.6",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "claude-sonnet-4",
+     "name": "Claude Sonnet 4",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [],
+    []
+   ]
+  },
+  {
+   "name": "without-the-default",
+   "models": [
+    [
+     {
+      "model_uid": "claude-opus-4.6"
+     },
+     {
+      "model_uid": "codex"
+     }
+    ]
+   ],
+   "words": [
+    "models",
+    "list",
+    "--format",
+    "json"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "claude-opus-4.6",
+     "name": "claude-opus-4.6",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "codex",
+     "name": "codex",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "nobody-signed-in",
+   "errors": [
+    "Error: Not logged in. Run `devin auth login` to authenticate."
+   ],
+   "exit_code": 1,
+   "says": "devin auth login",
+   "words": [
+    "models",
+    "list",
+    "--format",
+    "json"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "claude-sonnet-4",
+     "name": "Claude Sonnet 4",
+     "description": "Balanced intelligence and speed for coding tasks",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "claude-opus-4.6",
+     "name": "Claude Opus 4.6",
+     "description": "Deep reasoning and complex architecture tasks",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "opus",
+     "name": "Claude Opus (alias)",
+     "description": "Alias for latest Claude Opus",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "codex",
+     "name": "Codex",
+     "description": "Specialized coding model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "models",
+    "list",
+    "--format",
+    "json"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "claude-sonnet-4",
+     "name": "Claude Sonnet 4",
+     "description": "Balanced intelligence and speed for coding tasks",
+     "is_default": true,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "claude-opus-4.6",
+     "name": "Claude Opus 4.6",
+     "description": "Deep reasoning and complex architecture tasks",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "opus",
+     "name": "Claude Opus (alias)",
+     "description": "Alias for latest Claude Opus",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "codex",
+     "name": "Codex",
+     "description": "Specialized coding model",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }
