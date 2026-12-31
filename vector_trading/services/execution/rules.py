@@ -252,10 +252,12 @@ def _in_interval(
     of the interval. Those of earlier runs, whose intervals began elsewhere, count for one whole
     pace, so a new run opens no new room."""
     since = plan.interval(work.at)[0]
-    before = look_back(profile.timing, work.at, plan.pace)
-    return [(order, order.counts_since(since)) for order in work.orders] + [
-        (order, order.counts_since(before[0][0] if before else None)) for order in work.earlier
-    ]
+    counted = [(order, order.counts_since(since)) for order in work.orders]
+    if work.earlier:
+        before = look_back(profile.timing, work.at, plan.pace)
+        since_before = before[0][0] if before else None
+        counted += [(order, order.counts_since(since_before)) for order in work.earlier]
+    return counted
 
 
 def _slice_room(profile: ExecutionProfile, plan: Schedule, work: Work) -> Fraction:

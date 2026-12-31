@@ -54,6 +54,7 @@ _SYMBOL = "BTCUSDT"
 _DAY = datetime(2026, 1, 5, tzinfo=UTC)
 _SECOND = timedelta(seconds=1)
 _MINUTE = timedelta(minutes=1)
+_TRIES = 50
 _ZONES = ("UTC", "Asia/Ho_Chi_Minh", "America/New_York")
 _SESSIONS = (Span(9 * 60, 11 * 60 + 30), Span(13 * 60, 14 * 60 + 30))
 _PAUSE = Span(10 * 60, 10 * 60 + 15)
@@ -161,11 +162,13 @@ def known_run(shape: Shape, *, smooth: bool) -> Run:
 
 
 def run_case(rng: Draws, shape: Shape, number: int, *, smooth: bool) -> Run:
-    """A drawn run: near an opening, a pause, a break and the last close more often than not."""
-    while True:
+    """A drawn run: near an opening, a pause, a break and the last close more often than not. It is
+    the known one when no draw leaves trading time."""
+    for _ in range(_TRIES):
         run = _drawn(rng, shape, number, smooth=smooth)
         if run is not None and (not smooth or _has_room(run.plan)):
             return run
+    return known_run(shape, smooth=smooth)
 
 
 def _has_room(plan: Schedule) -> bool:
