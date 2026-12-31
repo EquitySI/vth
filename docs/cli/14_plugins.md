@@ -9,7 +9,7 @@ There is no signing yet. A JS plugin is not trusted code either, but it runs in 
 and never on this machine (section 8).
 
 `vth plugins` lists, installs, updates and removes Python plugin packages (a data source, an
-execution algorithm or a broker connector) and installs JS plugins
+execution algorithm, a broker connector or a chat harness) and installs JS plugins
 ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md), [Spec 41](../../specs/41_EXTENSION_INTERFACES.md)).
 Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 
@@ -17,11 +17,11 @@ Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 |---|---|---|
 | `vector-trading-connectors` | `connector` | The LIVE halves of the venue connectors (entry point group `vector_trading.connectors`). Live runs place orders through them. |
 | `vector-trading-exec` | `execution` | External execution algorithms (entry point group `vector_trading.execution`). Exec runs choose child orders with them. |
-| any other name | `dataset`, `execution` or `connector` | A package from the catalog, an address or a local folder (section 2): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
+| any other name | `dataset`, `execution`, `connector` or `harness` | A package from the catalog, an address or a local folder (section 2): a data source (group `vector_trading.sources`), an execution algorithm, a broker connector or a chat harness (group `vector_trading.harnesses`). |
 
-A plugin has one of five kinds: `profile` (a market profile), `connector` (a broker),
-`dataset` (a data source package or a dataset recipe), `execution` (an algorithm) and `page` (a
-JS plugin). The former names still work where you type a kind: `js` and `plugin` mean `page`,
+A plugin has one of six kinds: `profile` (a market profile), `connector` (a broker),
+`dataset` (a data source package or a dataset recipe), `execution` (an algorithm), `page` (a
+JS plugin) and `harness` (a chat harness, the program of a coding agent in `vth chat`). The former names still work where you type a kind: `js` and `plugin` mean `page`,
 `source` and `data` mean `dataset`, `broker` and `connectors` mean `connector`. Connector ids,
 source ids, algorithm names and package names did not change. A plugin is Python, or HTML and JS
 for a page: vth installs no compiled code.
@@ -68,14 +68,15 @@ vth plugins list [--json]
 It runs everywhere: a terminal, the gateway, the desktop app and the web page. For each package it
 shows whether it is installed, its version and source, whether it loads into this core (`ok`,
 `broken` with the error, or `not_installed`) and what it provides: the `<id>:<ENVIRONMENT>` keys of
-its connectors, the names of its algorithms, or the ids of its data sources. The two packages of the
+its connectors, the names of its algorithms, the ids of its data sources, or the name of its harness. The two packages of the
 table above come first, each only while it is installed or a source holds it, so that every row that
 says `not_installed` can be installed. Then comes every other installed distribution that registers an entry point in
-`vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`, sorted by name
+`vector_trading.connectors`, `vector_trading.execution`, `vector_trading.sources` or
+`vector_trading.harnesses`, sorted by name
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
 package was built from the repository root. A package installed from a prebuilt wheel by an
 older vth shows as `other`; `vth plugins install <id> --version <version>` builds it again from its
-source. An item's `kind` is `connector`, `execution`, `dataset` or `profile` (section 11). The table
+source. An item's `kind` is `connector`, `execution`, `dataset`, `profile` or `harness` (section 11). The table
 starts with Name, Id, Kind and Tier; with `--json` the name a person reads is `display_name`.
 
 Pages are not in the table. When some are installed, the text ends with a line that counts them and
@@ -91,7 +92,8 @@ address; `vth plugins update <name>` asks, and says it.
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
 
 Status is `included` for a plugin that came with the desktop app or the Docker image (`included` is
-true in the JSON). `starter` in the JSON names the plugins of the starter groups (section 12).
+true in the JSON). `starter` in the JSON names the plugins of the starter groups (section 12); a row of the
+group `chat` also says with `program_found` whether the program of that harness is on this computer.
 
 `changes` says how plugins are changed on this machine: `terminal` (Linux and macOS), `by_hand`
 (Windows, section 6) or `none` (the desktop app's bundled build, which has the packages it came
@@ -104,7 +106,7 @@ vth plugins install [<name>] --url https://<host>/<owner>/<repo> [--version <ver
 vth plugins install [<name>] --path <folder> [--dry-run]
 ```
 
-One command installs a plugin of **any of the five kinds** from a repository or from a folder on your
+One command installs a plugin of **any of the six kinds** from a repository or from a folder on your
 disk. `vth plugins install <id>` without either takes it from the catalog (section 10).
 
 ```text
@@ -140,10 +142,21 @@ install runs; a symbolic link in it is refused.
 
 **Before anything is installed** vth prints the kind, the id, the version, the commit, the hosts the
 plugin reaches, what it sends and the credentials it asks for. `--dry-run` prints that and installs
-nothing. Read it first: **a connector or an algorithm from an address is code that runs with your
-rights.** A package is then built into a temporary stage, checked there in a new Python process, and only
+nothing. Read it first: **a connector, an algorithm or a chat harness from an address is code that runs
+with your rights.** A package is then built into a temporary stage, checked there in a new Python process, and only
 then installed and checked again. A stage that does not load ends with `status: check_failed`, exit
 code 1, and leaves the environment as it was. A profile, a recipe and a page run no code on this machine.
+
+**A chat harness** starts a program of yours, so vth says that too: which program is started with your
+rights, which of its settings are read, and which variables are set for it.
+
+```text
+starts: the program claude on this PC, with your rights: it can do there what you can do
+reads: ~/.claude/settings.json, only the fields model
+```
+
+What that program sends, and to whom, stands under `sends`. The plugin does not install the program and signs
+in nowhere: you do both yourself.
 
 ### 2.1 A repository of many plugins: `--folder`
 
@@ -161,7 +174,7 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 
   ```toml
   [tool.vth]
-  kind = "dataset"                     # "dataset" | "execution" | "connector"
+  kind = "dataset"                     # "dataset" | "execution" | "connector" | "harness"
   contract_revision = 1
   hosts = ["api.example.com"]          # the hosts it contacts
   sends = "The symbol list, to api.example.com."
@@ -169,7 +182,9 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
   ```
 
   The kind must be the one the folder holds (`data` holds `dataset`, `execution` holds
-  `execution`, `broker` holds `connector`). The former `kind = "source"` is read as `dataset`.
+  `execution`, `broker` holds `connector`, `harness/<owner>/<name>` holds `harness`). The former
+  `kind = "source"` is read as `dataset`. A harness also has the table `[tool.vth.harness]`
+  ([Your chat harness as a plugin](../extending/harness.md#3-the-manifest)).
   `native` and `languages` are refused: a package is Python only and builds with setuptools.
 * The whole commit is checked, with or without a folder: a `.gitmodules` or a submodule anywhere, and a
   `filter=lfs` in any `.gitattributes`, are refused; so is a symbolic link among the plugin's files.
@@ -177,7 +192,7 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 * The stage must hold exactly the one package that the entry points of the manifest's group name
   and its dist-info; anything else, such as a `vector_trading/` folder, is `check_failed`.
 * The check imports the entry points of the package's group in a new process, offline, and runs the
-  conformance function of its kind (`check_source`, `check_algo`, `check_connector`). A finding
+  conformance function of its kind (`check_source`, `check_algo`, `check_connector`, `check_harness`). A finding
   is the `error` of the item. A data source whose id a built-in source already serves is refused;
   the official plugin of such a source is the exception.
 
@@ -202,7 +217,9 @@ vth plugins remove <name> [--yes]
 * `remove` runs `pip uninstall` for a package and checks that a new Python process no longer finds it.
 * Before anything is removed, `remove` names what uses the plugin and asks once: the accounts of a
   connector, the market profiles that extend a profile, the datasets that came from a data source, the
-  followed datasets, and the alphas, saved strategies, bot commands and schedules that name it.
+  followed datasets, and the alphas, saved strategies, bot commands and schedules that name it. Of a chat
+  harness these are the bots, the schedules and the chats that use it, and the chat default. They are
+  kept, and a later turn of theirs says which plugin to install: no other harness answers in its place.
 
   ```text
   These use equitysi/simple-spot and stop working without it:
@@ -393,7 +410,8 @@ vth plugins js-list [--json]
 Four short guides, ten steps each, start from a template folder of a community repository:
 [your first data source](../extending/data-source.md),
 [execution algorithm](../extending/execution-algo.md), [broker](../extending/broker.md) and
-[JS plugin](../extending/js-plugin.md). [Publish, release and update](../extending/releases.md)
+[JS plugin](../extending/js-plugin.md). A fifth page shows
+[a chat harness](../extending/harness.md). [Publish, release and update](../extending/releases.md)
 gives the ids, how a version is released or yanked, and the commands below.
 
 ## 10. Versions from the catalog
@@ -407,7 +425,7 @@ vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
 vth plugins update <id> [--version <version>]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
-vth plugins catalog [--kind profile|connector|dataset|execution|page|all]
+vth plugins catalog [--kind profile|connector|dataset|execution|page|harness|all]
 vth plugins entry <id> [--version <version>]
 vth plugins js-versions <owner>/<name>
 vth plugins js-outdated
@@ -447,31 +465,34 @@ vth plugins js-prune <owner>/<name>
 * A yanked version installs only when named with `--version` and `--allow-yanked`.
 * Every package is built from its source at the catalog's commit. A catalog line that still lists
   prebuilt wheels is read, and the wheels are ignored: nothing compiled is fetched or installed.
-* vth reads three versions of the catalog: version 1; version 2, whose entries sit at
-  `<kind>/<owner>/<name>/<version>/` and whose listing comes from each entry's `README.md`; and
-  version 3, where every version is a release with its commit and the code is in the entry's `src/`.
+* vth reads four versions of the catalog: version 1; version 2, whose entries sit at
+  `<kind>/<owner>/<name>/<version>/` and whose listing comes from each entry's `README.md`;
+  version 3, where every version is a release with its commit and the code is in the entry's `src/`; and
+  version 4, which is version 3 with chat harnesses. In version 4 a plugin of a kind that your vth does not
+  know is left out and counted (`left_out` with `--json`): `catalog` then says `1 more plugin is of a kind
+  that this vth does not know yet: an update of vth would show it.`
   A catalog of a later version is refused with `needs a newer vth`: upgrade vth to read it. Until
   then the last copy is shown as offline (with none, the catalog is unavailable) and what is
   installed keeps working.
-* With a version 3 catalog every kind is read at the commit of its release, so an older version
+* With a version 3 or 4 catalog every kind is read at the commit of its release, so an older version
   installs also when its files are no longer at the head of the repository. When the release states
   another version than the catalog, the install stops: `<id> <version>: the release at <commit>
   states <other>; nothing was changed`.
 * By click: the change API runs these changes for the page on this machine (section 4); the
   Plugins page's buttons for it are not built yet, so the page shows the command to copy.
 
-## 11. Migrate to the five kinds
+## 11. Migrate to the kinds of today
 
 ```text
 vth plugins migrate [--json]
 ```
 
-`migrate` moves what an older vth wrote to the names of the five kinds:
+`migrate` moves what an older vth wrote to the names of the kinds of today:
 
 * the install records of profiles from `~/.vector-trading/plugins/profiles/` to `plugins/profile/`,
   and of datasets from `plugins/datasets/` to `plugins/dataset/`;
 * `pins.json` from `vt.plugins.pins.v1` (`python` and `js` tables) to `vt.plugins.pins.v2`
-  (`connector`, `dataset`, `execution` and `page` tables). A pin whose package is neither installed
+  (`connector`, `dataset`, `execution`, `page` and `harness` tables). A pin whose package is neither installed
   nor in the local copy of the catalog stays where it is and is still read (`unplaced`).
 
 It runs on a terminal only, under the plugin lock, sends nothing and changes no installed package.
@@ -505,8 +526,8 @@ whose revision is lower than the one it has.
 
 ## 12. The plugins you need
 
-Connectors, data sources, market profiles and algorithms are plugins. When something needs one that is
-not installed, the message names it and the command:
+Connectors, data sources, market profiles, algorithms and chat harnesses are plugins. When something needs one
+that is not installed, the message names it and the command:
 
 ```text
 The connector 'dnse-sandbox' is in the plugin 'equitysi/dnse-sandbox'. Run: vth plugins install equitysi/dnse-sandbox
@@ -516,12 +537,13 @@ Two commands install more than one plugin:
 
 ```text
 vth plugins install --missing [--dry-run] [--yes]                                        # what this home uses and does not have
-vth plugins install --starter [crypto|vietnam|global|execution] [--dry-run] [--yes]      # a starter group, or all four
+vth plugins install --starter [crypto|vietnam|global|execution|chat] [--dry-run] [--yes] # a starter group, or all five
 ```
 
 * `--missing` reads this home only: the connectors of your accounts, the data sources of your datasets,
   follows and scheduled downloads, the market profiles of your alphas, strategies and own profiles, and the
-  algorithms and profiles your schedules name. It installs the plugins of these and no others. An id that
+  algorithms and profiles your schedules name, and the harnesses of your bots, schedules, chats and chat
+  default. It installs the plugins of these and no others. An id that
   no plugin of the list serves is printed with the place that uses it.
 * Both show every plugin with its version, the hosts it reaches, what it sends and the credentials it asks
   for, then ask once. `--dry-run` only shows the list. `--yes` skips the question. After a no or a Ctrl-C
@@ -530,6 +552,9 @@ vth plugins install --starter [crypto|vietnam|global|execution] [--dry-run] [--y
   with exit code 1. A Ctrl-C between them ends the command and names the ones that were installed. The end
   says whether a restart is needed.
 * A plugin that is not in the catalog yet is shown as such and skipped.
+* The group `chat` has the nine chat harnesses. It takes those whose program is on this computer, and
+  `equitysi/claude-code`, `equitysi/codex` and `equitysi/antigravity` when none is found. vth itself still has
+  the nine harnesses, so your chats work without these plugins.
 * They run where `install` runs: on your own terminal (section 4).
 
 `vth doctor` names the plugins this home misses. An upgrade of vth installs none by itself: your accounts,

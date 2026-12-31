@@ -2925,7 +2925,7 @@ Empty: "No jobs." Cancel is shown on `queued` and `running` rows, and Open on a 
 ### 18.26 Plugins (S-27, PC)
 
 As built ([Spec 37](37_PLUGIN_PACKAGES.md), [Spec 41](41_EXTENSION_INTERFACES.md) sections 15 to 17). `/plugins` lists every plugin
-this PC has, of the five kinds (profile, connector, dataset, execution, page), each once; `/plugins/marketplace` has every
+this PC has, of the five kinds this page knows (profile, connector, dataset, execution, page), each once; `/plugins/marketplace` has every
 entry of the catalog as a card.
 
 Source of the list: the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
@@ -2936,6 +2936,11 @@ of the chips, show once all of them were read; a part that could not be read is 
 **Kinds.** Above the list stand five chips, Profile, Connector, Dataset, Execution and Page, each with its number, 0 as well.
 Several may be on; none on is every kind, and so are all five. A press is a step of the browser's history. With one kind on, its
 name is the heading of the list: Profiles, Connectors, Datasets, Execution algorithms, Pages.
+
+**A chat harness** is the sixth kind of the core ([Spec 41](41_EXTENSION_INTERFACES.md) section 1.1). This page gets its chip,
+its row, its review and the words of its removal with FINAL-7609. Until then a harness is installed, listed and removed with
+`vth plugins`, which names all that a removal stops; the page names only its schedules there, and says nothing of the
+bots, the chats and the saved default that use it.
 
 **Address.** The address is the view: a reload, Back and a pasted link bring it back.
 

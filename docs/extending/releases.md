@@ -27,20 +27,20 @@ vth lists both ids and chooses none, so give your readers the full id
 `former_names`: `<you>/<former name>` then still leads to it. The seven
 packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
 
-Every entry has one of five kinds: `profile`, `connector` (a broker), `dataset` (a data source
-package or a dataset recipe), `execution` and `page` (a JS plugin). In a version 2 catalog every
+Every entry has one of six kinds: `profile` (a market profile), `connector` (a broker), `dataset` (a data source
+package or a dataset recipe), `execution`, `page` (a JS plugin) and `harness` (a chat harness). In a version 2 catalog every
 version sits at `<kind>/<owner>/<name>/<version>/`, and the entry's listing (kind, title, summary,
 tags, license, support URL, change log, optional cover and screenshots) is the front matter of its
-`README.md`, whose body is the description in markdown. In a version 3 catalog a version is a commit
-and needs no folder ([section 3](#3-release-a-version)). vth reads all three catalog versions, so
+`README.md`, whose body is the description in markdown. In a version 3 or 4 catalog a version is a commit
+and needs no folder ([section 3](#3-release-a-version)); a chat harness needs a version 4 catalog. vth reads all four catalog versions, so
 older folders (`plugins/`, `profiles/`, `datasets/`, `execution/<owner>.<name>`) keep working. After an upgrade, `vth plugins migrate` moves the install records and
-the pins of this machine to the five kinds ([`vth plugins`](../cli/14_plugins.md) section 11).
+the pins of this machine to the kinds of today ([`vth plugins`](../cli/14_plugins.md) section 11).
 
 ## 2. Publish under your login
 
 Fork the repository, start the entry from its template and check it, as each first-entry guide
 shows: [data source](data-source.md), [execution algorithm](execution-algo.md),
-[broker](broker.md), [JS plugin](js-plugin.md).
+[broker](broker.md), [JS plugin](js-plugin.md). A [chat harness](harness.md) has no template yet.
 
 ```bash
 make new TYPE=plugin OWNER=<you> SLUG=acme-view
