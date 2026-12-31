@@ -147,7 +147,11 @@ def test_two_packages_with_one_name_serve_it_neither(site: Site) -> None:
     assert "demo-harness" not in registry.installed_names()
 
 
-def test_a_name_of_the_core_is_not_taken_by_a_package_without_a_row(site: Site) -> None:
+def test_a_name_of_the_core_is_not_taken_by_a_package_without_a_row(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = tuple(found for found in plugin_starter.rows() if "claude" not in found.provides)
+    monkeypatch.setattr(plugin_starter, "rows", lambda: rows)
     demo_package(site, "claude", "ann.claude")
     assert get_driver("claude") is KNOWN_DRIVERS["claude"]
     (problem,) = registry.problems()
