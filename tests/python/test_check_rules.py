@@ -164,8 +164,10 @@ def test_the_stream_and_iframe_rules_have_their_cases(rule_id: str, cases: set[s
     assert {p.name for p in (FIXTURES / rule_id).iterdir()} == cases
 
 
-def test_the_types_of_the_checker_are_the_six_kinds_and_the_former_names_map() -> None:
-    assert rules.TYPES == ("profile", "connector", "dataset", "execution", "page", "harness")
+def test_the_types_of_the_checker_are_the_seven_kinds_and_the_former_names_map() -> None:
+    six = ("profile", "connector", "dataset", "execution", "page", "harness")
+    assert (*six, "execution-profile") == rules.TYPES
+    assert rules.form_of("execution-profile", package=False) == "execution-profile"
     assert rules.form_of("page", package=False) == "plugin"
     assert rules.form_of("plugin", package=False) == "plugin"
     assert rules.form_of("js", package=False) == "plugin"

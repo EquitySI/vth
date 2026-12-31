@@ -1,0 +1,6 @@
+{
+  "type": "execution-profile",
+  "files": {
+    "src/execution-profile.yaml": "schema: vt.exec.profile.v1\nid: demo\nversion: 1.0.0\ntitle: Demo execution rules\nsummary: Even slices over ten minutes of trading, passive first, the rest before the close.\nalgorithm: {name: twap, version: \"2\", options: {}}\ntiming:\n  hours:\n    timezone: Asia/Ho_Chi_Minh\n    days: [mon, tue, wed, thu, fri]\n    sessions: [\"09:00-11:30\", \"13:00-14:30\"]\n  window: 10m\n  pace: 1m\n  latest_end: {after: 14m, before_close: 5m}\n  pauses: none\n  last_order_before: 1m\nprice: {first: passive, rest_for: 20s, cross_when_behind: 1}\nsize: {largest_slice: {share_of_order: 0.2, value: none}, volume_share: none}\ndata: {max_quote_age: 3s}\n"
+  }
+}

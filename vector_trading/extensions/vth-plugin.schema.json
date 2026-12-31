@@ -2196,6 +2196,7 @@
                   "default",
                   "download",
                   "execution",
+                  "execution-profile",
                   "follow",
                   "harness",
                   "market",
@@ -2549,6 +2550,7 @@
             "execution",
             "page",
             "harness",
+            "execution-profile",
             "all",
             "js",
             "source",
@@ -2674,18 +2676,20 @@
                   "connector",
                   "profile",
                   "dataset",
-                  "harness"
+                  "harness",
+                  "execution-profile"
                 ]
               },
               "plugin_kind": {
-                "description": "One of the six plugin kinds: js is page, source is dataset.",
+                "description": "One of the seven plugin kinds: js is page, source is dataset.",
                 "enum": [
                   "profile",
                   "connector",
                   "dataset",
                   "execution",
                   "page",
-                  "harness"
+                  "harness",
+                  "execution-profile"
                 ]
               },
               "summary": {

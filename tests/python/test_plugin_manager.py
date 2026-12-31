@@ -455,7 +455,7 @@ def test_a_folder_without_pyproject_or_with_another_name_is_refused(
         _install(world, path=str(empty))
     assert str(error.value) == (
         f"no plugin in {empty}: looked for src/vth-plugin.json, src/profile.yaml, "
-        "src/dataset.json, pyproject.toml"
+        "src/dataset.json, src/execution-profile.yaml, pyproject.toml"
     )
     other = _folder(tmp_path, GOOD_PYPROJECT.replace('"vector-trading-exec"', '"evil-pkg"'))
     with pytest.raises(ConfigError) as error:

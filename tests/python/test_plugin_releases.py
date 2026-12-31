@@ -269,7 +269,7 @@ def test_no_plugin_and_two_plugins_are_refused() -> None:
         releases.locate(["README.md", "1.0.1/profile.yaml"], where="x", version="1.0.0", hint="; h")
     assert str(error.value) == (
         "no plugin in x: looked for src/vth-plugin.json, src/profile.yaml, src/dataset.json, "
-        "pyproject.toml, and the same files in 1.0.0/; h"
+        "src/execution-profile.yaml, pyproject.toml, and the same files in 1.0.0/; h"
     )
     with pytest.raises(ConfigError) as error:
         releases.locate(["src/profile.yaml", "pyproject.toml"], where="x", version=None)

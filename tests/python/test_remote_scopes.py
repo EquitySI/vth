@@ -966,16 +966,20 @@ def test_the_phone_sets_up_agents_with_the_listed_options_only(path: str) -> Non
         assert (refused.value.reason, refused.value.option) == ("option", name)
 
 
-def test_two_rows_take_standard_input() -> None:
-    """PHR-R9: exactly two, each up to the limit of its command, and none in another scope."""
+def test_three_rows_take_standard_input() -> None:
+    """PHR-R9: exactly the two that set up agents and the check of an execution profile, which
+    stores nothing; each up to the limit of its command. A laptop has the last one alone."""
     from vector_trading.services.remote.scopes_nodes import WORKER, operator_rules
 
     root_command()
     assert {path: rule.stdin_bytes for path, rule in MOBILE.items() if rule.stdin_bytes} == {
         "bots soul set": 16_384,
         "bots schedules add": 32_768,
+        "exec profiles check": 128_000,
     }
-    assert not [rule for rule in (*operator_rules().values(), *WORKER.values()) if rule.stdin_bytes]
+    laptop = [path for path, rule in operator_rules().items() if rule.stdin_bytes]
+    assert laptop == ["exec profiles check"]
+    assert not [rule for rule in WORKER.values() if rule.stdin_bytes]
 
 
 @pytest.mark.parametrize("scope", ["mobile", "operator"])
@@ -1067,6 +1071,7 @@ def test_the_rows_that_set_up_agents_are_the_tables() -> None:
         *((path, "command") for path in (
             "connectors add", "connectors auth", "connectors enable", "connectors resume",
             "connectors submit", "connectors cancel", "live run", "exec run", "paper start",
+            "exec profiles save", "exec profiles remove",
             "export keys create",
         )),
         ("bots secrets set", "terminal"),
@@ -1153,6 +1158,9 @@ LAPTOP_PATHS = {
     "paper status",
     "paper stop",
     "paper table",
+    "exec profiles check",
+    "exec profiles list",
+    "exec profiles show",
     "profiles list",
     "profiles show",
     "runs compare",

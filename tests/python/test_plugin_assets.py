@@ -311,7 +311,7 @@ def test_the_entry_gives_plain_text_and_the_urls_of_its_images(world: World) -> 
     assert set(entry) == {
         "schema", "id", "source", "revision", "kind", "title", "display_name", "offline", "as_of",
         "description", "changelog", "cover", "screenshots", "version", "commit", "readme",
-        "changes", "needs", "recipe",
+        "changes", "needs", "recipe", "execution_profile",
     }  # fmt: skip
     assert world.client.get(entry["cover"]["url"]).content == PNG
     same = world.client.get("/api/v1/plugins/entry", params={"id": f"{OWNER}/demo"}).json()

@@ -52,7 +52,10 @@ GROUPS = {
         "equitysi/vn-stock-hose", "equitysi/vn-stock-hnx", "equitysi/vn-stock-upcom",
     ],
     "global": ["equitysi/yahoo-market-data", "equitysi/tradingview-market-data"],
-    "execution": ["equitysi/twap", "equitysi/vwap", "equitysi/best-bid-ask"],
+    "execution": [
+        "equitysi/twap", "equitysi/vwap", "equitysi/best-bid-ask", "equitysi/futures-even",
+        "equitysi/thin-market", "equitysi/crypto-around-the-clock",
+    ],
     "chat": ["equitysi/claude-code", "equitysi/codex", "equitysi/antigravity"],
 }  # fmt: skip
 #: The harness, the plugin and the program of each row of the group ``chat``.

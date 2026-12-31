@@ -287,6 +287,9 @@ def test_bot_scope_bound_checks(argv: list[str], expected_command: str) -> None:
         ["alphas", "source", "sample_momentum"],
         ["profiles", "list"],
         ["profiles", "show", "binance_spot"],
+        ["exec", "profiles", "list"],
+        ["exec", "profiles", "show", "futures-even@1.0.0"],
+        ["exec", "profiles", "check", "-"],
         ["data", "list"],
         ["data", "show", "sample_panel"],
         ["data", "preview", "sample_panel"],
@@ -304,9 +307,8 @@ def test_bot_scope_platform_access_none_refuses_with_access(argv: list[str]) -> 
     assert set(bot_rules(bot).keys()) == set(BOT_SELF.keys())
     with pytest.raises(BotForbidden) as exc:
         check_bot(argv, bot)
-    expected_cmd = (
-        " ".join(argv[:2]) if len(argv) >= 2 and " ".join(argv[:2]) in PLATFORM_READ else argv[0]
-    )
+    words = [" ".join(argv[:count]) for count in (3, 2, 1)]
+    expected_cmd = next(path for path in words if path in PLATFORM_READ)
     assert exc.value.reason == "access"
     assert exc.value.details == {
         "command": expected_cmd,
@@ -501,6 +503,9 @@ AGENTS_REMOTE = {
     "paper status",
     "paper stop",
     "paper table",
+    "exec profiles check",
+    "exec profiles list",
+    "exec profiles show",
     "profiles list",
     "profiles show",
     "runs compare",
