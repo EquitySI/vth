@@ -205,7 +205,7 @@ vth plugins install vth-data-example --url https://<host>/<owner>/<community> --
 ## 3. Update, roll back and remove
 
 ```text
-vth plugins update <name> [--version <version> [--allow-yanked] | --commit <40-hex commit>]
+vth plugins update <name> [--version <version> [--allow-yanked] | --commit <40-hex commit>] [--accept-changes]
 vth plugins remove <name> [--yes]
 ```
 
@@ -220,6 +220,19 @@ vth plugins remove <name> [--yes]
   `update` says so.
 * An editable install, an install by hand or from a package index, and a package that is not installed are
   refused.
+* **A chat harness that asks for more than the installed version is refused until you say yes.** That is a new
+  program, a new variable that it sets for its program, a new file or field that it reads, other words on what is
+  sent, or a new host, permission or credential. vth names each of them and the command that takes them, changes
+  nothing and ends with exit code 1; it never waits for an answer. `install` over an installed harness is
+  refused in the same way. When the manifest of the installed version cannot be read, vth cannot say what is
+  new: it lists all that the new version asks for, and wants the same yes. A first install, and a version that asks for the same
+  or less, go on without it.
+
+  ```text
+  error: <you>/<name> 1.1.0 asks for more than the installed 1.0.0. Nothing was changed. To take it, run: vth plugins update <you>/<name> --version 1.1.0 --accept-changes. New:
+    - starts the program, with your rights: other-agent
+    - reads: ~/.demo-agent/settings.json: effort
+  ```
 * **An execution profile keeps its versions side by side.** `update` and `install --version` store one more and replace
   none, and no account and no strategy changes to it. The same version with other content is refused. The list and the page show the version it is pinned at, else the highest one;
   `vth exec profiles list` shows them all. `remove` removes every version;
@@ -437,7 +450,7 @@ installs an entry by its id at its latest version or at `--version`. With the ca
 
 ```text
 vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
-vth plugins update <id> [--version <version>]
+vth plugins update <id> [--version <version>] [--accept-changes]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
 vth plugins catalog [--kind profile|connector|dataset|execution|page|harness|execution-profile|all]

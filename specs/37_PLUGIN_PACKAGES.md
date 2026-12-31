@@ -373,8 +373,17 @@ Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `res
 ```text
 vth plugins install [NAME] --url URL [--version V | --commit SHA] [--folder F] [--allow-yanked] [--dry-run]
 vth plugins install [NAME] --path DIR [--dry-run]
-vth plugins update NAME [--version V [--allow-yanked] | --commit SHA]
+vth plugins update NAME [--version V [--allow-yanked] | --commit SHA] [--accept-changes]
 ```
+
+**A chat harness that asks for more (CCR-41-40).** Between step 3 of section 6, the manifest of the very commit that
+would be installed, and step 4, the stage, `update` and `install` compare a `harness` with the installed version
+as the review does ([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1). When `widened` names anything, or the manifest of the
+installed version cannot be read, the change ends with `CONFIG_ERROR` and exit code 1: nothing is built or
+installed, and nobody is asked. The error names each new thing in `details.problems` and the command that takes it, `vth plugins update NAME
+--version V --accept-changes` (`--commit SHA` for a commit, neither for a folder). An `install` from another place than the installed one came from
+is taken only after `vth plugins remove NAME`. A first install, `--dry-run` and every other kind have no
+such stop. The rules `WID-R1` to `WID-R4` are proved in [Spec 43](43_LOGIC_PROOF.md) section 3.22.
 
 `js-install` and `js-update` use the same code for a page and keep their options. All of them are
 terminal-only (section 5); without NAME the typed word that is looked for is the address or the

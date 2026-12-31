@@ -61,18 +61,33 @@ group: the review asks no data vendor, so a group is counted when the recipe run
 the number of requests.
 
 The `manifest` of a chat harness also has `harness`: `programs`, the programs that the plugin starts on this
-machine with your rights; `environment`, the variables it sets for them; and `settings`, the one settings
-file of the program that is read (`folder` and `file`, below your home) with its `fields`, absent when none is
+machine with your rights; `environment`, the variables it sets for them; `settings`, the one settings
+file of the program that is read (`folder` and `file`, below your home) with its `fields`; and `models_file`, the
+file where the program keeps its own list of models, in the same form. Each of the two is absent when it is not
 read. `sends` says what that program sends and to whom. A page must show these before the yes.
 
 `widened` names the permissions, hosts (the `connect` origins of a JS plugin) and credentials that the
 new version asks for and the installed one does not. An update, or a way back, that adds nothing has
-three empty lists; a first install lists all of them. For a package or a dataset, the manifest of the
+empty lists; a first install lists all of them. For a package or a dataset, the manifest of the
 installed version is the copy that vth keeps with it, taken only when its version and commit are
 those that are installed: the package is not imported and nothing more is downloaded. When it cannot
 be read (a version installed before vth kept it, or changed with another tool), `compared` is false
 and `widened` lists all that the new version asks for, which does not mean that it is new. In every
 other review `compared` is true.
+
+For a chat harness `widened` also has four fields. For every other kind the three lists are empty and `sends`
+is `null`; an older server does not send them at all, so a missing list means "not compared", not "nothing new".
+
+| Field | What it names |
+|---|---|
+| `programs` | each program that the installed version does not start |
+| `environment` | the name of each variable that the installed version does not set for its program; its value is not compared |
+| `reads` | each file with its field, such as `~/.codex/config.toml: model`, of `settings` and of `models_file`; a field that moves to another file is new |
+| `sends` | `{"old", "new"}` when the two versions say something else on what is sent, else `null`; `old` is `null` when `compared` is false |
+
+An update that has anything in `widened` needs the person's second yes: a box of its own on the page,
+`--accept-changes` on the terminal
+([Update, roll back and remove](../cli/14_plugins.md#3-update-roll-back-and-remove)).
 
 The review of a `remove` also has `stops`, what stops working on this machine, by name:
 `[{"kind", "name"}]`, sorted by kind, then name, at most 50. `kind` is `tab` (a page, by its title),
