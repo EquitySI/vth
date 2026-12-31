@@ -565,7 +565,8 @@ is sent anywhere, and nothing reads it to decide an order.
     `{"v": 1, "cursor", "anchor", "since", "read_through", "bytes", "sha256", "excused"}`:
     `bytes` and `sha256` are the length and SHA-256 of the journal's first bytes when the state was
     written (whole lines), and `excused` the offsets of cut lines this code ended with a newline
-    before an append (a write cut by a crash).
+    before an append (a write cut by a crash). A state that names a DNSE day in doubt (below) is
+    `"v": 2` and has one more field, `doubted`: the start of that day.
   - `locks/<stem>.fills-lock`, apart from the account lock (section 5.6), so a read
     never waits for a submit. Its suffix is not `.lock`, so no account name can share it.
 - **The key of a fill** (CCR-33-19). A fill is known by its `fill_id`. For `dnse`, `dnse-sandbox`,
@@ -584,10 +585,19 @@ is sent anywhere, and nothing reads it to decide an order.
   `cursor`, `since`, `read_through` and `anchor` stay as they were. The read writes one warning to the
   local log, `event=known_fill_other_content connector=<connector id> fills=<count>`, and nothing else
   about the account or the fill.
+- **A day in doubt** (CCR-33-26, `FIL-R7`, [Spec 43](43_LOGIC_PROOF.md) section 3.9). A day with a known fill
+  that came with other content is not moved over: in doubt the day stays unread. The read that found the other
+  content stores the DNSE day of the read as `doubted`, beside the position and the claim as they were. While
+  the state names that day, an empty page of it claims nothing, in the same process or a new one: `since` and
+  `read_through` stay. A page with fills moves `cursor` and `anchor` by the chain rule. The first state that is
+  written on a later DNSE day is `"v": 1` again, without the field. A state without the field is read as before,
+  and neither a line nor a state is rewritten only to add it or to remove it. A release that does not know
+  `"v": 2` reads such a state as one of another version (**Damaged state**, below): it is empty, claims nothing
+  and is left alone; the fills are still stored.
 - **A page that names an order.** A connector with one of the same four ids may give a page the field
   `incomplete`: the ids of the orders whose fills are not all there yet. When it is not empty, the fills of
-  the page are stored and that read moves no state, as above. The names are not stored. A page without the
-  field, or with an empty one, is handled by the chain rule alone.
+  the page are stored and that read moves no state, as above. It puts no day in doubt. The names are not
+  stored. A page without the field, or with an empty one, is handled by the chain rule alone.
 - **Reader.** A line that is not complete JSON of this shape (a cut last line, another version,
   a float, an unknown side) is skipped and counted as unreadable. Its fill is not known, so the next
   page that holds it stores it again. A cut last line gets a newline before the next append.
@@ -624,7 +634,7 @@ is sent anywhere, and nothing reads it to decide an order.
 - **Damaged state.** A state file that is not this exact shape reads as `{cursor: null}` with no
   claim, and the next read from `null` rebuilds it. A missing journal (deleted) makes the state
   read the same way: it starts over, and the next reads store and claim again. A state of another
-  version is read as empty and left alone.
+  version, or a `"v": 2` with other fields than those above, is read as empty and left alone.
 - **Damaged journal.** The state is judged against the journal before every append and in every
   `state()`: the journal must still hold `bytes` bytes, they must be whole lines with no
   unreadable line outside `excused`, and their SHA-256 must be `sha256`. When any of this fails
@@ -655,9 +665,9 @@ is sent anywhere, and nothing reads it to decide an order.
   5.6. Not covered: fills no caller read (an account used only by `vth live run` has none); fills
   the venue no longer lists (older than the reaches above, a dnse day nobody read, a binance symbol
   the read does not poll); a venue that rewrites a fill under the same id (the first line stays);
-  a DNSE fill whose time moves to another DNSE day (it is a second fill); a claim that a later read makes
-  after a DNSE read that moved no state: each read is judged by its own page; on DNSE, a fill with the
-  anchor's id from a later day that another reader stored first, while `since` has moved to that day;
+  a DNSE fill whose time moves to another DNSE day (it is a second fill); a day in doubt whose state could
+  not be written, or a read of that day that is stored after the state has moved to a later one; on DNSE, a
+  fill with the anchor's id from a later day that another reader stored first, while `since` has moved to that day;
   two venue accounts that reuse one fill id under one account name; a fill whose line was edited
   into another valid line keeps the edited line (its id is known, so it is not stored again), and
   the claim ends for good as above; a line damaged while a process runs is not stored again by
@@ -1139,6 +1149,7 @@ output.
 | CCR-33-23 | Sections 5.6, 5.7 and 14.9 (#1342): an order without an answer is "result unknown", and `vth connectors orders` looks it up on a proved demo account by reading only: from 90 s to 24 hours after its line, 5 orders in one call, 10 s each. `unknown` of `vt.connectors.orders.v1` also lists an order whose audit row has no answer of the venue. What is found is a `settled` line of the session journal, in its present form, and gives the order its name in `remember_orders`. No key, command or code is new. `submit`, `cancel`, `settle`, the send journal, the audit, the caps and the halt file do not change; at most 5 more `GET` look-ups in one call, to the same host, and no contract revision bump. | Spec 33 |
 | CCR-33-24 | Sections 10.1 and 14.9 ([D-154](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1212): a live session on a venue without MARKET orders. `run_live` gets the parameter `order_style`, by default `market`; the session runner passes `limit_at_close` when the connector declares no `MARKET`, and a service that is not in demo-only mode is refused it. The state file gets the key `cancels`; a file without it reads as none. `bar.reason` gets the text `an earlier order is still open`, and `problems[].field` of a rejected intent the value `max_order_value`. `live run`, `submit`, `cancel`, the guard, the caps, the send journal, the demo check and the halt file do not change; no contract revision bump. | Spec 33 |
 | CCR-33-25 | Sections 10.1 and 14.13 (#1308): an assignment on paper or live. `vt.live.run.v1` gains `run_mode`; while the row in force at the bar is on paper `live run` sends nothing, also with `--live`, and `live start` runs as a dry run. The `plan` of the standing request may hold `params.slot`; a request without it reads as before. A session ends at the first bar whose row differs from the one it was started with. `submit`, `cancel`, the guard, the caps, the send journal, the demo check and the halt file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-26 | Section 5.7 (#1330): the state of the fill journal remembers the DNSE day on which a known fill came with other content. It is then `"v": 2` with the field `doubted`, and no read moves `read_through` over that day; the first state of a later day is `"v": 1` without it. A state without the field, the lines, the key of a fill and what an account may claim (`registry.fill_venue`) do not change. An older release reads a `"v": 2` state as empty, claims nothing and leaves it alone. No new request and no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
