@@ -6,7 +6,9 @@ and positions, so the intents are computed against the account that will receive
 simulator's ``max_order_value`` and ``max_orders_per_bar`` limits are the Spec 15 section 7
 checks, not a Python copy. Every ``Simulator.pending()`` intent is then re-checked against the
 connector's normalized instrument constraints (D10) and submitted through
-``ConnectorService.submit``, which owns the live guard, the caps and the audit (D8).
+``ConnectorService.submit``, which owns the live guard, the caps and the audit (D8). The run hands
+its ``max_order_value`` over with each order: the service compares it at the order's own price
+(CAP-R5), and ``live_orders.hand_over`` cuts a MARKET order that is above it (CAP-R6).
 
 This module does not repeat the D8 guard: the halt file, ``live_enabled``, the account caps and
 the daily caps are decided by the service at submit time, and a refused submit is reported in
@@ -31,7 +33,8 @@ a dry run and the decision is stored as one (Spec 40 section 10.6, LIV-R25).
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
 ids and the venue (or the persistent fake) answers ``duplicate: true``. A real run stops sending
-after the first connector error; the error stays in the report and in the audit.
+after the first connector error; the error stays in the report and in the audit. A refusal by the
+run's own cap is a row of ``rejected`` and no error: the other orders go on.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 from vector_trading import _core
+from vector_trading.connectors.caller_limits import CallerLimits
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
@@ -290,6 +294,7 @@ async def run_live(
         )
     if max_orders_per_bar < 1:
         raise ConfigError("--max-orders-per-bar must be at least 1.")
+    most = Decimal(str(max_order_value))
     now = utc_now() if clock is None else clock()
     reference = AccountRef.parse(target)
     view = service.get_account(reference.key)
@@ -414,7 +419,6 @@ async def run_live(
             note=str(intent.get("reason", "")),
         )
         if at_close:
-            most = Decimal(str(max_order_value))
             request, problems = live_orders.at_the_close(request, price, constraints[symbol], most)
         else:
             problems = [
@@ -432,9 +436,10 @@ async def run_live(
     if not dry_run and (plan.paper or _on_paper(settings, reference.key, signal.bar_end, plan)):
         dry_run, plan = True, replace(plan, choice=Choice(PAPER, plan.symbols))
     for request, price in accepted:
+        rules = constraints[request.symbol]
         try:
-            outcome = await service.submit(
-                reference.key, request, dry_run=dry_run, reference_price=price
+            handed = await live_orders.hand_over(
+                service, reference.key, request, price, rules, CallerLimits(most), dry_run
             )
         except ConnectorError as error:
             errors.append(
@@ -448,9 +453,15 @@ async def run_live(
             if not dry_run:
                 break
             continue
-        row = request.to_dict()
+        if (outcome := handed.outcome) is None:
+            row = next(i for i in intents if i["client_order_id"] == request.client_order_id)
+            rejected.append({**row, "status": "rejected", "problems": handed.problems})
+            continue
+        row = handed.request.to_dict()
         row["reference_price"] = str(price)
+        row["trusted_price"] = outcome["risk"].get("price")
         row["order_value"] = outcome["risk"].get("order_value")
+        row["reduced"] = handed.reduced
         row["checks"] = outcome["risk"]["checks"]
         if dry_run:
             row.update(

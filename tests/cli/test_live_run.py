@@ -4,13 +4,16 @@ import json
 import os
 import shutil
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
+from vector_trading.connectors import fake
+from vector_trading.services import data as data_service
 from vector_trading.services import live as live_service
 from vector_trading.services import paper
 from vector_trading.services.settings import load_settings
@@ -249,9 +252,10 @@ def test_the_account_cap_uses_the_touch_not_the_decision_close(ready: Pbt, home:
     """The sample close is ~139; the fake's BTCUSDT touch is 30999.95 / 31000.05.
 
     The run sizes and passes the close, but the service values the order at the touch, so the
-    BTCUSDT sell of 0.5 is worth 15499.975, above the account cap of 1000, and is not sent.
+    BTCUSDT sell of 0.5 is worth 15499.975, above the account cap of 500, and is not sent. That cap
+    is the smaller one: a refusal by it stops the run, and no order is cut.
     """
-    add_account(ready, enable=True)
+    add_account(ready, enable=True, cap="500")
     run = refused_run(live(ready, "--max-order-value", "1000", send=True), 1)
     intent = next(row for row in run["intents"] if row["symbol"] == "BTCUSDT")
     assert Decimal(intent["reference_price"]) < Decimal("1000")
@@ -264,6 +268,8 @@ def test_the_account_cap_uses_the_touch_not_the_decision_close(ready: Pbt, home:
     error = next(row for row in run["errors"] if row["client_order_id"] == btc["client_order_id"])
     assert error["details"]["guard"] == "order_value"
     assert "15499.975" in error["message"]
+    assert error["details"]["problems"][0]["of"] == "account"
+    assert all("status" not in row for row in run["rejected"])  # refused before the hand-over
     assert all(order["symbol"] != "BTCUSDT" for order in fake_orders(home)["orders"].values())
 
 
@@ -287,6 +293,104 @@ def test_the_reference_price_comes_from_the_requested_bar(ready: Pbt, home: Path
     assert data["intents"]
     for row in data["intents"]:
         assert Decimal(row["reference_price"]) == Decimal(str(expected.closes[row["symbol"]]))
+
+
+def told(run: dict[str, Any]) -> list[tuple[str, str, str, str, Any]]:
+    """What a run says of each order: the same words in a dry run and in a real one."""
+    return [
+        (row["symbol"], row["qty"], row["order_value"], row["trusted_price"], row["reduced"])
+        for row in run["orders"]
+    ]
+
+
+def ten_thousand(home: Path, monkeypatch: pytest.MonkeyPatch, bid: str) -> None:
+    """A dataset ``feed`` of BTCUSDT that closes at 10,000.00, an alpha that sells, and this bid."""
+    (home / "alphas" / "seller.py").write_text(
+        "from vector_trading import register_alpha\n\n\n"
+        '@register_alpha(name="seller", description="Sells", lookback=1)\n'
+        "def seller(df):\n"
+        '    return (df["close"] > 0) * 0.01\n',
+        encoding="utf-8",
+    )
+    ends = [NOW - timedelta(hours=1 + n) for n in range(3, -1, -1)]
+    names = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
+    rows = [(end, "BTCUSDT", 1e4, 1e4, 1e4, 1e4, 10.0) for end in ends]
+    frame = pl.DataFrame(rows, schema=names, orient="row")
+    frame = frame.with_columns(pl.col("datetime").cast(pl.Datetime("ns", "UTC")))
+    data_dir = load_settings({"VT_HOME": str(home)}).ensure().data_dir
+    data_service.write_parquet_atomic(frame, data_dir / "feed.parquet")
+    marks = {"BTCUSDT": Decimal(bid) + Decimal("0.05"), "ETHUSDT": Decimal("2000")}
+    monkeypatch.setattr(fake, "_MARK_PRICES", marks)
+
+
+@pytest.mark.parametrize("send", [False, True], ids=["dry", "live"])
+def test_the_max_order_value_of_a_run_holds_at_the_price_of_the_venue(
+    ready: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, send: bool
+) -> None:
+    """SELL MARKET 0.001 with a close of 10,000.00 and ``--max-order-value 10``. At the bid 9,990.00 it
+    is worth 10.00 and goes out. At 10,010.00 it is worth 10.01, and the step of the fake is the whole
+    order, so nothing fits: the row names the cap that refused, and that is no error."""
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    options = ("--alpha", "seller", "--dataset", "feed", "--max-order-value", "10")
+    ten_thousand(home, monkeypatch, "10010.00")
+    run = data_of(live(ready, *options, send=send))
+    assert (run["orders"], run["errors"]) == ([], [])
+    (row,) = run["rejected"]
+    assert (row["symbol"], row["delta_qty"], row["status"]) == ("BTCUSDT", -0.001, "rejected")
+    first = row["problems"][0]
+    assert {key: first[key] for key in ("field", "of", "price", "value")} == {
+        "field": "max_order_value",
+        "of": "run",
+        "price": "10010.00",
+        "value": "10.01000",
+    }
+    assert fake_orders(home)["orders"] == {}
+    ten_thousand(home, monkeypatch, "9990.00")
+    run = data_of(live(ready, *options, send=send))
+    assert (run["rejected"], run["errors"]) == ([], [])
+    (row,) = run["orders"]
+    assert (row["qty"], Decimal(row["order_value"]), row["reduced"]) == ("0.001", 10, None)
+    assert Decimal(row["trusted_price"]) == 10_000
+    assert len(fake_orders(home)["orders"]) == send
+
+
+def test_a_run_cuts_an_order_above_its_cap_the_same_dry_and_live(ready: Pbt, home: Path) -> None:
+    """BTCUSDT at the bid 30999.95 with a step of 0.001: three steps are worth 92.99985."""
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    dry = data_of(live(ready, "--max-order-value", "100"))
+    real = data_of(live(ready, "--max-order-value", "100", send=True))
+    assert told(dry) == told(real)
+    btc = next(row for row in real["orders"] if row["symbol"] == "BTCUSDT")
+    assert (btc["qty"], btc["order_value"], btc["trusted_price"]) == (
+        "0.003",
+        "92.99985",
+        "30999.95",
+    )
+    asked = next(row for row in real["intents"] if row["symbol"] == "BTCUSDT")["delta_qty"]
+    assert btc["reduced"] == {
+        "code": "ORDER_REDUCED",
+        "asked_qty": str(abs(asked)),
+        "trusted_price": "30999.95",
+    }
+    assert all(Decimal(row["order_value"]) <= 100 for row in real["orders"])
+    assert dry["rejected"] == real["rejected"] and real["errors"] == []
+    book = fake_orders(home)["orders"]
+    assert {(row["client_order_id"], row["qty"]) for row in real["orders"]} == {
+        (key, order["qty"]) for key, order in book.items()
+    }
+    rows = [row for row in audit_rows(home) if row["client_order_id"] == btc["client_order_id"]]
+    assert [(row["dry_run"], row["sent"]) for row in rows] == [
+        (True, False), (True, False), (False, False), (False, True),
+    ]  # fmt: skip
+
+
+def test_a_second_run_with_a_cut_order_sends_nothing_more(ready: Pbt, home: Path) -> None:
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    first = data_of(live(ready, "--max-order-value", "100", send=True))
+    second = data_of(live(ready, "--max-order-value", "100", send=True))
+    assert told(first) == told(second)
+    assert second["orders"] and all(row["duplicate"] is True for row in second["orders"])
+    assert set(fake_orders(home)["orders"]) == {row["client_order_id"] for row in first["orders"]}
 
 
 # -- parity with the signal path ------------------------------------------------------------------

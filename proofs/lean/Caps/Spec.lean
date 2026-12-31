@@ -97,4 +97,40 @@ def VAL_R1 : Rule Case where
       submit c = .refused .inverted ∨ submit c = .refused .stale) ∧
     (NoData c ∧ c.type = .market ↔ submit c = .refused .noMarketData)
 
+/-- The order as it is at the second try: the quantity `q`, and the touch of that moment. -/
+def Later (r : RunCase) (q : Int) : Case := { r.order with qty := q, touch := r.next }
+
+/-- `q` is the largest whole number of `step` that is worth at most `own` at the price `p`. -/
+def Largest (own p step q : Int) : Prop := (∃ k, q = k * step) ∧ q * p ≤ own ∧ own < (q + step) * p
+
+/-- CAP-R5: an order of a run is sent only when its quantity times the trusted price of that moment is within the cap of the
+run and the cap of the account. Only a MARKET order changes its quantity. The smaller cap is the one that refuses, the one of
+the run when both are equal, and it refuses nothing else: an order inside both is sent as it is. -/
+def CAP_R5 : Rule RunCase where
+  applies r := 0 < r.step
+  holds r :=
+    (∀ q v, handOver r = .sent q v → v ≤ r.own ∧ v ≤ r.order.maxOrder ∧
+      ((q = r.order.qty ∧ ∃ p, Trusted r.order p ∧ v = q * p) ∨
+       (r.order.type = .market ∧ q ≠ r.order.qty ∧ ∃ p, Trusted (Later r q) p ∧ v = q * p))) ∧
+    (handOver r = .rejected → r.own ≤ r.order.maxOrder ∧ ∃ p, Trusted r.order p ∧ r.own < r.order.qty * p) ∧
+    (handOver r = .refused .orderValue →
+      r.order.maxOrder < r.own ∧ ∃ p, Trusted r.order p ∧ r.order.maxOrder < r.order.qty * p) ∧
+    (∀ p total n, Inside r.order p total n → r.order.qty * p ≤ r.own →
+      handOver r = .sent r.order.qty (r.order.qty * p))
+
+/-- CAP-R6: a MARKET order above the cap of the run is sent with the largest whole number of steps that this cap allows at the
+price it was refused at, or not at all. When nothing but the cap of the run refuses the order, and the smaller one is inside
+every limit at the price of its own try, that one is sent. It is rejected only when no step fits, or when it is above the cap
+at the price of the second try. -/
+def CAP_R6 : Rule RunCase where
+  applies r := r.order.type = .market ∧ 0 < r.own ∧ 0 < r.step ∧ r.own ≤ r.order.maxOrder ∧
+    ∃ p, Trusted r.order p ∧ r.own < r.order.qty * p
+  holds r := ∀ p, Trusted r.order p → r.own < r.order.qty * p →
+    (∀ q v, handOver r = .sent q v → 0 < q ∧ q < r.order.qty ∧ Largest r.own p r.step q) ∧
+    (∀ q p' total total' n n', 0 < q → Largest r.own p r.step q →
+      Inside { r.order with maxOrder := r.order.qty * p } p total n → Inside (Later r q) p' total' n' →
+      q * p' ≤ r.own → handOver r = .sent q (q * p')) ∧
+    (handOver r = .rejected → r.own < r.step * p ∨
+      ∃ q p', 0 < q ∧ Largest r.own p r.step q ∧ Trusted (Later r q) p' ∧ r.own < q * p')
+
 end Caps

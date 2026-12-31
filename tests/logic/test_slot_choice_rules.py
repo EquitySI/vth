@@ -874,6 +874,9 @@ def old_run(slot: Home, hour: int, named: str | None, dry: bool) -> dict[str, An
     try:
         report = asyncio.run(slot.run(hour, dry_run=dry, strategy=named))
         report.pop("run_mode")  # new, and beside what a run of before said
+        for row in report["orders"]:  # new too (CAP-R6): the price of the check, and no cut here
+            assert Decimal(row.pop("trusted_price")) > 0
+            assert row.pop("reduced") is None
     except ConfigError as error:
         report = [type(error).__name__, str(error)]
     return {"report": report, "sends": slot.sends(), "decisions": slot.decisions()}

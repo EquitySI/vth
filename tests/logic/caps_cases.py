@@ -1,12 +1,17 @@
 """The limits of a live account: shared cases for the model and the real code, one JSON object per line.
 
     python3 -m logic.caps_cases <count> <seed>        draws the cases     (in the folder tests)
+    python3 -m logic.caps_cases run <count> <seed>    draws those of a run with its own cap
     python3 -m logic.caps_cases                       answers them with the real code
 
 One case is one real ``ConnectorService.submit`` over the core's fake venue: the order, the touch the
 venue shows, the clock, the caps of the account and the lines of its send journal. A quantity is a
 whole number of 10^-q, a price of 10^-p, a value and a cap of 10^-(q+p), a time of milliseconds since
 the start of ``DAY``, so the model needs whole numbers only.
+
+A case of the kind ``run_cap`` is one real ``live_orders.hand_over`` on the same account: it has the cap
+of the run (``own``), the ``step`` of the instrument and the touch that the venue shows ``next``, at a
+second try.
 """
 
 from __future__ import annotations
@@ -30,11 +35,22 @@ import httpx
 
 import vector_trading
 from logic.exec_cases import Case, Draws, often
+from vector_trading.connectors.caller_limits import CallerLimits
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import Constraints, Environment, Instrument, Quote
+from vector_trading.connectors.models import (
+    Constraints,
+    Environment,
+    Instrument,
+    OrderAck,
+    OrderRequest,
+    OrderType,
+    Quote,
+    Side,
+)
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.services import live_orders
 
 T = TypeVar("T")
 Answer = dict[str, Any]
@@ -104,8 +120,9 @@ def trusted(case: Case) -> int:
     return max(price for price in (*prices, 0) if price is not None)
 
 
-def draw(rng: Draws) -> Case:
-    """One order on one account, most often with a limit exactly at it or one unit beside it."""
+def draw(rng: Draws, step: int = 1) -> Case:
+    """One order on one account, most often with a limit exactly at it or one unit beside it. The
+    quantity is a whole number of ``step``."""
     side, kind = rng.choice(("BUY", "SELL")), rng.choice(("LIMIT", "MARKET"))
     near, now = _price(rng), rng.choice((0, 1, DAY_MS - 1, rng.randint(0, DAY_MS - 1)))
     limit = reference = None
@@ -123,7 +140,7 @@ def draw(rng: Draws) -> Case:
         "p": rng.choice((0, 2, 6, 12)),
         "side": side,
         "type": kind,
-        "qty": rng.randint(1, rng.choice((3, 1_000, 10**12, 10**24))),
+        "qty": rng.randint(1, rng.choice((3, 1_000, 10**12, 10**24))) * step,
         "limit": limit,
         "reference": reference,
         "touch": _touch(rng, near, now),
@@ -149,6 +166,29 @@ def draw(rng: Draws) -> Case:
         rng.choice(sends)[1] = 10**60 - rng.choice((1, 1 + max(0, value), max(0, value)))
     live, gap = often(rng, 40), often(rng, 12)
     return case | caps | {"sends": sends, "again": again, "live": live, "gap": gap}
+
+
+def draw_run(rng: Draws) -> Case:
+    """One order of a run whose own cap is at its value, at a whole number of steps, or beside one."""
+    step = rng.choice((1, 1, 2, 5, 10, 1_000, 25_000))
+    case = draw(rng, step)
+    if case["qty"] <= 0:
+        case["qty"] = step
+    if case["type"] == "LIMIT" and (case["limit"] is None or case["limit"] <= 0):
+        case["limit"] = 1
+    price = max(1, trusted(case))
+    value = case["qty"] * price
+    steps = rng.randint(0, case["qty"] // step)
+    fits = rng.choice((value, steps * step * price, steps * step * price, step * price))
+    own = max(1, fits + rng.choice((0, 0, 0, 1, -1, rng.randint(0, step * price))))
+    account = rng.choice((own, own + 1, 2 * own, max(own, value), max(own, value) + 1, 10**59))
+    if often(rng, 12):
+        account = max(1, rng.choice((own - 1, own // 2)))
+    later = case["touch"]
+    if often(rng, 50):
+        near = 1 if later is None else max(1, later[1] + rng.choice((0, 1, -1, later[1] // 50)))
+        later = _touch(rng, near, case["now"])
+    return case | {"kind": "run_cap", "max_order": account, "own": own, "step": step, "next": later}
 
 
 # -- the real code ---------------------------------------------------------------------------------
@@ -183,12 +223,16 @@ class Venue(FakeConnector):
         kwargs["root"] = None
         super().__init__(*args, **kwargs)
 
-    def _instrument(self, symbol: str) -> Instrument:
+    @classmethod
+    def instrument_of(cls, symbol: str) -> Instrument:
         """Any whole number of units is an order here, so a cap decides and not the instrument."""
-        step, tick = type(self).unit
+        step, tick = cls.unit
         zero = Decimal(0)
-        quoted = type(self).currency
+        quoted = cls.currency
         return Instrument(symbol, "BTC", quoted, "spot", "spot", tick, step, zero, zero, zero)
+
+    def _instrument(self, symbol: str) -> Instrument:
+        return self.instrument_of(symbol)
 
     async def constraints(self, symbol: str) -> Constraints:
         return Constraints.from_instrument(self._instrument(symbol))
@@ -308,10 +352,10 @@ def order_of(case: Case, order_id: str) -> dict[str, Any]:
     return order
 
 
-def quote_of(case: Case) -> Quote | None:
-    if case["touch"] is None:
+def quote_of(case: Case, name: str = "touch") -> Quote | None:
+    if case[name] is None:
         return None
-    named, bid, ask, at = case["touch"]
+    named, bid, ask, at = case[name]
     one = Decimal(1)
     prices = exact(bid, case["p"]), exact(ask, case["p"])
     return Quote(SYMBOL if named else "ETHUSDT", *prices, one, one, moment(at))
@@ -329,14 +373,28 @@ def lines_of(case: Case, order_id: str) -> str:
     return "".join(lines)
 
 
-def submit(desk: Desk, case: Case) -> Answer:
-    """The answer of the real submit to one case, and what reached the venue."""
+class NextVenue(Venue):
+    """The venue of a run: it shows ``shown``, read after read, and keeps what it is handed."""
+
+    shown: ClassVar[list[Quote | None]] = []
+    handed: ClassVar[list[OrderRequest]] = []
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        return type(self).shown.pop(0) if type(self).shown else type(self).touch
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        type(self).handed.append(order)
+        return await super().submit(order)
+
+
+def prepare(desk: Desk, case: Case) -> tuple[str, str, Path]:
+    """The account as the case has it: its name, the id of the order and the journal."""
     places, target = case["q"] + case["p"], LIVE_TARGET if case["live"] else TARGET
     journal, audit = desk.service.send_journal(target).path, desk.service.audit(target).path
     desk.number += 1  # the fake venue remembers an id it was given
     order_id = f"caps-{desk.number}"
     desk.now, desk.venue.touch = moment(case["now"]), quote_of(case)
-    desk.venue.unit = exact(1, case["q"]), exact(1, case["p"])
+    desk.venue.unit = exact(case.get("step", 1), case["q"]), exact(1, case["p"])
     desk.venue.gap = Gap() if case["gap"] else None
     desk.caps(
         target,
@@ -348,7 +406,13 @@ def submit(desk: Desk, case: Case) -> Answer:
     journal.unlink(missing_ok=True)
     if case["sends"]:
         journal.write_text(lines_of(case, order_id), encoding="utf-8")
-    before = desk.writes(target)
+    return target, order_id, journal
+
+
+def submit(desk: Desk, case: Case) -> Answer:
+    """The answer of the real submit to one case, and what reached the venue."""
+    target, order_id, journal = prepare(desk, case)
+    places, before = case["q"] + case["p"], desk.writes(target)
     try:
         RUN(desk.service.submit(target, order_of(case, order_id), dry_run=False))
     except ConnectorError as error:
@@ -361,10 +425,37 @@ def submit(desk: Desk, case: Case) -> Answer:
     return {"outcome": "sent", "value": int(value)}
 
 
+def run_cap(desk: Desk, case: Case) -> Answer:
+    """The answer of the real hand-over to one case, judged by what the venue was handed."""
+    target, order_id, journal = prepare(desk, case)
+    limit = None if case["limit"] is None else exact(case["limit"], case["p"])
+    side, kind, qty = Side(case["side"]), OrderType(case["type"]), exact(case["qty"], case["q"])
+    order = OrderRequest(order_id, SYMBOL, side, kind, qty, limit)
+    close: Any = None if case["reference"] is None else exact(case["reference"], case["p"])
+    rules = Constraints.from_instrument(desk.venue.instrument_of(SYMBOL))
+    limits = CallerLimits(exact(case["own"], case["q"] + case["p"]))
+    desk.venue.touch = quote_of(case, "next")
+    desk.venue.shown, desk.venue.handed = [quote_of(case)], []
+    try:
+        done = RUN(live_orders.hand_over(desk.service, target, order, close, rules, limits, False))
+    except ConnectorError as error:
+        left = len(desk.venue.handed)
+        return {"outcome": refusal(error) if left == 0 else f"{refusal(error)}, and {left} sent"}
+    if done.outcome is None and not desk.venue.handed:
+        return {"outcome": "rejected"}
+    if len(desk.venue.handed) != 1:
+        return {"outcome": f"{len(desk.venue.handed)} sent"}
+    line = json.loads(journal.read_text("utf-8").splitlines()[-1])
+    value = Decimal(line["order_value"]).scaleb(case["q"] + case["p"], WIDE)
+    qty = int(desk.venue.handed[0].qty.scaleb(case["q"], WIDE))
+    whole = qty == case["qty"]
+    return {"outcome": "sent whole" if whole else "sent cut", "qty": qty, "value": int(value)}
+
+
 @contextmanager
 def answers() -> Iterator[Any]:
     """Answers case after case; the files need not reach the disk, which takes half the time."""
-    desk, fsync = Desk(), os.fsync
+    desk, fsync = Desk(NextVenue), os.fsync
     count = 0
     os.fsync = lambda number: None
 
@@ -373,7 +464,9 @@ def answers() -> Iterator[Any]:
         count += 1
         if count % Desk.ORDERS == 0:
             desk.close()
-            desk = Desk()
+            desk = Desk(NextVenue)
+        if case["kind"] == "run_cap":
+            return run_cap(desk, case)
         return submit(desk, case)
 
     try:
@@ -386,9 +479,10 @@ def answers() -> Iterator[Any]:
 def main(words: list[str]) -> None:
     logging.disable(logging.WARNING)
     if words:
+        one, words = (draw_run, words[1:]) if words[0] == "run" else (draw, words)
         rng = random.Random(int(words[1]))  # noqa: S311 - cases, not secrets
         for _ in range(int(words[0])):
-            sys.stdout.write(json.dumps(draw(rng), separators=(",", ":")) + "\n")
+            sys.stdout.write(json.dumps(one(rng), separators=(",", ":")) + "\n")
         return
     with answers() as answer:
         for line in sys.stdin:

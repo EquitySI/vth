@@ -161,4 +161,60 @@ def submit (c : Case) : Answer :=
           | some why => .refused why
           | none => if c.again then .held else .sent (c.qty * price)
 
+/-! ## An order of a live run: `caller_limits.py`, `live_cut.py` and `live_orders.py` -/
+
+/-- One order that a run hands over with its own cap. `next` is the touch at the second try. The quantity of the order is a
+whole number of `step`: the instrument refuses any other, with or without a cap. -/
+structure RunCase where
+  order : Case
+  own : Int
+  step : Int
+  next : Option Touch
+
+/-- How one try with the cap of the run ends. `over price`: nothing but that cap refused the order. -/
+inductive Tried where
+  | over (price : Int)
+  | ended (answer : Answer)
+  deriving DecidableEq
+
+/-- `sent q v`: the quantity `q` was handed to the venue at the value `v`. `rejected`: the cap of the run, or no whole step
+that fits, is a row of the report and the other orders go on. `refused`: any other guard, which stops the run. -/
+inductive RunAnswer where
+  | sent (qty value : Int)
+  | held
+  | rejected
+  | refused (why : Why)
+  deriving DecidableEq
+
+/-- `service.py:_submit_locked` with `limits`. `caller_limits.py:smaller_cap` picks the cap, the one of the run when both
+are equal. A refusal by it waits in `_Attempt.over` until every other guard has looked at the order. -/
+def tryOnce (c : Case) (own : Int) : Tried :=
+  if own ≤ c.maxOrder then
+    match submit { c with maxOrder := own } with
+    | .refused .orderValue => match trustedPrice c (if asks c then c.touch else none) with
+      | none => .ended (.refused .missing)
+      | some price => match submit { c with maxOrder := c.qty * price } with
+        | .refused why => .ended (.refused why)
+        | _ => .over price
+    | other => .ended other
+  else .ended (submit c)
+
+/-- `live_cut.py:cut_qty`. The result has no more digits than the value of the whole order, so it is exact. -/
+def cut (own price step : Int) : Int := own / (price * step) * step
+
+/-- What a try without another one becomes in the report. -/
+def ends (qty : Int) : Tried → RunAnswer
+  | .over _ => .rejected
+  | .ended (.sent value) => .sent qty value
+  | .ended .held => .held
+  | .ended (.refused why) => .refused why
+
+/-- `live_orders.py:hand_over`. A cut quantity of 0 is below the smallest order of every instrument. -/
+def handOver (r : RunCase) : RunAnswer :=
+  match r.order.type, tryOnce r.order r.own with
+  | .market, .over price =>
+    if cut r.own price r.step ≤ 0 then .rejected
+    else ends (cut r.own price r.step) (tryOnce { r.order with qty := cut r.own price r.step, touch := r.next } r.own)
+  | _, first => ends r.order.qty first
+
 end Caps

@@ -686,6 +686,11 @@ added; a document of an older vth has none of them.
   symbols: list[str], futures: bool}` and `modes: list[{mode: enum(paper,live), available: bool, reason: str?}]`.
 - `vt.live.run.v1`: `run_mode: enum(paper,live)?`.
 
+`vt.live.run.v1` also gained the fields of the run's own cap ([12_live.md](12_live.md) §3):
+`orders[].trusted_price: str?`, `orders[].reduced: {code: "ORDER_REDUCED", asked_qty: str, trusted_price: str}?`,
+and in a row that this cap refused `rejected[].status: "rejected"`. An `ORDER_CONSTRAINT` problem of the field
+`max_order_value` has `of: enum(run,account)`, `price: str` and `value: str`.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

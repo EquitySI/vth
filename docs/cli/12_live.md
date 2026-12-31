@@ -8,8 +8,8 @@ the one-shot live path: no loop, no daemon and no scheduler. To decide every new
 account, start a live session: [15_live_session.md](15_live_session.md). The targets come from the same
 `signal_bar` path as [`vth signal`](06_misc_and_later.md), seeded with the connector account's real
 cash and positions instead of `--cash`. The Rust `Simulator` applies `max_order_value` and
-`max_orders_per_bar`; the connector service applies the live guard, the per-account caps and the
-order audit. The command validates its own arguments and the decision bar's age; it does not repeat
+`max_orders_per_bar`; the connector service applies the live guard, the per-account caps, the
+`--max-order-value` of the run at the order's own price, and the order audit. The command validates its own arguments and the decision bar's age; it does not repeat
 the live guard.
 
 ```text
@@ -37,8 +37,10 @@ vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
    mark.
 6. Submits each accepted intent through `ConnectorService.submit` with `dry_run` set from the flag,
    the decision bar's close as `reference_price` (a floor; the service values the order at the
-   venue touch), and `client_order_id = <connector>-<account>-<bar_epoch>-<symbol>-<n>` (`n` is the
-   1-based pending index).
+   venue touch), the run's `--max-order-value`, and
+   `client_order_id = <connector>-<account>-<bar_epoch>-<symbol>-<n>` (`n` is the 1-based pending
+   index). An order above the run's cap at that price is cut and submitted once more, or it becomes a
+   `rejected` row (section 3).
 7. Writes one `vt.live.run.v1` document.
 
 `--dry-run` is the default; `--live` is the only way to clear it. An account whose version was assigned with
@@ -48,7 +50,8 @@ live guard: `submit` checks the halt file, `live_enabled`, the account's `max_or
 daily caps at send time. A dry run reports a failing guard as `would_submit: false` and the failing
 `checks`, and exits 0; a live run records the first failure in `errors`, sends nothing for it, and
 exits 1 (or 5 when the error is retryable). A run with no intents submits nothing. A real run stops
-sending after the first connector error; the order audit row is already written by the service.
+sending after the first connector error; the order audit row is already written by the service. An
+order that only the run's own `--max-order-value` refuses is no error: the other orders go on.
 
 ## 2. Output (`vt.live.run.v1`)
 
@@ -62,8 +65,8 @@ sending after the first connector error; the order audit row is already written 
 | `limits` | object | `max_order_value`, `max_orders_per_bar` (the Rust limits), `environment`, `live_enabled`, `account_max_order_value`, `max_orders_per_day`, `max_notional_per_day` (the account document, for context). Money caps are strings; the run limits are numbers. |
 | `intents` | array | Every pending intent: `client_order_id`, `symbol`, `delta_qty`, `reason`, `reference_price` (the decision close; `null` when the symbol has no close). |
 | `accepted` | array | The `OrderRequest` documents that passed the local constraint check. |
-| `rejected` | array | An intent plus `problems`: `[{field, message}]`; nothing was sent for it. |
-| `orders` | array | One row per accepted intent that reached the service: the `OrderRequest`, `reference_price` (the decision close), `order_value` (the exact value the service compared with the cap, at its trusted price), `checks` (the service's guard checks), and either `dry_run`, `would_submit`, `problems`, `duplicate: null` or `dry_run: false`, `status`, `venue_order_id`, `warnings`, `duplicate`. |
+| `rejected` | array | An intent plus `problems`: `[{field, message}]`; nothing was sent for it. A row that the run's own cap refused has `status: "rejected"` too, and its problem of the field `max_order_value` has `of` (`run` or `account`: whose cap refused), `price` and `value` (the trusted price and the order value that were compared). |
+| `orders` | array | One row per accepted intent that reached the service: the `OrderRequest`, `reference_price` (the decision close), `trusted_price` (the price the service valued it at), `order_value` (the exact value the service compared with the cap, at that price), `reduced` (`null`, or for a cut order `{code: "ORDER_REDUCED", asked_qty, trusted_price}`: the quantity that was asked for, and the price at which it was above the cap; `qty` is what was handed over), `checks` (the service's guard checks), and either `dry_run`, `would_submit`, `problems`, `duplicate: null` or `dry_run: false`, `status`, `venue_order_id`, `warnings`, `duplicate`. |
 | `errors` | array | A submit that raised: `client_order_id`, `code`, `message`, `details` (the service's secret-free error). |
 | `at` | datetime | The clock reading used for the age check and this report. |
 
@@ -74,16 +77,32 @@ is a normal `vt.error.v1` envelope.
 
 ## 3. The cap, the reference price and the venue touch
 
-The run's own sizing (`--max-order-value`) and the local notional check use the **decision bar's
-close** for each symbol. The same close is passed to `ConnectorService.submit(..., reference_price=...)`
-and recorded as `reference_price` on every intent and order.
+The run's own sizing (`--max-order-value` in the simulator) and the local notional check use the
+**decision bar's close** for each symbol. The same close is passed to
+`ConnectorService.submit(..., reference_price=...)` and recorded as `reference_price` on every intent
+and order.
 
-The account's caps do not use the close. The service values every order itself at the venue touch
+The caps at the send do not use the close alone. The service values every order itself at the venue touch
 (Spec 33 D8): a BUY MARKET at the ask, a SELL MARKET at the bid, and the close only raises that value
-when it is higher. `orders[].order_value` is that value, the exact number the service compared with
-`max_order_value`, and the service's audit row records `risk.price`, `risk.price_source` and
+when it is higher. `orders[].order_value` is that value and `orders[].trusted_price` that price. The
+service compares the value with the **smaller** one of the run's `--max-order-value` and the account's
+`max_order_value`, and again right before the send. A run can only tighten the account's cap. The service's audit row records `risk.price`, `risk.price_source` and
 `risk.quote`. The bundled `fake` quotes `BTCUSDT` at 30999.95 / 31000.05 while the synthetic panel's
-close is near 139, so a 0.5 BTC sell is worth 15499.975 and a 1000 account cap refuses it.
+close is near 139, so a 0.5 BTC sell is worth 15499.975, above a cap of 1000.
+
+What happens to an order above the smaller cap, in a dry run and in a real one:
+
+| The cap that refuses | MARKET order | LIMIT order (a live session on DNSE) |
+|---|---|---|
+| the run's, also when both are equal | It is cut to the largest whole number of steps that fits, and submitted once more with the same id. The row says `reduced`. | `rejected`, not cut |
+| the account's | An error: a real run stops | An error: a real run stops |
+
+With `--max-order-value 1000` and a larger cap of the account, the 0.5 BTC above goes out as 0.032, worth
+991.9984. The cut order is valued at the price of its own moment. When that price has risen so far that the
+run's cap refuses it again, or when the cut quantity is below the smallest order of the venue, the order is
+`rejected`. There is no third try. Nothing is cut either when something else refuses the order as well, such
+as a halt or a cap of the day: that is an error, and a real run stops. An order that was handed to the venue
+is never cut or sent again, whatever the venue answers.
 
 `live run` sends MARKET orders only, on every account. A venue that takes no MARKET orders, such as DNSE's sandbox,
 refuses them; [a live session](15_live_session.md#8-dnse) sends LIMIT orders at the close there.
@@ -101,7 +120,12 @@ and one `<connector>:<account>` name, the connector service hands each id to the
 `status` is the one the venue gave at the first send, so check the venue (`vth connectors orders`,
 `fills`) for the current status. A repeat whose first send has no recorded answer is `ORDER_UNKNOWN`
 and the same id with different content is `ORDER_DUPLICATE`; for both, reconcile at the venue first
-and use a new id only once the venue shows no order for this one. The bundled `fake` keeps its order
+and use a new id only once the venue shows no order for this one.
+
+A second run on the same bar compares and cuts again, at the price of that moment, whether the first run cut the
+order or sent it whole. The same quantity is a repeat (`duplicate: true`). Another quantity is other content
+under the same id: `ORDER_DUPLICATE`, nothing is sent, and the run stops. The order audit holds two rows for a cut order: the
+quantity that was asked for with `sent: false`, and the one that went out. The bundled `fake` keeps its order
 book in `$VT_HOME/connectors/<stem>.fake.json` (the account's stem of Spec 33 section 5.6:
 `fake-main.fake.json` for `fake:main`), so two separate command invocations show the book does not
 grow.
@@ -145,7 +169,8 @@ account exist.
 | A symbol is absent from `instruments()` | That intent is `rejected`; other intents proceed |
 | No positive finite close at the decision bar for the intent's symbol | That intent is `rejected`; the run never uses a venue mark |
 | An intent breaks tick/step/min/max/min-notional | That intent is `rejected` before any network call |
-| The service guard refuses a submit: halt, missing `live_enabled`, no cap, daily cap | Dry run: the failing check is in `checks` and `would_submit` is false, exit 0. Live: the first failure is in `errors`, nothing was sent, exit 1 |
+| The order is above the run's `--max-order-value` at the trusted price, and nothing else refuses it | A MARKET order is cut and goes out (`reduced`); when it cannot, and for a LIMIT order, that intent is `rejected`. Other intents proceed, exit 0 |
+| The service guard refuses a submit: halt, missing `live_enabled`, no cap, the account's `max_order_value` when it is the smaller cap, daily cap | Dry run: the failing check is in `checks` and `would_submit` is false, exit 0. Live: the first failure is in `errors`, nothing was sent, exit 1 |
 | The venue fails a submit | The order is in `errors`; exit 5 when retryable, else 1 |
 
 The account's own constraints can be stricter than the market profile (the bundled `fake` uses
