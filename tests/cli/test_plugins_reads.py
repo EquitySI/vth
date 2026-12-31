@@ -61,12 +61,14 @@ class Vendor:
 
 @pytest.fixture
 def vendor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Vendor:
-    """The sixteen plugins of the starter groups, none of them installed."""
+    """The nineteen plugins of the starter groups, none of them installed: no program of a chat
+    harness is on this computer, so the group ``chat`` offers the three official ones."""
     served = Vendor()
     no_sockets(monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("VT_HOME", str(tmp_path / "vt"))
     monkeypatch.setattr(lookup, "installed", lambda *_a: ())
+    monkeypatch.setattr(plugin_starter, "program_found", lambda _row: False)
     monkeypatch.setattr(
         plugin_starter, "_items",
         lambda wanted: {row.plugin: SimpleNamespace(id=row.plugin) for row in wanted},
@@ -87,13 +89,13 @@ def _starter() -> tuple[int, dict[str, Any], str]:
     return done.exit_code, json.loads(done.stdout), done.stderr
 
 
-def test_sixteen_reads_of_a_second_end_within_six(vendor: Vendor) -> None:
+def test_nineteen_reads_of_a_second_end_within_six(vendor: Vendor) -> None:
     vendor.seconds = 1.0
     began = time.monotonic()
     code, said, _err = _starter()
     took = time.monotonic() - began
     names = [item["plugin"] for item in said["data"]["items"]]
-    assert (code, len(names)) == (0, 16)
+    assert (code, len(names)) == (0, 19)
     assert took < 6.0, f"{took:.1f} s"
     assert vendor.most == side_by_side.READS == 6
     assert sorted(vendor.read) == sorted(names), "each plugin is read once"

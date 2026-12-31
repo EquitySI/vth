@@ -143,6 +143,7 @@ def test_migrate_moves_the_records_and_writes_pins_v2(home: Path) -> None:
         "dataset": {},
         "execution": {},
         "page": {"kimnt93/chart": "1.1.0"},
+        "harness": {},
         "python": {"kimnt93.gone": "2.0.0"},
     }
     assert not (_plugins(home) / "profiles").exists() and not (_plugins(home) / "datasets").exists()

@@ -320,7 +320,7 @@ def check_entry(
 ) -> Checked:
     """Every file rule of one entry (Spec 41 section 17), or the first ``ConfigError``.
 
-    ``kind`` is the entry's kind (one of the five, or a version 1 name). ``files`` maps a path
+    ``kind`` is the entry's kind (one of the six, or a version 1 name). ``files`` maps a path
     inside the entry's folder (``README.md``, ``assets/cover.webp``, ``src/profile.yaml``) to its
     bytes; ``versions`` are the versions the change log must tell of: the one the manifest states,
     or each version folder of an older entry; ``built_in`` marks a profile whose version is a

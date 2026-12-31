@@ -437,7 +437,7 @@ def test_manifest_of_is_not_asked_for_a_version_3_catalog() -> None:
 
 @pytest.mark.parametrize(
     ("schema", "shown"),
-    [("vth.plugin.catalog.v4", "vth.plugin.catalog.v4"), ("x\n\x1b[2J", "x  [2J"), (4, "4")],
+    [("vth.plugin.catalog.v5", "vth.plugin.catalog.v5"), ("x\n\x1b[2J", "x  [2J"), (4, "4")],
 )
 def test_an_unknown_schema_is_refused_first_and_by_name(schema: Any, shown: str) -> None:
     for extra in ({}, {"entries": "x", "later": True}):
@@ -445,5 +445,5 @@ def test_an_unknown_schema_is_refused_first_and_by_name(schema: Any, shown: str)
             parse({"schema": schema, **extra})
         assert str(error.value) == (
             f"catalog: schema {shown} needs a newer vth; "
-            "this one reads vth.plugin.catalog.v1, v2 and v3."
+            "this one reads vth.plugin.catalog.v1, v2, v3 and v4."
         )

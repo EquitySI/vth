@@ -1,6 +1,6 @@
 """``vth plugins catalog``: every item of the plugin catalog next to what is installed, the same
 listing as ``GET /api/v1/plugins/catalog`` (``vt.plugins.catalog.v1``, Spec 41 section 16.1): its
-name, id, kind (one of the five plugin kinds), tier, whether and which version is installed, the
+name, id, kind (one of the plugin kinds), tier, whether and which version is installed, the
 latest version and the hosts it reaches.
 
 It changes nothing. It reads the catalog of the shipped sources through the same local copy as
@@ -27,8 +27,8 @@ Kind = Annotated[
     typer.Option(
         "--kind",
         help=(
-            "profile, connector, dataset, execution, page or all (default); the former js, "
-            "source and python (every package) still work."
+            "profile, connector, dataset, execution, page, harness or all (default); the former "
+            "js, source and python (every package) still work."
         ),
     ),
 ]
@@ -46,6 +46,16 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
         "latest": f"{latest} (update)" if entry["update_available"] else latest,
         "hosts": ", ".join(entry["hosts"]),
     }
+
+
+def left_out_text(count: int) -> str:
+    """The line about the plugins of a kind that this vth does not know; empty when there are
+    none."""
+    if not count:
+        return ""
+    shown = "1 more plugin is" if count == 1 else f"{count} more plugins are"
+    what = "it" if count == 1 else "them"
+    return f"{shown} of a kind that this vth does not know yet: an update of vth would show {what}."
 
 
 def _text(data: dict[str, Any]) -> str:
@@ -66,7 +76,7 @@ def _text(data: dict[str, Any]) -> str:
     pairs: list[tuple[str, Any]] = [("revision", data["revision"]), ("changes", data["changes"])]
     if data["reason"]:
         pairs.append(("as of", f"{data['reason']}, offline"))
-    return render.join(table, render.record(pairs))
+    return render.join(table, left_out_text(data.get("left_out", 0)), render.record(pairs))
 
 
 def add(plugins_app: typer.Typer) -> None:

@@ -45,8 +45,8 @@ __all__ = ["add"]
 
 plugins_app = typer.Typer(
     help=(
-        "Plugins of five kinds (profile, connector, dataset, execution, page): list, install, "
-        "remove."
+        "Plugins of six kinds (profile, connector, dataset, execution, page, harness): "
+        "list, install, remove."
     ),
     no_args_is_help=True,
 )
@@ -60,7 +60,7 @@ NameOpt = Annotated[
     typer.Argument(
         help="The item: its full id owner/name, or a name that one item alone has. It may be left "
         "out with --url https://github.com/... and with a --path that holds a package. With "
-        "--starter: the group (crypto, vietnam, global or execution)."
+        "--starter: the group (crypto, vietnam, global, execution or chat)."
     ),
 ]
 Version = Annotated[
@@ -142,7 +142,7 @@ Yes = Annotated[
     typer.Option("--yes", help="Remove without a prompt, also when something uses the plugin."),
 ]
 Starter = Annotated[
-    bool, typer.Option("--starter", help="Install a starter group, or all four without a name.")
+    bool, typer.Option("--starter", help="Install a starter group, or all five without a name.")
 ]
 Missing = Annotated[
     bool, typer.Option("--missing", help="Install the plugins this home uses and does not have.")
@@ -361,7 +361,8 @@ def add(app: typer.Typer) -> None:
     def plugins_remove(env: Env, name: Name, yes: Yes = False) -> Result:
         """Remove what is installed under a name (terminal only): a package, a JS plugin, or a
         profile or dataset vth installed from the catalog; it reads no catalog. It names what uses
-        the plugin (accounts, datasets, profiles, alphas, strategies, bots, schedules) and asks."""
+        the plugin (accounts, datasets, profiles, alphas, strategies, bots, schedules, chats) and
+        asks."""
         _typed_on_terminal("remove", name)
         return _change(_remove_asking(env, name, yes))
 

@@ -208,9 +208,11 @@ def test_the_groups_of_the_check_are_the_contracts_groups() -> None:
         contracts.CONNECTOR_GROUP: "connector",
         contracts.EXECUTION_GROUP: "execution",
         contracts.SOURCE_GROUP: "dataset",
+        contracts.HARNESS_GROUP: "harness",
     }
     assert plugin_check.GROUP_KIND == contracts.KIND_OF_GROUP
-    assert {plugin_check.MANIFEST_KIND[k]: contracts.GROUP_OF_KIND[k] for k in contracts.KINDS} == {
+    packages = (*contracts.KINDS, "harness")
+    assert {plugin_check.MANIFEST_KIND[k]: contracts.GROUP_OF_KIND[k] for k in packages} == {
         kind: group for group, kind in plugin_check.GROUP_KIND.items()
     }
 

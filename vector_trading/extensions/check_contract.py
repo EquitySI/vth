@@ -1,10 +1,10 @@
-"""The contract step of the community checker (``check.py``, step 4): the entry's code runs on
-its own fixtures, offline. A package's entry points are imported and checked (a source loads its
-fixture request through a transport that serves only ``tests/fixtures/check.json``, and replays
-its recorded stream through ``append_bars``, ``check_stream``), a profile
-builds a trading calendar in the core, a dataset's requests are planned by the core's sources
-over a transport that refuses every request, and a plugin's code is read for its
-``vth.ui.setStatus`` calls (nothing of it runs here; the community repository's mock host runs
+"""The contract step of the community checker (``check.py``, step 4): the entry's code runs on its
+own fixtures, offline (a chat harness: ``check_harness.py``). A package's entry points are imported
+and checked (a source loads its fixture request through a transport that serves only
+``tests/fixtures/check.json``, and replays its recorded stream through ``append_bars``,
+``check_stream``), a profile builds a trading calendar in the core, a dataset's requests are planned
+by the core's sources over a transport that refuses every request, and a plugin's code is read for
+its ``vth.ui.setStatus`` calls (nothing of it runs here; the community repository's mock host runs
 it). This imports and runs the author's code in this process: ``--static`` skips it."""
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import httpx
 
+from vector_trading.extensions import check_harness
 from vector_trading.extensions.check_stream import poll_problems, replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest
@@ -381,6 +382,8 @@ def _run_plugin(subject: Subject) -> list[Finding]:
 def step_contract(subject: Subject) -> list[Finding]:
     if not subject.manifest_ok or not subject.syntax_ok:
         return []
+    if subject.type == "harness":
+        return check_harness.contract_findings(subject)
     if subject.type in PACKAGE_FORMS:
         return _run_package(subject)
     if subject.type == "profile":

@@ -14,7 +14,7 @@ import re
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -34,6 +34,7 @@ __all__ = [
     "models_text",
     "own_folder",
     "parse_settings",
+    "program_named",
     "program_there",
     "read_settings",
 ]
@@ -66,11 +67,16 @@ def _windows(home: Path, name: str) -> list[Path]:
 def candidates(harness: type[ChatHarness]) -> list[Path]:
     """The files that may be the program: on ``PATH``, in the places the class names, then in the
     folders the installers of such programs use."""
+    return _files(harness.programs, harness.places)
+
+
+def _files(programs: Iterable[str], places: Iterable[str] = ()) -> list[Path]:
     home = Path.home()
-    found = [Path(path) for name in harness.programs if (path := shutil.which(name))]
-    for place in harness.places:
+    names = tuple(programs)
+    found = [Path(path) for name in names if (path := shutil.which(name))]
+    for place in places:
         found.append(home / place[2:] if place.startswith("~/") else Path(place))
-    for name in harness.programs:
+    for name in names:
         found += [
             home / ".local" / "bin" / name,
             home / ".cargo" / "bin" / name,
@@ -90,6 +96,12 @@ def _runs(path: Path) -> bool:
 def program_there(harness: type[ChatHarness]) -> bool:
     """Whether a file with the name of the program is on this computer. Nothing is started."""
     return any(_runs(path) for path in candidates(harness))
+
+
+def program_named(names: Iterable[str]) -> bool:
+    """Whether one of these programs is on this computer: on ``PATH`` or in a folder its installer
+    uses. For a plugin that is not installed, so no class names its places. Nothing is started."""
+    return any(_runs(path) for path in _files(names))
 
 
 def _version(harness: ChatHarness, path: Path) -> str | None:

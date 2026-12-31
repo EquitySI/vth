@@ -350,7 +350,7 @@ COMMANDS: dict[str, Entry] = {
     ),
     "plugins": Entry(
         modules=("plugins",),
-        help="Plugins of five kinds (profile, connector, dataset, execution, page): list, install, remove.",  # noqa: E501
+        help="Plugins of six kinds (profile, connector, dataset, execution, page, harness): list, install, remove.",  # noqa: E501
         short_help=None,
         hidden=False,
         deprecated=False,

@@ -30,6 +30,7 @@ FIXTURE_ENTRY: Final = {
     "plugin": "page/kimnt93/demo",
     "profile": "profile/kimnt93/demo",
     "dataset": "dataset/kimnt93/demo",
+    "harness": "harness/kimnt93/demo",
 }
 
 

@@ -5,9 +5,9 @@
 the images of an entry are the parser's rules) plus the folder that holds each item's files. When
 the catalog parser changes, this is the one function that changes.
 
-It reads a document of version 1, 2 or 3, no disk and no network. An entry of version 2 or 3 has a
-``README.md`` (``Listing.readme``). In a version 3 catalog the listed images are files of the
-release of ``latest``, so each carries that commit. The folder of a page version is not
+It reads a document of version 1 to 4, no disk and no network. An entry of version 2 or later has a
+``README.md`` (``Listing.readme``). In a catalog of version 3 or 4 the listed images are
+files of the release of ``latest``, so each carries that commit. The folder of a page version is not
 opened here (a source reads one file, the index): ``stage`` reads the folder at install and the
 install is refused when its manifest is not the version, or the ``runtime``, the catalog lists; the
 CI of the repository checks every folder. A page line's ``runtime`` is ``iframe`` or ``worker``
@@ -23,7 +23,7 @@ from pathlib import PurePosixPath
 
 from vector_trading.extensions.catalog import (
     CATALOG_SCHEMA,
-    CATALOG_SCHEMA_V3,
+    RELEASE_SCHEMAS,
     CatalogEntry,
     parse_catalog,
 )
@@ -38,12 +38,14 @@ __all__ = ["CATALOG_PATH", "Index", "read_index"]
 @dataclass(frozen=True)
 class Index:
     """A parsed document: the ``revision`` (a whole number) and ``generated_at`` it states
-    (``None`` when it states none), its items and its ``schema``."""
+    (``None`` when it states none), its items, its ``schema`` and how many lines were ``left_out``
+    because this vth does not know their kind."""
 
     revision: int | None
     generated_at: str | None
     entries: tuple[Listing, ...]
     schema: str = CATALOG_SCHEMA
+    left_out: int = 0
 
 
 def _runtimes(text: str) -> dict[str, str]:
@@ -100,7 +102,7 @@ def _manifest_of(text: str) -> Callable[[str], str | None]:
 
 def _base(entry: CatalogEntry, *, by_kind: bool) -> str:
     """The folder that holds an item's files: above its version folders (or its ``src/``) for
-    plain files, the package's own folder (version 2 and 3: its entry folder) for a package.
+    plain files, the package's own folder (from version 2 on: its entry folder) for a package.
     ``by_kind`` says that the first folder is the kind."""
     if entry.kind not in COPY_KINDS:
         return str(entry.folder)
@@ -127,10 +129,10 @@ def read_index(text: str, *, source_id: str, revision: str) -> Index:
         text, source_id=source_id, revision=revision, manifest_of=_manifest_of(text)
     )
     entries: list[Listing] = []
-    v3 = catalog.schema == CATALOG_SCHEMA_V3
+    by_release = catalog.schema in RELEASE_SCHEMAS
     for entry in catalog.plugins:
         shown = entry.listing
-        commit = entry.version(entry.latest).commit if v3 else None
+        commit = entry.version(entry.latest).commit if by_release else None
         entries.append(
             Listing(
                 entry.id,
@@ -141,4 +143,6 @@ def read_index(text: str, *, source_id: str, revision: str) -> Index:
                 readme=catalog.schema != CATALOG_SCHEMA,
             )
         )
-    return Index(catalog.serial, catalog.generated_at, tuple(entries), catalog.schema)
+    return Index(
+        catalog.serial, catalog.generated_at, tuple(entries), catalog.schema, catalog.left_out
+    )

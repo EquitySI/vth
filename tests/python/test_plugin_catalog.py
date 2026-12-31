@@ -246,7 +246,7 @@ def test_latest_must_be_listed() -> None:
         (
             lambda d: d.update(schema="vth.plugin.catalog.v9"),
             r"schema vth\.plugin\.catalog\.v9 needs a newer vth; "
-            r"this one reads vth\.plugin\.catalog\.v1, v2 and v3\.$",
+            r"this one reads vth\.plugin\.catalog\.v1, v2, v3 and v4\.$",
         ),
         (lambda d: d.pop("schema"), "missing schema"),
         (lambda d: d.pop("plugins"), "missing plugins"),
@@ -1067,7 +1067,7 @@ def kinds_refused(row: dict[str, Any], match: str) -> None:
         kinds_parse(row)
 
 
-def test_the_catalog_kinds_are_the_six_of_the_plan_and_bot_template_is_reserved() -> None:
+def test_the_catalog_kinds_are_those_of_the_plan_and_two_are_reserved() -> None:
     assert contracts.CATALOG_KINDS == (
         "js",
         "source",
@@ -1075,8 +1075,10 @@ def test_the_catalog_kinds_are_the_six_of_the_plan_and_bot_template_is_reserved(
         "connector",
         "profile",
         "dataset",
+        "harness",
     )
-    assert contracts.RESERVED_KINDS == ("bot-template",)
+    assert contracts.CATALOG_KINDS[:6] == contracts.V1_KINDS
+    assert contracts.RESERVED_KINDS == ("bot-template", "execution-profile")
     assert contracts.COPY_KINDS == ("js", "profile", "dataset")
     assert contracts.KINDS == (
         "source",
@@ -1092,7 +1094,8 @@ def test_the_catalog_kinds_are_the_six_of_the_plan_and_bot_template_is_reserved(
         "connector": "broker",
     }
     assert list(contracts.CATALOG_KIND_LABELS.values()) == [
-        "Page", "Dataset", "Execution", "Connector", "Profile", "Dataset",
+        "Page", "Dataset", "Execution algorithm", "Connector", "Market profile", "Dataset",
+        "Chat harness",
     ]  # fmt: skip  # each v1 kind shows the label of its plugin kind
 
 
@@ -1100,7 +1103,7 @@ def test_a_profile_and_a_dataset_entry_are_read() -> None:
     catalog = kinds_parse(copy_row("profile"), copy_row("dataset", name="vn30-1d", owner=OFFICIAL))
     profile, dataset = catalog.plugins
     assert (profile.kind, profile.id, profile.display, profile.label) == (
-        "profile", "kimnt93/thing", "kimnt93/thing", "Profile",
+        "profile", "kimnt93/thing", "kimnt93/thing", "Market profile",
     )  # fmt: skip
     assert profile.versions[0].folder == "profiles/kimnt93/thing/1.0.0"
     assert (dataset.id, dataset.label, dataset.tier) == (
@@ -1895,9 +1898,9 @@ def test_a_version_2_catalog_of_the_five_kinds_is_read() -> None:
         ("kimnt93/dnse-chart", "page", "js", "dnse-chart", "page/kimnt93/dnse-chart/1.0.0", None),
     ]  # fmt: skip
     assert [e.package for e in catalog.plugins] == [False, True, False, True, True, False]
-    assert {e.plugin_kind for e in catalog.plugins} == set(contracts.PLUGIN_KINDS)
+    assert {e.plugin_kind for e in catalog.plugins} == set(contracts.KINDS_OF_CATALOG_V3)
     assert [e.label for e in catalog.plugins] == [
-        "Profile", "Connector", "Dataset", "Dataset", "Execution", "Page",
+        "Market profile", "Connector", "Dataset", "Dataset", "Execution algorithm", "Page",
     ]  # fmt: skip
     assert catalog.plugins[4].folder == "execution/equitysi/exec", "the entry's own folder"
 

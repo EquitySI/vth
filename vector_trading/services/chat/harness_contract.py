@@ -46,6 +46,7 @@ __all__ = [
     "agent_of",
     "contract_problems",
     "is_harness_name",
+    "is_program_name",
     "names_secret",
     "settings_problems",
     "variable_problem",
@@ -371,6 +372,11 @@ _KEPT_VARIABLES = frozenset({"PATH", "HOME"})
 _LINE_MAX = 200
 
 
+def is_program_name(value: object) -> bool:
+    """Whether ``value`` is a plain file name that a program may have."""
+    return isinstance(value, str) and _PROGRAM.fullmatch(value) is not None
+
+
 def variable_problem(name: object) -> str | None:
     """Why a plugin may not set the variable ``name``, or ``None``."""
     if not isinstance(name, str) or _VARIABLE.fullmatch(name) is None:
@@ -446,7 +452,7 @@ def _identity(cls: Any) -> Iterator[str]:
 
 def _finding(cls: Any) -> Iterator[str]:
     programs = getattr(cls, "programs", None)
-    if not _all(programs, lambda name: isinstance(name, str) and _PROGRAM.fullmatch(name), 1, 8):
+    if not _all(programs, is_program_name, 1, 8):
         yield "programs must be 1 to 8 plain file names"
     if not _all(cls.places, _place, 0, 16):
         yield "places must be files below '~/' or '/opt/'"

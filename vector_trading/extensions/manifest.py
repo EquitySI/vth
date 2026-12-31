@@ -22,6 +22,7 @@ from vector_trading.extensions.contracts import (
     PluginKind,
     supported_revisions,
 )
+from vector_trading.extensions.harness_manifest import HarnessManifest, parse_harness_table
 from vector_trading.services.sources.base import MODES
 
 __all__ = [
@@ -83,8 +84,11 @@ _HTTPS_ORIGIN = re.compile(r"https://[a-z0-9.:-]+")
 _PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
 _TOOL_KEYS = frozenset(
-    {"kind", "contract_revision", "hosts", "origins", "sends", "credentials", "adjusted", "modes"}
-)
+    {
+        "kind", "contract_revision", "hosts", "origins", "sends", "credentials", "adjusted",
+        "modes", "harness",
+    }
+)  # fmt: skip
 #: Keys of the compiled-code packages this core no longer installs: refused by name.
 _NATIVE_KEYS = ("native", "languages")
 _JS_KEYS = frozenset(
@@ -135,12 +139,12 @@ def _strings(where: str, value: Any, key: str, pattern: re.Pattern[str]) -> tupl
 class PackageManifest:
     """``[tool.vth]`` of a Python package: what the package is and what it may reach.
 
-    ``kind`` is ``connector``, ``dataset`` or ``execution`` (a package that still writes the
-    former ``source`` reads as ``dataset``); ``group`` is its entry-point group. ``hosts`` is a
-    declaration the person reviews, not a wall (Spec 41 section 5.2). ``origins`` are the addresses
-    a dataset sends in an ``Origin`` header and never contacts. ``adjusted`` and ``modes`` are
-    ``None`` when a dataset does not declare them; ``to_dict`` writes these three only when
-    declared."""
+    ``kind`` is ``connector``, ``dataset``, ``execution`` or ``harness`` (a package that still
+    writes the former ``source`` reads as ``dataset``); ``group`` is its entry-point group.
+    ``hosts`` is a declaration the person reviews, not a wall (Spec 41 section 5.2). ``origins`` are
+    the addresses a dataset sends in an ``Origin`` header and never contacts. ``adjusted`` and
+    ``modes`` are ``None`` when a dataset does not declare them; ``harness`` is
+    ``[tool.vth.harness]``, for a harness only. ``to_dict`` writes these four only when declared."""
 
     kind: PluginKind
     contract_revision: int
@@ -150,6 +154,7 @@ class PackageManifest:
     adjusted: bool | None = None
     modes: tuple[str, ...] | None = None
     origins: tuple[str, ...] = ()
+    harness: HarnessManifest | None = None
 
     @property
     def group(self) -> str:
@@ -170,7 +175,18 @@ class PackageManifest:
             out["modes"] = list(self.modes)
         if self.origins:
             out["origins"] = list(self.origins)
+        if self.harness is not None:
+            out["harness"] = self.harness.to_dict()
         return out
+
+
+def _harness(where: str, table: dict[str, Any], kind: PluginKind) -> HarnessManifest | None:
+    """``[tool.vth.harness]`` of a harness package, which must have one."""
+    if kind == "harness":
+        return parse_harness_table(table.get("harness"))
+    if "harness" in table:
+        raise _reject(where, "harness is a table of a harness package only.")
+    return None
 
 
 def _modes(where: str, table: dict[str, Any], kind: PluginKind) -> tuple[str, ...] | None:
@@ -200,7 +216,7 @@ def _origins(where: str, table: dict[str, Any], kind: PluginKind) -> tuple[str, 
 
 def _package_kind(where: str, kind: Any) -> PluginKind:
     """The kind of ``[tool.vth] kind``: one of the package kinds, or ``source`` read as
-    ``dataset`` so that a package released before the five kinds still installs."""
+    ``dataset`` so that a package released before the kinds of today still installs."""
     if kind == "source":
         return "dataset"
     if kind not in PACKAGE_PLUGIN_KINDS:
@@ -214,12 +230,14 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
     """The ``[tool.vth]`` table of a ``pyproject.toml`` text.
 
     Rules (Spec 41 section 5.1): unknown keys are refused, and ``native`` and ``languages`` by
-    name (a package is Python only); ``kind`` is ``connector``, ``dataset`` or ``execution``
-    (``source`` reads as ``dataset``); ``contract_revision`` is an integer this core supports for
-    that kind; ``hosts`` are lower-case host names (``dataset`` and ``connector`` name at least
-    one, ``execution`` none); ``sends`` is one line saying what data leaves (required for
-    ``dataset`` and ``connector``); ``credentials`` are upper-case field names (``execution`` has
-    none); ``modes`` (a ``dataset`` only, optional) holds ``offline`` and may hold ``realtime``;
+    name (a package is Python only); ``kind`` is ``connector``, ``dataset``, ``execution`` or
+    ``harness`` (``source`` reads as ``dataset``); ``contract_revision`` is an integer this core
+    supports for that kind; ``hosts`` are lower-case host names (``dataset`` and ``connector`` name
+    at least one, ``execution`` and ``harness`` none); ``sends`` is one line saying what data leaves
+    (required for all but ``execution``); ``credentials`` are upper-case field names
+    (``execution`` and ``harness`` have none); ``harness`` is the table of a ``harness`` and of no
+    other kind (``harness_manifest``); ``modes`` (a ``dataset`` only, optional) holds
+    ``offline`` and may hold ``realtime``;
     ``origins`` (a ``dataset`` only, optional) are ``https`` addresses without a path."""
     where = "pyproject.toml [tool.vth]"
     try:
@@ -267,14 +285,26 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
             raise _reject(where, "an execution package takes no credentials.")
         sends = _text(where, table.get("sends", "Nothing."), "sends", limit=_MAX_SENDS)
     else:
-        if not hosts:
+        if kind == "harness":
+            if hosts:
+                raise _reject(
+                    where,
+                    "a harness package opens no connection of its own: hosts must be empty; say "
+                    "in sends what the program sends, and to whom.",
+                )
+            if credentials:
+                raise _reject(where, "a harness package takes no credentials.")
+        elif not hosts:
             raise _reject(where, f"a {kind} package names at least one host in hosts.")
         if "sends" not in table:
             raise _reject(where, "sends is required: one sentence saying what data leaves.")
         sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
     modes = _modes(where, table, kind)
     origins = _origins(where, table, kind)
-    return PackageManifest(kind, revision, hosts, sends, credentials, adjusted, modes, origins)
+    harness = _harness(where, table, kind)
+    return PackageManifest(
+        kind, revision, hosts, sends, credentials, adjusted, modes, origins, harness
+    )
 
 
 def ships_manifest(pyproject: str) -> bool:

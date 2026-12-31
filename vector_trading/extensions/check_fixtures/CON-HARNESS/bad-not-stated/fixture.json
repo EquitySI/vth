@@ -1,0 +1,6 @@
+{
+  "type": "harness",
+  "files": {
+    "pyproject.toml": "[project]\nname = \"kimnt93.demo\"\nversion = \"1.0.0\"\ndescription = \"A demo chat harness.\"\nrequires-python = \">=3.11\"\nlicense-files = [\"LICENSE\", \"pyproject.toml\"]\n\n[project.entry-points.\"vector_trading.harnesses\"]\nkimnt93-demo = \"vth.community_kimnt93.demo:DemoHarness\"\n\n[tool.vth]\nkind = \"harness\"\ncontract_revision = 1\nhosts = []\nsends = \"Nothing: demo-agent is a made-up program.\"\n\n[tool.vth.harness]\nprograms = [\"demo-agent\"]\n\n[tool.vth.harness.settings]\nfolder = \".demo-agent\"\nfile = \"settings.json\"\nfields = [\"model\"]\n"
+  }
+}

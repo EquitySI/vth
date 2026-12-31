@@ -61,7 +61,7 @@ _TOPS: Final[dict[Shape, frozenset[str]]] = {
     "page": frozenset({"page", "plugins"}),
     "profile": frozenset({"profile"}),
     "recipe": frozenset({"dataset"}),
-    "package": frozenset({"connector", "dataset", "execution", "data", "broker"}),
+    "package": frozenset({"connector", "dataset", "execution", "harness", "data", "broker"}),
 }
 
 

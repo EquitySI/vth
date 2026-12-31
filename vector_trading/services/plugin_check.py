@@ -31,21 +31,23 @@ if TYPE_CHECKING:
 CHECK_TIMEOUT = 60.0
 NO_REPORT = "the check printed no report"
 STATUSES = ("ok", "broken", "not_installed")
-#: The entry-point groups of the three package kinds (Spec 41 section 4) and the ``kind`` of a
-#: list item. ``extensions.contracts.KIND_OF_GROUP`` names the same three; a test keeps them in
-#: step.
-GROUP_KIND: dict[str, Literal["connector", "execution", "dataset"]] = {
+PackageKind = Literal["connector", "execution", "dataset", "harness"]
+#: The entry-point groups of the package kinds (Spec 41 section 4) and the ``kind`` of a list item.
+#: ``extensions.contracts.KIND_OF_GROUP`` names the same ones; a test keeps them in step.
+GROUP_KIND: dict[str, PackageKind] = {
     "vector_trading.connectors": "connector",
     "vector_trading.execution": "execution",
     "vector_trading.sources": "dataset",
+    "vector_trading.harnesses": "harness",
 }
 #: The manifest ``kind`` (``source`` is the former name of ``dataset``) to the ``kind`` of a list
 #: item.
-MANIFEST_KIND: dict[str, Literal["connector", "execution", "dataset"]] = {
+MANIFEST_KIND: dict[str, PackageKind] = {
     "connector": "connector",
     "execution": "execution",
     "dataset": "dataset",
     "source": "dataset",
+    "harness": "harness",
 }
 
 _GIT_CONFIG_VARIABLE = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)")
@@ -180,7 +182,7 @@ def _others(
     dists: Iterable[metadata.Distribution], catalog: Iterable[str]
 ) -> list[tuple[str, metadata.Distribution, str, list[metadata.EntryPoint]]]:
     """``(name, dist, group, entries)`` for each distribution outside the catalog that
-    registers one of the three groups: sorted by name, one per group (Spec 41 section 9.1).
+    registers one of these groups: sorted by name, one per group (Spec 41 section 9.1).
     It reads metadata only and imports nothing."""
     skip = set(catalog)
     seen: dict[str, metadata.Distribution] = {}
@@ -422,13 +424,9 @@ def _source_provides(
 
 def _blank(name: str, status: str = "not_installed", error: str | None = None) -> dict[str, Any]:
     return {
-        "name": name,
-        "status": status,
-        "version": None,
-        "commit": None,
-        "provides": [],
+        "name": name, "status": status, "version": None, "commit": None, "provides": [],
         "error": error,
-    }
+    }  # fmt: skip
 
 
 def _check_item(spec: PluginSpec, conform: bool = False, as_loaded: bool = False) -> dict[str, Any]:
@@ -455,6 +453,10 @@ def _check_item(spec: PluginSpec, conform: bool = False, as_loaded: bool = False
             provides = _connector_provides(entries, conform)
         elif spec.kind == "execution":
             provides = _algo_provides(spec, conform)
+        elif spec.kind == "harness":
+            from vector_trading.services.plugin_check_harness import harness_provides
+
+            provides = harness_provides(dist, entries)
         else:
             provides = _source_provides(dist, entries, as_loaded)
     except (Exception, SystemExit) as error:

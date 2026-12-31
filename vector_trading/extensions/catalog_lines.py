@@ -27,15 +27,16 @@ from vector_trading.extensions.catalog import (
 )
 from vector_trading.extensions.contracts import (
     CATALOG_KIND_FOLDER,
-    CATALOG_KINDS,
     COPY_KINDS,
     FOLDER_OF_KIND,
     FOLDER_PATTERN,
+    KINDS_OF_CATALOG_V3,
     NAMESPACED_FOLDER_PATTERN,
     PACKAGE_PLUGIN_KINDS,
-    PLUGIN_KINDS,
     RESERVED_KINDS,
+    V1_KINDS,
     CatalogKind,
+    PluginKind,
 )
 from vector_trading.extensions.entry import BUILT_IN_ID, parse_listing, tier_of
 from vector_trading.extensions.manifest import JS_RUNTIMES, parse_js_manifest
@@ -124,8 +125,8 @@ def _entry_header(raw: Any, index: int) -> _Header:
     kind = raw.get("kind", "js")
     if kind in RESERVED_KINDS:
         raise _reject(f"{where}: kind {kind} is reserved and not built yet.")
-    if kind not in CATALOG_KINDS:
-        raise _reject(f"{where}: kind must be one of {', '.join(CATALOG_KINDS)}; found {kind!r}.")
+    if kind not in V1_KINDS:
+        raise _reject(f"{where}: kind must be one of {', '.join(V1_KINDS)}; found {kind!r}.")
     if kind in COPY_KINDS:
         required = _COPY_REQUIRED | ({"kind"} if kind != "js" else set())
         item = _object(raw, where, _COPY_KEYS, frozenset(required))
@@ -166,8 +167,13 @@ def _v2_package(where: str, kind: str, owner: str, name: str, package: Any) -> s
     return f"{owner}.{name}"
 
 
-def _v2_header(raw: Any, index: int, more: frozenset[str] = frozenset()) -> _Header:
-    """The header of a version 2 line: ``kind`` is one of the five, ``owner`` and ``name`` are
+def _v2_header(
+    raw: Any,
+    index: int,
+    more: frozenset[str] = frozenset(),
+    kinds: tuple[PluginKind, ...] = KINDS_OF_CATALOG_V3,
+) -> _Header:
+    """The header of a version 2 line: ``kind`` is one of ``kinds``, ``owner`` and ``name`` are
     required, and a line with ``package`` is a Python package. ``more`` are the keys a version 3
     line adds."""
     where = f"entries[{index}]"
@@ -176,8 +182,8 @@ def _v2_header(raw: Any, index: int, more: frozenset[str] = frozenset()) -> _Hea
     kind = raw.get("kind")
     if kind in RESERVED_KINDS:
         raise _reject(f"{where}: kind {kind} is reserved and not built yet.")
-    if kind not in PLUGIN_KINDS:
-        raise _reject(f"{where}: kind must be one of {', '.join(PLUGIN_KINDS)}; found {kind!r}.")
+    if kind not in kinds:
+        raise _reject(f"{where}: kind must be one of {', '.join(kinds)}; found {kind!r}.")
     item = _object(raw, where, _V2_KEYS | more, _V2_REQUIRED)
     owner, name = item["owner"], item["name"]
     try:
@@ -187,11 +193,11 @@ def _v2_header(raw: Any, index: int, more: frozenset[str] = frozenset()) -> _Hea
         raise _reject(f"{where}: {exc}") from exc
     if "package" in item:
         if kind not in PACKAGE_PLUGIN_KINDS:
-            raise _reject(f"{where}: package is a field of a connector, dataset or execution line.")
+            raise _reject(f"{where}: package is a field of a {_one_of(PACKAGE_PLUGIN_KINDS)} line.")
         dist = _v2_package(where, kind, owner, name, item["package"])
         catalog_kind: CatalogKind = "source" if kind == "dataset" else kind
     else:
-        if kind in ("connector", "execution"):
+        if kind in PACKAGE_PLUGIN_KINDS and kind != "dataset":  # a dataset may be a recipe
             raise _reject(f"{where}: a {kind} entry is a Python package; the line needs package.")
         dist = name
         catalog_kind = "js" if kind == "page" else kind
@@ -209,6 +215,11 @@ def _v2_header(raw: Any, index: int, more: frozenset[str] = frozenset()) -> _Hea
             f"found {item['tier']!r}; the tier is derived from the owner."
         )
     return header
+
+
+def _one_of(words: tuple[str, ...]) -> str:
+    """``a, b or c``."""
+    return f"{', '.join(words[:-1])} or {words[-1]}"
 
 
 def _v2_version(at: str, header: _Header, raw: Any) -> CatalogVersion:

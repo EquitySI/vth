@@ -1,19 +1,22 @@
 """Which plugin serves an id, and the starter groups (Spec 37 section 16).
 
 ``plugin_starter.json`` is the one list of the core: for each plugin its catalog id, its kind, the
-ids it serves, its starter group or none, and one sentence. It names no host and no address: a
-person reads those from the plugin's own manifest before the yes.
+ids it serves, its starter group or none, and one sentence. A chat harness also names the
+``programs`` it starts: the group ``chat`` offers the plugins whose program is on this computer
+(``in_group``). The list names no host and no address: a person reads those from the plugin's own
+manifest before the yes.
 
 ``sentence`` and ``refused`` give the one message of a missing connector, data source, market
-profile or algorithm; what a home misses is read by ``plugin_needs``. ``review`` reads the catalog
-and the manifest of each plugin, and ``install`` installs what was reviewed, one after the other,
-through ``plugin_install``. Only ``vth plugins install`` and ``vth examples setup``
-call the last two, after a person's yes; nothing here runs on its own.
+profile, algorithm or chat harness; what a home misses is read by ``plugin_needs``. ``review`` reads
+the catalog and the manifest of each plugin, and ``install`` installs what was reviewed, one after
+the other, through ``plugin_install``. Only ``vth plugins install`` and ``vth examples setup`` call
+the last two, after a person's yes; nothing here runs on its own.
 """
 
 from __future__ import annotations
 
 import functools
+import importlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -46,13 +49,18 @@ __all__ = [
 LIST: Final = Path(__file__).with_suffix(".json")
 SCHEMA: Final = "vt.plugins.starter.v1"
 #: The starter groups, in the order ``--starter`` without a group installs them.
-GROUPS: Final = ("crypto", "vietnam", "global", "execution")
+GROUPS: Final = ("crypto", "vietnam", "global", "execution", "chat")
+#: The group whose plugins depend on the programs of this computer.
+CHAT: Final = "chat"
+#: Whose plugins the group ``chat`` offers when no program is found: the official ones.
+_OFFICIAL: Final = "equitysi/"
 #: How a sentence calls what a plugin of each kind serves.
 WORDS: Final[Mapping[str, str]] = {
     "connector": "connector",
     "dataset": "data source",
     "profile": "market profile",
     "execution": "algorithm",
+    "harness": "chat harness",
 }
 
 Notice = Callable[[str], None]
@@ -72,6 +80,8 @@ class Row:
     provides: tuple[str, ...]
     group: str | None
     line: str
+    #: The programs a chat harness starts, one of which must be on the computer; else empty.
+    programs: tuple[str, ...] = ()
 
 
 @functools.cache
@@ -79,7 +89,14 @@ def rows() -> tuple[Row, ...]:
     """The list the core ships, checked."""
     document = json.loads(LIST.read_text(encoding="utf-8"))
     found = tuple(
-        Row(item["plugin"], item["kind"], tuple(item["provides"]), item["group"], item["line"])
+        Row(
+            item["plugin"],
+            item["kind"],
+            tuple(item["provides"]),
+            item["group"],
+            item["line"],
+            tuple(item.get("programs", ())),
+        )
         for item in document["items"]
     )
     served = [(row.kind, item_id) for row in found for item_id in row.provides]
@@ -89,30 +106,57 @@ def rows() -> tuple[Row, ...]:
         or len({row.plugin for row in found}) != len(found)
         or any(row.kind not in WORDS or not row.provides for row in found)
         or any(row.group is not None and row.group not in GROUPS for row in found)
+        or any(bool(row.programs) != (row.kind == "harness") for row in found)
+        or any((row.group == CHAT) != (row.kind == "harness") for row in found)
     ):
         raise ConfigError(f"{LIST.name} is not a valid list of plugins.")
     return found
 
 
 def serving(kind: str, item_id: str) -> Row | None:
-    """The plugin that serves the connector, data source, profile or algorithm ``item_id``."""
+    """The plugin that serves the connector, data source, profile, algorithm or chat harness
+    ``item_id``."""
     return next((row for row in rows() if row.kind == kind and item_id in row.provides), None)
 
 
+def program_found(row: Row) -> bool:
+    """Whether a program of a chat harness is on this computer. Nothing is started. The module is
+    loaded by name: this file is in the import graph of every connector, and the chat is not
+    (Spec 34, behaviour 27)."""
+    find: Any = importlib.import_module("vector_trading.services.chat.harness_find")
+    return bool(find.program_named(row.programs))
+
+
+def _of_chat(listed_rows: Sequence[Row]) -> tuple[Row, ...]:
+    """The harnesses whose program is on this computer, else the official ones."""
+    found = tuple(row for row in listed_rows if program_found(row))
+    return found or tuple(row for row in listed_rows if row.plugin.startswith(_OFFICIAL))
+
+
 def in_group(group: str | None = None) -> tuple[Row, ...]:
-    """The plugins of a starter group, or of all four for ``None``."""
+    """The plugins a starter group offers on this computer, or all five groups for ``None``: every
+    row of a group, and of ``chat`` the plugins whose program is found here, or the official ones
+    when none is found."""
     if group is not None and group not in GROUPS:
         raise ConfigError(f"no starter group is called '{group[:40]}'; known: {', '.join(GROUPS)}.")
     wanted = GROUPS if group is None else (group,)
-    return tuple(row for name in wanted for row in rows() if row.group == name)
+    held = {name: tuple(row for row in rows() if row.group == name) for name in wanted}
+    if CHAT in held:
+        held[CHAT] = _of_chat(held[CHAT])
+    return tuple(row for name in wanted for row in held[name])
 
 
 def group_rows() -> list[dict[str, Any]]:
-    """The plugins of the starter groups for ``vt.plugins.list.v1``: which group has which."""
-    return [
-        {"plugin": row.plugin, "kind": row.kind, "group": row.group, "line": row.line}
-        for row in in_group()
-    ]
+    """The plugins of the starter groups for ``vt.plugins.list.v1``: which group has which. A chat
+    harness is listed whether its program is here or not, and ``program_found`` says which."""
+    out: list[dict[str, Any]] = []
+    for name in GROUPS:
+        for row in rows():
+            if row.group != name:
+                continue
+            item = {"plugin": row.plugin, "kind": row.kind, "group": name, "line": row.line}
+            out.append({**item, "program_found": program_found(row)} if name == CHAT else item)
+    return out
 
 
 # ---- the message ------------------------------------------------------------------------------
@@ -198,6 +242,8 @@ class Reviewed:
     credentials: tuple[str, ...] = ()
     error: str | None = None
     line: str | None = None  # the digest of the catalog line that was reviewed
+    #: Of a chat harness: which program it starts and what it reads, in words.
+    does: tuple[str, ...] = ()
 
     def document(self, places: Iterable[str] = ()) -> dict[str, Any]:
         """The item of ``vt.plugins.install.set.v1``."""
@@ -209,6 +255,14 @@ class Reviewed:
             "credentials": list(self.credentials), "error": self.error,
             "restart_required": False,
         }  # fmt: skip
+
+
+def _does(manifest: Mapping[str, Any]) -> tuple[str, ...]:
+    if manifest.get("harness") is None:
+        return ()
+    from vector_trading.extensions.harness_manifest import parse_harness_table
+
+    return tuple(parse_harness_table(manifest["harness"]).sentences())
 
 
 def _quiet(*_args: Any, **_kwargs: Any) -> None:
@@ -295,6 +349,7 @@ def review(wanted: Sequence[Row], *, settings: Settings, progress: Progress) -> 
                 manifest.get("sends"),
                 tuple(str(name) for name in manifest.get("credentials") or ()),
                 line=plugin_change_items.fingerprint(item, chosen.version),
+                does=_does(manifest),
             )
         )  # fmt: skip
     return out

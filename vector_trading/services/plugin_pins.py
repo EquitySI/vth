@@ -1,12 +1,12 @@
 """The pins of plugin packages: ``~/.vector-trading/plugins/pins.json`` (Spec 37 section 3).
 
 One file with a table per code kind, ``{"schema": "vt.plugins.pins.v2", "connector": {<id>:
-<version>}, "dataset": {}, "execution": {}, "page": {}}``. A pinned package is never moved by
-``vth plugins update`` without ``--version``; an install or update that names a version moves the
-pin with it. Nothing runs by itself: a pin is written only by ``pin``, ``unpin``, a typed change
-and ``vth plugins migrate``. An id is unique across the tables, so ``pinned`` and ``unpin`` take
-the id alone. The JS store keeps its pin in its own ``current.json`` (``plugin_js_versions``), so
-the ``page`` table is read here and written by no one yet.
+<version>}, "dataset": {}, "execution": {}, "page": {}, "harness": {}}``. A pinned package is never
+moved by ``vth plugins update`` without ``--version``; an install or update that names a version
+moves the pin with it. Nothing runs by itself: a pin is written only by ``pin``, ``unpin``, a typed
+change and ``vth plugins migrate``. An id is unique across the tables, so ``pinned`` and ``unpin``
+take the id alone. The JS store keeps its pin in its own ``current.json`` (``plugin_js_versions``),
+so the ``page`` table is read here and written by no one yet.
 
 A ``vt.plugins.pins.v1`` file (``{"python": {}, "js": {}}``) is still read: its ``js`` table is
 the ``page`` table, and its ``python`` table is read by ``pinned`` and ``unpin`` until ``vth
@@ -37,8 +37,8 @@ __all__ = [
 
 PINS_SCHEMA: Final = "vt.plugins.pins.v2"
 PINS_SCHEMA_V1: Final = "vt.plugins.pins.v1"
-Kind = Literal["connector", "dataset", "execution", "page"]
-_KINDS: Final = ("connector", "dataset", "execution", "page")
+Kind = Literal["connector", "dataset", "execution", "page", "harness"]
+_KINDS: Final = ("connector", "dataset", "execution", "page", "harness")
 #: The v1 table of Python packages, whose rows carry no kind.
 _UNSORTED: Final = "python"
 #: A key: a package id (``kimnt93.ppo``), a distribution name or a JS id (``owner/name``).
@@ -66,7 +66,7 @@ def _rows(table: object) -> dict[str, str]:
 
 
 def _read() -> tuple[str | None, Tables]:
-    """The schema of the file and its tables: the four kinds plus ``python`` (v1 rows)."""
+    """The schema of the file and its tables: the six kinds plus ``python`` (v1 rows)."""
     try:
         document: Any = json.loads(pins_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):

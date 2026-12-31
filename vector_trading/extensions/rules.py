@@ -41,23 +41,26 @@ __all__ = [
     "rule",
 ]
 
-#: The type of an entry is its kind: one of the five (``contracts.PLUGIN_KINDS``).
+#: The type of an entry is its kind: one of the six (``contracts.PLUGIN_KINDS``).
 Type = PluginKind
 #: The form of an entry, what the steps read: a page is ``plugin`` (``src/vth-plugin.json``), a
-#: connector ``broker``, an execution package ``execution``, a dataset ``data`` (a Python package)
-#: or ``dataset`` (a recipe, ``src/dataset.json``) and a profile ``profile``
-#: (``src/profile.yaml``). The form is the base entry of a checker fixture (``_base/<form>/``).
-Form = Literal["execution", "data", "broker", "plugin", "profile", "dataset"]
+#: connector ``broker``, an execution package ``execution``, a chat harness ``harness``, a dataset
+#: ``data`` (a Python package) or ``dataset`` (a recipe, ``src/dataset.json``) and a market profile
+#: ``profile`` (``src/profile.yaml``). The form is the base entry of a checker fixture
+#: (``_base/<form>/``).
+Form = Literal["execution", "data", "broker", "plugin", "profile", "dataset", "harness"]
 Step = Literal["entry", "manifest", "syntax", "contract", "hardcode", "secret"]
 Level = Literal["fail", "warn"]
 
-#: The entry types: the five kinds.
+#: The entry types: the six kinds.
 TYPES: Final[tuple[Type, ...]] = PLUGIN_KINDS
 #: The kinds whose entry is a Python package (``pyproject.toml`` and ``src/``).
 PACKAGE_TYPES: Final[tuple[Type, ...]] = PACKAGE_PLUGIN_KINDS
-FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker", "plugin", "profile", "dataset")
+FORMS: Final[tuple[Form, ...]] = (
+    "execution", "data", "broker", "plugin", "profile", "dataset", "harness",
+)  # fmt: skip
 #: The forms that are Python packages.
-PACKAGE_FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker")
+PACKAGE_FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker", "harness")
 #: The steps in the order they run. ``--static`` skips ``contract``: no author code runs.
 STEPS: Final[tuple[Step, ...]] = ("entry", "manifest", "syntax", "contract", "hardcode", "secret")
 LEVELS: Final[tuple[Level, ...]] = ("fail", "warn")
@@ -69,8 +72,9 @@ KIND_OF_FORM: Final[dict[Form, PluginKind]] = {
     "plugin": "page",
     "profile": "profile",
     "dataset": "dataset",
+    "harness": "harness",
 }
-#: The version 1 catalog kind of each form (the kind an ``entry.json`` and a v1 catalog line say).
+#: The catalog kind of each form (``CatalogEntry.kind``: the kind an ``entry.json`` says).
 CATALOG_KIND_OF: Final[dict[Form, str]] = {
     "execution": "execution",
     "data": "source",
@@ -78,18 +82,21 @@ CATALOG_KIND_OF: Final[dict[Form, str]] = {
     "plugin": "js",
     "profile": "profile",
     "dataset": "dataset",
+    "harness": "harness",
 }
 #: The kind of each package form: what its ``[tool.vth] kind`` must say.
 KIND_OF: Final[dict[str, PluginKind]] = {
     "execution": "execution",
     "data": "dataset",
     "broker": "connector",
+    "harness": "harness",
 }
 _FORM_OF_KIND: Final[dict[PluginKind, Form]] = {
     "execution": "execution",
     "connector": "broker",
     "page": "plugin",
     "profile": "profile",
+    "harness": "harness",
 }
 
 
@@ -112,7 +119,9 @@ COMMUNITY_TAG: Final = "vth-community"
 PLACEHOLDER_MARK: Final = "vth-template-placeholder"
 
 _ALL = TYPES
-_CODE: Final[tuple[Type, ...]] = ("connector", "dataset", "execution", "page")
+#: The kinds that may name an address in their code; a chat harness opens no connection.
+_ADDRESSED: Final[tuple[Type, ...]] = ("connector", "dataset", "execution", "page")
+_CODE: Final[tuple[Type, ...]] = (*_ADDRESSED, "harness")
 
 
 @dataclass(frozen=True)
@@ -211,8 +220,8 @@ RULES: Final[tuple[Rule, ...]] = (
         "MAN-KIND",
         "manifest",
         PACKAGE_TYPES,
-        "[tool.vth] kind is not the entry's kind (connector, dataset or execution; the former "
-        "source is a dataset).",
+        "[tool.vth] kind is not the entry's kind (connector, dataset, execution or harness; the "
+        "former source is a dataset).",
     ),
     _r(
         "MAN-ADJUSTED",
@@ -257,9 +266,10 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "SYN-LINT",
         "syntax",
-        ("execution",),
-        "the execution lint (lint_algo) refuses a file: no "
-        "I/O, clock, randomness or network in an algorithm.",
+        ("execution", "harness"),
+        "the execution lint (lint_algo) refuses a file: no I/O, clock, randomness or network in "
+        "an algorithm; or the lint of a chat harness (lint_harness) does: it only declares and "
+        "translates, and starts, opens and reads nothing.",
     ),
     _r(
         "JS-API",
@@ -302,6 +312,14 @@ RULES: Final[tuple[Rule, ...]] = (
     ),
     _r("CON-ALGO", "contract", ("execution",), "check_algo refuses the algorithm."),
     _r("CON-CONNECTOR", "contract", ("connector",), "check_connector refuses the connector class."),
+    _r(
+        "CON-HARNESS",
+        "contract",
+        ("harness",),
+        "check_harness refuses the harness class or an answer of it differs from the saved one "
+        "(tests/harness_answers.json), a rule of the package is broken or not shown "
+        "(PKG-HAR-R1 to PKG-HAR-R3), or the package does not ship its pyproject.toml.",
+    ),
     _r(
         "CON-PROFILE",
         "contract",
@@ -349,7 +367,7 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "HC-URL",
         "hardcode",
-        _CODE,
+        _ADDRESSED,
         "a URL or host literal that the manifest's hosts, origins or connect does not name.",
     ),
     _r(

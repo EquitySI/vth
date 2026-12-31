@@ -1,0 +1,24 @@
+[project]
+name = "kimnt93.demo"
+version = "1.0.0"
+description = "A demo chat harness."
+requires-python = ">=3.11"
+license-files = ["LICENSE", "pyproject.toml"]
+
+[project.entry-points."vector_trading.harnesses"]
+kimnt93-demo = "vth.community_kimnt93.demo:DemoHarness"
+
+[tool.vth]
+kind = "harness"
+contract_revision = 1
+hosts = []
+sends = "Nothing: demo-agent is a made-up program."
+
+[tool.vth.harness]
+programs = ["demo-agent"]
+environment = ["DEMO_AGENT_CONFIG"]
+
+[tool.vth.harness.settings]
+folder = ".demo-agent"
+file = "settings.json"
+fields = ["model"]

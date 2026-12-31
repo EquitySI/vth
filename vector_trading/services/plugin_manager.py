@@ -81,7 +81,7 @@ class PluginSpec:
     """One catalog row (Spec 37 section 2)."""
 
     name: str
-    kind: Literal["connector", "execution", "dataset"]
+    kind: Literal["connector", "execution", "dataset", "harness"]
     group: str
     package: str
 
