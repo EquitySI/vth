@@ -258,7 +258,7 @@ describe("the review of a chat harness", () => {
     expect(dialog.queryByRole("heading", { name: "The variables it sets for the program" })).toBeNull();
   });
 
-  it("says on an update that programs and settings are not compared, and nothing of it on a first install", async () => {
+  it("says on an update from an older server that programs and settings are not compared, and nothing of it on a first install", async () => {
     const line = "vth does not say which programs, settings fields or variables are new in this version. Read all of them here.";
     const update = await review({ from_version: "0.9.0" });
     expect(await update.findByText(line)).toBeInTheDocument();
@@ -266,6 +266,69 @@ describe("the review of a chat harness", () => {
     const first = await review();
     await first.findByText("claude");
     expect(first.queryByText(line)).toBeNull();
+  });
+
+  describe("on an update, from a server that compares", () => {
+    const NONE = { permissions: [], hosts: [], credentials: [], programs: [], environment: [], reads: [], sends: null };
+    const line = "vth does not say which programs, settings fields or variables are new in this version. Read all of them here.";
+    const update = async (widened: object, over: Partial<ChangePrepared["review"]> = {}, harness: unknown = FACTS, lang: "en" | "vi" = "en") => {
+      const dialog = await review({ from_version: "0.9.0", compared: true, widened: { ...NONE, ...widened }, ...over }, harness, lang);
+      await dialog.findByText("~/.claude/settings.json");
+      expect(dialog.queryByText(line)).toBeNull();
+      return dialog;
+    };
+    const card = (dialog: Awaited<ReturnType<typeof review>>, title: string) => dialog.getByText(title).parentElement!.parentElement!;
+
+    it("names each new program, variable and field, shows both texts on what is sent, and needs the tick", async () => {
+      const dialog = await update({ programs: ["node"], environment: ["CLAUDE_HOME"], reads: ["~/.claude/settings.json: hooks", "~/.claude/models.json: model"], sends: { old: "Nothing.", new: SENDS } });
+      const box = card(dialog, "Widened: this update asks for more");
+      expect(box).toHaveTextContent("1.0.0 adds 1 program, 1 variable and 2 fields that 0.9.0 does not have.");
+      for (const text of ["node", "CLAUDE_HOME", "~/.claude/settings.json: hooks", "~/.claude/models.json: model", "Nothing.", SENDS]) expect(within(box).getByText(text)).toBeInTheDocument();
+      expect(box.textContent!.indexOf("Nothing.")).toBeLessThan(box.textContent!.indexOf(SENDS));
+      expect(within(box).queryByText("CLAUDE_CONFIG_DIR")).toBeNull();
+      const main = dialog.getByRole("button", { name: /^(Install|Update) claude-code/ });
+      fireEvent.click(dialog.getByRole("checkbox", { name: "I understand this package runs code on this computer with my rights" }));
+      expect(main).toBeDisabled();
+      fireEvent.click(dialog.getByRole("checkbox", { name: "I accept the added programs, variables and fields, and the changed text on what is sent" }));
+      expect(main).toBeEnabled();
+    });
+
+    it("says nothing of a widening when nothing is new", async () => {
+      const dialog = await update({});
+      expect(dialog.queryByText(/Widened|cannot compare/)).toBeNull();
+      expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+    });
+
+    it("asks for the tick on a changed text alone, which adds nothing", async () => {
+      const dialog = await update({ sends: { old: "", new: SENDS } });
+      const box = card(dialog, "This update changes what it says is sent");
+      expect(box.textContent).not.toMatch(/\badds\b|Widened/);
+      expect(dialog.getByRole("checkbox", { name: "I accept the changed text on what is sent" })).not.toBeChecked();
+    });
+
+    it("lists all when the installed manifest cannot be read, and calls none of it new", async () => {
+      const dialog = await update({ programs: ["claude"], environment: ["CLAUDE_CONFIG_DIR"], reads: ["~/.claude/settings.json: model"], sends: { old: null, new: SENDS } }, { compared: false });
+      const box = card(dialog, "vth cannot compare with the installed version");
+      for (const text of ["claude", "CLAUDE_CONFIG_DIR", "~/.claude/settings.json: model", SENDS]) expect(within(box).getByText(text)).toBeInTheDocument();
+      expect(box.textContent).not.toMatch(/Widened|\badds?\b|added|\bnew\b|What the installed version says is sent/);
+      expect(dialog.getByRole("checkbox", { name: "I accept all that this version asks for" })).toBeInTheDocument();
+    });
+
+    it("shows the second file that is read, and a stranger's names as text", async () => {
+      const bad = "<img src=x onerror=alert(1)>";
+      const dialog = await update({ programs: [bad], sends: { old: "Nothing.", new: bad } }, {}, { ...FACTS, models_file: { folder: ".claude", file: "models.json", fields: ["id"] } });
+      expect(dialog.getByRole("heading", { name: "The program's list of models it reads" })).toBeInTheDocument();
+      expect(dialog.getByText("~/.claude/models.json")).toBeInTheDocument();
+      expect(dialog.getAllByText(bad)).toHaveLength(2);
+      expect(document.querySelector("img")).toBeNull();
+    });
+
+    it("is in Vietnamese", async () => {
+      const dialog = await update({ programs: ["node"], reads: ["~/.claude/settings.json: hooks"], sends: { old: "Nothing.", new: SENDS } }, {}, FACTS, "vi");
+      for (const text of ["Khởi động trên PC này, với quyền của bạn:", "Đọc, mỗi tệp cùng trường của nó:", "Phiên bản đã cài nói những gì được gửi", "Phiên bản này nói những gì được gửi"]) expect(dialog.getByText(text)).toBeInTheDocument();
+      expect(dialog.getByRole("checkbox", { name: "Tôi chấp nhận các chương trình và trường được thêm, và lời đã đổi về những gì được gửi" })).toBeInTheDocument();
+      expect(dialog.getByText(/1 chương trình và 1 trường/)).toBeInTheDocument();
+    });
   });
 
   it("shows words of the author as text", async () => {

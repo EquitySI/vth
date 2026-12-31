@@ -24,6 +24,7 @@ import {
   type Review,
 } from "./change";
 import { prepared, refused, SHA } from "./testing";
+import { acceptText, addedText, widenedTitle, type Widened } from "./widened";
 
 const INSTALL = { kind: "js" as const, action: "install" as const, name: "equitysi/yahoo-chart", version: "1.1.0" };
 const review = (over: Parameters<typeof prepared>[1] = {}, action: Review["action"] = "install"): Review =>
@@ -149,6 +150,40 @@ describe("what must be ticked", () => {
     expect(needsOf(review())).toEqual([]);
     expect(canApply(review(), NO_TICKS)).toBe(true);
   });
+  it("asks for the box on every single thing that a chat harness adds, and not on empty lists", () => {
+    const none = { permissions: [], hosts: [], credentials: [], programs: [], environment: [], reads: [], sends: null };
+    const update = (over: object) => review({ from_version: "1.0.0", widened: { ...none, ...over } }, "update");
+    expect([update({}).widened, needsOf(update({}))]).toEqual([null, []]);
+    for (const over of [{ programs: ["other"] }, { environment: ["OTHER_HOME"] }, { reads: ["~/.demo/settings.json: effort"] }, { sends: { old: "Nothing.", new: "Your words." } }]) {
+      expect(needsOf(update(over))).toEqual(["widened"]);
+      expect(canApply(update(over), NO_TICKS)).toBe(false);
+    }
+  });
+
+  it("knows an older server, which sends no lists of a harness, from one that found nothing new", () => {
+    const old = { permissions: [], hosts: [] };
+    expect(review({ from_version: "1.0.0", widened: old }, "update").harness_compared).toBe(false);
+    expect(review({ from_version: "1.0.0", widened: { ...old, programs: [], environment: [] } }, "update").harness_compared).toBe(false);
+    expect(review({ from_version: "1.0.0", widened: { ...old, programs: [], environment: [], reads: [] } }, "update").harness_compared).toBe(true);
+  });
+
+  it("says in the box and in the title what is new, and nothing else", () => {
+    const none: Widened = { permissions: [], hosts: [], credentials: [], programs: [], environment: [], reads: [], sends: null, compared: true };
+    const sends = { old: "Nothing.", new: "Your words." };
+    const words = (over: Partial<Widened>) => acceptText({ ...none, ...over });
+    expect(words({ hosts: ["a.example"] })).toBe("I accept the added permissions and hosts");
+    expect(words({ credentials: ["KEY"] })).toBe("I accept the added permissions, hosts and credentials");
+    expect(words({ programs: ["a"] })).toBe("I accept the added programs");
+    expect(words({ programs: ["a"], reads: ["x: y"] })).toBe("I accept the added programs and fields");
+    expect(words({ programs: ["a"], environment: ["B"], reads: ["x: y"], sends })).toBe("I accept the added programs, variables and fields, and the changed text on what is sent");
+    expect(words({ sends })).toBe("I accept the changed text on what is sent");
+    expect(words({ programs: ["a"], sends, compared: false })).toBe("I accept all that this version asks for");
+    expect(addedText({ ...none, programs: ["a"], environment: ["B", "C"], reads: ["x: y"] })).toBe("1 program, 2 variables and 1 field");
+    expect(widenedTitle({ ...none, sends })).toBe("This update changes what it says is sent");
+    expect(widenedTitle({ ...none, programs: ["a"], sends })).toBe("Widened: this update asks for more");
+    expect(widenedTitle({ ...none, sends, compared: false })).toBe("vth cannot compare with the installed version");
+  });
+
   it("needs its own box for a widened update, a yanked version and code that runs", () => {
     const widened = review({ from_version: "1.0.0", widened: { permissions: ["system.read"], hosts: ["https://x.example.com"] } }, "update");
     expect(needsOf(widened)).toEqual(["widened"]);

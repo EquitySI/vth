@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { CatalogTier, EntryRecipe, HarnessFacts } from "../../api/plugins";
+import type { CatalogTier, EntryRecipe, HarnessFacts, HarnessFile } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Heading, Notice, Stack, Text } from "../../design/primitives";
 import { WRITES_NOTE, type Review } from "./change";
-import { IconLine } from "./parts/Hosts";
+import { IconLine, Quote } from "./parts/Hosts";
 import { RecipeTable } from "./Recipe";
+import type { Widened } from "./widened";
 
 // The review of a market profile and of a dataset (FINAL-6705), of an execution profile and of a chat harness
 // (FINAL-7609). A profile says that no code runs, where its one file is
@@ -103,13 +104,14 @@ function Names({ names, icon, none }: { names: readonly string[]; icon: "termina
   );
 }
 
-/** What a chat harness does on this PC: the program it starts, the settings of that program it reads, and the variables it
- *  sets for it. An update says that these are not compared with the installed version. */
+/** What a chat harness does on this PC: the program it starts, the files of that program it reads, and the variables it sets
+ *  for it. An update from an older server says that these are not compared with the installed version. */
 export function HarnessBody({ review, harness }: { review: Review; harness: HarnessFacts }) {
   const settings = harness.settings ?? null;
+  const models = harness.models_file ?? null;
   return (
     <Stack gap={4}>
-      {review.from === null || review.from === review.to ? null : <Notice tone="info" icon="info" title={HARNESS_NOT_COMPARED} />}
+      {review.from === null || review.from === review.to || review.harness_compared ? null : <Notice tone="info" icon="info" title={HARNESS_NOT_COMPARED} />}
       <Stack gap={2}>
         <Heading level={3}>{harness.programs.length > 1 ? "The programs it starts" : "The program it starts"}</Heading>
         <Names names={harness.programs} icon="terminal" none="The package did not say which program it starts." />
@@ -117,18 +119,14 @@ export function HarnessBody({ review, harness }: { review: Review; harness: Harn
       </Stack>
       <Stack gap={2}>
         <Heading level={3}>The settings it reads</Heading>
-        {settings === null ? (
-          <Text>It reads no settings of the program.</Text>
-        ) : (
-          <>
-            <Text variant="mono" verbatim>
-              {settingsPath(settings)}
-            </Text>
-            <Text tone="muted">Only these fields of that file:</Text>
-            <Names names={settings.fields} icon="sliders" none="None." />
-          </>
-        )}
+        {settings === null ? <Text>It reads no settings of the program.</Text> : <FileRead read={settings} />}
       </Stack>
+      {models === null ? null : (
+        <Stack gap={2}>
+          <Heading level={3}>The program's list of models it reads</Heading>
+          <FileRead read={models} />
+        </Stack>
+      )}
       {harness.environment && harness.environment.length > 0 ? (
         <Stack gap={2}>
           <Heading level={3}>The variables it sets for the program</Heading>
@@ -136,6 +134,46 @@ export function HarnessBody({ review, harness }: { review: Review; harness: Harn
         </Stack>
       ) : null}
     </Stack>
+  );
+}
+
+function FileRead({ read }: { read: HarnessFile }) {
+  return (
+    <>
+      <Text variant="mono" verbatim>
+        {settingsPath(read)}
+      </Text>
+      <Text tone="muted">Only these fields of that file:</Text>
+      <Names names={read.fields} icon="sliders" none="None." />
+    </>
+  );
+}
+
+/** The part of the card "Widened" that only a chat harness has: each name under what it is for, and the words on what is sent,
+ *  the old ones first. Nothing here says "new": the card also lists what could not be compared. */
+export function HarnessAdded({ added }: { added: Widened }) {
+  const groups = [
+    { names: added.programs, icon: "terminal", label: "Starts on this PC, with your rights:" },
+    { names: added.environment, icon: "sliders", label: "Sets for its program:" },
+    { names: added.reads, icon: "file", label: "Reads, each file with its field:" },
+  ] as const;
+  return (
+    <>
+      {groups.map(({ names, icon, label }) =>
+        names.length === 0 ? null : (
+          <Stack key={label} gap={1}>
+            <Text>{label}</Text>
+            <Names names={names} icon={icon} none="" />
+          </Stack>
+        ),
+      )}
+      {added.sends === null ? null : (
+        <Stack gap={2}>
+          {added.sends.old === null ? null : <Quote by="What the installed version says is sent">{added.sends.old}</Quote>}
+          <Quote by="What this version says is sent">{added.sends.new}</Quote>
+        </Stack>
+      )}
+    </>
   );
 }
 

@@ -40,10 +40,13 @@ where = '\\n[tool.setuptools.packages.find]\\nwhere = ["src"]\\n'
 def release(version):
     texts = {"pyproject.toml": build + (entry / "pyproject.toml").read_text() + where, code: (entry / code).read_text() + f'\\nVERSION = "{version}"\\n'}
     texts["pyproject.toml"] = texts["pyproject.toml"].replace('version = "1.0.0"', f'version = "{version}"').replace('license-files = ["LICENSE", "pyproject.toml"]', 'license-files = ["pyproject.toml"]')
-    if version == "1.1.0":  # this release reads one more field of the settings
-        texts = {name: text.replace('["model"]', '["model", "effort"]').replace('("model",)', '("model", "effort")') for name, text in texts.items()}
+    if version == "1.1.0":  # this release starts one more program, reads one more field and says something else on what is sent
+        more = {'["model"]': '["model", "effort"]', '("model",)': '("model", "effort")', '["demo-agent"]': '["demo-agent", "demo-helper"]', '("demo-agent",)': '("demo-agent", "demo-helper")', "Nothing: demo-agent is a made-up program.": "Your words: demo-helper is made up too."}
+        for old, new in more.items():
+            texts = {name: text.replace(old, new) for name, text in texts.items()}
     folder = f"harness/kimnt93/demo/{version}"
     shelf._write(repo, {f"{folder}/{name}": text for name, text in texts.items()})
+    shelf._write(repo, {"harness/kimnt93/demo/README.md": "---\\ntitle: Demo harness\\n---\\nA made-up program.\\n"})
     return {"version": version, "folder": folder, "commit": shelf._commit(repo, version)}
 repo = work / "community"
 repo.mkdir()
@@ -134,11 +137,17 @@ async function vth(page: Page, ...argv: string[]) {
   return answer.data;
 }
 
-/** The main button waits for the tick; then the job runs to its end, which `done` says. */
-async function apply(dialog: Locator, main: RegExp, done: string) {
+/** The main button waits for the tick, and for that of `accept`, the box of what is new; then the job runs to its end, which
+ *  `done` says. */
+async function apply(dialog: Locator, main: RegExp, done: string, accept?: string) {
   const button = dialog.getByRole("button", { name: main });
   await expect(button).toBeDisabled();
   await dialog.getByRole("checkbox", { name: UNDERSTOOD }).check();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(accept ? 2 : 1);
+  if (accept) {
+    await expect(button).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: accept, exact: true }).check();
+  }
   await button.click();
   await expect(dialog.getByText(done, { exact: true })).toBeVisible({ timeout: 120_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -204,13 +213,19 @@ test("a harness plugin is installed from the starter group Chat, updated, rolled
   expect(onDisk()).toBe("1.0.0");
   await expect(row(page)).toContainText("Chat harness", { timeout: 30_000 });
 
-  // The update shows the whole list, with the field this release adds, and says that it was not compared.
+  // The update names what this release adds, each name once more in the whole list, and asks for a yes of its own.
   await row(page).getByRole("button", { name: "Update to 1.1.0 kimnt93/demo" }).click();
   await expect(dialog.getByRole("heading", { name: "Update kimnt93/demo 1.0.0 to 1.1.0" })).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("effort", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(dialog.getByText("vth does not say which programs, settings fields or variables are new in this version. Read all of them here.")).toBeVisible();
+  await expect(dialog.getByText("Widened: this update asks for more")).toBeVisible();
+  await expect(dialog.getByText("1.1.0 adds 1 program and 1 field that 1.0.0 does not have.")).toBeVisible();
+  await expect(dialog.getByText("~/.demo-agent/settings.json: effort", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("demo-helper", { exact: true })).toHaveCount(2);
+  await expect(dialog.getByText("Nothing: demo-agent is a made-up program.", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Your words: demo-helper is made up too.", { exact: true })).toHaveCount(2);
+  await expect(dialog.getByText("vth does not say which programs, settings fields or variables are new in this version. Read all of them here.")).toHaveCount(0);
   await shoot(page, "harness-update-review");
-  await apply(dialog, /^Update kimnt93\/demo to 1\.1\.0 \([0-9a-f]{7}\)$/, "Updated kimnt93/demo to 1.1.0");
+  await apply(dialog, /^Update kimnt93\/demo to 1\.1\.0 \([0-9a-f]{7}\)$/, "Updated kimnt93/demo to 1.1.0", "I accept the added programs and fields, and the changed text on what is sent");
   expect(onDisk()).toBe("1.1.0");
   await expect(row(page).getByText("Up to date")).toBeVisible({ timeout: 30_000 });
 
@@ -218,7 +233,9 @@ test("a harness plugin is installed from the starter group Chat, updated, rolled
   await page.getByRole("menuitem", { name: /^1\.0\.0/ }).click();
   await expect(dialog.getByRole("heading", { name: "Roll back kimnt93/demo 1.1.0 to 1.0.0" })).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByRole("heading", { name: "The program it starts" })).toBeVisible({ timeout: 60_000 });
-  await apply(dialog, /^Roll back kimnt93\/demo to 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/demo 1.0.0");
+  // The way back starts and reads less, but it says something else on what is sent.
+  await expect(dialog.getByText("This update changes what it says is sent")).toBeVisible();
+  await apply(dialog, /^Roll back kimnt93\/demo to 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/demo 1.0.0", "I accept the changed text on what is sent");
   expect(onDisk()).toBe("1.0.0");
 
   // What names the harness is in the review of its removal.

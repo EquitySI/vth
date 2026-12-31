@@ -11,7 +11,6 @@ import {
   REMOVES_NOTE,
   RUNS_CODE_BANNER,
   WAITING_NOTE,
-  addedText,
   canApply,
   cannotDoOf,
   clockText,
@@ -46,7 +45,8 @@ import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
 import { HostChips, HostList, IconLine, Quote } from "./parts/Hosts";
-import { ExecutionProfileBody, HarnessBody, ProfileBody, ProfileFile, PROGRAM_HOSTS_NOTE, RecipeBody } from "./ReviewBodies";
+import { ExecutionProfileBody, HarnessAdded, HarnessBody, ProfileBody, ProfileFile, PROGRAM_HOSTS_NOTE, RecipeBody } from "./ReviewBodies";
+import { addedText, widenedTitle } from "./widened";
 
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
@@ -396,13 +396,13 @@ function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | n
   }
   const { compared } = added;
   return (
-    <Card tone="warning" title={compared ? "Widened: this update asks for more" : "vth cannot compare with the installed version"} headingLevel={3}>
+    <Card tone="warning" title={widenedTitle(added)} headingLevel={3}>
       <Stack gap={3}>
-        <Text>
-          {compared
-            ? `${review.to ?? "This version"} adds ${addedText(added)} that ${review.from ?? "the installed version"} does not have.`
-            : `The manifest of ${review.from ?? "the installed version"} cannot be read on this PC. This is all that ${review.to ?? "this version"} asks for:`}
-        </Text>
+        {!compared ? (
+          <Text>{`The manifest of ${review.from ?? "the installed version"} cannot be read on this PC. This is all that ${review.to ?? "this version"} asks for:`}</Text>
+        ) : addedText(added) === "" ? null : (
+          <Text>{`${review.to ?? "This version"} adds ${addedText(added)} that ${review.from ?? "the installed version"} does not have.`}</Text>
+        )}
         {added.permissions.map((permission) => (
           <Stack key={permission} gap={0}>
             <IconLine icon={compared ? "plus" : "check"}>{permissionText(permission)}</IconLine>
@@ -419,6 +419,7 @@ function Widened({ review, tier, tick }: { review: Review; tier: CatalogTier | n
             </Text>
           </IconLine>
         ))}
+        <HarnessAdded added={added} />
         {tick}
       </Stack>
     </Card>

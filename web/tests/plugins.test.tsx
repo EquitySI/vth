@@ -295,6 +295,15 @@ describe("words", () => {
       ...(["running", "succeeded", "failed"] as const).map((state) => ({ ...applying, phase: { step: "job" as const, review: loud, job: job(state, "stage") } })),
       ...(["expired", "stale", "unpaired", "forbidden"] as const).map((kind) => ({ ...applying, phase: { step: "refused" as const, review: loud, refusal: { kind, message: "x" } } })),
       { key: "k", slow: false, phase: { step: "error", error: { code: "NETWORK", message: "x", problems: [], retryable: true, command: null } } },
+      // An update of a chat harness, for every set of what is new, and one that cannot be compared.
+      ...Array.from({ length: 32 }, (_, set) => {
+        const has = (at: number, names: string[]) => (set & (1 << at) ? names : []);
+        const harness = { programs: ["demo-agent"], environment: ["DEMO_HOME"], settings: { folder: ".demo", file: "settings.json", fields: ["model"] }, models_file: { folder: ".demo", file: "models.json", fields: ["id"] } };
+        const widened = { permissions: [], hosts: [], credentials: [], programs: has(0, ["demo-agent"]), environment: has(1, ["DEMO_HOME", "DEMO_KEY"]), reads: has(2, ["~/.demo/settings.json: model"]), sends: set & 8 ? { old: set & 16 ? null : "Nothing.", new: "Your words." } : null };
+        const asked = { kind: "python" as const, action: "update" as const, name: "kimnt93.demo", version: "1.1.0" };
+        const review = reviewOf(prepared(asked, { kind: "harness", from_version: "1.0.0", runs_code: true, compared: (set & 16) === 0, manifest: { hosts: [], sends: "Your words.", harness } as never, widened }, "2026-12-15T09:02:00Z"), "update", "kimnt93.demo");
+        return changeFlow(changeFlow(null, { type: "start", key: "k" }), { type: "prepared", review }) as ChangeFlow;
+      }),
       // The pairing box, in every state.
       { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "asking" } } },
       { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "offered", expires_at: "2026-12-15T09:02:00Z", wrong: 0, checking: false } } },
