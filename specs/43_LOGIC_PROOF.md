@@ -19,7 +19,7 @@ look for the case nobody thought of.
 | Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/`, `Limit/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `limit_cases.py`, `proofs/lean/Main.lean` |
-| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `limit.jsonl` |
+| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `run_cap.jsonl`, `limit.jsonl` |
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `LiveLimit.tla`; `Send.tla` |
 | Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `live_limit/`, `send/` |
@@ -510,6 +510,8 @@ PC that sleeps in the middle of a request; and a change of the account file betw
 | `CAP-R2` | Value sent today + this order's trusted value ≤ `max_notional_per_day`, exact at precision 60 (a rounding result is refused `inexact`). An earlier send with no value blocks the cap |
 | `CAP-R3` | Order value = qty × trusted price ≤ `max_order_value`. Trusted price: BUY LIMIT = limit; SELL LIMIT = max(limit, bid); BUY MARKET = max(ask, ref); SELL MARKET = max(bid, ref). The reference never lowers it. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
 | `CAP-R4` | An order is sent only when the instrument's quote currency equals `caps_currency` exactly. It is read again right before the send |
+| `CAP-R5` | An order of a live run is sent only when quantity x trusted price is within the smaller of the run's cap and the account's cap. It is read again right before the send. |
+| `CAP-R6` | A MARKET order that only the run's cap refuses is cut to the largest whole number of steps that fits and goes out at most once. The other orders of the bar go on, and the bar is not a failed one. |
 | `VAL-R1` | Every order but a BUY LIMIT needs a touch: the same symbol, finite positive bid < ask, at most 5 s from the service clock either way. Otherwise it is `CONNECTOR_CONFIG` `valuation` and nothing is sent. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
 
 They are the promises of [Spec 33](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, in `_submit_locked`
@@ -517,8 +519,21 @@ and `_check_caps` of `vector_trading/connectors/service.py` and in `valuation.py
 over the core's fake venue: the order, the touch, the clock, the caps, the environment and the lines of the send
 journal. A limit, a day's end and an age of five seconds are drawn at the limit and one unit beside it.
 
+CAP-R5 and CAP-R6 are about an order that `live run` or a live session hands over with its own cap
+([Spec 33](33_LIVE_CONNECTORS.md) section 10.1). Lean proves both for every price, cap and step, and for whatever touch
+the second try finds. The shared cases `run_cap` ask the model and the real `live_orders.hand_over` the same question,
+judged by what the venue is handed. The property tests (`tests/logic/test_run_cap_rules.py`) add what a model of one
+order cannot show: every place where a try can end, the count of tries and venue writes, the orders of one bar, and a
+dry run beside each real one.
+
 What the rules mean here:
 
+- "Read again" of CAP-R5 is about the two caps. They are compared with the order value of the first check; the touch is
+  read once in a try.
+- "Only the run's cap refuses" of CAP-R6: every other guard passes the same try. When the account's cap is the smaller
+  one, it is the one that refuses. When both are equal, the run's cap refuses.
+- "At most once" of CAP-R6 is about the venue: a second try follows only a first one that the service itself refused
+  before the send journal line, and there is no third.
 - "Today" of CAP-R1 and CAP-R2 is the UTC day of the clock reading taken for that count.
 - The five seconds of VAL-R1 are measured with the clock reading taken for this touch, after the venue answered.
 - The exception of CAP-R3 and VAL-R1 is for a `SANDBOX` account only. The service does not ask a `LIVE` account
@@ -530,6 +545,7 @@ Not covered:
   measured.
 - A clock that steps back over midnight within one submit, so that the count and the journal line fall on two days.
 - What an order costs in the end: a fill beyond the touch, and fees.
+- A price that moves between the check of CAP-R5 and the match at the venue.
 
 ### 3.13 The send of an order
 

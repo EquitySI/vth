@@ -79,7 +79,7 @@ vth live start binance-demo:main --alpha steady --dataset btc_1h   # exit 1: --m
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--max-order-value N` | required | The largest value of one order, above 0. The caps of the account hold too. |
+| `--max-order-value N` | required | The largest value of one order at the venue's price, above 0. A MARKET order above it is cut to what fits ([12_live.md](12_live.md) section 3). The caps of the account hold too. |
 | `--alpha NAME`, `-a` | the account's strategy version | What decides. Needs `--dataset`. Refused on an account that runs a strategy version. |
 | `--dataset ID`, `-d` | the version's own | Needed with `--alpha`: the dataset its paper session followed. |
 | `--max-orders-per-bar N` | `50` | The most orders of one bar. |
@@ -247,7 +247,8 @@ Each of these ends a session, and nothing starts it again by itself:
 - `live stop`, `vth connectors halt`, or `Ctrl-C` in the terminal of a session with `--foreground`;
 - an error it cannot classify;
 - an order without an answer when the venue cannot say clearly what became of it;
-- three failed bars in a row. A bar counts when an order of it was refused or when it took too long, not when
+- three failed bars in a row. An order that only `--max-order-value` refuses is left out and its bar is not a failed
+  one. A bar counts when an order of it was refused for another reason or when it took too long, not when
   the venue could not be reached;
 - 24 hours without a good answer of the venue;
 - the fifth crash of its process within 60 minutes;
@@ -297,7 +298,7 @@ nothing turns it off or on: the connector says which orders the venue takes. `vt
 - **Price.** A BUY is rounded up to the tick and a SELL down. With a close of 25,040 and a tick of 100 a BUY goes out
   at 25,100 and a SELL at 25,000.
 - **Limits.** The value at that price must be within `--max-order-value`, else nothing is sent for that order: 100
-  shares at 25,100 are worth 2,510,000. The caps of the account hold as for every order, and so does the lot of the
+  shares at 25,100 are worth 2,510,000. A LIMIT order is never cut. The caps of the account hold as for every order, and so does the lot of the
   instrument.
 - **An order that is not filled** stays open at the venue. Before the next bar the session cancels it, once, reads the
   orders and the account again, and decides from the position that you really have.
