@@ -320,9 +320,9 @@ def test_rel_r6_a_name_of_equitysi_comes_from_equitysi(case: Origin) -> None:
 
 # ------------------------------------------------------------------------------ a later kind
 
-KNOWN = ("page", "profile", "dataset", "connector", "execution", "harness")
-#: Texts of the form of a kind that this vth does not have, the two reserved ones too.
-LATER = ("x", "execution-profile", "bot-template", "agent2")
+KNOWN = ("page", "profile", "dataset", "connector", "execution", "harness", "execution-profile")
+#: Texts of the form of a kind that this vth does not have, the reserved one too.
+LATER = ("x", "execution-profile2", "bot-template", "agent2")
 #: What a line of a known kind can have wrong, and what is wrong with a kind itself.
 FAULTS = ("commit", "package", "latest", "key", "owner", "name")
 NO_KIND = ("js", "source", "X", "", 4, None)
@@ -373,6 +373,7 @@ def _spoiled(row: dict[str, object], fault: object) -> dict[str, object]:
     Listed(("connector",) * 49 + ("x", "x")),
     Listed(("x", "connector", "x"), (1, "commit")),
     Listed(("x", "harness"), (1, "commit")),
+    Listed(("execution-profile2", "execution-profile"), (1, "commit")),
     Listed(("x", "page"), (0, "commit")),
     Listed(("x", "page"), (0, "js")),
 )
