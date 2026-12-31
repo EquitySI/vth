@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { assetParts } from "../../api/plugins-desktop";
-import { pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } from "../../api/plugins";
+import { knownKindOf, pluginKindOf, type CatalogItem, type CatalogVersion, type PluginsApi } from "../../api/plugins";
 import type { ProfileSource } from "../../api/profiles";
 import type { ProfileRow } from "../../design/contract/profiles";
 import { shownName } from "../../design/contract/pluginIds";
@@ -10,10 +10,11 @@ import { formatDate } from "../shared/format";
 import { useResource } from "../shared/resource";
 import { ChangeLog } from "./ChangeLog";
 import { stripText, type Job } from "./change";
+import { ExecutionRules } from "./ExecutionRules";
 import { entryLines, InstallMethod } from "./InstallMethod";
 import type { PluginsAddress } from "./address";
 import { CardActions } from "./Market";
-import { actionFor, compareVersions, hasYanked, INSTALL_WITHDRAWN, isClickable, isWithdrawn, newestFirst, NO_TERMINAL, ownerOf, releasedAt, shortCommit, slugOf, statusOf, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
+import { actionFor, compareVersions, hasYanked, INSTALL_WITHDRAWN, isClickable, isWithdrawn, newestFirst, NO_TERMINAL, ownerOf, releasedAt, shortCommit, slugOf, statusOf, UNKNOWN_KIND, versionChoices, type ItemStatus, type Offer, type VersionChoice } from "./model";
 import { Needs } from "./Needs";
 import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
@@ -195,9 +196,14 @@ function About({ item, context, api, now, name, version, offer, clickable, why, 
         />
       ) : null}
       {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={api.profiles} now={now} /> : null}
+      {pluginKindOf(item) === "execution-profile" ? <ExecutionRules name={name} entry={entry.state} rules={data?.execution_profile?.rules ?? null} /> : null}
       <Stack gap={2}>
         <Heading level={2}>How to install</Heading>
-        <InstallMethod lines={entryLines(item, version, offer, data?.recipe ?? null)} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
+        {knownKindOf(item) === null ? (
+          <Text>{UNKNOWN_KIND}</Text>
+        ) : (
+          <InstallMethod lines={entryLines(item, version, offer, data?.recipe ?? null)} clickable={clickable} why={why} copied={context.copied} onCopy={context.onCopy} />
+        )}
       </Stack>
       {data?.recipe ? <Recipe item={item} recipe={data.recipe} /> : null}
       {logged ? <ChangeLog item={item} entry={data} version={version} /> : null}
@@ -360,13 +366,16 @@ function Adds({ item, onOpen }: { item: CatalogItem; onOpen: (address: string) =
       </Stack>
     );
   }
-  const text = {
-    profile: "A profile: the trading rules of a market. It is added to Profiles.",
+  const kind = knownKindOf(item);
+  const text = kind === null ? UNKNOWN_KIND : {
+    profile: "A market profile: the trading rules of a market. It is added to Profiles.",
+    "execution-profile": "An execution profile: the rules for how an order is worked, such as its timing, price and size. It is one file and runs no code.",
+    harness: "A chat harness: the code that starts one agent program on this PC, offered where a chat or an agent picks its harness.",
     dataset: "A dataset: bars you can use in a backtest. It is added to Datasets.",
     execution: "An execution algorithm: a way to place a parent order, offered on an order and on a strategy.",
     connector: "A connector: the code that reaches one venue, offered where a connection is added.",
     page: "A page: a plugin with a page of its own.",
-  }[pluginKindOf(item)];
+  }[kind];
   return (
     <Stack gap={2} align="start">
       <Text>{text}</Text>

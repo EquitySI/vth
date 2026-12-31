@@ -1,8 +1,8 @@
-import { installedTier, PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type JsPluginItem, type PluginKind } from "../../api/plugins";
+import { installedTier, knownKindOf, PLUGIN_KINDS, pluginKindOf, pluginKindOfCatalog, type CatalogItem, type CatalogKind, type JsPluginItem, type PluginKind } from "../../api/plugins";
 import { OFFICIAL_OWNER } from "../../design/contract/pluginIds";
 import { isBuiltIn, spelled, type InstalledRow } from "./model";
 
-// What the Plugins page lists (FINAL-7402): every plugin this machine has, of all five kinds and however it was installed,
+// What the Plugins page lists (FINAL-7402): every plugin this machine has, of every kind and however it was installed,
 // each once. Three reads say it: the installed entries of the catalog, the pages the host reads (`vth plugins js-list`) and
 // the installed rows of `vth plugins list`, which has the packages, the profiles and the datasets. Pure functions.
 
@@ -22,15 +22,11 @@ type HostedPage = Pick<JsPluginItem, "id"> & Partial<JsPluginItem>;
 const idOf = (row: InstalledRow): string => (row.owner && row.slug ? `${row.owner}${row.group ? "." : "/"}${row.slug}` : row.name);
 
 function kindOf(row: InstalledRow): CatalogKind {
-  switch (row.kind) {
-    case "profile":
-    case "execution":
-      return row.kind;
-    case "dataset":
-      return row.group ? "source" : "dataset";
-    default:
-      return "connector";
+  if (row.kind === "dataset") {
+    return row.group ? "source" : "dataset";
   }
+  // A kind that this page does not know stays what it is; only a row that names none is taken for a connector.
+  return (row.kind || "connector") as CatalogKind;
 }
 
 function elsewhere(id: string, kind: CatalogKind, over: Partial<CatalogItem>): InstalledItem {
@@ -72,7 +68,10 @@ export function installedItems(entries: readonly CatalogItem[], pages: readonly 
   };
   const seen = new Set<string>();
   const once = every.filter((item) => !seen.has(spelled(item.id)) && seen.add(spelled(item.id)));
-  const rank = (item: CatalogItem) => PLUGIN_KINDS.indexOf(pluginKindOf(item));
+  const rank = (item: CatalogItem) => {
+    const kind = knownKindOf(item);
+    return kind === null ? PLUGIN_KINDS.length : PLUGIN_KINDS.indexOf(kind);
+  };
   return once.map(reported).sort((a, b) => rank(a) - rank(b));
 }
 
@@ -95,7 +94,7 @@ export function brokenItems(entries: readonly CatalogItem[], pages: readonly Pic
 /** The items of the kinds that are on; none on is every kind. */
 export const ofKinds = (items: readonly InstalledItem[], kinds: readonly PluginKind[]): InstalledItem[] => items.filter((item) => kinds.length === 0 || kinds.includes(pluginKindOf(item)));
 
-/** How many items each of the five kinds has, 0 as well. */
+/** How many items each of the kinds has, 0 as well. */
 export const kindCounts = (items: readonly InstalledItem[]): Record<PluginKind, number> =>
   Object.fromEntries(PLUGIN_KINDS.map((kind) => [kind, items.filter((item) => pluginKindOf(item) === kind).length])) as Record<PluginKind, number>;
 
@@ -107,7 +106,7 @@ export interface KindFact {
 }
 
 /** What matters of an installed plugin by its kind: the market of a profile, the venues of a connector, the algorithms of
- * an execution package, what a page may read and where it opens. What no answer reports is left out: so a dataset, whose
+ * an execution package, the harnesses of a harness plugin, what a page may read and where it opens. What no answer reports is left out: so a dataset, whose
  * feeds nothing reports, has none, and a page that the host did not read never says that it asks for nothing. */
 export function factsOf(item: InstalledItem, broken = false): KindFact[] {
   const named = (label: string, ids: readonly string[]): KindFact[] => (ids.length > 0 ? [{ label, value: ids.join(", "), code: true }] : []);
@@ -118,6 +117,10 @@ export function factsOf(item: InstalledItem, broken = false): KindFact[] {
       return named("Venues", [...new Set((item.provides ?? []).map((one) => one.split(":")[0] ?? one))]);
     case "execution":
       return named("Algorithms", item.provides ?? []);
+    case "execution-profile":
+      return named("Profile id", item.provides ?? (item.adds ? [item.adds] : []));
+    case "harness":
+      return named("Harness", item.provides ?? []);
     case "page":
       return broken
         ? []

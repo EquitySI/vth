@@ -1,4 +1,4 @@
-// The community catalog of one repository (PLG-29, the accepted plan's addendum 3 as changed by addendum 4): five kinds
+// The community catalog of one repository (PLG-29, the accepted plan's addendum 3 as changed by addendum 4): seven kinds
 // of entry, each with a cover, a summary, versions and what it needs. The Plugins page lists them and a detail page
 // shows one. What this machine has of an entry (installed, current, pinned, update) stays in PLG-05's `CatalogEntry`;
 // these fields are merged with it by `id` (`CommunityEntry` for the listing and the detail, `CatalogEntry` for the
@@ -9,44 +9,57 @@
 import type { IsoTime } from "./common";
 import type { JsPermission } from "./jsPlugins";
 
-/** The five plugin kinds, one chip each (Spec 41 CCR-41-16, `plugin_kind` of the listing): a market profile, a
- * connector, a dataset (a recipe or a source package), an execution algorithm and a page. The catalog index of version
- * 1 named a page `js` and a source package `source`; the listing still gives that name as `kind`, and the page shows
- * the plugin kind. */
-export type CatalogKind = "profile" | "connector" | "dataset" | "execution" | "page";
+/** The plugin kinds, one chip each (Spec 41 CCR-41-16 and CCR-41-37, `plugin_kind` of the listing): a market profile, a
+ * connector, a dataset (a recipe or a source package), an execution algorithm, an execution profile, a chat harness and
+ * a page. The catalog index of version 1 named a page `js` and a source package `source`; the listing still gives that
+ * name as `kind`, and the page shows the plugin kind. This file is the one place that lists the kinds and their words:
+ * the marketplace, the chips and the Plugins page read them here. */
+export type CatalogKind = "profile" | "connector" | "dataset" | "execution" | "execution-profile" | "harness" | "page";
 
-/** The five, in chip order. */
-export const CATALOG_KINDS: readonly CatalogKind[] = ["profile", "connector", "dataset", "execution", "page"];
+/** The kinds, in chip order. */
+export const CATALOG_KINDS: readonly CatalogKind[] = ["profile", "connector", "dataset", "execution", "execution-profile", "harness", "page"];
 
-/** The word on a kind's chip. */
+/** The word on a kind's chip. A market profile (the fees, lots and hours of a market) and an execution profile (how an
+ * order is worked) are two things, so neither is called a profile alone. */
 export const KIND_LABEL: Record<CatalogKind, string> = {
-  profile: "Profile",
+  profile: "Market profile",
   connector: "Connector",
   dataset: "Dataset",
-  execution: "Execution",
+  execution: "Execution algorithm",
+  "execution-profile": "Execution profile",
+  harness: "Chat harness",
   page: "Page",
 };
 
 /** The icon of a kind's chip (a name of this design's icon set): a shape beside the word, never colour alone. */
-export const KIND_ICON: Record<CatalogKind, string> = {
+export const KIND_ICON = {
   profile: "sliders",
   connector: "plug",
   dataset: "database",
   execution: "layers",
+  "execution-profile": "clock",
+  harness: "bot",
   page: "puzzle",
-};
+} as const satisfies Record<CatalogKind, string>;
 
-/** The group the change API knows a kind by: a page is `js`, a connector and an execution algorithm are Python
- * packages, a profile and a dataset recipe their own (a source package of the dataset kind changes as `python`). */
-export function kindFamily(kind: CatalogKind): "js" | "python" | "profile" | "dataset" {
+/** The kind a text names, or null when this page has no such kind: a later vth lists kinds that this one does not know. */
+export const knownKind = (text: string): CatalogKind | null => CATALOG_KINDS.find((kind) => kind === text) ?? null;
+
+/** The group the change API knows a kind by: a page is `js`, a connector, an execution algorithm and a chat harness are
+ * Python packages, a market profile, an execution profile and a dataset recipe their own (a source package of the dataset
+ * kind changes as `python`). */
+export function kindFamily(kind: CatalogKind): "js" | "python" | "profile" | "dataset" | "execution-profile" {
   switch (kind) {
     case "page":
       return "js";
     case "execution":
     case "connector":
+    case "harness":
       return "python";
     case "profile":
       return "profile";
+    case "execution-profile":
+      return "execution-profile";
     case "dataset":
       return "dataset";
   }

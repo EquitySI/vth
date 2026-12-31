@@ -36,14 +36,14 @@ describe("when a version came out", () => {
   });
 });
 
-describe("the five kinds", () => {
+describe("the kinds", () => {
   it("are the only kinds the page names, with one word each", () => {
-    expect(KINDS).toEqual(["profile", "connector", "dataset", "execution", "page"]);
+    expect(KINDS).toEqual(["profile", "connector", "dataset", "execution", "execution-profile", "harness", "page"]);
     expect(Object.keys(KIND_LABEL).sort()).toEqual([...KINDS].sort());
-    expect(Object.values(KIND_LABEL)).toEqual(["Profile", "Connector", "Dataset", "Execution", "Page"]);
+    expect(KINDS.map((kind) => KIND_LABEL[kind])).toEqual(["Market profile", "Connector", "Dataset", "Execution algorithm", "Execution profile", "Chat harness", "Page"]);
   });
-  it("read every catalog kind of version 1 as one of the five", () => {
-    expect(CATALOG_KINDS.map(shownKind)).toEqual(["page", "dataset", "execution", "connector", "profile", "dataset"]);
+  it("read every catalog kind as the kind the page names", () => {
+    expect(CATALOG_KINDS.map(shownKind)).toEqual(["page", "dataset", "execution", "connector", "profile", "dataset", "harness", "execution-profile"]);
     expect(new Set(listing().entries.map(pluginKindOf))).toEqual(new Set(["page", "execution", "profile", "dataset"]));
   });
   it("take the server's plugin_kind, and the same kind from an entry of an older server that sends none", () => {

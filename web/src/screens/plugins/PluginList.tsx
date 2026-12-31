@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import type { CatalogItem, ChangeAction } from "../../api/plugins";
+import { knownKindOf, type CatalogItem, type ChangeAction } from "../../api/plugins";
 import { shownName, shownParts } from "../../design/contract/pluginIds";
 import { Badge, Button, CopyCode, Menu, ProgressBar, Stack, Table, Text, type Column, type MenuGroup } from "../../design/primitives";
 import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
 import { factsOf, type InstalledItem } from "./installed";
-import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, primaryOf, statusOf, versionChoices, type Offer } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, primaryOf, statusOf, UNKNOWN_KIND, versionChoices, type Offer } from "./model";
 import { KindChip, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
 
 // The list of the Plugins page (PLG-15, the PLG-05 and PLG-29 designs; FINAL-7402): one dense table, one row per installed
@@ -157,6 +157,13 @@ function Actions(props: PluginListProps & { item: InstalledItem }) {
   }
   if (job) {
     return <Strip {...props} job={job} />;
+  }
+  if (knownKindOf(item) === null) {
+    return (
+      <Text size="sm" tone="muted">
+        {UNKNOWN_KIND}
+      </Text>
+    );
   }
   if (item.elsewhere) {
     return (

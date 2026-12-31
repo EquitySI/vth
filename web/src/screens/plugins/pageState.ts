@@ -5,13 +5,16 @@ import { changeFlow, type ChangeFlow, type FlowAction, type Job, type JobCancel 
 // The state of the Plugins pages that is not the catalog's: the change modal's flow, the changes that run, a pin on
 // its way, a problem to show, what was copied, whether Check for updates reads, and what a read found installed.
 
-const PAIRED_KINDS = ["python", "profile", "dataset"] as const;
+const PAIRED_KINDS = ["python", "profile", "dataset", "execution-profile"] as const;
 
 /** The offers once the page is paired (`paired`) or no longer is: what the server will say on its next read. */
 export function withPairing(offers: ChangeOffers, paired: boolean, expiresAt: string | null): ChangeOffers {
   const kinds = { ...offers.kinds };
   for (const family of PAIRED_KINDS) {
     const offer = kinds[family];
+    if (offer === undefined) {
+      continue;
+    }
     if (paired && offer.changes === "pair") {
       kinds[family] = { changes: "click", reason: null, message: null };
     } else if (!paired && offer.changes === "click") {

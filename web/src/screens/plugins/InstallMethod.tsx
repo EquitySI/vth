@@ -71,6 +71,9 @@ function manualOf(item: CatalogItem, version: string, recipe: EntryRecipe | null
         `Copy the object under profile, not the whole file, from ${row.folder ?? ""}/profile.yaml of the community repository${at} to your profiles folder as <market_id>.yaml, with the market_id it names, then run`,
         `${CLI} profiles validate <market_id>`,
       ];
+    case "execution-profile":
+      // Its file is stored with a record of its version: only the command above writes both.
+      return [];
     case "dataset":
       if (recipe !== null) {
         return downloadsOf(name, recipe);

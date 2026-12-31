@@ -14,14 +14,14 @@ import { INITIAL, pluginsUi, withPairing } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
 import { changeText, refusalOf, reviewOf, type ChangeAddress, type Job } from "./change";
 import { brokenItems, installedCount, installedItems } from "./installed";
-import { changeLine, familyOf, isClickable, offerOf, type InstalledRow, type Offer } from "./model";
+import { changeLine, familyOf, isClickable, itemOffer, type InstalledRow, type Offer } from "./model";
 import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
 import { type PairingAction } from "./pairing";
 import { type PluginListProps } from "./PluginList";
 import { markIncluded, readIncluded, readInstalled, readStarters, useIncluded, StarterMenu, StarterNotice, useStarter, type StarterRow } from "./starter";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
-// catalog: `/plugins` lists every installed plugin of all five kinds (`installed.ts`), or only those of `?kind=`, with the
+// catalog: `/plugins` lists every installed plugin of every kind (`installed.ts`), or only those of `?kind=`, with the
 // Create a plugin section (`?create=1`); `/plugins/marketplace` shows every entry as a card, with its filters. It reads the catalog and
 // what this machine offers on load, on Refresh and on Check for updates; nothing polls but a change that runs. A click on Install, Update, a version,
 // or Remove only changes the address; the address opens the review, which `prepare` reads and only its main button
@@ -97,7 +97,7 @@ export function Plugins(props: PluginsProps) {
   const fromApp = useIncluded(offersData?.install_mode === "frozen_sidecar", props.included ?? readIncluded);
   const items = markIncluded(catalog.state.data?.entries ?? [], fromApp);
   const broken = brokenItems(items, hosted.state.data ?? [], held.state.data ?? []);
-  const offerFor = (item: CatalogItem): Offer => offerOf(offersData, familyOf(item.kind));
+  const offerFor = (item: CatalogItem): Offer => itemOffer(offersData, item);
   const itemOf = (id: string) => items.find((item) => item.id === id) ?? null;
 
   // ---- a read that finds a JS plugin installed elsewhere (a terminal) says so; one this page installed does not ----

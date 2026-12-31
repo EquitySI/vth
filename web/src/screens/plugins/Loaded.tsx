@@ -1,4 +1,4 @@
-import { PLUGIN_KINDS, type CatalogItem, type CatalogListing, type PluginKind } from "../../api/plugins";
+import { knownKindOf, type CatalogItem, type CatalogListing, type PluginKind } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { CopyCode, EmptyState, Heading, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { useT } from "../../i18n";
@@ -8,7 +8,7 @@ import { clockText, secondsLeft } from "./change";
 import { marketAddress, NO_FILTERS, pluginsAddress, toggledKinds } from "./address";
 import { kindCounts, ofKinds, type InstalledItem } from "./installed";
 import { MarketBody } from "./Market";
-import { familyOf, KIND_HEADING, NONE_INSTALLED, offerOf, PAGES_HEADING_KEY, type Family, type Offer } from "./model";
+import { familyOf, KIND_HEADING, NONE_INSTALLED, offeredKinds, offerOf, PAGES_HEADING_KEY, type Family, type Offer } from "./model";
 import { checkedOf, GIT_VERSION_COMMAND, newsText } from "./news";
 import type { Ui } from "./pageState";
 import { PAIR_NOTE } from "./pairing";
@@ -21,7 +21,7 @@ import type { PluginsContext, PluginsProps } from "./Plugins";
 // what this PC can change, the pairing, a plugin installed elsewhere, a new version), the line that says where the
 // plugins come from and when the catalog was checked, and the list under its kind chips or the marketplace.
 
-const FAMILIES: readonly Family[] = ["js", "python", "profile", "dataset"];
+const FAMILIES: readonly Family[] = ["js", "python", "profile", "dataset", "execution-profile"];
 
 /** "30 entries, 6 installed, 1 update". */
 export function marketLine(items: readonly CatalogItem[]): string {
@@ -29,6 +29,10 @@ export function marketLine(items: readonly CatalogItem[]): string {
   const updates = items.filter((item) => item.update_available && !item.pinned).length;
   return [`${items.length} entries`, `${held} installed`, ...(updates > 0 ? [`${updates} ${updates === 1 ? "update" : "updates"}`] : [])].join(", ");
 }
+
+/** The lines of the catalog that this vth left out, because their kind is of a later vth (`left_out`). */
+export const leftOutText = (count: number): string =>
+  count === 1 ? "1 entry is of a kind that this vth does not know, so it is not listed. An update of vth shows it." : `${count} entries are of a kind that this vth does not know, so they are not listed. An update of vth shows them.`;
 
 export interface LoadedProps extends PluginsProps {
   listing: CatalogListing;
@@ -64,7 +68,7 @@ export function Loaded(props: LoadedProps) {
   const notes = new Map<string, Offer>();
   let paired = false;
   for (const family of FAMILIES) {
-    if (context.offers?.local === false || all.some((item) => !item.elsewhere && familyOf(item.kind) === family)) {
+    if (context.offers?.local === false || all.some((item) => !item.elsewhere && knownKindOf(item) !== null && familyOf(item.kind) === family)) {
       const offer = offerOf(context.offers, family);
       if (offer.state === "pair") {
         notes.set("pair", offer);
@@ -79,6 +83,7 @@ export function Loaded(props: LoadedProps) {
   // No git, or one too old: the command that shows which git this PC has, under the reason.
   const js = offerOf(context.offers, "js");
   const gitReason = context.offers?.local && context.offers.kinds.js.reason === "no_git" && js.state === "command" ? js.reason : null;
+  const offered = offeredKinds([...listing.entries, ...props.held], kinds);
   const listed = new Set([...listing.entries, ...props.held].map((item) => item.id));
   return (
     <Stack gap={4}>
@@ -130,12 +135,15 @@ export function Loaded(props: LoadedProps) {
       {!market && (props.held.length > 0 || kinds.length > 0) ? (
         <KindFilter
           label="Kind"
-          kinds={PLUGIN_KINDS}
+          kinds={offered}
           selected={kinds}
           // A number is right only once every part of the list was read.
           counts={props.whole ? kindCounts(props.held) : undefined}
-          onToggle={(kind) => props.navigate(pluginsAddress({ ...address, change: null, filters: { ...NO_FILTERS, kinds: toggledKinds(kinds, kind) } }))}
+          onToggle={(kind) => props.navigate(pluginsAddress({ ...address, change: null, filters: { ...NO_FILTERS, kinds: toggledKinds(kinds, kind, offered) } }))}
         />
+      ) : null}
+      {market && listing.left_out ? (
+        <Text tone="muted">{leftOutText(listing.left_out)}</Text>
       ) : null}
       {all.length === 0 && market ? (
         <EmptyState title="The repository lists no entries" icon="puzzle" headingLevel={2}>

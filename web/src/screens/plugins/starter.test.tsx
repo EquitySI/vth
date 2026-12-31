@@ -102,7 +102,8 @@ describe("a starter group", () => {
   });
 
   it("has Vietnamese words", () => {
-    for (const text of ["Included", "Starter plugins", "All its plugins are here.", ...STARTER_GROUPS.map((group) => group.label)]) {
+    // "Chat" is the same word in Vietnamese.
+    for (const text of ["Included", "Starter plugins", "All its plugins are here.", ...STARTER_GROUPS.map((group) => group.label).filter((label) => label !== "Chat")]) {
       expect(translate(text, "vi")).not.toBe(text);
     }
   });

@@ -1,21 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button, Code, Heading, Notice, RowList, Skeleton, Stack, StatusChip, Text } from "../../design/primitives";
 import { MARKETPLACE_PATH } from "../plugins/address";
-import { readStarters, type StarterRow } from "../plugins/starter";
+import { CHAT_GROUP, readStarters, type StarterRow } from "../plugins/starter";
 import { usePluginLook, type PluginOffer } from "./usePlugin";
 
 // Under the empty Chat page of a PC that serves no harness at all (FINAL-7608): the harness plugins vth suggests
 // (the starter group `chat`), the ones whose program is on this PC first. Install opens the review of the Plugins page.
 
-/** The starter group of the harnesses. */
-const GROUP = "chat";
-
-/** A row of the group as `vth plugins list` gives it: what it is in one line, and whether the program it starts is here. */
-type ChatStarter = StarterRow & { line?: string | undefined; program_found?: boolean | undefined };
-
 /** The harness plugins to suggest: the ones whose program was found first, each half in the order of the PC. */
-export function suggestedHarnesses(rows: readonly StarterRow[]): ChatStarter[] {
-  const group = rows.filter((row) => row.group === GROUP) as ChatStarter[];
+export function suggestedHarnesses(rows: readonly StarterRow[]): StarterRow[] {
+  const group = rows.filter((row) => row.group === CHAT_GROUP);
   return [...group.filter((row) => row.program_found), ...group.filter((row) => !row.program_found)];
 }
 

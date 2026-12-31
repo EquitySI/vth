@@ -13,8 +13,24 @@ function addedWords(): Record<string, string> {
   return found;
 }
 
+/** The places that a removal could not read, by the names the server gives them: a hole does not take words that start with
+ *  "the", so each has a line. */
+const UNREAD: Readonly<Record<string, string>> = {
+  "the accounts": "các tài khoản",
+  "the datasets": "các dataset",
+  "the followed datasets": "các dataset đang theo dõi",
+  "the alphas": "các alpha",
+  "the market profiles": "các hồ sơ thị trường",
+  "the saved strategies": "các chiến lược đã lưu",
+  "the bots": "các bot",
+  "the chats": "các chat",
+  "the chat settings": "cài đặt của chat",
+  "what uses the chat harness": "những gì dùng harness chat",
+};
+
 export const plugins: Readonly<Record<string, string>> = {
   ...addedWords(),
+  ...Object.fromEntries(Object.entries(UNREAD).map(([en, vi]) => [`Could not be checked: ${en}`, `Không kiểm tra được: ${vi}`])),
   // The JS plugins page and the marketplace as the real catalog reads them.
   "{n} installed": "{} đã cài",
   "{n} entries, {n} installed, {n} updates": "{} mục, {} đã cài, {} có bản mới",
@@ -145,10 +161,12 @@ export const plugins: Readonly<Record<string, string>> = {
   "Open the Marketplace": "Mở Marketplace",
   // The list by kind (FINAL-7412). "Pages" is the key of the pages of a long list, so the heading of the kind has its own.
   "Pages (a kind of plugin)": "Trang",
-  "No profile is installed": "Chưa cài hồ sơ nào",
+  "No market profile is installed": "Chưa cài hồ sơ thị trường nào",
   "No connector is installed": "Chưa cài connector nào",
   "No dataset is installed": "Chưa cài dataset nào",
   "No execution algorithm is installed": "Chưa cài thuật toán khớp lệnh nào",
+  "No execution profile is installed": "Chưa cài hồ sơ khớp lệnh nào",
+  "No chat harness is installed": "Chưa cài harness chat nào",
   "No page is installed": "Chưa cài trang nào",
   "Nothing of these kinds is installed": "Chưa cài plugin nào thuộc các loại này",
   "The Marketplace lists what you can install.": "Marketplace liệt kê những gì bạn có thể cài.",
@@ -184,7 +202,7 @@ export const plugins: Readonly<Record<string, string>> = {
   "Open its tab {}": "Mở tab của {}",
   "Versions of {}": "Các phiên bản của {}",
   "Community, by {}": "Cộng đồng, bởi {}",
-  "A profile: the trading rules of a market. It is added to Profiles.": "Một hồ sơ: quy tắc giao dịch của một thị trường. Nó được thêm vào Hồ sơ.",
+  "A market profile: the trading rules of a market. It is added to Profiles.": "Một hồ sơ thị trường: quy tắc giao dịch của một thị trường. Nó được thêm vào Hồ sơ.",
   "A dataset: bars you can use in a backtest. It is added to Datasets.": "Một dataset: các thanh giá dùng được trong backtest. Nó được thêm vào Dataset.",
   "An execution algorithm: a way to place a parent order, offered on an order and on a strategy.": "Một thuật toán khớp lệnh: một cách đặt lệnh mẹ, chọn được trên một lệnh và trên một chiến lược.",
   "A connector: the code that reaches one venue, offered where a connection is added.": "Một connector: phần code kết nối tới một sàn, chọn được ở nơi thêm kết nối.",
@@ -226,4 +244,77 @@ export const plugins: Readonly<Record<string, string>> = {
   "This dataset cannot be changed": "Không đổi được dataset này",
   "This package cannot be changed": "Không đổi được gói này",
   "Downloading {n} step {n} of {n}": "Đang tải {} bước {} trên {}",
+  // The kinds, and what came with chat harnesses and execution profiles (FINAL-7609). A market profile is the rules of a
+  // market, an execution profile is how an order is worked: the Vietnamese keeps the two apart as the English does.
+  "Market profiles": "Hồ sơ thị trường",
+  "Execution algorithm": "Thuật toán khớp lệnh",
+  "Execution profile": "Hồ sơ khớp lệnh",
+  "Execution profiles": "Hồ sơ khớp lệnh",
+  "Chat harness": "Harness chat",
+  "Chat harnesses": "Harness chat",
+  "This vth does not know this kind of plugin and cannot install it.": "vth này không biết loại plugin này và không cài được nó.",
+  "1 entry is of a kind that this vth does not know, so it is not listed. An update of vth shows it.":
+    "Có 1 mục thuộc loại mà vth này không biết nên không được liệt kê. Bản cập nhật của vth sẽ hiện mục đó.",
+  "{n} entries are of a kind that this vth does not know, so they are not listed. An update of vth shows them.":
+    "Có {} mục thuộc loại mà vth này không biết nên không được liệt kê. Bản cập nhật của vth sẽ hiện các mục đó.",
+  "Profile id": "Id hồ sơ",
+  "Adds a harness to Chat": "Thêm một harness vào Chat",
+  "A harness in Chat": "Một harness trong Chat",
+  "Adds an execution profile": "Thêm một hồ sơ khớp lệnh",
+  "An execution profile": "Một hồ sơ khớp lệnh",
+  "An execution profile: the rules for how an order is worked, such as its timing, price and size. It is one file and runs no code.":
+    "Một hồ sơ khớp lệnh: quy tắc xử lý một lệnh, như thời điểm, giá và khối lượng. Đây là một tệp và không chạy mã nào.",
+  "A chat harness: the code that starts one agent program on this PC, offered where a chat or an agent picks its harness.":
+    "Một harness chat: phần code khởi động một chương trình agent trên PC này, chọn được ở nơi một chat hay một agent chọn harness.",
+  "One file, execution-profile.yaml: how an order is worked, with its algorithm, timing, price, sizes and the age of the data.":
+    "Một tệp, execution-profile.yaml: cách xử lý một lệnh, gồm thuật toán, thời điểm, giá, khối lượng và độ mới của dữ liệu.",
+  "A Python package that starts one agent program and reads its answers, so Chat can offer it, with a test on saved answers.":
+    "Một gói Python khởi động một chương trình agent và đọc câu trả lời của nó, để Chat có thể dùng, kèm bài test trên các câu trả lời đã lưu.",
+  // The rules of an execution profile, as the server gives them.
+  "Rules": "Quy tắc",
+  "Rules of {}": "Quy tắc của {}",
+  "Field": "Trường",
+  "Hard or aim": "Cứng hay mục tiêu",
+  "Hard": "Cứng",
+  "Aim": "Mục tiêu",
+  "Loading the rules": "Đang tải quy tắc",
+  "The rules cannot be read here.": "Không đọc được quy tắc ở đây.",
+  "A hard rule is never broken. An aim is what is tried, and an order may miss it.": "Quy tắc cứng không bao giờ bị phá. Mục tiêu là điều được cố đạt, và một lệnh có thể không đạt.",
+  // The review of a chat harness and of an execution profile.
+  "It adds one set of rules for how an order is worked. No order and no choice of an account changes.":
+    "Nó thêm một bộ quy tắc xử lý lệnh. Không lệnh nào và không lựa chọn nào của tài khoản thay đổi.",
+  "The program it starts": "Chương trình nó khởi động",
+  "The programs it starts": "Các chương trình nó khởi động",
+  "It runs on this PC with your rights: it can do here what you can do. The plugin does not install it and signs in nowhere.":
+    "Chương trình chạy trên PC này với quyền của bạn: ở đây nó làm được những gì bạn làm được. Plugin không cài chương trình đó và không đăng nhập ở đâu.",
+  "The package did not say which program it starts.": "Gói không nói nó khởi động chương trình nào.",
+  "The settings it reads": "Các cài đặt nó đọc",
+  "It reads no settings of the program.": "Nó không đọc cài đặt nào của chương trình.",
+  "Only these fields of that file:": "Chỉ các trường này của tệp đó:",
+  "The variables it sets for the program": "Các biến nó đặt cho chương trình",
+  "What the program sends, and to whom": "Chương trình gửi gì, và gửi cho ai",
+  "The program makes its own connections. This list does not name them.": "Chương trình tự mở các kết nối của nó. Danh sách này không nêu các kết nối đó.",
+  "vth does not say which programs, settings fields or variables are new in this version. Read all of them here.":
+    "vth không cho biết chương trình, trường cài đặt hay biến nào là mới trong phiên bản này. Hãy đọc tất cả ở đây.",
+  "Connector, dataset, execution algorithm or chat harness": "Connector, dataset, thuật toán khớp lệnh hoặc harness chat",
+  "This execution profile cannot be changed": "Không đổi được hồ sơ khớp lệnh này",
+  // What stops working after the removal of either.
+  "The chat harness {}": "Harness chat {}",
+  "The agent {}, which chats with it": "Agent {}, đang chat bằng nó",
+  "The chat {}, which it answers: its messages stay": "Chat {}, do nó trả lời: các tin nhắn vẫn còn",
+  "The saved chat default, which is {}": "Mặc định đã lưu của chat, là {}",
+  "The account {}, which follows it: its next order is refused": "Tài khoản {}, đang theo nó: lệnh tiếp theo bị từ chối",
+  "The saved strategy {}, which follows it: its next order is refused": "Chiến lược đã lưu {}, đang theo nó: lệnh tiếp theo bị từ chối",
+  "Also affected: {}": "Cũng bị ảnh hưởng: {}",
+  "The PC names at most {n}: there may be more.": "PC nêu nhiều nhất {}: có thể còn nữa.",
+  "Its execution profile on this PC: an order that follows it is refused": "Hồ sơ khớp lệnh của nó trên PC này: lệnh theo hồ sơ đó bị từ chối",
+  "What it adds to vth: its connector, dataset source, execution algorithms or chat harness":
+    "Những gì nó thêm vào vth: connector, nguồn dataset, thuật toán khớp lệnh hoặc harness chat của nó",
+  // The starter group of the chat harnesses.
+  "Programs found on this PC: {}": "Chương trình tìm thấy trên PC này: {}",
+  "No program of a chat harness was found on this PC": "Không tìm thấy chương trình nào của harness chat trên PC này",
+  "The harness of every program found on this PC is installed. The Marketplace lists the others.":
+    "Harness của mọi chương trình tìm thấy trên PC này đã được cài. Marketplace liệt kê các harness còn lại.",
+  "No program of a chat harness was found on this PC, and the official harnesses are installed. The Marketplace lists the others.":
+    "Không tìm thấy chương trình nào của harness chat trên PC này, và các harness chính thức đã được cài. Marketplace liệt kê các harness còn lại.",
 };

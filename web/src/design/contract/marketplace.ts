@@ -10,22 +10,17 @@
 //
 // A field the accepted plan lacks is marked `GAP:` and raised in the PR text; nothing is invented silently.
 
+import { CATALOG_KINDS, KIND_LABEL, type CatalogKind } from "./communityCatalog";
 import type { IsoTime } from "./common";
 import type { JsPermission } from "./jsPlugins";
 import type { ChangeJob, ChangeRequest, ChangeReview, CatalogSource } from "./pluginCatalog";
 
-/** The kinds a person filters by: the five plugin kinds (Spec 41 CCR-41-16). A board is a page that adds a tab. */
-export type MarketKind = "profile" | "connector" | "dataset" | "execution" | "page";
+/** The kinds a person filters by: the plugin kinds of the catalog (Spec 41 CCR-41-16). A board is a page that adds a tab. */
+export type MarketKind = CatalogKind;
 
-export const MARKET_KINDS: readonly MarketKind[] = ["profile", "connector", "dataset", "execution", "page"];
+export const MARKET_KINDS: readonly MarketKind[] = CATALOG_KINDS;
 
-export const MARKET_KIND_LABEL: Record<MarketKind, string> = {
-  profile: "Profile",
-  connector: "Connector",
-  dataset: "Dataset",
-  execution: "Execution",
-  page: "Page",
-};
+export const MARKET_KIND_LABEL: Record<MarketKind, string> = KIND_LABEL;
 
 /** What a Data entry is: a dataset, or a profile (a market's trading rules). Null for the other kinds. */
 export type DataShape = "dataset" | "profile";

@@ -3,12 +3,12 @@ import { Badge, ChipFilter, MarketKindChip, marketKindOption } from "../../../de
 import { shownKind } from "../model";
 
 // Who stands behind an item and what it is (PLG-25, PLG-29 design): the tier badge, the id with its owner muted and the
-// kind chip are the design's primitives. Here a kind of the catalog becomes one of the five the design names. The tier
+// kind chip are the design's primitives. Here a kind of the catalog becomes the kind the design names. The tier
 // comes from the server (`official` exactly for the owner `equitysi`), never from what an author wrote.
 
 export { OwnerBadge, PluginId } from "../../../design/primitives";
 
-/** One of the five kinds; a catalog kind under its version 1 name is shown as the kind it is (`js` as Page). */
+/** The kind; a catalog kind under its version 1 name is shown as the kind it is (`js` as Page), an unknown one by its id. */
 export function KindChip({ kind }: { kind: PluginKind | CatalogKind }) {
   return <MarketKindChip kind={shownKind(kind)} />;
 }

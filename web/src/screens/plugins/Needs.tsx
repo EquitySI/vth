@@ -3,7 +3,7 @@ import type { CatalogItem, EntryNeeds } from "../../api/plugins";
 import { shownName } from "../../design/contract/pluginIds";
 import { Heading, Stack, Text } from "../../design/primitives";
 import { permissionText, reachOf } from "./change";
-import { familyOf } from "./model";
+import { familyOf, isSettingsFile } from "./model";
 import { HostList, IconLine, Quote } from "./parts/Hosts";
 
 // What a plugin needs (FINAL-6703): the hosts, the permissions, the credentials and what it sends, from the manifest of the
@@ -56,7 +56,7 @@ export function Needs({ item, needs }: { item: CatalogItem; needs: EntryNeeds | 
             {needs.sends.trim() !== "" ? (
               <Quote by="The entry's own words, from its manifest">{needs.sends}</Quote>
             ) : (
-              <Text>{family === "js" || family === "profile" ? "Nothing leaves this computer." : "The author names nothing."}</Text>
+              <Text>{family === "js" || isSettingsFile(family) ? "Nothing leaves this computer." : "The author names nothing."}</Text>
             )}
           </Part>
         </>

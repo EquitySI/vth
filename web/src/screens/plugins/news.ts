@@ -55,6 +55,12 @@ const PLACES = {
 
 const placeOf = (kind: CatalogKind) => (kind === "dataset" || kind === "profile" ? PLACES[kind] : null);
 
+/** What installing a kind adds when that has no page of its own to open. */
+const ADDS: Partial<Record<CatalogKind, { card: string; fact: string }>> = {
+  harness: { card: "Adds a harness to Chat", fact: "A harness in Chat" },
+  "execution-profile": { card: "Adds an execution profile", fact: "An execution profile" },
+};
+
 /** "Market board has its own tab in the left bar.", or "Added to Datasets: kimnt93/vn30 is in the list as a community
  * dataset.", and where its button goes; null for a package, which has no place of its own. */
 export function addedTo(item: (Pick<CatalogItem, "kind" | "id" | "tier"> & Partial<Pick<CatalogItem, "title">>) | null): AddedTo | null {
@@ -72,16 +78,16 @@ export function addedTo(item: (Pick<CatalogItem, "kind" | "id" | "tier"> & Parti
   return { text: `Added to ${place.place}: ${shownName(item.id, item.tier)} is in the list as a ${community}${item.kind}.`, address: place.address, open: place.open };
 }
 
-/** The line of a card: what installing it puts in the app; null for a package. */
+/** The line of a card: what installing it puts in the app; null for a connector, a data source and an algorithm. */
 export function addsText(kind: CatalogKind): string | null {
   const place = placeOf(kind);
-  return kind === "js" ? "Adds its own tab to the left bar" : place ? `Adds an item to ${place.place}` : null;
+  return kind === "js" ? "Adds its own tab to the left bar" : place ? `Adds an item to ${place.place}` : (ADDS[kind]?.card ?? null);
 }
 
 /** The same as a fact of the review, with the id the catalog says it gets there. */
 export function addsFact(item: Pick<CatalogItem, "kind"> & Partial<Pick<CatalogItem, "adds">>): string | null {
   const place = placeOf(item.kind);
-  return item.kind === "js" ? "Its own tab in the left bar" : place ? `An item in ${place.place}${item.adds ? `: ${item.adds}` : ""}` : null;
+  return item.kind === "js" ? "Its own tab in the left bar" : place ? `An item in ${place.place}${item.adds ? `: ${item.adds}` : ""}` : (ADDS[item.kind]?.fact ?? null);
 }
 
 /** A package change that ended asks for a restart when its result says so. */
