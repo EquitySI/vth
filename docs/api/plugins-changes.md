@@ -32,8 +32,8 @@ All paths are under `/api/v1/plugins`.
 | `POST /session/pair` | `{}` | `{pairing: "terminal", expires_at}`; the code is on the terminal |
 | `POST /session/confirm` | `{code}` | `{paired: true, expires_at, can_pair}` and a new cookie |
 
-- `kind` is `js`, `python` (any package kind), `source`, `execution`, `connector`, `profile` or
-  `dataset`. Every kind but `js` needs a paired page (`not_ui_session`).
+- `kind` is `js`, `python` (any package kind), `source`, `execution`, `connector`, `harness`, `profile`
+  or `dataset`. Every kind but `js` needs a paired page (`not_ui_session`).
 - `action` is `install`, `update`, `use` (a JS plugin only: switch to an installed version, a
   rollback, no download) or `remove`. A package, profile or dataset rolls back by an `install`
   of an older version.
@@ -60,6 +60,11 @@ recipe) and `symbols`, how many symbols the requests list. `symbols` is `null` w
 group: the review asks no data vendor, so a group is counted when the recipe runs. `requests` is still
 the number of requests.
 
+The `manifest` of a chat harness also has `harness`: `programs`, the programs that the plugin starts on this
+machine with your rights; `environment`, the variables it sets for them; and `settings`, the one settings
+file of the program that is read (`folder` and `file`, below your home) with its `fields`, absent when none is
+read. `sends` says what that program sends and to whom. A page must show these before the yes.
+
 `widened` names the permissions, hosts (the `connect` origins of a JS plugin) and credentials that the
 new version asks for and the installed one does not. An update, or a way back, that adds nothing has
 three empty lists; a first install lists all of them. For a package or a dataset, the manifest of the
@@ -71,14 +76,15 @@ other review `compared` is true.
 
 The review of a `remove` also has `stops`, what stops working on this machine, by name:
 `[{"kind", "name"}]`, sorted by kind, then name, at most 50. `kind` is `tab` (a page, by its title),
-`connector`, `source` or `execution` (each one that a package adds), `market` (the `market_id` of a
+`connector`, `source`, `execution` or `harness` (each one that a package adds), `market` (the `market_id` of a
 profile) or `dataset`. A package is not imported for it, so one that does not load is named too. The
 list is empty when nothing is found, and the removal goes on. Any other review has no `stops`.
 
 `stops` also names what uses the plugin, the list that `vth plugins remove` shows. `kind` is then
 `account` (`<connector>:<account>`), `profile` (a market profile that extends it), `download` (a
 dataset downloaded from it), `follow` (a followed dataset), `alpha` or `strategy` (one that names it),
-`bot` (a bot command) or `schedule`. `unread` names a place that could not be read, such as a locked
+`bot` (a bot command) or `schedule`. For a chat harness it is also `agent` (a bot that chats with it),
+`chat` (a chat, by its title) or `default` (it is the saved chat default). `unread` names a place that could not be read, such as a locked
 store: what is in it may use the plugin too. The names hold no account number, key or path. A client
 skips a kind that it does not know. For a package that does not load, the accounts are found by the
 names that vth keeps, so `stops` can name an account that `accounts` cannot.
@@ -237,18 +243,21 @@ path does.
 ## The catalog listing
 
 `GET /api/v1/plugins/catalog?kind=<kind>` answers `vt.plugins.catalog.v1`, the catalog's items
-next to what is installed; it changes nothing and needs no pairing. `kind` is one of the five
-plugin kinds, `profile`, `connector`, `dataset`, `execution` or `page`, or `all`; the former names
+next to what is installed; it changes nothing and needs no pairing. `kind` is one of the six
+plugin kinds, `profile`, `connector`, `dataset`, `execution`, `page` or `harness`, or `all`; the former names
 still work: `js` (the default, the same as `page`), `source` (the data source packages alone) and
 `python` (every package). Any other value is `INVALID` (422).
 
 Each entry keeps `kind`, the catalog kind the page has always read (`js`, `source`, `execution`,
-`connector`, `profile` or `dataset`), and adds `plugin_kind`, one of the five kinds: a `js` entry
+`connector`, `profile`, `dataset` or `harness`), and adds `plugin_kind`, one of the six kinds: a `js` entry
 is a `page`, and a `source` package and a dataset recipe are both a `dataset`. `wheels` is always
 an empty list: every package is built from its source. The core reads a version 1 and a version
 2 catalog alike ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §15.6), so the listing is the
 same for both. Each version has `released_at`, when it was released (UTC, `YYYY-MM-DDTHH:MM:SSZ`), or
 `null` when the repository does not say.
+
+`left_out` is how many plugins of the catalog are of a kind that this vth does not know: they are not in
+`entries`, and an update of vth would show them. A document without the field means 0.
 
 ## What this machine offers
 
