@@ -51,10 +51,11 @@ def stops_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict
     ``kind`` is the kind of the change: ``js`` or ``page`` (its ``tab``, by the title of the
     installed manifest), ``python``, ``connector``, ``source``, ``execution`` or ``harness`` (each
     entry point of the package ``<owner>.<slug>``, which is **not** imported), ``profile`` (its
-    ``market``), ``execution-profile`` (each stored version) or ``dataset`` (its ``dataset``).
-    ``settings`` are those of the call, as for ``remove``. The items of ``uses_of_removal`` follow
-    the same order; an ``unread`` one is never left out for the limit. A removal goes on when
-    something cannot be read, because it is the way out."""
+    ``market``), ``dataset`` (its ``dataset``) or ``execution-profile``, which adds nothing that
+    runs: only the accounts and strategies that follow it are named. ``settings`` are those of the
+    call, as for ``remove``. The items of ``uses_of_removal`` follow the same order; an ``unread``
+    one is never left out for the limit. A removal goes on when something cannot be read, because it
+    is the way out."""
     unread: list[str] = []
     try:
         added = _stops(kind, plugin_id)
@@ -203,11 +204,8 @@ def _stops(kind: str, plugin_id: str) -> list[tuple[str, Any]]:
         layout = pages.installed(plugin_id)
         manifest = layout and pages.manifest_at(plugin_id, str(layout.current))
         return [("tab", (manifest or {}).get("title"))]
-    from vector_trading.services import plugin_datasets, plugin_exec_profiles, plugin_profiles
+    from vector_trading.services import plugin_datasets, plugin_profiles
 
-    if kind == "execution-profile":
-        held = plugin_exec_profiles.versions_of(plugin_id)
-        return [("execution-profile", f"{plugin_id}@{version}") for version in held]
     if kind == "profile":
         return [("market", (plugin_profiles.record_of(plugin_id) or {}).get("market_id"))]
     if kind == "dataset":

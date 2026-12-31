@@ -27,6 +27,7 @@ from test_plugin_versions_python import world  # noqa: F401
 
 from vector_trading.services import plugin_exec_profiles
 from vector_trading.services.execution.profiles import store
+from vector_trading.services.plugin_sources import removal
 
 ID = "equitysi/futures-even"
 
@@ -198,7 +199,13 @@ def test_a_removal_names_what_uses_it_and_takes_every_version(
     for version in ("1.0.0", "1.1.2"):
         assert _vth("install", ID, "--version", version)[0] == 0
     planted = (store.Use("account", "paper-1", "1.0.0"), store.Use("strategy", "even", "1.1.2"))
+    settings = community.settings
+    assert removal.stops_of_removal(settings, "execution-profile", ID) == [], "nothing follows it"
     monkeypatch.setattr(store, "uses", lambda *_args: planted)
+    assert removal.stops_of_removal(settings, "execution-profile", ID) == [
+        {"kind": "account", "name": "paper-1 (uses 1.0.0)"},
+        {"kind": "strategy", "name": "even (uses 1.1.2)"},
+    ], "the review of the page has words for these two kinds"
     code, _doc, said = _vth("remove", ID)
     assert code != 0 and "paper-1 (uses 1.0.0)" in said, "without --yes it only says what uses it"
     assert f"These use {ID} and their next order is refused without it:" in said
