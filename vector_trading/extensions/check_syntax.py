@@ -2,12 +2,12 @@
 
 The manifest: a package's ``[tool.vth]`` and ``[project]`` (kind, ``adjusted`` for a data source,
 the id as its name, its entry points inside its own module), and the ``vth-plugin.json``,
-``profile.yaml`` or ``dataset.json`` in ``src/`` of the other kinds; each states the version of the
-entry. The syntax: Python, JSON and
-YAML parse, a plugin's JavaScript passes ``node --check`` (it parses and runs nothing), its HTML
-passes the host's content security policy, it calls only the ``vth`` namespaces its permissions
-name, and an execution algorithm passes the engine's lint. An entry whose version the catalog
-(``index.json``) marks yanked is read by the secret scan alone (``yanked_folders``)."""
+``profile.yaml``, ``execution-profile.yaml`` or ``dataset.json`` in ``src/`` of the other kinds;
+each states the version of the entry. The syntax: Python, JSON and YAML parse, a plugin's JavaScript
+passes ``node --check`` (it parses and runs nothing), its HTML passes the host's content security
+policy, it calls only the ``vth`` namespaces its permissions name, and an execution algorithm passes
+the engine's lint. An entry whose version the catalog (``index.json``) marks yanked is read by the
+secret scan alone (``yanked_folders``)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from vector_trading.extensions import ids
 from vector_trading.extensions.check_release import listed_version, shape_of_form
 from vector_trading.extensions.check_worker import worker_file
 from vector_trading.extensions.contracts import GROUP_OF_KIND, parse_dataset
+from vector_trading.extensions.execution_profile_file import parse_execution_profile_file
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
 from vector_trading.extensions.profile_file import parse_profile_file
 from vector_trading.extensions.release import MANIFEST_OF, stated_version
@@ -151,7 +152,7 @@ def _package_names(subject: Subject) -> list[Finding]:
 
 
 def _copy_manifest(subject: Subject) -> list[Finding]:
-    """The manifest in ``src/`` of a page, a profile or a recipe; it states the version."""
+    """The manifest in ``src/`` of a kind of plain files; it states the version."""
     if subject.built_in is not None:
         return []  # the core's own profile: the contract step loads it
     path = MANIFEST_OF[shape_of_form(subject.type)]
@@ -166,6 +167,8 @@ def _copy_manifest(subject: Subject) -> list[Finding]:
             subject.plugin = manifest
         elif subject.type == "profile":
             parse_profile_file(text, src=True)
+        elif subject.type == "execution-profile":
+            parse_execution_profile_file(subject.files.data[path], name=subject.slug)
         else:
             parse_dataset(text, src=True)
     except ConfigError as exc:

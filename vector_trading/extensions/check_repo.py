@@ -31,6 +31,7 @@ FIXTURE_ENTRY: Final = {
     "profile": "profile/kimnt93/demo",
     "dataset": "dataset/kimnt93/demo",
     "harness": "harness/kimnt93/demo",
+    "execution-profile": "execution-profile/kimnt93/demo",
 }
 
 

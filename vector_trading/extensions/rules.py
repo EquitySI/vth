@@ -41,23 +41,26 @@ __all__ = [
     "rule",
 ]
 
-#: The type of an entry is its kind: one of the six (``contracts.PLUGIN_KINDS``).
+#: The type of an entry is its kind: one of the seven (``contracts.PLUGIN_KINDS``).
 Type = PluginKind
 #: The form of an entry, what the steps read: a page is ``plugin`` (``src/vth-plugin.json``), a
 #: connector ``broker``, an execution package ``execution``, a chat harness ``harness``, a dataset
-#: ``data`` (a Python package) or ``dataset`` (a recipe, ``src/dataset.json``) and a market profile
-#: ``profile`` (``src/profile.yaml``). The form is the base entry of a checker fixture
+#: ``data`` (a Python package) or ``dataset`` (a recipe, ``src/dataset.json``), a market profile
+#: ``profile`` (``src/profile.yaml``) and an execution profile ``execution-profile``
+#: (``src/execution-profile.yaml``). The form is the base entry of a checker fixture
 #: (``_base/<form>/``).
-Form = Literal["execution", "data", "broker", "plugin", "profile", "dataset", "harness"]
+Form = Literal[
+    "execution", "data", "broker", "plugin", "profile", "dataset", "harness", "execution-profile"
+]
 Step = Literal["entry", "manifest", "syntax", "contract", "hardcode", "secret"]
 Level = Literal["fail", "warn"]
 
-#: The entry types: the six kinds.
+#: The entry types: the seven kinds.
 TYPES: Final[tuple[Type, ...]] = PLUGIN_KINDS
 #: The kinds whose entry is a Python package (``pyproject.toml`` and ``src/``).
 PACKAGE_TYPES: Final[tuple[Type, ...]] = PACKAGE_PLUGIN_KINDS
 FORMS: Final[tuple[Form, ...]] = (
-    "execution", "data", "broker", "plugin", "profile", "dataset", "harness",
+    "execution", "data", "broker", "plugin", "profile", "dataset", "harness", "execution-profile",
 )  # fmt: skip
 #: The forms that are Python packages.
 PACKAGE_FORMS: Final[tuple[Form, ...]] = ("execution", "data", "broker", "harness")
@@ -73,6 +76,7 @@ KIND_OF_FORM: Final[dict[Form, PluginKind]] = {
     "profile": "profile",
     "dataset": "dataset",
     "harness": "harness",
+    "execution-profile": "execution-profile",
 }
 #: The catalog kind of each form (``CatalogEntry.kind``: the kind an ``entry.json`` says).
 CATALOG_KIND_OF: Final[dict[Form, str]] = {
@@ -83,6 +87,7 @@ CATALOG_KIND_OF: Final[dict[Form, str]] = {
     "profile": "profile",
     "dataset": "dataset",
     "harness": "harness",
+    "execution-profile": "execution-profile",
 }
 #: The kind of each package form: what its ``[tool.vth] kind`` must say.
 KIND_OF: Final[dict[str, PluginKind]] = {
@@ -97,6 +102,7 @@ _FORM_OF_KIND: Final[dict[PluginKind, Form]] = {
     "page": "plugin",
     "profile": "profile",
     "harness": "harness",
+    "execution-profile": "execution-profile",
 }
 
 
@@ -165,7 +171,7 @@ RULES: Final[tuple[Rule, ...]] = (
         _ALL,
         "README.md (or the version 1 entry.json, DESCRIPTION.txt, CHANGELOG.md) or the images "
         "break the entry template (entry.check_entry), the change log has no note for the version, "
-        "or src/ of a profile or a recipe holds another file.",
+        "or src/ of a market or an execution profile or of a recipe holds another file.",
     ),
     _r(
         "ENT-OWNER",
@@ -213,8 +219,8 @@ RULES: Final[tuple[Rule, ...]] = (
         "manifest",
         _ALL,
         "the manifest of the type is missing or the core's parser "
-        "refuses it (pyproject.toml, src/vth-plugin.json, src/profile.yaml, src/dataset.json), or "
-        "it states no version.",
+        "refuses it (pyproject.toml, src/vth-plugin.json, src/profile.yaml, src/dataset.json, "
+        "src/execution-profile.yaml), or it states no version.",
     ),
     _r(
         "MAN-KIND",
