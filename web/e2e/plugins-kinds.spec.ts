@@ -233,8 +233,16 @@ test("a harness plugin is installed from the starter group Chat, updated, rolled
   await remove.click();
   await expect(dialog.getByText("Removed kimnt93/demo", { exact: true })).toBeVisible({ timeout: 120_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
+  // Gone from the disk and from the page: with nothing left, Plugins ends in the marketplace, which offers the harness
+  // again, and the list of the harnesses, which stays, is empty.
   expect(onDisk()).toBe("");
-  await expect(page.getByText("No plugin is installed")).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(`${base}/plugins/marketplace`, { timeout: 30_000 });
+  const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Demo harness", exact: true }) });
+  await expect(card.getByText("Not installed", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Install kimnt93/demo" })).toBeVisible();
+  await page.goto(`${base}/plugins?kind=harness`);
+  await expect(page.getByRole("heading", { name: "No chat harness is installed" })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page)).toHaveCount(0);
   clean();
   await page.close();
 });
