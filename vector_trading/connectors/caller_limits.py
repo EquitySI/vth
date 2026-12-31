@@ -83,7 +83,8 @@ def smaller_cap(limits: CallerLimits | None, account: Decimal | None) -> OrderCa
         return None
     own = None if limits is None else limits.max_order_value
     if own is not None and own <= account:
-        return OrderCap(own, RUN)
+        # An equal cap is written as the account has it: 1000000, not the 1000000.0 of a run.
+        return OrderCap(account if own == account else own, RUN)
     return OrderCap(account, ACCOUNT)
 
 

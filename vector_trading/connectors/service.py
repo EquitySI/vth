@@ -2711,11 +2711,10 @@ class ConnectorService:
         returns what the files hold, or ``None`` when they cannot be read.
         """
         if order_value is not None and price is not None and cap is not None:
-            whose = "the cap of the run" if cap.of == RUN else "cap"
             check(
                 "order_value",
                 order_value <= cap.value,
-                f"order value {order_value} against {whose} {cap.value}",
+                f"order value {order_value} against cap {cap.value}",
                 OverCap(request, order_value, price, cap, ref.key),
             )
 
