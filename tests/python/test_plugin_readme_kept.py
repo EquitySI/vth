@@ -17,6 +17,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from test_plugin_address import EVERY, Machine, Plugin, _ok, _write, machine  # noqa: F401
 from test_plugin_datasets import vendor  # noqa: F401
+from test_plugin_exec_profiles import SHAPE as EVEN
 from test_plugin_manager import _git, git_home  # noqa: F401
 from test_plugin_readme import _readme, jpeg, png
 from test_plugin_release_install import (
@@ -482,3 +483,71 @@ def test_a_link_in_a_local_folder_is_not_followed(
     _write(work, PROFILE.source("1.1.1"))
     _ok("update", PROFILE.id)
     assert _copies("profile", PROFILE.id)["1.1.1"]["files"] == ["README.md", "kept.json"]
+
+
+# ------------------------------------------------------------------- an execution profile
+
+
+@pytest.fixture
+def even(community: Community) -> Community:  # noqa: F811
+    """1.1.0 and 1.1.1 of an execution profile, each with its README and its own pace."""
+    for version in ("1.1.0", "1.1.1"):
+        files_ = {k: v.encode() for k, v in EVEN.write(version, "src").items()}
+        about = {"README.md": _about(version), "assets/a.png": SHOT}
+        community.commits[version] = _put(community.repo, EVEN.prefix, files_ | about)
+    community.publish((EVEN, _rows(community, "1.1.0", "1.1.1")), schema="v4")
+    return community
+
+
+def _pace(*args: str) -> tuple[str | None, str, str | None]:
+    """The asked version, the one whose README is shown, and the pace the page says."""
+    code, doc, said = _vth("entry", EVEN.id, *args)
+    assert code == 0, said
+    entry = doc["data"]
+    found = entry["execution_profile"]
+    pace = None if found is None else found["file"]["timing"]["pace"]
+    return entry["version"], entry["readme"]["version"], pace
+
+
+def test_each_stored_version_keeps_its_readme(even: Community) -> None:
+    for version in ("1.1.0", "1.1.1"):
+        assert _vth("install", EVEN.id, "--version", version)[0] == 0
+    kept = _copies("execution-profile", EVEN.id)
+    assert {version: row["commit"] for version, row in kept.items()} == {
+        version: even.commits[version] for version in ("1.1.0", "1.1.1")
+    }
+    # the file is no part of the copy: it is read from where it is stored
+    assert all(row["files"] == ["README.md", "assets/a.png", "kept.json"] for row in kept.values())
+    assert _vth("remove", EVEN.id)[0] == 0
+    assert _copies("execution-profile", EVEN.id) == {}
+
+
+def test_an_installed_execution_profile_is_shown_without_a_request(even: Community) -> None:
+    for version in ("1.1.0", "1.1.1"):
+        assert _vth("install", EVEN.id, "--version", version)[0] == 0
+    for dark in (False, True):
+        even.clock.after(100_000)
+        even.raw.asked.clear()
+        if dark:
+            _dark(even)
+        assert _pace("--version", "1.1.0") == ("1.1.0", "1.1.0", "60s")
+        assert _pace("--version", "1.1.1") == ("1.1.1", "1.1.1", "61s")
+        assert even.raw.asked == []
+
+
+def test_the_rules_beside_the_readme_of_another_version_stay_those_that_were_asked(
+    even: Community,
+) -> None:
+    """No network and only 1.1.0 installed: its README is shown for 1.1.1, never its rules."""
+    assert _vth("install", EVEN.id, "--version", "1.1.0")[0] == 0
+    even.source.catalog()
+
+    def down(*_args: Any, **_kw: Any) -> Any:
+        raise DataError("down")
+
+    even.raw.get = down  # type: ignore[method-assign]
+    assert _pace("--version", "1.1.1") == ("1.1.1", "1.1.0", None)
+    assert _pace() == ("1.1.1", "1.1.0", None)
+    _dark(even)  # and without the copy of the catalog
+    assert _pace("--version", "1.1.1")[1:] == ("1.1.0", None)
+    assert _pace("--version", "1.1.0") == ("1.1.0", "1.1.0", "60s")
