@@ -31,6 +31,7 @@ has today.
 | `ta list`, `metrics list`, `version`, and the later `ui`, `signal`, `paper` | [06_misc_and_later.md](06_misc_and_later.md) |
 | Slice one parent order and send it through the connector service | [13_exec.md](13_exec.md) |
 | List, install, update or remove the plugin packages for connectors and execution | [14_plugins.md](14_plugins.md) |
+| Read, check, save or remove an execution profile, the rules of how an order is worked | [16_exec_profiles.md](16_exec_profiles.md) |
 | Let an alpha trade a demo account on every new bar: start, watch and stop a live session | [15_live_session.md](15_live_session.md) |
 | Know the exact JSON fields and types of every document | [07_json_schemas.md](07_json_schemas.md) |
 | Build the CLI: modules, function shapes, build order, tests, definition of done | [08_implementation_guide.md](08_implementation_guide.md) |
@@ -96,7 +97,14 @@ vth
 ├── signal                          Target weights and order intents, one shot    M5   -> 06
 ├── paper                           Paper trading: start, status, pause, resume, stop   M5 -> 06
 ├── live start, status, stop        A live session on a demo account              M6   -> 15
-├── exec run                        Slice one parent order through the service   M6   -> 13
+├── exec
+│   ├── run                         Slice one parent order through the service   M6   -> 13
+│   └── profiles
+│       ├── list                    The execution profiles on this computer       M6   -> 16
+│       ├── show <id>[@<version>]   Every rule of one, hard or aim                M6   -> 16
+│       ├── check <file>            The same for a file; stores nothing           M6   -> 16
+│       ├── save <file>             Store your own (terminal)                     M6   -> 16
+│       └── remove <id>[@<version>] Remove one version, or all (terminal)         M6   -> 16
 └── plugins
     ├── list                        Plugin packages, their source and status      M6   -> 14
     ├── install <name>              From an https git URL or a folder (terminal)  M6   -> 14
@@ -123,7 +131,8 @@ These hold for every command and are tested ([Spec 13](../../specs/13_CLI.md) §
 |---|---|
 | Panel | Long table of bars, one row per `(symbol, datetime)`; `datetime` is the **bar end** in UTC ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §1) |
 | Alpha | `def alpha(df, **params) -> Series` returning raw target weights |
-| Profile | Venue rules (lot size, fees, sessions, short allowed) in YAML; built-in: `binance_spot` |
+| Profile | A **market profile**: venue rules (lot size, fees, sessions, short allowed) in YAML; built-in: `binance_spot` |
+| Execution profile | One file that says how an order is worked: algorithm, timing, price, sizes, age of the data ([Spec 44](../../specs/44_EXECUTION_PROFILES.md)). Never called "profile" alone |
 | Run | One stored result: a backtest, a comparison or an optimization, identified by a 16-hex id; a unique prefix of 4 or more characters is accepted |
 | Step | One parameter combination inside a run (a backtest has exactly one, `idx = 0`) |
 | Dataset | A Parquet panel in `data/` plus an optional `<name>.meta.json` sidecar |

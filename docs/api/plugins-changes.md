@@ -32,8 +32,8 @@ All paths are under `/api/v1/plugins`.
 | `POST /session/pair` | `{}` | `{pairing: "terminal", expires_at}`; the code is on the terminal |
 | `POST /session/confirm` | `{code}` | `{paired: true, expires_at, can_pair}` and a new cookie |
 
-- `kind` is `js`, `python` (any package kind), `source`, `execution`, `connector`, `harness`, `profile`
-  or `dataset`. Every kind but `js` needs a paired page (`not_ui_session`).
+- `kind` is `js`, `python` (any package kind), `source`, `execution`, `connector`, `harness`, `profile`,
+  `execution-profile` or `dataset`. Every kind but `js` needs a paired page (`not_ui_session`).
 - `action` is `install`, `update`, `use` (a JS plugin only: switch to an installed version, a
   rollback, no download) or `remove`. A package, profile or dataset rolls back by an `install`
   of an older version.
@@ -243,13 +243,13 @@ path does.
 ## The catalog listing
 
 `GET /api/v1/plugins/catalog?kind=<kind>` answers `vt.plugins.catalog.v1`, the catalog's items
-next to what is installed; it changes nothing and needs no pairing. `kind` is one of the six
-plugin kinds, `profile`, `connector`, `dataset`, `execution`, `page` or `harness`, or `all`; the former names
+next to what is installed; it changes nothing and needs no pairing. `kind` is one of the seven
+plugin kinds, `profile`, `connector`, `dataset`, `execution`, `page`, `harness` or `execution-profile`, or `all`; the former names
 still work: `js` (the default, the same as `page`), `source` (the data source packages alone) and
 `python` (every package). Any other value is `INVALID` (422).
 
 Each entry keeps `kind`, the catalog kind the page has always read (`js`, `source`, `execution`,
-`connector`, `profile`, `dataset` or `harness`), and adds `plugin_kind`, one of the six kinds: a `js` entry
+`connector`, `profile`, `dataset`, `harness` or `execution-profile`), and adds `plugin_kind`, one of the seven kinds: a `js` entry
 is a `page`, and a `source` package and a dataset recipe are both a `dataset`. `wheels` is always
 an empty list: every package is built from its source. The core reads a version 1 and a version
 2 catalog alike ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §15.6), so the listing is the

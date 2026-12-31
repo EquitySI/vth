@@ -1,0 +1,124 @@
+# 16. Execution profiles: `vth exec profiles`
+
+Sources: [Spec 44](../../specs/44_EXECUTION_PROFILES.md) (the file, its versions and these commands).
+Conventions (envelope, streams, exit codes) are in [01_conventions.md](01_conventions.md); the JSON fields
+are in [07_json_schemas.md](07_json_schemas.md) §4.45a and §4.45b. To write and publish one, read
+[An execution profile as a plugin](../extending/execution-profile.md).
+
+An **execution profile** is one file that says how an order is worked: the algorithm, the timing, the price,
+the sizes and the age of the data. It is not a market profile (`vth profiles`, `--profile`), which describes
+the fees, lots and hours of a market.
+
+**These commands send and plan no order.** An account or a strategy cannot follow an execution profile yet, and
+`vth exec run` does what it did before ([13_exec.md](13_exec.md)).
+
+```text
+vth exec profiles list
+vth exec profiles show <id>[@<version>]
+vth exec profiles check <file>|-
+vth exec profiles save <file>|-                      # your own terminal only
+vth exec profiles remove <id>[@<version>] [--yes]    # your own terminal only
+```
+
+| Command | JSON |
+|---|---|
+| `list` | `vt.exec.profiles.list.v1` |
+| `show`, `check`, `save`, `remove` | `vt.exec.profile.v1` |
+
+## 1. Look at one
+
+```text
+$ vth exec profiles show equitysi/futures-even@1.0.0
+execution profile  equitysi/futures-even
+version            1.0.0
+title              Futures, even slices
+...
+Field                     Kind  Rule
+algorithm                 hard  The algorithm twap, major version 2, works the order without options.
+timing.window             aim   The order is planned over 10 minutes of trading time.
+timing.pace               aim   One slice every 1 minute, so 10 slices in the whole window.
+...
+hard: a run never breaks it. aim: a run follows it when the market allows.
+```
+
+* The id is `<owner>/<name>`. The name alone is enough when one owner has it here.
+* Without a version it is the one the plugin is pinned at, else the highest that is no pre-release, else the highest.
+* **Hard or aim** comes from vth, not from the file. No file can make a hard rule softer.
+* `--json` also has `file`, every field as it is written.
+
+## 2. Check and save your own
+
+`check` reads a file and shows the same table. It stores nothing. `save` stores the file as `local/<id>`.
+
+```text
+$ vth exec profiles check my-profile.yaml
+Error [EXEC_PROFILE_INVALID]: timing.at_end: it is missing. Allowed: last-order, cancel or leave.
+```
+
+* **Nothing is filled in.** A field that is missing, unknown, written twice or out of its range refuses the file,
+  and so do two fields that contradict each other. `details` has the `field` and what is `allowed`.
+* **A stored version never changes.** The same content again is `unchanged`. Other content needs a new `version` in
+  the file, and is stored beside the old one:
+
+  ```text
+  Error [EXEC_PROFILE_INVALID]: version: local/futures-even 1.0.0 is stored with other content, and a stored
+  version never changes. Allowed: a new version beside it.
+  ```
+
+* The owner `local` is yours. No plugin can have it.
+* A file has at most 128,000 bytes.
+
+## 3. The versions on this computer
+
+```text
+$ vth exec profiles list
+Execution profile   Version  Title                 Source  State
+local/futures-even  1.1.0    Futures, even slices  own     ok
+local/futures-even  1.0.0    -                     own     cannot be used
+```
+
+* `source` is `own`, `catalog`, `git` (an address you typed) or `folder`.
+* The files are in `execution-profiles/<owner>/<name>/` of the home, each with a record of its SHA-256.
+* **`cannot be used`**: the file was changed or is gone since it was stored. It is refused, and no other version takes its
+  place. The warning on stderr says why. Store the same content again, or remove the version.
+
+## 4. Remove
+
+`remove <id>@<version>` removes one version, `remove <id>` all of them. Before it does, it names the accounts and
+strategies that use what goes, and asks once: their next order is then refused, never worked in another way. `--yes` shows
+the list and goes on. Without a terminal to ask on and without `--yes` nothing is removed. One that nothing uses goes
+without a question; today that is every one, because nothing can choose one yet.
+
+`vth plugins remove <id>` removes all versions of a plugin in the same way ([14_plugins.md](14_plugins.md) section 3).
+
+## 5. From the catalog
+
+```text
+vth plugins catalog --kind execution-profile
+vth plugins entry equitysi/futures-even
+vth plugins install equitysi/futures-even
+```
+
+`entry` shows the rules before you install: with `--json`, the key `execution_profile`. An update stores one more
+version and changes no choice of yours. `vth plugins pin <id> <version>` keeps the plugin at one.
+
+## 6. Who may
+
+| Command | A person at the PC | A bot | A paired device |
+|---|---|---|---|
+| `list`, `show` | yes | yes | yes |
+| `check` | a path or `-` | `-` only | `-` only, at most 128,000 bytes |
+| `save`, `remove` | typed on their own terminal | no | no |
+
+A program that starts vth is treated like a bot here: it passes the text on standard input, so it cannot make vth read
+a file by its path. Windows has no terminal check, so `save` and `remove` are refused there, as changes of
+plugins are ([14_plugins.md](14_plugins.md) section 6).
+
+## 7. Errors
+
+| Code | When | Exit code |
+|---|---|---|
+| `EXEC_PROFILE_INVALID` | the file breaks a rule, a stored version has other content, or a stored file was changed | 1 |
+| `CONFIG_ERROR` | no such execution profile, a name that two owners have, a path from a caller that may not name one, a change that nobody typed | 1 |
+
+After a no at the question the command ends with exit code 4, and nothing was removed.
