@@ -39,6 +39,9 @@ class Job:
         self.finished: str | None = None
         self.result: dict[str, Any] | None = None
         self.error: dict[str, Any] | None = None
+        #: Of a live feed: why the last question to its source got no answer; ``None`` after an
+        #: answer, empty before the first one. The supervisor of the follow list reads it.
+        self.trouble: str | None = ""
         self.cancel_token = _core.CancelToken()
         self._events: deque[tuple[int, str, dict[str, Any]]] = deque(maxlen=500)
         self._next = 1

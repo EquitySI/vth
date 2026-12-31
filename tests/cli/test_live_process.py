@@ -8,6 +8,7 @@ of the home. Every order that reaches the venue is a line of ``wire.txt``. No te
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -30,10 +31,14 @@ from hypothesis import strategies as st
 
 from tests.cli.test_live_session import (  # noqa: F401 - _clean is a fixture of this module too
     KEY,
+    MINUTE,
+    T0,
     Died,
+    Minutes,
     World,
     _clean,
     a_world,
+    at,
 )
 from tests.python.venue_double import write_site
 from vector_trading import _core
@@ -719,6 +724,150 @@ def test_the_log_keeps_one_older_file_and_nothing_of_other_loggers(world: World)
     assert "secret-word" not in path.read_text() + older.read_text()
     if os.name == "posix":
         assert {stat.S_IMODE(p.stat().st_mode) for p in (path, older)} == {0o600}
+
+
+# -- the bars that closed while the process was away (LIV-R33) ---------------------------------------
+
+
+@pytest.fixture
+def minutes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Minutes:
+    """A world of one-minute bars whose session runs by ``live_process.run`` on its clock."""
+    made = Minutes(tmp_path / "home")
+    real = live_session.start
+    monkeypatch.setattr(
+        live_session, "start", functools.partial(real, monotonic=made.monotonic, sleep=made.sleep)
+    )
+    # A process that is killed writes no end of its session.
+    monkeypatch.setattr(live_session._Runner, "_finish", lambda self, ended: None)
+    asks(made)
+    return made
+
+
+def asks(world: Minutes) -> None:
+    """A person asks for the session, as ``live start`` does."""
+    options = world.options(poll=5.0)
+    plan = live_session_base.make_plan(world.settings, KEY, options, world.clock())
+    Want(world.home, REF, clock=world.clock).ask_running(options, plan, "user")
+
+
+def lives(world: Minutes, until: datetime, comeback: bool = True) -> dict[str, Any]:
+    """One process of the session, which is killed at ``until``; the status it left."""
+
+    def killed() -> None:
+        raise Died
+
+    world.story = {until: killed}
+    with pytest.raises(Died):
+        live_process.run(
+            world.settings, KEY, world.service, cancel=world.cancel, clock=world.clock,
+            comeback=comeback,
+        )  # fmt: skip
+    world.story = None
+    return world.status()
+
+
+def away(world: Minutes, seconds: int) -> None:
+    """The process is gone that long; the feed of the dataset goes on."""
+    for _ in range(seconds):
+        world._to(world.clock() + timedelta(seconds=1))
+        world.second()
+
+
+def logged(world: World) -> list[str]:
+    """What the log says of starts and of bars that were left out, without its times."""
+    lines = live_process.log_path(world.home, REF).read_text().splitlines()
+    said = [line.partition(" ")[2] for line in lines]
+    return [line for line in said if " runs, " in line or " skipped " in line]
+
+
+GONE = "closed while the process of the session was away"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "count", "line"),
+    [
+        (19, 1, f"bar 2026-01-01T00:03:00Z skipped it {GONE}"),
+        (180, 3, f"bars 2026-01-01T00:03:00Z to 2026-01-01T00:05:00Z skipped 3 bars {GONE}"),
+    ],
+)
+def test_the_bars_that_closed_while_the_process_was_away_are_named_and_counted(
+    minutes: Minutes, seconds: int, count: int, line: str
+) -> None:
+    before = lives(minutes, at("00:03") + timedelta(seconds=1), comeback=False)
+    assert (before["counts"]["skipped"], before["counts"]["decided"]) == (0, 3)
+    assert before["bar"]["at"] == "2026-01-01T00:02:00Z"
+    away(minutes, seconds)
+    shown = lives(minutes, minutes.clock() + timedelta(seconds=2))
+    runs = f"{shown['session']} runs, request 1"
+    assert logged(minutes) == [runs, runs, line]
+    assert shown["session"] == before["session"] and shown["back"]["count"] == 1
+    assert shown["counts"] == {**before["counts"], "skipped": count}
+    assert shown["bar"] == before["bar"]  # the claim of a bar does not move
+    # The next bar is decided, and none of those.
+    after = lives(minutes, minutes.clock() + 2 * MINUTE)
+    first = 3 + count
+    assert minutes.minutes() == [0, 1, 2, first, first + 1]
+    assert after["counts"]["skipped"] == count and after["counts"]["decided"] == 5
+    assert set(after) == set(before)  # ``live status`` has no key more
+    assert "unseen_to" not in json.dumps(after)
+
+
+def test_two_deaths_without_a_bar_between_them_count_no_bar_twice(minutes: Minutes) -> None:
+    lives(minutes, at("00:03") + timedelta(seconds=1), comeback=False)
+    away(minutes, 180)
+    second = lives(minutes, minutes.clock() + timedelta(seconds=1))
+    assert (second["counts"]["skipped"], second["bar"]["at"]) == (3, "2026-01-01T00:02:00Z")
+    away(minutes, 1)
+    third = lives(minutes, minutes.clock() + timedelta(seconds=1))
+    assert third["counts"]["skipped"] == 3 and third["back"]["count"] == 2
+    away(minutes, 57)  # two more bars close
+    away(minutes, 60)
+    fourth = lives(minutes, minutes.clock() + timedelta(seconds=1))
+    assert fourth["counts"]["skipped"] == 5
+    assert [line for line in logged(minutes) if GONE in line] == [
+        f"bars 2026-01-01T00:03:00Z to 2026-01-01T00:05:00Z skipped 3 bars {GONE}",
+        f"bars 2026-01-01T00:06:00Z to 2026-01-01T00:07:00Z skipped 2 bars {GONE}",
+    ]
+    assert minutes.minutes() == [0, 1, 2]
+
+
+def test_a_new_start_begins_at_zero_and_names_nothing(minutes: Minutes) -> None:
+    lives(minutes, at("00:03") + timedelta(seconds=1), comeback=False)
+    away(minutes, 180)
+    old = lives(minutes, minutes.clock() + timedelta(seconds=1))
+    away(minutes, 120)
+    asks(minutes)
+    new = lives(minutes, minutes.clock() + timedelta(seconds=1), comeback=False)
+    assert new["session"] != old["session"] and new["counts"]["skipped"] == 0
+    assert (minutes.files.read() or {})["unseen_to"] is None
+    assert len([line for line in logged(minutes) if GONE in line]) == 1
+
+
+def test_a_bar_that_closes_while_a_new_session_starts_was_not_missed(
+    minutes: Minutes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is history by the first look at the dataset, and no process was away."""
+    real = live_session.load_priced
+
+    def slow(*args: Any) -> Any:
+        found = real(*args)
+        away(minutes, 60)
+        return found
+
+    monkeypatch.setattr(live_session, "load_priced", slow)
+    new = lives(minutes, minutes.clock() + timedelta(seconds=62), comeback=False)
+    assert minutes.bars[-1] > datetime.fromisoformat(new["started_at"])
+    assert (new["counts"]["skipped"], new["counts"]["decided"]) == (0, 0)
+    assert not [line for line in logged(minutes) if GONE in line]
+
+
+def test_a_state_file_from_before_this_key_is_read(minutes: Minutes) -> None:
+    lives(minutes, at("00:03") + timedelta(seconds=1), comeback=False)
+    state = json.loads(minutes.files.state.read_bytes())
+    del state["unseen_to"]
+    minutes.files.state.write_text(json.dumps(state))
+    away(minutes, 180)
+    assert lives(minutes, minutes.clock() + timedelta(seconds=1))["counts"]["skipped"] == 3
 
 
 def test_a_followed_dataset_gives_no_warning(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

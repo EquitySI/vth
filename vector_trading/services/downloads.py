@@ -1099,13 +1099,15 @@ def run_live(
     poll: float | None = None,
     max_polls: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    answered: Callable[[str | None], None] = lambda trouble: None,
 ) -> dict[str, Any]:
     """Keep a downloaded dataset current until cancelled (Spec 27 section 5.1).
 
     Each poll merges the bars that closed since the last one into the Parquet file and emits a
     ``bar`` event with them, then a ``quote`` event with the latest prices. A network error is
     logged and retried at the next poll; five in a row end the feed. A dataset with several legs
-    is always polled, even when a vendor of one of them can push bars."""
+    is always polled, even when a vendor of one of them can push bars. ``answered`` is told after
+    each poll, and after each load before a connection: ``None``, or the words of the error."""
     say = log or (lambda message: None)
     meta = check_live(settings, dataset_id)
     if not meta.get("legs"):
@@ -1116,8 +1118,13 @@ def run_live(
             def catch_up() -> None:
                 nonlocal loaded  # a link that keeps breaking asks for history no faster than a poll
                 _wait(POLL_MIN_SECONDS - (time.monotonic() - loaded), cancel, sleep)
-                body = refresh_body(settings, dataset_id)
-                run_download(settings, body, cancel=cancel, log=say, http=http)
+                try:
+                    body = refresh_body(settings, dataset_id)
+                    run_download(settings, body, cancel=cancel, log=say, http=http)
+                except DataError as exc:
+                    answered(str(exc))
+                    raise
+                answered(None)
                 loaded = time.monotonic()
 
             return run_stream(
@@ -1159,8 +1166,10 @@ def run_live(
                 )
             emit("quote", {"dataset_id": dataset_id, "quotes": quotes(settings, dataset_id, http)})
             failures = 0
+            answered(None)
         except DataError as exc:
             failures += 1
+            answered(str(exc))
             say(f"live update failed ({failures}/5): {exc}")
             if failures >= 5:
                 raise

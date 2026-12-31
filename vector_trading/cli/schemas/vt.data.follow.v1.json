@@ -59,7 +59,7 @@
                   "missing",
                   "stopped"
                 ],
-                "description": "`starting`: the server has not started the feed yet. `running`: the feed keeps the dataset current. `waiting`: the feed ended and starts again at `next_try`. `missing`: the dataset is not downloaded. `stopped`: no `vth serve` runs on this home."
+                "description": "`starting`: the server has not started the feed yet, or the feed has no answer of its source yet, or its last question failed. `running`: the last question to the source was answered, so the feed keeps the dataset current. `waiting`: the feed ended and starts again at `next_try`. `missing`: the dataset is not downloaded. `stopped`: no `vth serve` runs on this home."
               },
               "restarts": {
                 "type": "integer",
@@ -71,7 +71,7 @@
                   "string",
                   "null"
                 ],
-                "description": "Why the feed ended, while it waits."
+                "description": "What went wrong last: why the feed ended or its last question failed. It stays until the source answers."
               },
               "next_try": {
                 "type": [

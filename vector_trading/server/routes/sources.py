@@ -106,6 +106,9 @@ def start_feed(ctx: Context, dataset_id: str, poll: float | None = None) -> Any:
         def log(message: str) -> None:
             job.emit("log", {"level": "info", "message": message})
 
+        def answered(trouble: str | None) -> None:
+            job.trouble = trouble
+
         return downloads.run_live(
             ctx.settings,
             dataset_id,
@@ -114,6 +117,7 @@ def start_feed(ctx: Context, dataset_id: str, poll: float | None = None) -> Any:
             log=log,
             http=ctx.make_http(job.cancel_token, log),
             poll=poll,
+            answered=answered,
         )
 
     with ctx.live_lock:

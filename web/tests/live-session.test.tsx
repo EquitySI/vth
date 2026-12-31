@@ -575,4 +575,28 @@ describe("in Vietnamese", () => {
   ])("%s", (text) => {
     expect(translate(text, "vi")).not.toBe(text);
   });
+
+  // What `vector_trading/services/live_feed.py` says while a session waits for its feed.
+  const quiet = "No bar of 'btc_1m' came for 3 intervals:";
+  const still = "'btc_1m' không có bar mới trong 3 chu kỳ:";
+  it.each([
+    [
+      "nothing follows it. Run 'vth data follow btc_1m' and keep vth serve running.",
+      "chưa ai theo dõi dataset này. Chạy 'vth data follow btc_1m' và giữ vth serve luôn chạy.",
+    ],
+    [
+      "no vth serve runs, so its feed does not either. Start vth serve; the feed then goes on by itself.",
+      "vth serve không chạy nên luồng dữ liệu cũng dừng. Hãy chạy vth serve; luồng sẽ tự chạy tiếp.",
+    ],
+    [
+      "its feed gets no data now and tries again by itself. Check the network of this PC; 'vth data follow --list' shows the last error.",
+      "luồng dữ liệu chưa nhận được gì và đang tự thử lại. Hãy kiểm tra mạng của PC này; 'vth data follow --list' cho biết lỗi gần nhất.",
+    ],
+    [
+      "the follow list cannot be read. See 'vth data follow --list'.",
+      "không đọc được danh sách theo dõi. Xem 'vth data follow --list'.",
+    ],
+  ])("a session without bars says why: %s", (english, vietnamese) => {
+    expect(translate(`${quiet} ${english}`, "vi")).toBe(`${still} ${vietnamese}`);
+  });
 });
