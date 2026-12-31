@@ -820,6 +820,12 @@ Two things are called sessions, and they are kept apart:
   for this device.
 - **Bot sessions**: the chat sessions of a bot in the dock (Home first), as built
   ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2, [Spec 39](39_BOT_DOCK.md) section 9).
+  **A renewed Home is followed.** A page that renewed the Home of an agent (the agent's page, the list
+  of agents, Chat) tells it to the dock of the same window. An open dock that shows that Home reads
+  again and shows the new one; the old one is under History. The draft stays. A turn that still runs
+  goes on in the old Home, and the new Home takes messages meanwhile. A dock on another agent or
+  another session does not change, and a hidden one reads when it is shown. A session that is deleted
+  or renamed on another page is not told.
 
 ### 14.8 Command palette and keys
 
