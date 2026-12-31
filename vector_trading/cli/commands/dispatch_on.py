@@ -10,6 +10,7 @@ change of a cell once, then ``finished``.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -172,26 +173,35 @@ def run_on(
             command=kind, argv=argv, stdin=None, kind="stream", caller=env.actor
         )
     node = chosen.node
-    registry.place(job_id, None if node is None else node["id"], chosen.reason)
-    env.notice(f"placement: {chosen.reason} (job {job_id})")
     schema = rules.DISPATCHABLE[kind]
-    if node is None:
-        data = _on_main(env, registry, job_id, kind, argv)
-        where = "main"
-    else:
-        dispatcher.facts_of(registry).expect(job_id, expected)
-        data = _on_worker(env, registry, job_id, node, spec, chosen.send, expected)
-        where = f"{node['name']} ({node['id']})"
-    dispatch = {
-        "job_id": job_id,
-        "where": where,
-        "worker_id": None if node is None else node["id"],
-        "placement": chosen.reason,
-        "imported": data.pop("_imported", None),
-    }
-    data = {**data, "dispatch": dispatch}
+    facts = dispatcher.facts_of(registry)
     if node is not None:
-        registry.finish(job_id, {"ok": True, "schema": schema, "data": data})
+        # Before the placement and until the job's row has ended or its result is left waiting:
+        # recovery settles a placed job that nobody follows.
+        facts.follow(job_id, os.getpid())
+    try:
+        registry.place(job_id, None if node is None else node["id"], chosen.reason)
+        env.notice(f"placement: {chosen.reason} (job {job_id})")
+        if node is None:
+            data = _on_main(env, registry, job_id, kind, argv)
+            where = "main"
+        else:
+            facts.expect(job_id, expected)
+            data = _on_worker(env, registry, job_id, node, spec, chosen.send, expected)
+            where = f"{node['name']} ({node['id']})"
+        dispatch = {
+            "job_id": job_id,
+            "where": where,
+            "worker_id": None if node is None else node["id"],
+            "placement": chosen.reason,
+            "imported": data.pop("_imported", None),
+        }
+        data = {**data, "dispatch": dispatch}
+        if node is not None:
+            registry.finish(job_id, {"ok": True, "schema": schema, "data": data})
+    finally:
+        if node is not None:
+            facts.unfollow(job_id)
     return Result(schema, data, lambda: _text(kind, data, text))
 
 
@@ -232,7 +242,8 @@ def _on_worker(
                 lambda have, total: env.progress("dataset", 0.0, f"{have >> 20}/{total >> 20} MiB"),
             )
         dispatcher.submit(home, node, registry, job_id, spec, hooks)
-        view = dispatcher.follow(home, node, registry, job_id, hooks)
+        facts = dispatcher.facts_of(registry)  # ``run_on`` keeps the follower past this loop
+        view = dispatcher._follow(home, node, registry, job_id, hooks, facts)
         if cells is not None:
             cells.forward(view)
         envelope = view.get("envelope") or {}
