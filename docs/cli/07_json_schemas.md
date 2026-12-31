@@ -269,6 +269,9 @@ The `CheckReport` fields ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §7)
 
 `Run` **[proposed mapping of the `runs` table]**: `{id, kind, created_at: dt, alpha, alpha_source_sha, profile, data_path, data_fingerprint, data_start: dt, data_end: dt, symbols: int, bar_interval, engine_version, config_hash, config: obj, objective: str?, combinations: int, split_at: dt?, overfit: Overfit?, checked: bool, unsafe_imports: bool, seconds: num, note: str?}`.
 
+`run.end_zone: enum(known,unknown)?` says whether the zone of the end of the period is known
+([03 §3.3](03_runs.md#33-json-vtrunsshowv1)).
+
 ### 4.8 `vt.runs.export.v1` **[proposed]**
 
 `{run_id: str, what: enum(equity,trades,positions,result), step: int, variant: str, format: enum(parquet,csv,json), rows: int, output: str?, bytes: int?, columns: list[str], records: list[obj]?}`.

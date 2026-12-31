@@ -324,7 +324,7 @@ def test_cli_a_version_in_a_backtest_and_a_paper_session(tmp_path: Path) -> None
     run = ok("backtest", "--strategy", "pair@1", *period)
     assert run["strategy"] == {"name": "pair", "version": 1}
     assert sorted(m["alpha"] for m in run["members"]) == sorted(SAMPLES)
-    assert run["period"]["start"] >= "2024-06-01" and run["period"]["end"] <= "2024-10-01"
+    assert run["period"]["start"] >= "2024-06-01" and run["period"]["end"] == "2024-10-01T00:00:00Z"
     assert ok("runs", "show", run["run_id"])["run"]["alpha"] == "pair@1"
     text = pbt("backtest", "--strategy", "pair@1", *period).stdout
     assert "netting, costs and limits" in text

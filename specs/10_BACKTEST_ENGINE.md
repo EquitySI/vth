@@ -71,12 +71,18 @@ is exposed to Python scripts. There is no other way to run a backtest.
 
 `BacktestConfig` is a Rust struct; validation and defaults exist once, in `sim/config.rs`. Validation errors raise `ConfigError` before any computation.
 
+**The period of a request.** `range.from` becomes `start`. `range.to` cuts the panel when the dataset is
+read (`services/window.py`, `data_read._at`), the same way on every computer: without an offset it is UTC,
+and an end that is only a date keeps every bar stamped up to and including 00:00 UTC of the next day. The
+time zone of the computer is never read ([docs/cli/01 §11](../docs/cli/01_conventions.md#11-common-input-rules),
+rules `DATA-R2` to `DATA-R4` of [Spec 43](43_LOGIC_PROOF.md) section 3.3).
+
 ## 4. The loop
 
 ### 4.1 Preparation
 
 ```
-1. panel   = data restricted to datetime <= end
+1. panel   = data restricted to datetime <= end (the instant of range.to, section 3)
 2. check   = prefix pre-check on the alpha (unless check=False)        -> LookaheadBiasError on FAIL
 3. raw     = alpha(panel copy, **params)  [the user's Python function] -> validated per Spec 03 section 3
              and read as a column aligned with the panel (no conversion)

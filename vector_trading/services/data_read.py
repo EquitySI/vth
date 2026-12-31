@@ -11,7 +11,7 @@ import itertools
 import os
 import re
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -339,7 +339,8 @@ def read_frame(
     start: str | None = None,
     end: str | None = None,
 ) -> pl.DataFrame:
-    """The raw rows of a dataset, optionally cut by symbols and time (polars, no Rust)."""
+    """The raw rows of a dataset, optionally cut by symbols and time (polars, no Rust), with the
+    bounds of :func:`_at`."""
     frame = _read(_path(settings, dataset_id))
     if symbols:
         frame = frame.filter(pl.col("symbol").is_in(symbols))
@@ -349,7 +350,7 @@ def read_frame(
         if start:
             mask &= key >= _at_ns(start)
         if end:
-            mask &= key <= _at_ns(end)
+            mask &= key <= _at_ns(end, last=True)
         frame = frame.filter(mask)
     if frame.height == 0:
         raise DataError(
@@ -371,9 +372,11 @@ def load_panel(
     """The dataset as a Rust ``DataFrame``, read through the data cache. Each call gets its own
     copy (columns shared), so what an alpha writes never reaches a later caller. ``interval`` is
     its bar interval instead of the inferred one; ``profile``, the run's profile, gives the
-    trading day ``ta.session_start`` follows (:func:`session_day.on_profile_day`)."""
+    trading day ``ta.session_start`` follows (:func:`session_day.on_profile_day`). ``start`` and
+    ``end`` are read by :func:`_at`."""
     path = _path(settings, dataset_id)
-    first, last = (_at(text) if text else None for text in (start, end))
+    first = _at(start) if start else None
+    last = _at(end, last=True) if end else None
     try:
         panel = data_cache.load(path, symbols or None, first, last, interval)
     except DataError as exc:
@@ -407,20 +410,47 @@ def _mixed_times(
         raise refused from None
 
 
-def _at(text: str) -> datetime:
-    """A ``start`` or ``end`` as written; without an offset it is local time."""
+def _at(text: str, last: bool = False) -> datetime:
+    """The instant a ``start`` means, or with ``last`` an ``end``; a bar stamped there is kept.
+
+    Without an offset it is UTC: the time zone of the computer changes nothing. A bar is stamped
+    at its end, so an end that is only a date is the midnight after that day and keeps the whole
+    UTC day. A date without a next day keeps every bar.
+    """
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+        day = date.fromisoformat(text)
+    except ValueError:
+        return _moment(text)
+    if last:
+        try:
+            day += timedelta(days=1)
+        except OverflowError:
+            return datetime.max.replace(microsecond=0, tzinfo=UTC)
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def _moment(text: str) -> datetime:
+    """A date and time as written, in UTC. Python takes any character between the two, so
+    ``2024-03-31+07:00`` would be seven o'clock: only ``T`` or a space may stand there."""
+    try:
+        if not {"T", "t", " "} & set(text):
+            raise ValueError
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
     except (ValueError, OverflowError):
         raise ConfigError(
             f"'{text}' is not a date or time vth can read. Write YYYY-MM-DD or an ISO 8601 time."
         ) from None
 
 
-def _at_ns(text: str) -> int:
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _at_ns(text: str, last: bool = False) -> int:
     """:func:`_at` as UTC nanoseconds, cut to what 64 bits hold (the years 1677 to 2262): no bar
     is outside them."""
-    return max(-(2**63), min(2**63 - 1, int(_at(text).timestamp() * 1e9)))
+    micros = (_at(text, last) - _EPOCH) // timedelta(microseconds=1)
+    return max(-(2**63), min(2**63 - 1, micros * 1_000))
 
 
 def preview(

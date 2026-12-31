@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -753,17 +752,6 @@ CAUSAL = '    return (df["close"] > ta.ts_sma(df["close"], window)) * 1.0'
 PEEKS = '    return df["close"] * 0.0 + float(len(df))'
 
 
-@pytest.fixture
-def utc() -> Iterator[None]:
-    """The time zone of the process is UTC: a date of the range without an offset is local time
-    (``data_read._at``), so the bars a test counts would follow the computer."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("TZ", "UTC")
-        time.tzset()
-        yield
-    time.tzset()
-
-
 def _runs(home: Path) -> int:
     store = Store(load_settings({"VT_HOME": str(home)}).ensure().db_path)
     try:
@@ -795,7 +783,7 @@ def test_lookahead_of_an_alpha_that_reads_no_later_bar_passes_and_stores_nothing
 
 
 def test_lookahead_of_an_alpha_that_reads_a_later_bar_is_a_refused_check(
-    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+    home: Path, symbol: str, vth: Callable[..., Any]
 ) -> None:
     _write(home, "setup_mom", _alpha(PEEKS))
     data = _data(vth(*LOOK))
@@ -971,9 +959,13 @@ def test_a_refused_setup_runs_no_alpha_code_in_its_look_ahead_check(
 
 
 def test_data_too_short_to_test_is_skipped(
-    home: Path, utc: None, symbol: str, vth: Callable[..., Any]
+    home: Path, symbol: str, vth: Callable[..., Any]
 ) -> None:
     _write(home, "setup_mom", _alpha(CAUSAL))
+    # Bars of 07:45 UTC: the first day holds one bar. A bar of midnight ends the day before.
+    (path,) = (home / "data").rglob("panel.parquet")
+    at = pl.col("datetime") - timedelta(hours=16, minutes=15)
+    pl.read_parquet(path).with_columns(at).write_parquet(path)
     first = _data(vth(*LOOK[:-2], "--json"))["spec"]["time"]["data_start"]
     found = _data(vth(*LOOK, "--from", first, "--to", first))["lookahead"]
     assert (found["status"], found["cells_checked"], found["bars_tested"]) == ("skipped", 1, 0)

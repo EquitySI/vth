@@ -250,6 +250,9 @@ export type RunRow = components["schemas"]["RunModel"] & {
   progress?: number | null;
   /** The worker that ran it and the job that brought it back, for a run a main sent to a worker. */
   ran_on?: { worker_id: string; name: string; job_id: string } | null;
+  /** Of `runs show` alone: "unknown" when the end of the period had no offset, so the computer that made the run set
+   * its zone. An older main leaves it out. */
+  end_zone?: "known" | "unknown" | null;
 };
 
 export interface RunsFilter {

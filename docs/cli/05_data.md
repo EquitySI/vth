@@ -504,7 +504,7 @@ reads the dataset: no file is written, rewritten or deleted, and nothing is fetc
 |---|---|---|
 | `--a A` | required | Symbol A, matched exactly (case sensitive). |
 | `--b B` | required | Symbol B, the reference of the spread; must differ from A. |
-| `--from DATE`, `--to DATE` | whole dataset | Period, a date or an ISO datetime in UTC, both ends included. |
+| `--from DATE`, `--to DATE` | whole dataset | Period, a date or an ISO datetime in UTC, both ends included; a `--to` that is only a date includes that whole UTC day ([01 §11](01_conventions.md#11-common-input-rules)), as in `data bars`, `data query`, `data stats` and `data merge`. |
 | `--threshold-pct P` | `10` | Spike and wick threshold in percent; a finite number above 0. |
 | `--z-threshold Z` | `4` | Spread z-score threshold; a finite number above 0. |
 | `--max-points N` | `500` | Spread series points, 10 to 5,000; the series is thinned beyond that. |

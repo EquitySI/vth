@@ -1636,6 +1636,11 @@ interface RunDetailView {
 States: `running` shows the progress and refreshes; `failed` shows `error` in place of the metrics and
 keeps the request; an optimization with the split off shows "in-sample only" (section 9 rule).
 
+**The zone of the end.** With `end_zone` `"unknown"` in `runs show` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.2)
+the head has the fact "Zone of the end" with "Unknown" and under the facts the sentence "The computer that
+made this run set the zone. Its figures stay as they are; the same run today can read other bars at its
+end." With `"known"`, null or no such field (an older main) it shows nothing.
+
 **A book run** ([Spec 10](10_BACKTEST_ENGINE.md) section 13) adds `book` to the view: the
 `BookResult` of Spec 10 section 13.6 as `runs show` returns it, and the series of each leg from
 `["runs", "series", ID, "--what", "equity", "--leg", LEG, "--max-points", "600"]`.

@@ -390,7 +390,16 @@ Look-ahead pre-check: PASS on 5 bars.
 | Dates (`--start`, `--end`, `--since`, `--from`, `--to`) | ISO 8601: `2025-03-01` or `2025-03-01T12:00:00Z`. Naive datetimes are UTC. |
 | Booleans in YAML/JSON | `true` / `false` |
 
-Date-only `--start` / `--end` for backtests are compared with the **trading date** of each bar
-(`TradingCalendar.trading_date(bar.datetime)`), so `--end 2026-03-02` keeps the daily bar stamped
-`2026-03-03T00:00:00Z` on `binance_spot`; a value with a time of day is compared with the bar's
-`datetime` directly. Both bounds are inclusive **[proposed]**.
+**The period of a dataset read** (`--from` and `--to` of `backtest`, `compare`, `check`, `optimize`,
+`data bars`, `data query`, `data stats`, `data anomalies` and `data merge`) is the same on every
+computer, whatever its time zone:
+
+| Written as | A start means | An end means |
+|---|---|---|
+| a date, `2024-03-31` | from `2024-03-31T00:00:00Z` | up to and including `2024-04-01T00:00:00Z`: the whole UTC day |
+| a time without an offset, `2024-03-31T00:00:00` | that time in UTC | that time in UTC, included |
+| a time with `Z` or an offset, `2024-03-31T00:00:00+07:00` | that instant | that instant, included |
+| anything else, `1711843200` | `CONFIG_ERROR` | `CONFIG_ERROR` |
+
+A bar is stamped at its end, so the daily bar of 31 March on a market that never closes is stamped
+`2024-04-01T00:00:00Z`, and `--to 2024-03-31` keeps it. Between a date and a time stands `T` or a space.

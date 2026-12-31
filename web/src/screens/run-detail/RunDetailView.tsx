@@ -182,12 +182,15 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
   const run = data.run;
   const running = run.state === "running";
   const version = run.book ? null : run.source_hash;
+  // Only a run made before an end without an offset was read as UTC says it.
+  const zoneUnknown = run.end_zone === "unknown";
   const facts: { label: string; value: string; to?: string; context?: string; mono?: boolean }[] = [
     { label: "Alpha", value: run.alpha, to: `/research/alphas/${encodeURIComponent(run.alpha)}`, context: "alpha page" },
     ...(version ? [{ label: "Version", value: version.slice(0, 8), mono: true }] : []),
     { label: "Dataset", value: run.dataset },
     { label: "Profile", value: run.profile },
     { label: "Period", value: periodOf(data) },
+    ...(zoneUnknown ? [{ label: "Zone of the end", value: "Unknown" }] : []),
     running
       ? { label: "Elapsed", value: formatDuration(now.getTime() - new Date(run.created).getTime()) }
       : { label: "Took", value: formatDuration(run.duration_ms) },
@@ -216,17 +219,24 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
     ([key, value]) => `${key} ${Array.isArray(value) ? value.join(" to ") : String(value)}`,
   );
   const header =
-    params.length === 0 ? (
+    params.length === 0 && !zoneUnknown ? (
       list
     ) : (
       <Stack gap={2}>
         {list}
-        <Stack direction="row" gap={2} align="center" wrap>
-          <Text size="sm" tone="muted">Parameters</Text>
-          {params.map((param) => (
-            <Badge key={param} label={param} quiet />
-          ))}
-        </Stack>
+        {zoneUnknown ? (
+          <Text size="sm" tone="muted">
+            The computer that made this run set the zone. Its figures stay as they are; the same run today can read other bars at its end.
+          </Text>
+        ) : null}
+        {params.length > 0 ? (
+          <Stack direction="row" gap={2} align="center" wrap>
+            <Text size="sm" tone="muted">Parameters</Text>
+            {params.map((param) => (
+              <Badge key={param} label={param} quiet />
+            ))}
+          </Stack>
+        ) : null}
       </Stack>
     );
   return platform === "app" ? <Card>{header}</Card> : header;

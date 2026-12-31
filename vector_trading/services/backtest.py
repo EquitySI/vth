@@ -65,7 +65,7 @@ def run_inputs(
     run_id: str = "",
 ) -> dict[str, Any]:
     """What goes into ``config_hash`` for every kind (Spec 12 section 5.2). The kind, the
-    dataset and profile names, the symbols, the end of the range, the sectors and the content
+    dataset and profile names, the symbols, the instant of the end, the sectors and the content
     of the instruments table (only when one is given) are added because they change the result
     too, and so do the custom operators (:func:`operator_identity`, made unique by ``run_id``
     when their source cannot be identified). Callers add parameters or grid, constraint and
@@ -82,7 +82,7 @@ def run_inputs(
         "config": config.to_dict(),
         "risk": risk.to_dict(),
         "symbols": window.get("symbols"),
-        "to": window.get("to"),
+        "to": window_service.end_instant(window),
         "sectors": request.get("sectors") or None,
         "engine_version": engine_version(),
         "operators": operator_identity(run_id)[0],
