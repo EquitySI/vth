@@ -571,4 +571,291 @@ theorem val_r1 : VAL_R1.Always := by
 theorem val_r1_reached : VAL_R1.Reached :=
   ⟨⟨.sell, .market, 1, none, none, none, 0, 1, none, none, [], false, false, false⟩, by simp [VAL_R1]⟩
 
+/-! ## An order of a run -/
+
+/-- The cap is no part of what comes before the caps. -/
+theorem Priced.any_cap {c : Case} {p : Int} (m : Int) (h : Priced { c with maxOrder := m } p) : Priced c p :=
+  ⟨h.priced, h.some', h.touched, h.price, h.exact⟩
+
+/-- A MARKET order that got as far as the caps has a price above 0. -/
+theorem market_positive {c : Case} {p : Int} (ty : c.type = .market) (h : Priced c p) : 0 < p := by
+  refine trusted_positive h.trusted (by simp [ty]) fun _ => usable_of.mp (h.touched (asks_of.mpr ⟨?_, ?_⟩))
+  · simp [needsTouch, ty]
+  · exact fun gap => h.some' ⟨gap, ty⟩
+
+/-- Another cap changes only what the caps say. -/
+theorem any_cap (c : Case) :
+    (∃ w, w ≠ .orderValue ∧ ∀ m, submit { c with maxOrder := m } = .refused w) ∨
+    (∃ p, Priced c p ∧ ∀ m, submit { c with maxOrder := m } =
+      match checkCaps { c with maxOrder := m } (c.qty * p) with
+      | some why => .refused why
+      | none => if c.again then .held else .sent (c.qty * p)) := by
+  have start : ∀ m, submit { c with maxOrder := m } =
+      if c.type = .limit ∧ c.limit = none then .refused .constraints
+      else if noData c = true ∧ c.type = .market then .refused .noMarketData
+      else match (if asks c then touchProblem c.touch c.now else none) with
+        | some why => .refused why
+        | none => match trustedPrice c (read c) with
+          | none => .refused .missing
+          | some price =>
+            if ¬ fits (c.qty * price) then .refused .inexact
+            else if c.qty ≤ 0 ∨ c.limit.any (· ≤ 0) ∨ (c.type = .market ∧ c.limit.isSome) then .refused .constraints
+            else match checkCaps { c with maxOrder := m } (c.qty * price) with
+              | some why => .refused why
+              | none => if c.again then .held else .sent (c.qty * price) := fun _ => rfl
+  by_cases priced : c.type = .limit ∧ c.limit = none
+  · exact .inl ⟨.constraints, by simp, fun m => by rw [start, ite_eq_left priced]⟩
+  by_cases some' : NoData c ∧ c.type = .market
+  · exact .inl ⟨.noMarketData, by simp, fun m => by
+      rw [start, ite_eq_right priced, ite_eq_left ⟨no_data.mpr some'.1, some'.2⟩]⟩
+  have next : ¬(noData c = true ∧ c.type = .market) := fun h => some' ⟨no_data.mp h.1, h.2⟩
+  cases problem : (if asks c then touchProblem c.touch c.now else none) with
+  | some why =>
+    refine .inl ⟨why, ?_, fun m => by rw [start, ite_eq_right priced, ite_eq_right next, problem]⟩
+    split at problem
+    · rcases touch_words problem with rfl | rfl | rfl | rfl <;> simp
+    · cases problem
+  | none =>
+    have touched : asks c = true → touchProblem c.touch c.now = none := by
+      intro need; rwa [ite_eq_left need] at problem
+    obtain ⟨p, price⟩ := price_some priced some' touched
+    by_cases exact' : fits (c.qty * p) = true
+    · by_cases bad : c.qty ≤ 0 ∨ c.limit.any (· ≤ 0) ∨ (c.type = .market ∧ c.limit.isSome)
+      · exact .inl ⟨.constraints, by simp, fun m => by
+          rw [start, ite_eq_right priced, ite_eq_right next, problem]
+          simp only [price]
+          rw [ite_eq_right (by simp [exact']), ite_eq_left bad]⟩
+      · exact .inr ⟨p, ⟨priced, some', touched, price, exact'⟩, fun m => by
+          rw [start, ite_eq_right priced, ite_eq_right next, problem]
+          simp only [price]
+          rw [ite_eq_right (by simp [exact']), ite_eq_right bad]⟩
+    · exact .inl ⟨.inexact, by simp, fun m => by
+        rw [start, ite_eq_right priced, ite_eq_right next, problem]
+        simp only [price]
+        rw [ite_eq_left exact']⟩
+
+theorem order_value_from {c : Case} (h : submit c = .refused .orderValue) :
+    ∃ p, Priced c p ∧ c.maxOrder < c.qty * p := by
+  obtain ⟨p, ok, caps⟩ := refused_from (by simp [ofCaps]) h
+  rcases caps_words caps with e | ⟨_, more⟩ | ⟨e, _⟩ | e
+  · cases e
+  · exact ⟨p, ok, more⟩
+  · cases e
+  · rcases day_words e with ⟨e, _⟩ | e | ⟨e, _⟩ <;> cases e
+
+theorem over_from {c : Case} {own p : Int} (h : tryOnce c own = .over p) :
+    own ≤ c.maxOrder ∧ Priced c p ∧ own < c.qty * p := by
+  unfold tryOnce at h
+  split at h
+  · rename_i less
+    split at h
+    · rename_i e
+      obtain ⟨q, ok, more⟩ := order_value_from e
+      have ok := ok.any_cap
+      have price := ok.price
+      unfold read at price
+      rw [price] at h
+      simp only at h
+      split at h
+      · cases h
+      · cases h; exact ⟨less, ok, more⟩
+    · cases h
+  · cases h
+
+theorem ended_sent {c : Case} {own v : Int} (h : tryOnce c own = .ended (.sent v)) :
+    v ≤ own ∧ v ≤ c.maxOrder ∧ ∃ p, Trusted c p ∧ v = c.qty * p := by
+  unfold tryOnce at h
+  split at h
+  · rename_i less
+    split at h
+    · split at h
+      · cases h
+      · split at h <;> cases h
+    · injection h with e
+      obtain ⟨p, ok, rfl, _, caps⟩ := sent_from e
+      have low : c.qty * p ≤ own := (caps_none caps).1
+      exact ⟨low, Int.le_trans low less, p, ok.any_cap.trusted, rfl⟩
+  · injection h with e
+    obtain ⟨p, ok, rfl, _, caps⟩ := sent_from e
+    have low := (caps_none caps).1
+    exact ⟨by omega, low, p, ok.trusted, rfl⟩
+
+theorem ended_value {c : Case} {own : Int} (h : tryOnce c own = .ended (.refused .orderValue)) :
+    c.maxOrder < own ∧ ∃ p, Trusted c p ∧ c.maxOrder < c.qty * p := by
+  unfold tryOnce at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+      · rename_i price e
+        split at h
+        · rename_i why e'
+          injection h with h; injection h with h; subst h
+          obtain ⟨q, ok, more⟩ := order_value_from e'
+          have same := ok.any_cap.price
+          unfold read at same
+          rw [e] at same; cases same
+          exact absurd more (by simp)
+        · cases h
+    · rename_i other _
+      injection h with e
+      exact absurd e (by assumption)
+  · injection h with e
+    obtain ⟨p, ok, more⟩ := order_value_from e
+    exact ⟨by omega, p, ok.trusted, more⟩
+
+theorem try_inside {c : Case} {own p total : Int} {n : Nat} (h : Inside c p total n) (low : c.qty * p ≤ own) :
+    tryOnce c own = .ended (.sent (c.qty * p)) := by
+  unfold tryOnce
+  split
+  · rename_i less
+    obtain ⟨a, b, r, s, q, l, m, _, big, rest⟩ := h
+    have : Inside { c with maxOrder := own } p total n := ⟨a, b, r, s, q, l, m, low, Int.lt_of_le_of_lt less big, rest⟩
+    rw [inside_sent this]
+  · rw [inside_sent h]
+
+theorem try_over {c : Case} {own p total : Int} {n : Nat} (h : Inside { c with maxOrder := c.qty * p } p total n)
+    (less : own ≤ c.maxOrder) (more : own < c.qty * p) (pos : 0 < own) : tryOnce c own = .over p := by
+  have sent := inside_sent h
+  have fit : c.qty * p < 10 ^ 60 := h.2.2.2.2.2.2.2.2.1
+  rcases any_cap c with ⟨w, _, all⟩ | ⟨q, ok, all⟩
+  · rw [all] at sent; cases sent
+  · have same : q = p := trusted_unique ok.trusted h.1
+    subst same
+    have price := ok.price
+    unfold read at price
+    have first : submit { c with maxOrder := own } = .refused .orderValue := by
+      rw [all]
+      unfold checkCaps
+      dsimp only
+      rw [ite_eq_right (by simp only [fits, decide_eq_true_eq, Classical.not_not]; omega), ite_eq_left (by omega)]
+    unfold tryOnce
+    rw [ite_eq_left less, first]
+    simp only [price]
+    rw [sent]
+
+/-- The cut quantity is the largest whole number of steps. -/
+theorem cut_largest {own p step : Int} (pos : 0 < p) (step0 : 0 < step) : Largest own p step (cut own p step) := by
+  have unit : 0 < p * step := Int.mul_pos pos step0
+  have parts := Int.mul_ediv_add_emod own (p * step)
+  have low := Int.emod_nonneg own (by omega : p * step ≠ 0)
+  have high := Int.emod_lt_of_pos own unit
+  have value : cut own p step * p = p * step * (own / (p * step)) := by unfold cut; ac_rfl
+  have one : step * p = p * step := Int.mul_comm _ _
+  refine ⟨⟨_, rfl⟩, by omega, ?_⟩
+  rw [Int.add_mul]; omega
+
+theorem largest_unique {own p step a b : Int} (pos : 0 < p) (step0 : 0 < step) (ha : Largest own p step a)
+    (hb : Largest own p step b) : a = b := by
+  obtain ⟨⟨j, rfl⟩, a1, a2⟩ := ha; obtain ⟨⟨k, rfl⟩, b1, b2⟩ := hb
+  have x : j * step < k * step + step := Int.lt_of_mul_lt_mul_right (by omega : _ * p < _ * p) (by omega)
+  have y : k * step < j * step + step := Int.lt_of_mul_lt_mul_right (by omega : _ * p < _ * p) (by omega)
+  have x' : j < k + 1 := Int.lt_of_mul_lt_mul_right (by rw [Int.add_mul]; omega : j * step < (k + 1) * step) (by omega)
+  have y' : k < j + 1 := Int.lt_of_mul_lt_mul_right (by rw [Int.add_mul]; omega : k * step < (j + 1) * step) (by omega)
+  rw [show j = k by omega]
+
+/-- The two ways of a hand-over: one try, or a cut and a second one. -/
+theorem hand_from (r : RunCase) :
+    (∃ p, r.order.type = .market ∧ tryOnce r.order r.own = .over p ∧ handOver r =
+      if cut r.own p r.step ≤ 0 then .rejected
+      else ends (cut r.own p r.step) (tryOnce (Later r (cut r.own p r.step)) r.own)) ∨
+    ((∀ p, r.order.type = .market → tryOnce r.order r.own ≠ .over p) ∧
+      handOver r = ends r.order.qty (tryOnce r.order r.own)) := by
+  unfold handOver
+  cases ty : r.order.type <;> cases first : tryOnce r.order r.own
+  · exact .inl ⟨_, rfl, rfl, rfl⟩
+  · exact .inr ⟨by simp, rfl⟩
+  · exact .inr ⟨by simp, rfl⟩
+  · exact .inr ⟨by simp, rfl⟩
+
+theorem ends_sent {n q v : Int} {t : Tried} (h : ends n t = .sent q v) : q = n ∧ t = .ended (.sent v) := by
+  unfold ends at h; split at h <;> cases h; exact ⟨rfl, rfl⟩
+
+theorem ends_rejected {n : Int} {t : Tried} (h : ends n t = .rejected) : ∃ p, t = .over p := by
+  unfold ends at h; split at h <;> cases h; exact ⟨_, rfl⟩
+
+theorem ends_refused {n : Int} {t : Tried} {w : Why} (h : ends n t = .refused w) : t = .ended (.refused w) := by
+  unfold ends at h; split at h <;> cases h; rfl
+
+theorem cut_less {own p step qty : Int} (pos : 0 < p) (step0 : 0 < step) (more : own < qty * p) :
+    cut own p step < qty :=
+  Int.lt_of_mul_lt_mul_right (Int.lt_of_le_of_lt (cut_largest pos step0).2.1 more) (by omega)
+
+theorem cap_r5 : CAP_R5.Always := by
+  intro r step0
+  refine ⟨fun q v sent => ?_, fun rejected => ?_, fun refused => ?_, fun p total n inside low => ?_⟩
+  · rcases hand_from r with ⟨p, ty, first, e⟩ | ⟨_, e⟩ <;> rw [e] at sent
+    · split at sent
+      · cases sent
+      · obtain ⟨rfl, t⟩ := ends_sent sent
+        obtain ⟨own, most, p', trusted, value⟩ := ended_sent t
+        refine ⟨own, most, ?_⟩
+        obtain ⟨_, ok, more⟩ := over_from first
+        have := cut_less (market_positive ty ok) step0 more
+        exact .inr ⟨ty, by omega, p', trusted, value⟩
+    · obtain ⟨rfl, t⟩ := ends_sent sent
+      obtain ⟨own, most, p, trusted, value⟩ := ended_sent t
+      exact ⟨own, most, .inl ⟨rfl, p, trusted, value⟩⟩
+  · rcases hand_from r with ⟨p, _, first, _⟩ | ⟨_, e⟩
+    · obtain ⟨less, ok, more⟩ := over_from first
+      exact ⟨less, p, ok.trusted, more⟩
+    · rw [e] at rejected
+      obtain ⟨p, first⟩ := ends_rejected rejected
+      obtain ⟨less, ok, more⟩ := over_from first
+      exact ⟨less, p, ok.trusted, more⟩
+  · rcases hand_from r with ⟨p, _, first, e⟩ | ⟨_, e⟩ <;> rw [e] at refused
+    · split at refused
+      · cases refused
+      · have := (ended_value (ends_refused refused)).1
+        have less := (over_from first).1
+        simp only [Later] at this; omega
+    · exact ended_value (ends_refused refused)
+  · have first := try_inside inside low
+    rcases hand_from r with ⟨p, _, over, _⟩ | ⟨_, e⟩
+    · rw [first] at over; cases over
+    · rw [e, first]; rfl
+theorem cap_r5_reached : CAP_R5.Reached :=
+  ⟨⟨⟨.buy, .limit, 1, some 1, none, none, 0, 1, none, none, [], false, false, false⟩, 1, 1, none⟩, by simp [CAP_R5]⟩
+
+theorem cap_r6 : CAP_R6.Always := by
+  rintro r ⟨ty, own0, step0, less, _⟩ p trusted more
+  refine ⟨fun q v sent => ?_, fun q p' total total' n n' q0 largest inside inside' low => ?_, fun rejected => ?_⟩
+  · rcases hand_from r with ⟨p₁, _, first, e⟩ | ⟨_, e⟩ <;> rw [e] at sent
+    · obtain ⟨_, ok, _⟩ := over_from first
+      cases trusted_unique ok.trusted trusted
+      have pos := market_positive ty ok
+      split at sent
+      · cases sent
+      · obtain ⟨rfl, _⟩ := ends_sent sent
+        exact ⟨by omega, cut_less pos step0 more, cut_largest pos step0⟩
+    · obtain ⟨rfl, t⟩ := ends_sent sent
+      obtain ⟨own, _, p₁, trusted', rfl⟩ := ended_sent t
+      cases trusted_unique trusted' trusted
+      omega
+  · have first := try_over inside less more own0
+    have pos := market_positive ty (over_from first).2.1
+    rcases hand_from r with ⟨p₁, _, over, e⟩ | ⟨no, _⟩
+    · rw [first] at over; cases over
+      cases largest_unique pos step0 largest (cut_largest pos step0)
+      rw [e, ite_eq_right (by omega), try_inside inside' low]; rfl
+    · exact absurd first (no p ty)
+  · rcases hand_from r with ⟨p₁, _, first, e⟩ | ⟨no, e⟩ <;> rw [e] at rejected
+    · obtain ⟨_, ok, _⟩ := over_from first
+      cases trusted_unique ok.trusted trusted
+      have pos := market_positive ty ok
+      have big := cut_largest (own := r.own) pos step0
+      split at rejected
+      · rename_i none'
+        have : (cut r.own p r.step + r.step) * p ≤ r.step * p := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+        exact .inl (by have := big.2.2; omega)
+      · obtain ⟨p', again⟩ := ends_rejected rejected
+        obtain ⟨_, ok', more'⟩ := over_from again
+        exact .inr ⟨_, p', by omega, big, ok'.trusted, more'⟩
+    · obtain ⟨p₁, first⟩ := ends_rejected rejected
+      exact absurd first (no p₁ ty)
+theorem cap_r6_reached : CAP_R6.Reached :=
+  ⟨⟨⟨.sell, .market, 100, none, none, some ⟨true, 1001, 1002, 0⟩, 0, 1000000, none, none, [], false, false, false⟩,
+    100000, 1, some ⟨true, 1001, 1002, 0⟩⟩, rfl, by decide, by decide, by decide, 1001,
+    .inr (.inr (.inr ⟨by simp [NoData], rfl, rfl, _, rfl, by simp [Larger]⟩)), by decide⟩
+
 end Caps

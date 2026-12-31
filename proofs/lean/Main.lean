@@ -114,6 +114,9 @@ def readCaps (j : Json) : Read Caps.Case := do
     ← int j "now", ← int j "max_order", ← opt "max_count", ← opt "max_day", ← (← list j "sends").mapM readSend,
     ← (← j.getObjVal? "again").getBool?, ← (← j.getObjVal? "live").getBool?, ← (← j.getObjVal? "gap").getBool?⟩
 
+def readRun (j : Json) : Read Caps.RunCase := do
+  return ⟨← readCaps j, ← int j "own", ← int j "step", ← readTouch (← j.getObjVal? "next")⟩
+
 def capsText : Caps.Why → String
   | .missing => "touch missing"
   | .symbol => "touch symbol"
@@ -170,6 +173,14 @@ def answer (j : Json) : Read Json := do
   | "caps" => return match Caps.submit (← readCaps j) with
     | .sent value => said "sent" [("value", toJson value)]
     | .held => said "held"
+    | .refused why => said (capsText why)
+  | "run_cap" =>
+    let r ← readRun j
+    return match Caps.handOver r with
+    | .sent qty value =>
+      said (if qty = r.order.qty then "sent whole" else "sent cut") [("qty", toJson qty), ("value", toJson value)]
+    | .held => said "held"
+    | .rejected => said "rejected"
     | .refused why => said (capsText why)
   | "limit" => return match Limit.atTheClose (← readLimit j) with
     | .sent price => said "at the close" [("price", toJson price)]
