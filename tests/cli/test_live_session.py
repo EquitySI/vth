@@ -94,6 +94,7 @@ SPINS = 20_000
 VENUES = venue_double.CLASSES
 KEY = "binance-demo:main"
 HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 #: The values of ``VT_DEMO_ONLY`` that a person could hope turn the runner's check off.
 MODES = (None, "", "0", "1", "false", "no", "off")
@@ -374,6 +375,50 @@ class World:
     @property
     def files(self) -> live_session_base.Files:
         return live_session_base.Files(self.home, live_session.AccountRef.parse(self.key))
+
+
+class Minutes(World):
+    """The world with bars of one minute, on a clock that moves second by second in :meth:`play`."""
+
+    #: How long after its close a bar is in the dataset.
+    late = timedelta(seconds=4)
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.now = T0 - timedelta(seconds=55)
+        self.bars = [T0 - MINUTE * n for n in range(4, 0, -1)]
+        #: The market is closed after it: no bar closes any more.
+        self.closes = T0 + timedelta(days=1)
+        self._write_bars()
+
+    def write(self, moment: datetime) -> None:
+        """Every bar that closed by then comes into the dataset."""
+        known = len(self.bars)
+        while (bar := self.bars[-1] + MINUTE) <= min(moment, self.closes):
+            self.bars.append(bar)
+        if len(self.bars) > known:
+            self._write_bars()
+
+    def second(self) -> None:
+        """What happens in each second besides the story."""
+        self.write(self.clock() - self.late)
+
+    def monotonic(self) -> float:
+        return self.slept
+
+    def sleep(self, seconds: float) -> None:
+        self._pass(max(seconds, 1.0))
+
+    def _pass(self, seconds: float) -> None:
+        for _ in range(round(seconds)):
+            self._to(self.clock() + timedelta(seconds=1))
+            self.second()
+            for due in [due for due in self.story or () if due <= self.clock()]:
+                self.story.pop(due)()  # type: ignore[union-attr]
+
+    def minutes(self) -> list[int]:
+        """The minute of the bar of every order that reached the venue."""
+        return [(epoch - int(T0.timestamp())) // 60 for epoch in self.epochs()]
 
 
 def at(text: str) -> datetime:

@@ -28,7 +28,7 @@ from typing import Any, Final, Literal
 from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import AuthRequired, ConnectorError, VenueUnavailable
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
-from vector_trading.services import follows
+from vector_trading.services import live_feed
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.live_errors import Action, Pauses, action
 from vector_trading.services.live_journal import Journal, unanswered
@@ -411,12 +411,12 @@ class Waiting:
         if not self._signed_in(self.look(cut=True)):  # a late cancel frees the account's lock
             self.ready(account=False)
         quiet = self.clock() - self.heard > QUIET_INTERVALS * self.interval
-        if not quiet or self._feed_runs():
+        why = None
+        if quiet:
+            why = live_feed.no_answer(self.settings, self.state["dataset"], QUIET_INTERVALS)
+        if why is None:
             return self._resume()
-        dataset = self.state["dataset"]
-        said = f"no bar of '{dataset}' came for {QUIET_INTERVALS} intervals, and nothing keeps it "
-        said += f"current. Run 'vth data follow {dataset}' and keep 'vth serve' running."
-        self._begin("FEED", said)
+        self._begin("FEED", why)
 
     def _hear(self, cut: bool) -> None:
         """A refusal that comes after the deadline of its call counts, for the sign-in that the call
@@ -426,15 +426,6 @@ class Waiting:
             if refuses(call.refusal or call.outcome[1]):
                 self.refused = signed
             call.leave()
-
-    def _feed_runs(self) -> bool:
-        """Whether ``vth data follow --list`` shows the feed of the dataset at work."""
-        try:
-            items = follows.listing(self.settings)["items"]
-        except Exception:  # a list that cannot be read keeps nothing current
-            return False
-        name, runs = self.state["dataset"], ("starting", "running")
-        return any(item["dataset"] == name and item["state"] in runs for item in items)
 
     # -- the reads before a bar is claimed --
 

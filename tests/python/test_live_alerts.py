@@ -8,6 +8,7 @@ last ones real processes on a scratch home with the in-memory venue. No test ope
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -20,19 +21,23 @@ import time
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
+from logic.every import PHASES
+from logic.live_world import Feeds
 
 from tests.cli import test_live_process as processes
 from tests.cli.test_live_process import Shared, launch, posix, until, want_of
 from tests.cli.test_live_process import world as shared  # noqa: F401 - a fixture
 from tests.cli.test_live_session import (  # noqa: F401 - _clean is a fixture of this module too
     KEY,
+    Minutes,
     World,
     _clean,
     a_world,
@@ -43,8 +48,10 @@ from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import AccountRef
 from vector_trading.services import (
+    follows,
     live,
     live_alerts,
+    live_feed,
     live_process,
     live_session_base,
     live_wait,
@@ -52,8 +59,10 @@ from vector_trading.services import (
 from vector_trading.services.alert_check import connector_alerts
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.live_alerts import TOLD_AFTER, LiveAlerts
+from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_session_base import STOPPED, Change, Files
 from vector_trading.services.live_want import Want
+from vector_trading.services.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = AccountRef.parse(KEY)
@@ -630,6 +639,218 @@ def test_a_store_in_trouble_never_reaches_the_session(
     assert calls[0] == "live_session_waiting" and time.monotonic() - began < 40
 
 
+# -- a whole outage of the network -----------------------------------------------------------------
+
+
+class Outage(Minutes):
+    """A session whose dataset the real follow list keeps current, with the real alert store, all on
+    one clock. ``away`` is when the network of the PC is gone: the feed gets no bar then, and the bars
+    that closed come at once after it.
+    """
+
+    def __init__(self, root: Path, *away: tuple[datetime, datetime], fails: float = 6.6) -> None:
+        super().__init__(root)
+        self.away = away
+        with follows._editing(self.settings) as items:
+            items["feed"] = follows.Follow("feed", "2025-12-31T00:00:00Z")
+        self.feeds = Feeds(self.settings, self.clock, self.online, self.write, fails=fails)
+        #: The changes that the alerts have dealt with.
+        self.dealt: list[Change] = []
+        #: ``live status`` at each second in which its message was another one.
+        self.said: list[dict[str, Any]] = []
+        self._written = 0  # when the state file was written last
+        self._store = AlertStore(self.settings.db_path, self.clock)
+        self._teller = LiveAlerts(
+            self._store, self.home, REF, self.clock,
+            asked=lambda: True, document=lambda: None, look_every=ASLEEP,
+        )  # fmt: skip
+        self.changes = SimpleNamespace(append=self._change)  # type: ignore[assignment]
+
+    def online(self, moment: datetime) -> bool:
+        return not any(since <= moment < until for since, until in self.away)
+
+    def _change(self, change: Change) -> None:
+        self._teller(change)
+        self.dealt.append(change)
+
+    def alerts(self) -> list[tuple[datetime, str]]:
+        """When each alert was raised, and its kind."""
+        kept = getattr(self._store, "kept", [])
+        return [(datetime.fromisoformat(item["time"]), item["kind"]) for item in kept]
+
+    def second(self) -> None:
+        """The feed and the supervisor go on; every 5 s the alerts look at the wait."""
+        self.feeds.tick()
+        written = self.files.state.stat().st_mtime_ns if self.files.state.exists() else 0
+        if written != self._written:  # the session said something new, and the alerts hear it first
+            self._written = written
+            wait = (self.files.read() or {}).get("wait") or {}
+            if wait.get("message") != (self.said[-1] if self.said else {}).get("message"):
+                self.said.append(wait)
+            self.until(lambda: len(self.dealt) >= len(self.events_of("waiting", "resumed")))
+        if self.clock().second % live_alerts.LOOK_SECONDS == 0:
+            self._teller.look()
+
+    def events_of(self, *kinds: str) -> list[tuple[str, datetime]]:
+        """The lines of the session journal of these kinds, or all of them: what it is and when."""
+        lines = Journal(self.home, REF).read()
+        return [
+            (line["event"], datetime.fromisoformat(line["at"]))
+            for line in lines
+            if line["event"] in kinds or not kinds
+        ]
+
+    def play(self, end: str, story: Any = (), **changes: Any) -> dict[str, Any]:
+        with self.feeds.serving():
+            ended = super().play(end, story, **{"poll": 5.0, **changes})
+        self.until(lambda: bool(self.dealt) and self.dealt[-1].kind == "stopped")
+        return ended
+
+
+DAY = at("00:00")
+Away = tuple[tuple[int, int], ...]
+#: The network is away from 00:05 to 00:25, in seconds since 00:00.
+TWENTY = ((300, 1500),)
+
+
+@st.composite
+def outages(draw: st.DrawFn) -> tuple[Away, float]:
+    """Up to three outages that are over by 00:35, and how long a poll takes that gets no answer."""
+    found, since = [], draw(st.integers(20, 600))
+    for length in draw(st.lists(st.sampled_from([20, 60, 150, 400, 700, 1200]), max_size=3)):
+        if since + length > 2100:
+            break
+        found.append((since, since + length))
+        since += length + draw(st.integers(5, 400))
+    return tuple(found), draw(st.sampled_from([0.5, 6.6, 58.0]))
+
+
+def silences(world: Outage) -> list[tuple[float, float]]:
+    """From the questions that the source got: when the last new bar came before each answer, and
+    that answer, wherever more than the three intervals lie between them."""
+    answers = [(moment - DAY).total_seconds() for moment, good in world.feeds.asked if good]
+    found, bar_came = [], answers[0]
+    for before, answer in pairwise(answers):
+        if answer - bar_came > 180:
+            found.append((bar_came, answer))
+        if answer // 60 > before // 60:
+            bar_came = answer
+    return found
+
+
+# One case is a session of 45 minutes, and the phase ``explain`` would make each of them slower.
+@settings(rule, max_examples=math.ceil(rule.max_examples / 40), phases=PHASES)
+@given(case=outages())
+@example(case=(TWENTY, 6.6))
+@example(case=(TWENTY, 58.0))
+def test_liv_r20_an_outage_is_one_wait(case: tuple[Away, float]) -> None:
+    """LIV-R20 over drawn outages: the feed is started again again and again meanwhile, and the session
+    waits once for each time without an answer. A wait of five minutes is told once, and so is its end."""
+    away, fails = case
+    home = Path(tempfile.mkdtemp(prefix="vth-live-outage-", dir=MEMORY))
+    world = Outage(
+        home, *[(at_second(since), at_second(until)) for since, until in away], fails=fails
+    )
+    try:
+        world.play("00:45")
+        kinds = [kind for kind, _ in world.events_of()]
+        moments = [moment for _, moment in world.events_of("waiting", "resumed")]
+        waits = list(zip(moments[::2], moments[1::2], strict=True))
+        seen = f"{len(waits)} waits: {[(f'{a:%T}', f'{b:%T}') for a, b in waits]}, {case}"
+        assert kinds == ["started", *["waiting", "resumed"] * len(waits), "stopped"], seen
+        # A bar is taken by the second look after it came, and a look is 5 s: 10 s are in between.
+        silent = silences(world)
+        sure = [one for one in silent if one[1] - one[0] > 195]
+        assert len(sure) <= len(waits) <= len(silent), f"{seen}, silent {silent}"
+        told: list[tuple[datetime, str]] = []
+        for since, back in waits:
+            assert any(
+                180 < (since - at_second(came)).total_seconds() <= 195
+                and 0 <= (back - at_second(answer)).total_seconds() <= 5
+                for came, answer in silent
+            ), f"{seen}, silent {silent}"
+            if back - since >= TOLD_AFTER:
+                told += [
+                    (since + TOLD_AFTER, "live_session_waiting"), (back, "live_session_back")
+                ]  # fmt: skip
+        assert world.alerts() == told, seen
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def at_second(seconds: float) -> datetime:
+    return DAY + timedelta(seconds=seconds)
+
+
+def test_twenty_minutes_without_a_network_are_one_wait_and_two_alerts(tmp_path: Path) -> None:
+    """The example of the rule, and the orders of it: those of a session whose feed was away."""
+    world = Outage(tmp_path / "home", (at("00:05"), at("00:25")))
+    shown: list[list[str]] = []
+    look = ("00:12", lambda: shown.append([kind for _, kind in world.alerts()]))
+    ended = world.play("00:30", [look])
+    assert [kind for kind, _ in world.events_of()] == ["started", "waiting", "resumed", "stopped"]
+    since, back = at_second(440), at_second(1630)  # 00:07:20 and 00:27:10
+    assert [moment for _, moment in world.events_of("waiting", "resumed")] == [since, back]
+    assert shown == [[]]
+    assert world.alerts() == [
+        (since + TOLD_AFTER, "live_session_waiting"),
+        (back, "live_session_back"),
+    ]
+    assert world.minutes() == [0, 1, 2, 3, 4, 27, 28, 29]
+    assert (ended["counts"]["decided"], ended["counts"]["skipped"]) == (8, 22)
+
+
+def test_a_quiet_market_with_a_feed_that_answers_is_no_wait(tmp_path: Path) -> None:
+    world = Outage(tmp_path / "home")
+    world.closes = at("00:05")
+    ended = world.play("00:40")
+    assert [kind for kind, _ in world.events_of()] == ["started", "stopped"]
+    assert world.alerts() == [] and world.minutes() == [0, 1, 2, 3, 4, 5]
+    assert ended["counts"]["skipped"] == 0
+
+
+def test_a_wait_says_what_is_true_and_keeps_its_begin_when_the_cause_changes(
+    tmp_path: Path,
+) -> None:
+    """The network goes, then the server, then the entry of the list, then the list itself."""
+    world = Outage(tmp_path / "home", (at("00:05"), at("00:40")))
+
+    def unreadable() -> None:
+        (world.settings.data_dir / follows.FOLDER / "list.json").write_text("{")
+
+    story = [
+        ("00:09", world.feeds.stop),
+        ("00:10", lambda: follows.unfollow(world.settings, "feed")),
+        ("00:11", unreadable),
+    ]
+    world.play("00:20", story)
+    causes = [
+        "its feed gets no data now and tries again by itself. Check the network of this PC; "
+        "'vth data follow --list' shows the last error.",
+        "no vth serve runs, so its feed does not either. Start vth serve; the feed then goes on by "
+        "itself.",
+        "nothing follows it. Run 'vth data follow feed' and keep vth serve running.",
+        "the follow list cannot be read. See 'vth data follow --list'.",
+    ]
+    since = {"reason": "FEED", "since": "2026-01-01T00:07:20Z", "next_try": None}
+    assert world.said[:4] == [
+        {**since, "message": f"No bar of 'feed' came for 3 intervals: {cause}"} for cause in causes
+    ]
+    assert [kind for kind, _ in world.events_of()] == ["started", "waiting", "stopped"]
+    assert world.alerts() == [(at_second(740), "live_session_waiting")]
+
+
+@pytest.mark.parametrize("feed", ["running", "starting"])
+def test_the_feed_of_another_dataset_says_nothing_of_this_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, feed: str
+) -> None:
+    other = "starting" if feed == "running" else "running"
+    items = [{"dataset": "a", "state": other}, {"dataset": "feed", "state": feed}]
+    monkeypatch.setattr(follows, "listing", lambda _: {"running": True, "items": items})
+    why = live_feed.no_answer(load_settings({"VT_HOME": str(tmp_path)}), "feed", 3)
+    assert (why is None) == (feed == "running"), why
+
+
 # -- who asked for the end -------------------------------------------------------------------------
 
 
@@ -712,7 +933,7 @@ def halting(world: World) -> None:
 
 def program(name: str, *args: str) -> list[str]:
     code = (
-        f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
+        f"import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tests')!r}]; "
         f"from tests.python import venue_double; venue_double.serve_all(); "
         f"from tests.python import test_live_alerts as t; sys.exit(t.{name}(*sys.argv[1:]))"
     )

@@ -1609,8 +1609,13 @@ repeated: a read that fails inside the decision makes the bar `failed`, and the 
   at once. When the next question has already left, the refusal of the one before it is not heard: the answer to that
   next question decides.
 - **No feed.** When no bar came for three intervals and `vth data follow --list` does not show the feed of
-  the dataset at work, the reason is `FEED`. A list that cannot be read counts as no feed. A night or a
-  weekend with a running feed stays `running`.
+  the dataset as `running`, the reason is `FEED`. A feed is `running` only while its source answers
+  ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 4.2). So a network that is away is one wait, however often
+  the feed is started again: it keeps its `since`, and ends when a bar comes or the source answers. A list that cannot
+  be read counts as no feed. A night or a weekend with a feed that answers stays `running`. `wait.message` says
+  why no bar comes, and changes in place when the cause does (`services/live_feed.py`): nothing follows the dataset;
+  no `vth serve` runs; the feed gets no data now; or the follow list cannot be read. It never holds the words of the
+  source.
 - **24 hours.** A good read starts the count again. The count is kept in the process, so a comeback starts
   it again too.
 - **An answer that is not clear** ends the session with `LIVE_SESSION_UNSETTLED`. A person looks at the venue and
@@ -1736,7 +1741,7 @@ one over drawn cases, their number from `LOGIC_CASES`. The tests of `LIV-R7` to 
 | `LIV-R17` | A session comes back only while its request says `running` and it crashed fewer than 5 times in 60 minutes. | 4 crashes in 60 min: it comes back | the 5th crash in 60 min: it comes back; or a request `stopped`: it comes back | property with crashes, TLA+: `test_liv_r17_when_a_session_comes_back` | built, FINAL-5706 (#1210) |
 | `LIV-R18` | After `live stop` has answered, no runner of that request sends anything, also when a comeback was under way. | stop at 10:00:00.000, comeback begins at 10:00:00.001: 0 orders | the comeback takes the lock and decides a bar | property with crashes, TLA+: `test_liv_r18_stop_wins_over_a_comeback` | built, FINAL-5706 (#1210) |
 | `LIV-R19` | Without a live sign-in nothing is sent. The session waits, and goes on after the person signed in. | token ends 16:30, code entered 16:45: waiting 15 min, 0 orders, then the next bar is decided; or refusal at 6,506 after a deadline at 6,500: the session waits for a sign-in | an order at 16:31; or the session is over at 16:30; or the refusal at 6,506, and the next question goes to the venue | property: `test_liv_r19_no_sign_in_no_order` | built, FINAL-5704 (#1208), FINAL-7408 (#1360) |
-| `LIV-R20` | Each change to waiting, back or stopped tells the person once. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert | property: `test_liv_r20_one_alert_for_each_change` | built, FINAL-5705 (#1209) |
+| `LIV-R20` | Each change to waiting, back or stopped tells the person once. A feed that is tried again and gets no answer is no change. | venue away 10:00 to 10:12: one waiting alert at 10:05, one back alert; bars of 1 minute, network away 00:05 to 00:25: one wait from 00:07:20, one waiting alert at 00:12:20, one back alert at 00:27:10 | 12 minutes with 8 failed reads: 8 alerts; or a stop without an alert; or 5 waits and 5 returns in these 20 minutes | property: `test_liv_r20_one_alert_for_each_change`; `test_liv_r20_an_outage_is_one_wait` with drawn outages | built, FINAL-5705 (#1209), FINAL-7506 (#1393) |
 | `LIV-R21` | On a venue without MARKET orders the session sends LIMIT at the bar's close, a BUY rounded up to the tick and a SELL down. The value at that price is within every cap. | close 25,040, tick 100, qty 100, cap 2,510,000: BUY LIMIT 25,100, value 2,510,000: sent | the same with cap 2,509,999: sent; or BUY at 25,000 | property: `test_liv_r21_the_price_and_the_cap` | built, FINAL-5708 (#1212) |
 | `LIV-R22` | A new bar is decided only when every earlier order of the runner is final. An open one is cancelled once, and the bar is skipped when it is still open. | open BUY 100, cancel, `CANCELED`: position 0 is read, the bar is decided | cancel sent, order still `NEW`: the bar is decided | property: `test_liv_r22_no_order_rests_under_a_new_decision` | built, FINAL-5708 (#1212) |
 | `LIV-R23` | Only a live session on a proved demo account uses this price. `live run` keeps its orders. | session on `dnse-sandbox`: LIMIT | `live run` on any account sends a LIMIT; or a live account does | table: `test_liv_r23_live_run_is_unchanged` | built, FINAL-5708 (#1212) |
