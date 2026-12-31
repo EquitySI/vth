@@ -13,6 +13,7 @@ import ChatRoute from "../../../../app/(tabs)/chat/index";
 import ComputersRoute from "../../../../app/(tabs)/computers/index";
 import LiveRoute from "../../../../app/(tabs)/live";
 import SettingsPageRoute from "../../../../app/(tabs)/settings/[page]";
+import UsageRoute from "../../../../app/(tabs)/usage";
 import PairRoute from "../../../../app/pair";
 import { networkOf as mockNetworkOf, newPc, pairingWith, secureItems, type FakePc } from "../../../connection/__tests__/pcs";
 import { LIST_KEY, entryKey } from "../../../connection/store";
@@ -44,6 +45,7 @@ const ROUTES = {
   "(tabs)/live": LiveRoute,
   "(tabs)/settings/[page]": SettingsPageRoute,
   "(tabs)/computers/index": ComputersRoute,
+  "(tabs)/usage": UsageRoute,
 };
 
 beforeEach(() => {
@@ -111,6 +113,7 @@ describe.each([390, 1180])("a computer that ended the pairing, on a device %i po
     ["Live", "/live", "Live"],
     ["an account", "/live?account=fake%3Amain", "Live"],
     ["Activity", "/activity", "Activity"],
+    ["Usage", "/usage", "Usage"],
     ["New chats of Settings", "/settings/new-chat", "New chats"],
     ["About", "/settings/about", "About"],
     ["Troubleshooting", "/settings/troubleshooting", "Troubleshooting"],

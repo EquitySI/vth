@@ -12,7 +12,6 @@ import { AppPrefsProvider } from "../../shared/appPrefs";
 import { COMPUTERS, EDGES, Frame, LANDSCAPE, NOW_ISO, PHONE, TABLET, WORKSTATION, inEveryWay, textOf, type FrameProps } from "../../shared/__tests__/states";
 import { emptyState, errorState, fullState, loadingState } from "../../shared/state";
 import { AppShellView } from "../AppShellView";
-import { UsagePlace } from "../PlainPlaces";
 import { APP_PLACES } from "../places";
 import { setWidth } from "./width";
 
@@ -448,19 +447,6 @@ describe("the edges of the device", () => {
     await draw(LANDSCAPE);
     expect(styleOf(nav())).toMatchObject({ paddingBottom: space[3] + EDGES.bottom, width: layout.appRail + EDGES.left });
     expect(styleOf(screen.getByTestId("shell-page"))).toMatchObject({ paddingBottom: EDGES.bottom, paddingRight: EDGES.right });
-  });
-});
-
-describe("the place without a screen of its own yet", () => {
-  it("Usage says it is not available yet", async () => {
-    await inEveryWay(
-      <Frame address="/usage">
-        <UsagePlace />
-      </Frame>,
-      ({ locale }) => {
-        expect(screen.getByRole("header", { name: locale === "vi" ? "Chưa có" : "Not available yet" })).toBeTruthy();
-      },
-    );
   });
 });
 

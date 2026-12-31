@@ -48,6 +48,7 @@ const READS: Record<string, string[]> = {
   liveDrift: argv.liveDrift("k", 5),
   alertsList: argv.alertsList({ unread: true, limit: 0 }),
   activityList: argv.activityList({ unread: true, limit: 50, agent: "b" }),
+  usageSummary: argv.usageSummary("2026-12-01T00:00:00.000Z"),
   version: argv.version(),
 };
 

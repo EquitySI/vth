@@ -1188,6 +1188,7 @@ ios`).
 | `src/screens/agents/`, `src/screens/schedules/` | the agents, the page of one with its settings, skills, memory and soul, New agent and Build your team; the schedules, one schedule and New schedule |
 | `src/screens/trading-live/`, `src/screens/account-detail/`, `src/screens/trading-shared/` | Live, the page of one account, and Halt with its question |
 | `src/screens/activity/` | the alerts and what the agents did or ask |
+| `src/screens/usage/` | the cost, tokens and turns of the agents, and a card for each harness |
 | `src/screens/app-settings/`, `src/screens/computers/`, `src/screens/pair/` | the pages of Settings; the paired computers; pairing |
 | `src/connection/` | the pairings on the device and a link for each computer (6.5, 6.6) |
 | `src/screens/shared/` | what several screens use: the list beside its detail, reading again on return, the person's choices, and `tap.ts`: one press sends one change |
@@ -1491,7 +1492,7 @@ and stops on blur and in the background.
 > scope).
 
 > **Built** ([D-149](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the app has the eight places Feed, Agents, Chats, Live, Activity, Schedules, Usage and Settings
-> and starts on the Feed. Usage says "Not available yet": the app does not read `usage summary` yet.
+> and starts on the Feed. Usage reads `usage summary` (13.3).
 
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
@@ -2170,7 +2171,8 @@ The desktop allow-list file holds the four `remote` commands (12.5), so the expo
    on (`chat_detached`), a search finds the chat (`chat_search`), Home is renewed once (`chat_home`), the activity list is
    read and marked (`activity: list ok`, `activity: read ok`), an agent is made, renamed, opened and deleted (`bots: create ok`,
    `edit ok`, `page ok`, `delete ok`), its soul is written (`soul: set ok`) and a schedule is previewed and added
-   (`schedules: preview ok`, `add ok`). What stays at the PC is refused with 403: a deletion for good, a command schedule, the
+   (`schedules: preview ok`, `add ok`). Usage is read, and its sums are those of `vth usage summary` for the same time (`usage`).
+   What stays at the PC is refused with 403: a deletion for good, a command schedule, the
    deletion of a schedule, starting an account ([D-150](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
    A second loopback server is a second PC of the same phone ([D-151](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The app moves the one pairing it had
    and pairs with the second one (`two_computers`). A Halt whose question was opened on the first PC reaches the first one
@@ -2885,7 +2887,20 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | S-30 Pair | `/pair` | 12.8 |
 | S-31 Settings and Computers | `/(tabs)/settings`, `/(tabs)/settings/[page]`, `/(tabs)/computers`, `/(tabs)/computers/[id]` | 6.10.10 and Spec 16 section 18.28 |
 | S-37 Activity | `/(tabs)/activity`; `/alerts` leads there | `activity list`, `activity read`: 14.9, 14.10 and 14.14, and Spec 16 section 18.34 |
-| S-49 Usage | `/(tabs)/usage` | none yet: it says "Not available yet" |
+| S-49 Usage | `/(tabs)/usage` | `usage summary --by harness --since <time>`, once for each of its periods: below |
+
+Usage has three periods: Today, 7 days and 30 days. Each begins at midnight of the phone's own day, with today as the last day, and
+goes to the PC as a UTC time in `--since`; `--by day` counts UTC days, so its sums can differ. It reads the three when it opens and
+every 30 s while it is in front.
+
+- Cost, Tokens and Turns are the sums of the rows of [Spec 41](41_EXTENSION_INTERFACES.md) section 8.6. The note under each says what the
+  sum leaves out: turns without a price, turns without tokens, and `unknown_turns`, which is in none of the three. A figure that no
+  turn gave is "Not known", never 0.
+- Each harness with a turn in the 30 days has a card with its turns of today. The PC knows no limit of a harness, so the card says
+  "The harness did not say how much is used" and shows no limit, bar or percentage.
+- Without a stored answer in the 30 days it says "Nothing is used yet". A PC whose vth has no `usage summary` gives "Update vth on
+  the computer to do this from here."
+- Tests: `apps/mobile/src/screens/usage/__tests__/`, and the milestone `usage` of 8.3.
 
 Runs, alphas, datasets, paper trading and the account center have no screen in the app. An old address of one opens the place that
 replaced it, else the Feed; an alert about one says "Open this on the PC".
