@@ -1,14 +1,32 @@
 // Words of the plugins screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
-/** What a review counts as new, in every form: "1 host", "2 permissions and 1 host", "1 permission, 2 hosts and 1 credential". */
-function addedWords(): Record<string, string> {
-  const words = [["permission", "quyền"], ["host", "host"], ["credential", "thông tin đăng nhập"]] as const;
+type Word = readonly [en: string, vi: string];
+
+const joined = (parts: readonly string[], and: string) => [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(and);
+
+/** What a review counts as new, in every form: "1 host", "2 permissions and 1 host", "1 permission, 2 hosts and 1 credential".
+ *  Only a chat harness has programs, variables and fields, and it has none of the other three. */
+function addedWords(words: readonly [Word, Word, Word]): Record<string, string> {
   const forms = words.map(([en, vi]) => [["", ""], [`{n} ${en}`, `{} ${vi}`], [`{n} ${en}s`, `{} ${vi}`]] as const);
-  const join = (parts: readonly string[], and: string) => [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(and);
   const found: Record<string, string> = {};
   for (const a of forms[0]!) for (const b of forms[1]!) for (const c of forms[2]!) {
     const some = [a, b, c].filter(([en]) => en !== "");
-    if (some.length > 0) found[join(some.map(([en]) => en), " and ")] = join(some.map(([, vi]) => vi), " và ");
+    if (some.length > 0) found[joined(some.map(([en]) => en), " and ")] = joined(some.map(([, vi]) => vi), " và ");
+  }
+  return found;
+}
+
+const HARNESS_WORDS = [["program", "chương trình"], ["variable", "biến"], ["field", "trường"]] as const;
+
+/** The box of an update of a chat harness, for every set of what is new. */
+function acceptWords(): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (let set = 0; set < 8; set += 1) {
+    const some = HARNESS_WORDS.filter((_, at) => set & (1 << at));
+    const en = some.length > 0 ? [`the added ${joined(some.map(([word]) => `${word}s`), " and ")}`] : [];
+    const vi = some.length > 0 ? [`các ${joined(some.map(([, word]) => word), " và ")} được thêm`] : [];
+    if (some.length > 0) found[`I accept ${en[0]}`] = `Tôi chấp nhận ${vi[0]}`;
+    found[`I accept ${[...en, "the changed text on what is sent"].join(", and ")}`] = `Tôi chấp nhận ${[...vi, "lời đã đổi về những gì được gửi"].join(", và ")}`;
   }
   return found;
 }
@@ -29,7 +47,9 @@ const UNREAD: Readonly<Record<string, string>> = {
 };
 
 export const plugins: Readonly<Record<string, string>> = {
-  ...addedWords(),
+  ...addedWords([["permission", "quyền"], ["host", "host"], ["credential", "thông tin đăng nhập"]]),
+  ...addedWords(HARNESS_WORDS),
+  ...acceptWords(),
   ...Object.fromEntries(Object.entries(UNREAD).map(([en, vi]) => [`Could not be checked: ${en}`, `Không kiểm tra được: ${vi}`])),
   // The JS plugins page and the marketplace as the real catalog reads them.
   "{n} installed": "{} đã cài",
@@ -183,6 +203,13 @@ export const plugins: Readonly<Record<string, string>> = {
   "Roll back {} to {n} ({})": "Quay {} về {} ({})",
   "vth cannot compare with the installed version": "vth không so sánh được với phiên bản đã cài",
   "The manifest of {n} cannot be read on this PC. This is all that {n} asks for:": "Không đọc được manifest của {} trên PC này. Đây là tất cả những gì {} xin:",
+  "This update changes what it says is sent": "Bản cập nhật này đổi lời nói về những gì được gửi",
+  "Starts on this PC, with your rights:": "Khởi động trên PC này, với quyền của bạn:",
+  "Sets for its program:": "Đặt cho chương trình của nó:",
+  "Reads, each file with its field:": "Đọc, mỗi tệp cùng trường của nó:",
+  "What the installed version says is sent": "Phiên bản đã cài nói những gì được gửi",
+  "What this version says is sent": "Phiên bản này nói những gì được gửi",
+  "The program's list of models it reads": "Danh sách model của chương trình mà nó đọc",
   "I accept all that this version asks for": "Tôi chấp nhận mọi thứ phiên bản này xin",
   "I accept the added permissions, hosts and credentials": "Tôi chấp nhận các quyền, host và thông tin đăng nhập được thêm",
   // The recipe of a dataset, and its downloads by hand (FINAL-6704).

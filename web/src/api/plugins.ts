@@ -257,13 +257,35 @@ export interface StoppedItem {
   name: string;
 }
 
+/** A file of the program of a chat harness that is read, below the person's home, and the fields of it. */
+export interface HarnessFile {
+  folder: string;
+  file: string;
+  fields: string[];
+}
+
 /** What a chat harness does on this PC, from its manifest: the programs it starts with the person's rights, the variables it
- *  sets for them, and the one settings file of the program that it reads with the fields it reads there (left out when it
- *  reads none). */
+ *  sets for them, and the files of the program that it reads with the fields it reads there: its settings, and the file
+ *  where the program keeps its own list of models (each left out when it is not read). */
 export interface HarnessFacts {
   programs: string[];
   environment?: string[] | undefined;
-  settings?: { folder: string; file: string; fields: string[] } | null | undefined;
+  settings?: HarnessFile | null | undefined;
+  models_file?: HarnessFile | null | undefined;
+}
+
+/** What a version asks for that the installed one does not. The lists after `credentials` and `sends` are of a chat harness:
+ *  the programs it starts, the variables it sets, each file with its field (`~/.codex/config.toml: model`), and other words
+ *  on what is sent, `old` null when they are not known (CCR-41-40). A list that is missing is one that an older server does
+ *  not send, so nothing is known about it; an empty one says that nothing is new. */
+export interface WidenedFacts {
+  permissions: string[];
+  hosts: string[];
+  credentials?: string[];
+  programs?: string[] | undefined;
+  environment?: string[] | undefined;
+  reads?: string[] | undefined;
+  sends?: { old: string | null; new: string } | null | undefined;
 }
 
 /** `changeReview`: everything the person reads before the one button that applies it. */
@@ -291,7 +313,7 @@ export interface ChangeReview {
     symbols?: number | null;
     harness?: HarnessFacts;
   } | null;
-  widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
+  widened: WidenedFacts | null;
   /** False when the manifest of the installed version is not known: `widened` then lists all that the new one asks for. */
   compared?: boolean | undefined;
   yanked: boolean;

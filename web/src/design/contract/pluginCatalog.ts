@@ -139,11 +139,17 @@ export interface ChangeRequest {
   allow_yanked?: boolean;
 }
 
-/** What a permission or a host an update adds, exactly. */
+/** What an update adds, exactly. */
 export interface Widened {
   permissions: JsPermission[];
   /** Exact `wss://host` or `https://host` origins. */
   hosts: string[];
+  /** A chat harness: the programs it starts, the names of the variables it sets for them, each file that is read with its
+   *  field (`~/.codex/config.toml: model`), and what it says is sent, when that says something else now. */
+  programs?: string[] | undefined;
+  environment?: string[] | undefined;
+  reads?: string[] | undefined;
+  sends?: { old: string | null; new: string } | null | undefined;
 }
 
 /** What the marketplace adds to a review. */
@@ -199,7 +205,7 @@ export interface ChangeReview {
   sends: string;
   /** Python: the credentials the code can read. */
   credentials: string[];
-  /** The update adds a permission or a host. */
+  /** The update asks for something that the installed version does not. */
   widened: Widened | null;
   /** Remove: what stops working. */
   stops: string[];

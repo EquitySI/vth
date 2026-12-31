@@ -1,9 +1,10 @@
 import { pluginKindOf, reasonOf as refusalReason, type CatalogItem, type CatalogKind, type CatalogTier, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage, type EntryRecipe, type HarnessFacts, type JobDownload, type StoppedItem } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { shownName } from "../../design/contract/pluginIds";
-import { formatCount, plural } from "../shared/format";
+import { formatCount } from "../shared/format";
 import { compareVersions, familyOf, KIND_LABEL, shortCommit, shownKind } from "./model";
 import { pairingStep, type Pairing, type PairingAction } from "./pairing";
+import { acceptText, comparesHarness, widenedOf, type Widened } from "./widened";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
 // button works, how long a review is good for, the stages of the job, and the modal's reducer. Two steps like the API:
@@ -178,7 +179,7 @@ export interface Review {
   credentials: string[];
   /** What the installed version does not have; null when nothing is new. With `compared` false it is all that the version
    * asks for, because the manifest of the installed one is not known. */
-  widened: { permissions: string[]; hosts: string[]; credentials: string[]; compared: boolean } | null;
+  widened: Widened | null;
   /** A profile: the market it holds the rules of, and the file it is in the profiles folder. */
   market: string | null;
   file: string | null;
@@ -192,8 +193,10 @@ export interface Review {
   distribution: string | null;
   imports_as: string | null;
   contract_revision: number | null;
-  /** A chat harness: the programs it starts, the variables it sets for them and the settings it reads. */
+  /** A chat harness: the programs it starts, the variables it sets for them and the files it reads. */
   harness: HarnessFacts | null;
+  /** Whether the server says which of these are new; an older one does not. */
+  harness_compared: boolean;
   /** A removal: the accounts it makes unavailable, or why the server cannot name them. */
   accounts: string[];
   accounts_error: string | null;
@@ -204,9 +207,6 @@ export interface Review {
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
   const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { runtime?: unknown } = review.manifest ?? {};
-  const widened = review.widened;
-  const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts], credentials: [...(widened.credentials ?? [])], compared: review.compared !== false } : null;
-  const asks = added !== null && added.permissions.length + added.hosts.length + added.credentials.length > 0;
   return {
     confirm_id: prepared.confirm_id,
     expires_at: prepared.expires_at,
@@ -228,7 +228,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     sends: manifest.sends ?? "",
     credentials: manifest.credentials ?? [],
     // What an update adds over the installed version; a first install has nothing to widen.
-    widened: review.from_version !== null && asks ? added : null,
+    widened: widenedOf(review),
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
     file: typeof manifest.file === "string" ? manifest.file : null,
     path: manifest.path ?? null,
@@ -239,6 +239,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     imports_as: review.imports_as ?? null,
     contract_revision: review.contract_revision ?? null,
     harness: manifest.harness ?? null,
+    harness_compared: comparesHarness(review),
     accounts: review.accounts ?? [],
     accounts_error: review.accounts_error ?? null,
     stops: review.stops ?? [],
@@ -324,8 +325,8 @@ export function doneTitle({ action, id, kind, tier, version }: Subject): string 
 // ---- what must be ticked ----
 
 /** `runs_code`: a package runs code with the person's rights. `yanked`: a withdrawn version chosen on purpose.
- * `widened`: a permission, a host or a credential that the installed version does not have, or that cannot be compared (its
- * own second box, the terminal's `--accept-changes`). */
+ * `widened`: something that the installed version does not ask for, or that cannot be compared (its own second box, the
+ * terminal's `--accept-changes`). */
 export type Need = "runs_code" | "yanked" | "widened";
 
 export type Ticks = Readonly<Record<Need, boolean>>;
@@ -342,29 +343,15 @@ export function needsOf(review: Review): Need[] {
 
 export const canApply = (review: Review, ticks: Ticks): boolean => needsOf(review).every((need) => ticks[need]);
 
-export const NEED_TEXT: Record<Need, string> = {
+const NEED_TEXT: Record<Exclude<Need, "widened">, string> = {
   runs_code: "I understand this package runs code on this computer with my rights",
   yanked: "I chose this withdrawn version on purpose",
-  widened: "I accept the added permissions and hosts",
 };
 
-/** The words of a box for this review: what is new, or all of it when nothing could be compared. */
-export function needText(need: Need, review: Review): string {
-  if (need !== "widened" || review.widened === null) {
-    return NEED_TEXT[need];
-  }
-  if (!review.widened.compared) {
-    return "I accept all that this version asks for";
-  }
-  return review.widened.credentials.length > 0 ? "I accept the added permissions, hosts and credentials" : NEED_TEXT.widened;
-}
+/** The words of a box for this review; that of `widened` names what is new, or all of it when nothing could be compared. */
+export const needText = (need: Need, review: Review): string => (need !== "widened" ? NEED_TEXT[need] : review.widened === null ? "" : acceptText(review.widened));
 
 export const WAITING_NOTE = "Tick every box above to turn the button on.";
-
-export function addedText({ permissions, hosts, credentials }: NonNullable<Review["widened"]>): string {
-  const parts = ([[permissions, "permission"], [hosts, "host"], [credentials, "credential"]] as const).flatMap(([names, word]) => (names.length > 0 ? [plural(names.length, word)] : []));
-  return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
-}
 
 // ---- what it reaches ----
 
