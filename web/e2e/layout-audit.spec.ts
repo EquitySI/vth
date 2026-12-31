@@ -2,51 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 /**
- * The layout audit of the PC screens (UX11-10, design PR 51 and PR 54) on a real `vth serve`: at 1024 px, the narrowest
- * PC window, no page of the route list scrolls sideways; Runs and Datasets scroll with the page, never inside a box of
- * their own. The ids in the detail addresses need not exist: such a page says so itself.
+ * The layout audit of the PC screens (UX11-10, design PR 51 and PR 54) on a real `vth serve`: Runs and Datasets scroll
+ * with the page, never inside a box of their own, and the top bar and the dock's edge keep their shape. That no page
+ * scrolls sideways is checked by screens.spec.ts, which opens every page of screens.json.
  */
-
-// The route list of url-tree.spec.ts.
-const ROUTES = [
-  "/",
-  "/examples",
-  "/research/summary",
-  "/research/alphas",
-  "/research/alphas/new",
-  "/research/alphas/ema_cross",
-  "/research/runs",
-  "/research/runs/book",
-  "/research/runs/r_1",
-  "/research/optimize",
-  "/research/optimize/job_1",
-  "/research/strategies",
-  "/research/strategies/new",
-  "/research/strategies/crypto_core",
-  "/research/datasets",
-  "/research/datasets/download",
-  "/research/datasets/lists/binance_spot",
-  "/research/datasets/btc_1d",
-  "/research/profiles",
-  "/live",
-  "/live/accounts",
-  "/live/connectors",
-  "/trading/orders",
-  "/trading/positions",
-  "/trading/logs",
-  "/alerts",
-  "/agents",
-  "/agents/schedules",
-  "/agents/schedules/runs",
-  "/agents/ada",
-  "/chat",
-  "/plugins",
-  "/plugins/acme/nothing",
-  "/settings",
-  "/tutorial",
-  "/devices",
-  "/setup",
-];
 
 const NARROWEST_PC = { width: 1024, height: 800 };
 
@@ -88,20 +47,6 @@ test.beforeEach(async ({ page }) => {
       sessionStorage.setItem("seeded", "1");
     }
   });
-});
-
-test("no page of the route list scrolls sideways at 1024 px", async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.setViewportSize(NARROWEST_PC);
-  for (const address of ROUTES) {
-    await test.step(address, async () => {
-      await openPage(page, address);
-      await expect.poll(() => sideways(page), address).toEqual([]);
-      // Once more after the data had time to arrive: a late row must not widen the page either.
-      await page.waitForTimeout(500);
-      expect(await sideways(page), address).toEqual([]);
-    });
-  }
 });
 
 test.describe("Runs and Datasets scroll with the page", () => {
