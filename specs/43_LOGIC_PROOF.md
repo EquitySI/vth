@@ -789,23 +789,30 @@ edits by hand.
 |---|---|
 | `HAR-R1` | The key of a custom provider is in one variable of the child process and nowhere else: not in the words, another variable, an event, an error, a log line or a file. A plugin never gets it. |
 | `HAR-R2` | One package serves a harness name. A name with a row belongs to the package of its row, with a proved install while the core has a driver of that name. A missing or refused plugin is named, and no other harness takes the turn. |
+| `HAR-R3` | A turn has the person's own provider, its name, address and key, only when it runs on a model of that provider. |
 | `REL-R7` | A catalog line of a kind this vth does not know is left out and counted; every other line passes the checks of today, and a fault in a line of a known kind refuses as today. |
 
-The code of the first two is that of [Spec 29](29_CHAT_HARNESSES.md) section 10; the tests are in
-`tests/logic/test_harness_rules.py`. The code of the third is `extensions/catalog_v4.py`
+The code of the first three is that of [Spec 29](29_CHAT_HARNESSES.md) section 10; the tests are in
+`tests/logic/test_harness_rules.py`. The code of the last is `extensions/catalog_v4.py`
 ([Spec 41](41_EXTENSION_INTERFACES.md) section 15.7), and its test stands with the other rules of a release, which
 [Spec 37](37_PLUGIN_PACKAGES.md) section 4.1 words, in `tests/logic/test_release_rules.py`.
 
 **HAR-R1** draws a turn, one of three keys, one with a backslash and repeated parts, and a program that prints
 the key: whole, cut across reads and lines, in a word that only contains it, with colour codes, as JSON, in its
 output and in its error output. The plugin of the test says all it reads again, in the place the case
-names: a text, a tool, a sentence, an exception. What the plugin was given, every event, the error, the
+names: a text, a tool, a sentence, an exception, the conversation of its answer. What the plugin was given, every event, the error, the
 stored message and the log are read, and none may show the key. A second test runs one turn with a real process, a
 real home and a stored key, and reads every file of that home.
 
 **HAR-R2** has a small table of names, with and without a row and a driver of the core, and draws which packages are
 installed, what each offers, whether its install is proved and whether its class is broken. The test works out by
 itself who may serve a name, and asks for the driver of every name.
+
+**HAR-R3** draws the provider of a chat, with a key or without, and the model of a turn: none, one of the provider, one
+of another whose name begins alike or has another capital letter, an empty id, an id with a variant, and one that the
+program lists. The class accepts a provider or does not, and takes its default from the program's list or does
+not. The test works out by itself whether the turn is on a model of the provider, and reads what the plugin got, the
+variables of the program and whether the model was looked up.
 
 **REL-R7** draws catalogs of good lines, lines of kinds that nobody knows and lines of known kinds with a fault, in
 any order. A document with a fault in a known kind must refuse, however many of its lines are left out.
@@ -996,7 +1003,7 @@ writes.
 |---|---|
 | `PKG-HAR-R1` | Pure: the same turn gives the same words, and the same lines give the same events, in two fresh processes. |
 | `PKG-HAR-R2` | Whatever the program prints, cut anywhere, the reader never raises, and the turn ends with exactly one answer or one error. |
-| `PKG-HAR-R3` | The class asks for nothing that its manifest does not state: program names, environment names, settings file and fields. |
+| `PKG-HAR-R3` | The class asks for nothing that its manifest does not state: program names, environment names, files and fields. |
 
 - The check needs the saved answers of the package, `tests/harness_answers.json`
   ([Spec 29](29_CHAT_HARNESSES.md) section 10.7). Its cases are 1,000 turns (`--cases`) drawn around them: the saved
@@ -1005,7 +1012,7 @@ writes.
 - The package's code runs in a child process, as in section 5.3, and for PKG-HAR-R1 a second one with another
   `PYTHONHASHSEED` gets every question again, the last one first. **No program is started**: the output is a list of lines.
 - PKG-HAR-R3 compares the class with the table `[tool.vth.harness]` ([Spec 41](41_EXTENSION_INTERFACES.md)
-  section 5.4).
+  section 5.4): the programs, the variables, and folder, file and fields of `settings` and of `models_file`.
 
 `fixtures/harness/` holds `good`; `set-order`, whose words come in the order of a set and break PKG-HAR-R1; `raises` and
 `no-end`, which break PKG-HAR-R2; and `asks-more`, whose class names a program that its manifest does not,

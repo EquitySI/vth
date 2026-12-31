@@ -377,10 +377,11 @@ Live model and reasoning lists discovered from agent CLIs are cached under `<hom
 
 1. **TTL (Time to Live)**: Default TTL is 10 minutes (`DEFAULT_CACHE_TTL = 600.0s`).
 2. **Refresh Option**: The `--refresh` CLI option bypasses the cache and forces a live query to the harness CLI.
-3. **Cache Key**: Keys include harness name, resolved executable path, probed version, and cache kind (`models` or `reasoning`), e.g. `codex:/bin/codex:1.0:models`. For `codex` with another settings folder than `~/.codex` the kind also names that folder, so each folder has its own list.
+3. **Cache Key**: Keys include harness name, resolved executable path, probed version, and cache kind (`models` or `reasoning`), e.g. `codex:/bin/codex:1.0:models`. For `codex` with another settings folder than `~/.codex`, and for a harness plugin with another one than its usual folder, the kind also names that folder, so each folder has its own list.
 4. **Atomic Writes**: Writes to cache use a temporary file in `<home>/chat/` replaced atomically via `os.replace`.
 5. **Stale on Failure**: When a live query to the harness CLI fails or times out, an existing stale cache entry is used if available. In this case, `source` remains `"live"` while `note` reports the fallback condition (e.g. `"cached, refresh failed: <error>"`). If no cache exists, the driver falls back to built-in static models with `source: "static"`.
 6. **`pi` has no static list**: its models depend on the person's sign-ins, so a failed call without a cache gives an empty `static` list, never a made-up one (section 2.8). When pi answers `No models available.` the list is empty and is **not cached**, so a list taken after pi is signed in shows the models at once, without `--refresh` and without waiting for the TTL.
+7. **A harness plugin** has its order of places, and what is kept of them, in section 10.8.
 
 ### 3.2 The harness of a turn that names none
 
@@ -806,7 +807,9 @@ are denied to every bot (the Father included); a bot reads its own pictures as f
 turn ends. Their drivers report it at once (`SendRequest.on_conversation`), and `chat send` stores it on the
 session when the turn is stopped or fails, so the next message resumes the conversation instead of opening
 a new one without the history. The other drivers do not report it early: their session keeps the id of the
-last turn that ended well.
+last turn that ended well. A harness plugin says which of the two it is: the event `Conversation` reports the
+id at once, and `Answer.conversation` gives it with the answer, so a turn that fails or is stopped leaves the
+session on the conversation it had.
 
 1. Only a turn that started a new conversation stores its id this way. A turn that resumed one changes
    nothing, and so does a turn whose harness ended before it named a conversation.
@@ -1047,11 +1050,13 @@ program, starts it, ends it and guards the keys. The kind, the manifest and the 
 | Module of `services/chat/` | Part |
 |---|---|
 | `harness_contract.py` | the contract, the one module a plugin may import; pure |
-| `harness_find.py` | the program, its version, its model list and the fields of its settings file |
+| `harness_find.py` | the program, its version, what it prints as its models, and the declared fields of its files |
+| `harness_models.py` | the list of models as the app shows it (section 10.8) |
 | `harness_run.py` | the one place that starts a program of a plugin; `KeyGuard` |
 | `harness_driver.py` | the `Driver` interface of the app over a plugin |
 | `harness_registry.py` | which package serves a name, and what of a home names a harness |
 | `harness_lint.py` | the check of a plugin's source |
+| `harness_check.py` | plays saved turns and lists (section 10.7) |
 
 ### 10.1 The contract, revision 1
 
@@ -1062,8 +1067,8 @@ it starts nothing, reads nothing and keeps nothing between two turns.
 |---|---|
 | `name` (`[a-z0-9][a-z0-9-]{0,63}`), `display_name`, `contract_revision` | the name in chats, bots and settings |
 | `programs`, `places` (below `~/` or `/opt/`), `version_words` | the core finds the program |
-| `models`, or `models_words` with `parse_models`, or `settings` with `models_of` | `vth chat models` |
-| `default_model`, `efforts`, `live_default` | a turn that names none |
+| `models`, or `models_words` with `parse_models`, or `settings` with `models_of`; `models_limit` (10 s, at most 60 s), `models_file`, `no_models` | `vth chat models` (section 10.8) |
+| `default_model`, `efforts`, `lists_efforts`, `live_default` | a turn that names none |
 | `instruction_file` (a plain `.md` file name), `home_variable`, `folder`, `connect_limit` (at most 60 s) | the bot folder, `--harness-home`, the start |
 | `accepts_files`, `accepts_provider`, `environment`, `login_hint`, `sentences`, `sign_in_sentences`, `colour` | the harness row, the start and the stored message |
 
@@ -1071,18 +1076,35 @@ it starts nothing, reads nothing and keeps nothing between two turns.
 |---|---|---|
 | `start(turn)` | the message, model, effort, conversation id, file paths, the provider's name and URL with the **name** of its key variable, the person's extra words | `Start` (the words after the program's name, and values of declared variables), or a `Failure` |
 | `reader(turn).line(text)` | one line of output | `Text`, `Thinking`, `Tool`, `Agent`, `Notice`, `Conversation`, `Usage`, `Connection`, or `End` |
-| `reader(turn).end(code, errors)` | the exit code and the end of the error output | one `Answer` or one `Failure` |
+| `reader(turn).end(code, errors)` | the exit code and the end of the error output, where a carriage return is a line break | one `Answer`, with the conversation of the next turn when it was not reported before (section 6.5), or one `Failure` |
 
-`contract_problems(cls)` lists what is wrong with a class. A change of the contract raises
-`CONTRACT_REVISION` and is a CCR.
+`contract_problems(cls)` lists what is wrong with a class. A change of the contract is a CCR and raises
+`CONTRACT_REVISION`, but not for an optional field whose default keeps the meaning of a class without it.
+The default of `ChatHarness.contract_revision` is the number 1 and not that constant, so a later revision
+does not change what an older plugin says about itself.
 
 ### 10.2 What a plugin gets and never gets
 
 It gets the turn and the lines of its own program. It never gets the value of a key, the environment,
-an account, a connector key, the chat store or the path of the home. A settings file of the program
-is read by the core: the class names one `.json` or `.toml` file below the program's own folder
-(`Settings`), at most 1 MiB, and gets the declared fields only. Of those, a value that is no short word,
-or that looks like a secret, is left out.
+an account, a connector key, the chat store or the path of the home. A file of the program
+is read by the core: the class names a `.json` or `.toml` file below the program's own folder
+(`Settings`), at most 1 MiB, and gets the declared fields only, never the text or the path of the file. Two
+may be named, in one folder: `settings`, and `models_file` (section 10.8). Of the fields, a value that is no
+short word, or that looks like a secret, is left out.
+
+* **A field is a path of names with dots.** `*` stands for the entries of a list. One `*` of a field, before
+  another name, may stand for the entries of a table instead. The names in the file in between are not judged,
+  so a service may be called `auth-proxy`. The name of the field itself is: `api_key` is never read.
+* **A field that holds the name of a model** stands in `Settings.models` too. Such a name may be longer than
+  `redact` lets a word be. It is taken when it is legal and may be no key (`redact.may_be_key`):
+  * legal: at most 200 letters, digits and `. _ : / @ + -`, and the first sign is a letter, a digit, `@` or `~`, and it is no
+    address: a value with `://` is never taken, since it may hold a password;
+  * a key: one of the known forms of `redact` is in it (`sk-...`, `ghp_...`, `Bearer ...`, `key=...`), or a run of
+    40 or more letters, digits and `/ + = _ -` in which the kind of sign (small letter, capital letter, digit)
+    changes more than once in five signs. A capital letter before a small one is no change.
+
+  Every other field keeps the filter of `redact`. A model whose name begins like a key, such as `sk-my-model`, is left
+  out here, and a driver of the core shows it.
 
 A plugin sets only the variables it declares in `environment`. None may start with `VT_`, `LD_`,
 `DYLD_` or `PYTHON`, and `PATH` and `HOME` stay what they are.
@@ -1106,7 +1128,13 @@ A plugin sets only the variables it declares in `environment`. None may start wi
 ### 10.4 Keys, errors and messages
 
 `HAR-R1`: the key of a custom provider is in `VT_PROVIDER_API_KEY` of the child process and nowhere
-else.
+else. `HAR-R3`: only in a turn that runs on a model of that provider.
+
+* **Which turn that is** the core decides once, before the program starts: the class says `accepts_provider`, the chat
+  has a provider, and the model of the turn is `<its name>/<id>`, with exactly that name and an id. Then the
+  model is not looked up in the list of the program, the plugin gets `Turn.provider`, and the program gets the key, if there is
+  one. In every other turn of that chat, one without a model too, the plugin sees no provider and the program
+  has no `VT_PROVIDER_API_KEY`. A `live_default` class refuses any other model that its list does not have.
 
 * A turn whose words or variables hold the key is refused before a program is started. A variable of
   the person's own environment that holds it too is left out for that turn.
@@ -1158,4 +1186,49 @@ recorded before a driver was touched, and they are the measure for the plugin th
 over. All lines are made up; `{home}`, `{files}` and `{key}` stand for what differs from run to run.
 `testing.check_harness(cls, answers)` plays such a file against any harness and starts no program. A
 harness package has a file of its own in `tests/harness_answers.json`, which the checker plays
-(`CON-HARNESS`).
+(`CON-HARNESS`). `opened` of a turn is compared too, also when it is empty or left out: a plugin that reports a
+conversation too early fails.
+
+Beside `turns` a file may have `lists`, saved lists of models:
+
+| | Fields |
+|---|---|
+| in | `models`, `errors` and `exit_code` (what the program prints for its models), `home` (files of the home), `harness_home` (the folder of `--harness-home`), `efforts_of` (the models whose efforts are asked; `null` is no model) |
+| out | `words`, `environment`, `source`, `items`, `efforts` |
+| by hand | `says`: a piece of text that the note of a plugin's list must have |
+
+`python tests/python/harness_answers.py` records what came out of the driver for each turn and list that has none,
+and never changes one that is there.
+
+### 10.8 The list of models
+
+`vth chat models` shows the first of these that has an answer:
+
+1. the kept list, when it is younger than 10 minutes and nobody asked for a new one;
+2. what the program prints for `models_words`, read by `parse_models`. It has `models_limit` seconds. This list is kept;
+3. an empty list with the reason, when `no_models` gives one and the program ended with code 0: this is its
+   answer, such as that nobody is signed in. It is not kept, so a list after the sign-in shows the models at once;
+4. the `models_file`: where the program keeps what `models_words` prints, at most 8 MiB. `parse_models` gets its
+   declared fields, each in its place, as JSON text. A name in a table of the file that may be a key is left out
+   with its entry. This list is not kept;
+5. the last kept list, however old, with the note `cached, refresh failed: <reason>`;
+6. the models that `models_of` finds in the `settings`;
+7. the fixed list, `models`. Only this one has the source `static`.
+
+**A list belongs to a settings folder**: that of `--harness-home`, else the one that the person's own `home_variable`
+names, else the usual one. The program runs with `home_variable` set to the folder of `--harness-home`, as in a turn.
+
+**The reason** is the `note` of the list: the `Failure` that `no_models(output, errors)` gives, else `the program did
+not answer`, `the program listed no model`, or `the program ended with code 1: ` with at most 100 signs of its cleaned
+error text (of its output, when it printed no error).
+
+**The default mark** is on the model that a turn without a model gets, and it changes no turn: the one that
+`models_of` names, which comes first when the list lacks it; else `default_model`, when it is listed; else the
+one the program calls its default (`Model.is_default`); else none is marked. A `live_default` class takes
+its default from the list that the program printed, as a turn does.
+
+**Efforts.** `Model.efforts` is `None` when the program does not say, and the model has those of the class; `()` says
+that it takes none. Asked without a model, vth gives those of the model such a turn names; for a `live_default` class,
+and when no model is known or it is not listed, those of the class. A model is found by its id, else by its
+name; of several with that name the one with the most efforts counts. With `lists_efforts = False` every model has those of
+the class, and the program is not started to ask for them.

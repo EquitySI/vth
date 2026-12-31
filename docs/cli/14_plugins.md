@@ -155,6 +155,9 @@ starts: the program claude on this PC, with your rights: it can do there what yo
 reads: ~/.claude/settings.json, only the fields model
 ```
 
+A harness may have a second `reads:` line: the file where its program keeps its own list of models. vth reads it only
+when the program itself gives no list.
+
 What that program sends, and to whom, stands under `sends`. The plugin does not install the program and signs
 in nowhere: you do both yourself.
 

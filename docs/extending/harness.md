@@ -36,8 +36,8 @@ harness/<you>/demo/
   assets/                         pictures of the README, optional
 ```
 
-A `-` in your login or in the name is a `_` in the import path. The template of the community repository has no
-harness yet, so start from the files of this page.
+A `-` in your login or in the name is a `_` in the import path. The community repository has a template of this
+folder; the files of this page work too.
 
 ## 3. The manifest
 
@@ -76,7 +76,7 @@ settings = { folder = ".demo-agent", file = "settings.json", fields = ["model"] 
 * `hosts` is empty: your class contacts nobody. `sends` is required and says what **the program** sends and to
   whom. A person reads it before the yes.
 * `[tool.vth.harness]` names each program that may be started, each variable you set for it (`environment`), and
-  the one settings file you want read, with its fields. The check refuses a class that asks for more.
+  the settings file you want read, with its fields. The check refuses a class that asks for more.
 * `pyproject.toml` stands in `license-files`, so that it is in the installed package too.
 
 ## 4. The class
@@ -168,13 +168,67 @@ class DemoAgent(ChatHarness):
   prints new records after an update. Never raise.
 * **`end`** gives exactly one `Answer` or one `Failure`. The sentence in `sentences` is the only text of yours that
   is stored; `detail` is shown once, cleaned of anything that looks like a secret.
+* **The conversation.** `Conversation` tells the id at once, so the next message goes on with it even after a stop or
+  a failure. Use it only when your program can go on with a turn that was cut off. When it cannot, give the id in
+  `Answer(conversation=...)`: after a stop or a failure the chat stays on the conversation it had.
 * There is more in the contract, each with its own sentence there: `Thinking`, `Tool`, `Agent` and `Notice` for the
-  steps, `Connection` for a program that tries to connect, `models_words` with `parse_models` for a program that
-  lists its models, `accepts_files`, `accepts_provider`, `efforts` and `home_variable`.
+  steps, `Connection` for a program that tries to connect, `accepts_files`, `accepts_provider`, `efforts` and
+  `home_variable`.
+
+### A program that lists its models
+
+`models_words` are the words that print the list, and `parse_models` reads what they print. These lines go into the
+class above; `settings` takes the place of the one there:
+
+```python
+    models_words = ("models", "--json")
+    models_limit = 20  # seconds; 10 when you say nothing
+    settings = Settings(".demo-agent", "settings.json", ("model",), models=("model",))
+    models_file = Settings(
+        ".demo-agent", "cache/models.json",
+        ("models.*.id", "models.*.default", "models.*.efforts.*"),
+        models=("models.*.id",),
+    )
+
+    def parse_models(self, output: str) -> Sequence[Model]:
+        return [
+            Model(
+                m["id"],
+                efforts=tuple(m["efforts"]) if "efforts" in m else None,
+                is_default=m.get("default") is True,
+            )
+            for m in json.loads(output)["models"]
+        ]
+
+    def no_models(self, output: str, errors: str) -> Failure | None:
+        return Failure(sentence=SIGNED_OUT) if "not signed in" in output + errors else None
+```
+
+* **`Model.efforts`** is `None` when the program does not say which efforts a model takes: it gets those of your class.
+  An empty list says that it takes none. When your program never says it, set `lists_efforts = False`.
+* **The default mark** is on the model that a turn without a model gets: that of the person's settings (`models_of`),
+  else your `default_model`, else the one with `is_default`.
+* **`no_models`** says why there is no list, when the program itself says it. Otherwise vth does: it did not answer, it
+  listed none, or it ended with an error.
+* **`models_file`** is the place where the program keeps the same list, in the folder of `settings`. vth reads it only
+  when the command gives no list. `parse_models` gets the fields you declared, each in its place, as JSON text; it
+  never gets the file. Leave it out when your program keeps no such file.
+* **`models`** of a `Settings` names the fields that hold the name of a model. Without it a long name, such as
+  `accounts/x/models/qwen3-coder-480b-a35b-instruct`, is left out, because it is as long as a key.
+
+A `models_file` stands in the manifest too, and the person reads it before the yes:
+
+```toml
+[tool.vth.harness.models_file]
+folder = ".demo-agent"
+file = "cache/models.json"
+fields = ["models.*.id", "models.*.default", "models.*.efforts.*"]
+```
 
 **What your class never gets:** the value of a key, the environment, an account, the chats, the path of the
-home. For a custom provider it gets the **name** of the variable that holds the key, and passes that name to the
-program. Of the settings file it gets the fields you declared.
+home. In a turn on a model of the person's own provider it gets the provider with the **name** of the variable that
+holds the key, and passes that name to the program; in every other turn `turn.provider` is `None`. Of the
+program's files it gets the fields you declared.
 
 **What it may not do:** start a process, open a file or a socket, use a thread, read the environment or a clock.
 The check reads your source and refuses the import. A class that only declares and translates needs none of them.
@@ -228,7 +282,53 @@ of it. Make the lines up, or clean them: no key, account, name or path of a pers
 ```
 
 Have at least: an answer, a turn that goes on with a conversation, each kind of step your program prints, and each
-way it fails.
+way it fails. `opened` holds the ids that `Conversation` told while the turn ran, so it is empty for a class that gives the
+id in its `Answer`.
+
+When your program lists its models, save its lists too, beside `turns`:
+
+```json
+{
+  "lists": [
+    {
+      "name": "a list",
+      "models": [{"models": [{"id": "demo-2", "efforts": ["low", "high"]}, {"id": "demo-3", "default": true}]}],
+      "exit_code": 0,
+      "efforts_of": ["demo-2", null],
+      "words": ["models", "--json"],
+      "environment": {},
+      "source": "live",
+      "items": [
+        {
+          "id": "demo-2", "name": "demo-2", "description": "", "is_default": false,
+          "reasoning_levels": ["low", "high"], "context_window": null
+        },
+        {
+          "id": "demo-3", "name": "demo-3", "description": "", "is_default": true,
+          "reasoning_levels": [], "context_window": null
+        }
+      ],
+      "efforts": [["low", "high"], []]
+    },
+    {
+      "name": "nobody is signed in",
+      "models": ["not signed in"],
+      "exit_code": 0,
+      "efforts_of": [null],
+      "words": ["models", "--json"],
+      "environment": {},
+      "source": "live",
+      "items": [],
+      "efforts": [[]],
+      "says": "is not signed in"
+    }
+  ]
+}
+```
+
+`models` and `errors` are what the program prints, `home` has files of the home (`{".demo-agent/settings.json": "..."}`),
+`harness_home` is the folder of `--harness-home`, and `efforts_of` names the models whose efforts are asked, `null` for
+none. `items` are the models that vth shows, and `says` is a piece of the reason.
 
 ## 6. Check it
 
@@ -236,7 +336,7 @@ way it fails.
 python -m vector_trading.extensions.check --type harness --entry harness/<you>/demo
 ```
 
-It runs offline and starts no program. It reads your source (`SYN-LINT`), plays the saved turns, and then asks your
+It runs offline and starts no program. It reads your source (`SYN-LINT`), plays the saved turns and lists, and then asks your
 class about turns with damaged output (`CON-HARNESS`): the same turn must give the same words in two processes,
 the reader must never raise, and the class may ask for nothing that the manifest does not state.
 

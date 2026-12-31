@@ -216,6 +216,7 @@ translates a turn into words and a line of output into events. It starts nothing
 never sees a key; the core finds the program, runs it and ends it. A harness package imports its types from
 `vector_trading.services.chat.harness_contract`, the one module of the core its source may name. The
 contract is not in `contracts.py`: a connector or a source package is checked without the chat.
+Of the program's own files it gets declared fields only, never a file, its text or its path (CCR-41-38).
 
 ## 3. Contract revisions
 
@@ -230,7 +231,8 @@ Every extension declares `contract_revision`; core refuses a package outside the
 
 `contracts.supported_revisions(kind)` returns the pair. A newer revision is "built for a newer
 core: upgrade the package"; an older one is "too old". A change to a contract raises its revision
-and is a CCR.
+and is a CCR. A new optional field, whose default keeps the meaning of a class without it, is a CCR and raises
+nothing (CCR-41-38): the packages of before go on to load and run as they did.
 
 ## 4. Entry points and discovery
 
@@ -370,7 +372,7 @@ The `--folder` rule is `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`.
 ### 5.4 The table of a chat harness, `[tool.vth.harness]` (CCR-41-37)
 
 A harness starts a program on the person's computer with the person's rights. So its manifest states
-which program, which variables it sets for it and which file of it is read, and a person reads this
+which program, which variables it sets for it and which files of it are read, and a person reads this
 before the yes:
 
 ```toml
@@ -385,6 +387,7 @@ credentials = []
 programs = ["demo-agent"]
 environment = ["DEMO_NO_COLOR"]
 settings = { folder = ".demo", file = "settings.json", fields = ["model"] }
+models_file = { folder = ".demo", file = "cache/models.json", fields = ["models.*.id"] }
 ```
 
 | Field | Rule |
@@ -392,6 +395,7 @@ settings = { folder = ".demo", file = "settings.json", fields = ["model"] }
 | `programs` | required: 1 to 8 different plain file names (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`), never a path |
 | `environment` | optional: at most 16 different variable names. Refused: a name that starts with `VT_`, `LD_`, `DYLD_` or `PYTHON`, and `PATH` and `HOME` |
 | `settings` | optional, a table of exactly three keys. `folder`: the program's own folder in the person's home, starting with a dot. `file`: a `.json` or `.toml` file below it, with no `..`. `fields`: 1 to 32 paths of names with dots; a name that says its value is a secret (`token`, `secret`, `password`, `api_key`, `auth`, ...) is refused |
+| `models_file` (CCR-41-38) | optional, a table with the keys and rules of `settings`, in the same folder: where the program keeps its own list of models |
 | any other key | refused, naming it |
 
 `harness_manifest.parse_harness_table` reads it with the rules of the contract itself, so a manifest
@@ -402,7 +406,7 @@ that asks for more than its table states is refused by the checker (`PKG-HAR-R3`
 
 The review says it in words, in the terminal and in `--dry-run`: `starts: the program demo-agent on
 this PC, with your rights: it can do there what you can do`, `reads: ~/.demo/settings.json, only the
-fields model` or `reads: no settings file of that program`, and `sets for that program:
+fields model`, a second line of that kind for a `models_file`, or `reads: no settings file of that program`, and `sets for that program:
 DEMO_NO_COLOR` when there is one. The JSON of a review has the table.
 
 ## 6. The conformance suite
@@ -418,7 +422,7 @@ every request unless the caller passes its own mock. Each raises `ExtensionCheck
 | `check_algo(algo, *, lint=True)` | the checks of Spec 35 section 12 (name, a built-in name passes only for its official package, `version`, `contract_revision`, `options_schema`, `needs_touch` when it is there, the three methods), and with `lint` the `lint_algo` review of the files of its class and methods. It runs no `decide`: the package's own tests do, with `run_algo` |
 | `check_connector(cls)` | the registration rules of the registry (id, `fields`, `auth_steps`, `capabilities`, halves, `contract_revision`); every coroutine of section 2.4 is `async`; `hosts` declared in lower case for every environment the class serves; `base_urls` on those hosts. The behaviours of Spec 33 section 9 stay in `ConnectorContract`, which the package's tests subclass |
 
-| `check_harness(cls, answers)` (CCR-41-37) | the class (`contract_problems`), and that it gives the saved answers of `answers`, a `vt.harness.answers.v1` document or its path ([Spec 29](29_CHAT_HARNESSES.md) section 10.7): the same words and variables for every turn, the same events for every recorded output. It starts no program |
+| `check_harness(cls, answers)` (CCR-41-37) | the class (`contract_problems`), and that it gives the saved answers of `answers`, a `vt.harness.answers.v1` document or its path ([Spec 29](29_CHAT_HARNESSES.md) section 10.7): the same words, variables and conversations for every turn, the same events for every recorded output, and the same models and efforts for every saved list (CCR-41-38). It starts no program |
 
 A source folder cannot merge into a community repository without passing `check_source`, an
 execution folder without `check_algo`, a broker folder without `check_connector` and
@@ -1424,6 +1428,7 @@ pointer when its owner next edits it.
 | CCR-41-35 | Section 16.1 (FINAL-6707): **the review of a removal names what stops working.** `changeReview` of a `remove` gains `stops: [{kind, name}]`, sorted by kind, then name, at most 50: `tab` (the title of a page's installed manifest), `connector`, `source` and `execution` (the entry points of the package's distribution, which is not imported), `market` (a profile's `market_id`) or `dataset`. Empty when nothing is found: the removal goes on. Any other review has no such field. `plugin_review_facts.stops_of_removal(settings, kind, plugin_id)` makes it, for a command too. Additive: `accounts` and the audit lines keep their form, and nothing is sent | 2026-12-30 |
 | CCR-41-36 | Section 16.1 (FINAL-7403): **the review of a removal also names what this home uses of the plugin.** `stops` gains the kinds `account` (`<connector>:<account>`), `profile` (a market profile that extends it), `download` (a dataset that came from its data source), `follow` (a followed dataset), `alpha`, `strategy`, `bot` (a command of a bot), `schedule` and `unread` (a store or a file that could not be checked, never cut by the limit of 50; more than ten are counted together). Names only: no credential, no path and no text of an error. `plugin_review_facts.uses_of_removal` makes them for the page and for `vth plugins remove` alike, and imports no plugin. Who may ask for a review stays as section 16.3 says. Additive: the kinds before keep their meaning, and nothing is sent | 2026-12-30 |
 | CCR-41-37 | Sections 1.1, 3 to 7, 15.7, 16.1, 17.1 and 17.5 and the new 2.5 and 5.4 (FINAL-7602, FINAL-7603): **a chat harness is a plugin.** The sixth kind `harness`, the group `vector_trading.harnesses`, the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10 at revision 1, the table `[tool.vth.harness]`, `check_harness` and the rule `CON-HARNESS`. The catalog version 4: a line of a kind this vth does not know is left out and counted (`left_out` of `catalogListing`), and a fault in a known kind refuses the catalog as before. `stops` of a removal gains `harness`, `agent`, `chat` and `default`. `execution-profile` is a reserved name. The document schema gains only values, the optional `left_out` and the closed table `harness` of a package manifest. Additive: the other five kinds install, list and check as before, a version 1, 2 or 3 catalog reads as before, and nothing more is sent. A person says yes to every install, also after an update of vth | 2026-12-31 |
+| CCR-41-38 | Sections 2.5, 3, 5.4 and 6 (FINAL-7621): **a harness plugin lists models and runs turns as the drivers of the core do.** New optional fields of the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10: `Settings.models`, `Answer.conversation`, `Model.is_default`, `models_limit`, `models_file`, `lists_efforts` and `no_models`; `Model.efforts` may be `None`, its new default, with the meaning that an empty tuple had. An empty tuple now says that a model takes none. The table `[tool.vth.harness]` gains the optional `models_file`, which the review shows as a second `reads:` line. A chat's own provider reaches a plugin and its program only in a turn on a model of that provider (`HAR-R3`). `check_harness` also plays saved `lists` and compares `opened` of every turn. The revision stays 1: a field that is optional, and whose default keeps the meaning of a class without it, does not raise one. The plugins and manifests of before load, check and run unchanged | 2026-12-31 |
 | CCR-37-26 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6702): the read of `releases.json`, one more GET of the raw host with each read of the catalog, named by issue #1316 | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |
@@ -1501,6 +1506,9 @@ pointer when its owner next edits it.
   known kind with a fault, which refuses; `tests/python/test_plugin_harness_kind.py`, the install, the
   review, the removal and the refusals of a harness package; `tests/python/test_check_rules.py`, the
   fixtures of `CON-HARNESS`; `tests/python/test_extensions_contracts.py`, real documents against the schema.
+* CCR-41-38: `tests/python/test_harness_models.py`, the list, its mark, efforts and reasons, and what is read
+  of a file; `tests/python/test_harness_as_today.py`, small classes against the saved turns and lists of the
+  core's drivers; `tests/python/test_harness_contract.py`, a class without the new fields.
 * `tests/python/test_plugin_catalog.py` (CCR-41-16): a v2 index of the five kinds, a v1 and a
   v2 index read alike, a v2 built-in profile, and one refusal per rule of section 15.6; a v1 line's
   `wheels` read as nothing. `tests/python/test_plugin_profiles.py`: a v2 `profile.yaml` of each
