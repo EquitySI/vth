@@ -412,15 +412,17 @@ export function Plugins(props: PluginsProps) {
   };
   // ---- with nothing installed the marketplace is where Plugins opens ----
   // Only the plain address: the kinds a person asked for, a detail, a change, the withdrawn versions or the Create section
-  // stay where they were asked for, and so does a change that runs or ended here.
+  // stay where they were asked for, and so does a change that runs, or that ended and was not dismissed (Done dismisses
+  // it). A list that is read again still has the numbers of before the change: only a settled one says that nothing is installed.
   const count = installedCount(listing?.entries ?? null, hosted.state.data, held.state.data);
   const plain = address.page === "list" && address.filters.kinds.length === 0 && !address.create && !address.yanked && change === null && address.item === null && Object.keys(ui.jobs).length === 0;
+  const empty = count === 0 && !catalog.state.stale && !hosted.state.stale && !held.state.stale;
   const leave = useEffectEvent(() => navigate(marketAddress(), { replace: true }));
   useEffect(() => {
-    if (plain && count === 0) {
+    if (plain && empty) {
       leave();
     }
-  }, [plain, count]);
+  }, [plain, empty]);
   if (props.detail) {
     return <NowProvider now={clock}>{props.detail(context)}</NowProvider>;
   }
