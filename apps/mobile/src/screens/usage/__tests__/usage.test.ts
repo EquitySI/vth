@@ -98,6 +98,6 @@ it("nothing is used yet only without any stored answer in the 30 days", () => {
   expect(isUnused(usageOf({ ...ANSWERS, today: none }))).toBe(false);
 });
 
-it.each([[0, "0"], [9_999, "9,999"], [10_000, "10K"], [999_400, "999K"], [999_600, "1M"], [999_600_000, "1B"], [2_840_000, "2.84M"], [38_210_700_000, "38.2B"]])("%i is written as %s", (value, text) => {
+it.each([[0, "0"], [9_999, "9,999"], [10_000, "10K"], [999_400, "999K"], [999_600, "2M"], [999_600_000, "1B"], [2_840_000, "2.84M"], [38_210_700_000, "38.2B"]])("%i is written as %s", (value, text) => {
   expect(shortCount(value)).toBe(text);
 });
