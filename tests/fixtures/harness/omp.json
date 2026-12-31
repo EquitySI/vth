@@ -911,5 +911,396 @@
     "message": "Harness 'omp' exited with code 1: Error: cannot start (no key is set)"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-list",
+   "models": [
+    {
+     "models": [
+      {
+       "selector": "local/a",
+       "contextWindow": 32768,
+       "reasoning": true,
+       "thinking": [
+        "low",
+        "max"
+       ]
+      },
+      {
+       "selector": "local/b",
+       "reasoning": false
+      },
+      {
+       "selector": "local/c"
+      },
+      {
+       "selector": "local/d",
+       "thinking": []
+      }
+     ]
+    }
+   ],
+   "efforts_of": [
+    "local/a",
+    "local/b",
+    "local/c",
+    "local/d",
+    null
+   ],
+   "words": [
+    "models",
+    "--json"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "local/a",
+     "name": "local/a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "max"
+     ],
+     "context_window": 32768
+    },
+    {
+     "id": "local/b",
+     "name": "local/b",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    },
+    {
+     "id": "local/c",
+     "name": "local/c",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "local/d",
+     "name": "local/d",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "max"
+    ],
+    [],
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "auto"
+    ],
+    [],
+    [
+     "off",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "auto"
+    ]
+   ]
+  },
+  {
+   "name": "nobody-signed-in",
+   "models": [
+    {
+     "models": []
+    }
+   ],
+   "says": "listed no model",
+   "words": [
+    "models",
+    "--json"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "gemini-2.5-flash",
+     "name": "Gemini 2.5 Flash",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-2.5-pro",
+     "name": "Gemini 2.5 Pro",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-sonnet-4-6",
+     "name": "Claude Sonnet 4.6 (Thinking)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-opus-4-6-thinking",
+     "name": "Claude Opus 4.6 (Thinking)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.2",
+     "name": "GPT-5.2",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-4o",
+     "name": "GPT-4o",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-4o-mini",
+     "name": "GPT-4o Mini",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "models",
+    "--json"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "gemini-2.5-flash",
+     "name": "Gemini 2.5 Flash",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-2.5-pro",
+     "name": "Gemini 2.5 Pro",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-sonnet-4-6",
+     "name": "Claude Sonnet 4.6 (Thinking)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-opus-4-6-thinking",
+     "name": "Claude Opus 4.6 (Thinking)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-5.2",
+     "name": "GPT-5.2",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-4o",
+     "name": "GPT-4o",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gpt-4o-mini",
+     "name": "GPT-4o Mini",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }

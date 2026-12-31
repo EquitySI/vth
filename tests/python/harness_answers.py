@@ -8,13 +8,22 @@ added to the environment (``environment``), the work folder when it is not that 
 (``folder``), the conversation ids that were told while the turn ran (``opened``), and the
 ``events``, with the ``failure`` that ended them.
 
+A file may also hold ``lists``: what the harness shows as its models. In goes what the program
+prints when it is asked for them (``models``, ``errors``, ``exit_code``), files of the home folder
+(``home``), the settings folder of ``--harness-home`` (``harness_home``) and the models whose
+efforts are asked (``efforts_of``; ``null`` is no model). Out come the ``words`` and the
+``environment`` of that program, the ``source``, the ``items`` and the ``efforts``. ``says`` is
+written by hand: a piece of text that the note of a plugin's list must have, in the words of vth
+or of the plugin (Spec 29 section 10.8). A driver has its own words there.
+
 Every line is made up. Three things are written as a name in braces, because they differ from one
 run to the next: ``{home}`` and ``{files}`` are scratch folders and ``{key}`` is the provider's
 key. A measured time (``duration_seconds``) is left out.
 
 ``answer`` plays one turn against a driver in a scratch home, with a program that prints the saved
-lines, and returns the second half. ``python tests/python/harness_answers.py`` writes the second
-half of the turns that have none; it never changes one that is there.
+lines, and returns the second half; ``listed`` does so for one list. ``python
+tests/python/harness_answers.py`` writes the second half of the turns and lists that have none; it
+never changes one that is there.
 """
 
 from __future__ import annotations
@@ -32,7 +41,18 @@ from unittest import mock
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import ProviderEndpoint, SendRequest
 
-__all__ = ["ANSWERS", "KEY", "OUTCOME", "SCHEMA", "answer", "names", "program", "saved"]
+__all__ = [
+    "ANSWERS",
+    "KEY",
+    "LISTED",
+    "OUTCOME",
+    "SCHEMA",
+    "answer",
+    "listed",
+    "names",
+    "program",
+    "saved",
+]
 
 ANSWERS = Path(__file__).resolve().parents[1] / "fixtures" / "harness"
 SCHEMA = "vt.harness.answers.v1"
@@ -40,12 +60,17 @@ SCHEMA = "vt.harness.answers.v1"
 KEY = "made-up-provider-key-0123456789"
 #: The fields of a turn that are recorded.
 OUTCOME = ("words", "environment", "folder", "opened", "events", "failure")
+#: The fields of a list that are recorded.
+LISTED = ("words", "environment", "source", "items", "efforts")
 
 _PROGRAM = """#!{python} -IS
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 plan = json.load(open(os.path.join(here, "plan.json"), encoding="utf-8"))
-if sys.argv[1:] == ["models"]:
+if plan["is_list"] and sys.argv[1:] == ["--version"]:
+    print("1.2.3")
+    sys.exit(0)
+if not plan["is_list"] and sys.argv[1:] == ["models"]:
     sys.stdout.write(plan["models"])
     sys.exit(0 if plan["models"] else 1)
 with open(os.path.join(here, "start.json"), "w", encoding="utf-8") as out:
@@ -73,14 +98,16 @@ def _text(lines: list[Any], end: str = "\n") -> str:
     return "\n".join(shown) + (end if shown else "")
 
 
-def program(folder: Path, turn: dict[str, Any]) -> Path:
-    """The program that plays ``turn``; it writes how it was started to ``start.json``."""
+def program(folder: Path, turn: dict[str, Any], is_list: bool = False) -> Path:
+    """The program that plays ``turn``, or prints a saved list; it writes how it was started to
+    ``start.json``."""
     folder.mkdir(parents=True, exist_ok=True)
     plan = {
+        "is_list": is_list,
         "models": _text(turn.get("models", [])),
-        "output": _text(turn.get("output", []), turn.get("last_line_end", "\n")).replace(
-            "{key}", KEY
-        ),
+        "output": _text(
+            turn.get("models" if is_list else "output", []), turn.get("last_line_end", "\n")
+        ).replace("{key}", KEY),
         "errors": _text(turn.get("errors", [])).replace("{key}", KEY),
         "exit_code": turn.get("exit_code", 0),
     }
@@ -135,25 +162,37 @@ def _events(stream: Iterator[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
     return events, None
 
 
-def answer(driver: Any, turn: dict[str, Any], scratch: Path) -> dict[str, Any]:
-    """What ``driver`` makes of ``turn``: the fields of ``OUTCOME``."""
-    home, files, bin_ = scratch / "home", scratch / "files", scratch / "bin"
-    for folder in (home, files):
-        folder.mkdir(parents=True)
-    for rel, text in turn.get("home", {}).items():
+def _home(case: dict[str, Any], scratch: Path) -> tuple[Path, dict[str, str]]:
+    """The scratch home with the files of ``case``, and the variables of the person who has it."""
+    home = scratch / "home"
+    home.mkdir(parents=True)
+    for rel, text in case.get("home", {}).items():
         (home / rel).parent.mkdir(parents=True, exist_ok=True)
         (home / rel).write_text(text, encoding="utf-8")
+    path = os.environ.get("PATH", os.defpath)
+    return home, {"PATH": path, "HOME": str(home), "LC_ALL": "C.UTF-8"}
+
+
+def _start(bin_: Path, plain: dict[str, str]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """How the program was started, if it was, and the variables that were added for it."""
+    file = bin_ / "start.json"
+    start = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
+    return start, {k: v for k, v in start["env"].items() if k not in plain} if start else {}
+
+
+def answer(driver: Any, turn: dict[str, Any], scratch: Path) -> dict[str, Any]:
+    """What ``driver`` makes of ``turn``: the fields of ``OUTCOME``."""
+    files, bin_ = scratch / "files", scratch / "bin"
+    home, plain = _home(turn, scratch)
+    files.mkdir()
     for name in turn["turn"].get("files", []):
         (files / name).write_bytes(b"made up")
     path = program(bin_, turn)
     opened: list[str] = []
-    plain = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "LC_ALL": "C.UTF-8"}
     with mock.patch.dict(os.environ, plain, clear=True):
         events, failure = _events(driver.send(str(path), _request(turn, files, opened)))
-    start_file = bin_ / "start.json"
-    start = json.loads(start_file.read_text(encoding="utf-8")) if start_file.exists() else None
+    start, added = _start(bin_, plain)
     folder = start["cwd"] if start and start["cwd"] != os.getcwd() else None
-    added = {k: v for k, v in start["env"].items() if k not in plain} if start else {}
     folders = {str(home): "{home}", str(files): "{files}", KEY: "{key}"}
     outcome = {
         "words": start["argv"] if start else None,
@@ -167,6 +206,30 @@ def answer(driver: Any, turn: dict[str, Any], scratch: Path) -> dict[str, Any]:
     return named
 
 
+def listed(driver: Any, case: dict[str, Any], scratch: Path) -> tuple[dict[str, Any], str]:
+    """What ``driver`` lists for ``case``, the fields of ``LISTED``, and the note of the list."""
+    home, plain = _home(case, scratch)
+    path, kept = program(scratch / "bin", case, is_list=True), scratch / "kept"
+    with mock.patch.dict(os.environ, plain, clear=True):
+        if "harness_home" in case:
+            driver = driver.at_home(home / case["harness_home"])
+        found = driver.list_models(str(path), cache_dir=kept)
+        efforts = [
+            driver.reasoning_levels(str(path), model, cache_dir=kept).items
+            for model in case.get("efforts_of", [])
+        ]
+    start, added = _start(scratch / "bin", plain)
+    outcome = {
+        "words": start["argv"] if start else None,
+        "environment": added,
+        "source": found.source,
+        "items": [model.to_dict() for model in found.items],
+        "efforts": efforts,
+    }
+    named: dict[str, Any] = _named(outcome, {str(home): "{home}"})
+    return named, found.note or ""
+
+
 def main() -> int:
     from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
@@ -176,6 +239,10 @@ def main() -> int:
             if "events" not in turn:
                 with tempfile.TemporaryDirectory(prefix="vth-answers-") as scratch:
                     turn.update(answer(KNOWN_DRIVERS[name], turn, Path(scratch)))
+        for case in document.get("lists", []):
+            if "items" not in case:
+                with tempfile.TemporaryDirectory(prefix="vth-answers-") as scratch:
+                    case.update(listed(KNOWN_DRIVERS[name], case, Path(scratch))[0])
         text = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
         (ANSWERS / f"{name}.json").write_text(text, encoding="utf-8")
     return 0

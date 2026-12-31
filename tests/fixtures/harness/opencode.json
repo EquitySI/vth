@@ -941,5 +941,201 @@
     "message": "Harness 'opencode' exited with code 1: Error: no network"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-list",
+   "models": [
+    "vendor/one",
+    "opencode/free-one",
+    "opencode/big-pickle"
+   ],
+   "efforts_of": [
+    "vendor/one",
+    null
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "vendor/one",
+     "name": "vendor/one",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/free-one",
+     "name": "opencode/free-one",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/big-pickle",
+     "name": "opencode/big-pickle",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high"
+    ],
+    [
+     "low",
+     "medium",
+     "high"
+    ]
+   ]
+  },
+  {
+   "name": "without-the-default",
+   "models": [
+    "vendor/one",
+    "opencode/free-one"
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "vendor/one",
+     "name": "vendor/one",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/free-one",
+     "name": "opencode/free-one",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "opencode/big-pickle",
+     "name": "opencode/big-pickle",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/deepseek-v4.1-flash-free",
+     "name": "opencode/deepseek-v4.1-flash-free",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/flint-v1.1-free",
+     "name": "opencode/flint-v1.1-free",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/hy4-flash-free",
+     "name": "opencode/hy4-flash-free",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/iceman-free",
+     "name": "opencode/iceman-free",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "opencode/mimo-v2.6-flash-free",
+     "name": "opencode/mimo-v2.6-flash-free",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }

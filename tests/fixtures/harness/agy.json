@@ -598,5 +598,198 @@
     "message": "Harness 'agy' exited with code 1: Error: quota used up"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-list",
+   "models": [
+    "⠋ Fetching available models...",
+    "gemini-helium-high\tGemini Helium (High)",
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)"
+   ],
+   "efforts_of": [
+    "gemini-helium-high",
+    null
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "gemini-helium-high",
+     "name": "Gemini Helium (High)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-4-hydrogen-low",
+     "name": "Gemini 4 Hydrogen (Low)",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ]
+   ]
+  },
+  {
+   "name": "without-the-default",
+   "models": [
+    "other-one  Other"
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "other-one",
+     "name": "Other",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "gemini-4-hydrogen-low",
+     "name": "Gemini 4 Hydrogen (Low)",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-4-hydrogen-medium",
+     "name": "Gemini 4 Hydrogen (Medium)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-4-hydrogen-high",
+     "name": "Gemini 4 Hydrogen (High)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "gemini-4-neon-low",
+     "name": "Gemini 4 Neon (Low)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-sonnet-5-5-low",
+     "name": "Claude Sonnet 5.5 (Low)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "claude-opus-5-5-low",
+     "name": "Claude Opus 5.5 (Low)",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }

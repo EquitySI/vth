@@ -444,5 +444,261 @@
     "message": "Harness 'grok' exited with code 1: Error: no network"
    }
   }
+ ],
+ "lists": [
+  {
+   "name": "its-default",
+   "models": [
+    "You are signed in.",
+    "",
+    "Default model: b",
+    "",
+    "Available models:",
+    "  - a",
+    "  * b (default)",
+    "  - grok-4.6"
+   ],
+   "efforts_of": [
+    "a",
+    null
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "b",
+     "name": "b",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "grok-4.6",
+     "name": "grok-4.6",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": [
+    [
+     "none",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    [
+     "none",
+     "minimal",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ]
+   ]
+  },
+  {
+   "name": "its-default-has-no-mark",
+   "models": [
+    "Default model: c",
+    "",
+    "Available models:",
+    "  - a",
+    "  - c"
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "c",
+     "name": "c",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "it-names-none",
+   "models": [
+    "Available models:",
+    "  - a",
+    "  - c"
+   ],
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "live",
+   "items": [
+    {
+     "id": "a",
+     "name": "a",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "c",
+     "name": "c",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  },
+  {
+   "name": "no-list",
+   "errors": [
+    "Error: the service is away"
+   ],
+   "exit_code": 1,
+   "says": "the service is away",
+   "words": [
+    "models"
+   ],
+   "environment": {},
+   "source": "static",
+   "items": [
+    {
+     "id": "grok-4.6",
+     "name": "grok-4.6",
+     "description": "",
+     "is_default": true,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "grok-4.5",
+     "name": "grok-4.5",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    },
+    {
+     "id": "grok-build",
+     "name": "grok-build",
+     "description": "",
+     "is_default": false,
+     "reasoning_levels": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "context_window": null
+    }
+   ],
+   "efforts": []
+  }
  ]
 }
