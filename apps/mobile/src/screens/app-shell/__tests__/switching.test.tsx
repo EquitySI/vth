@@ -46,6 +46,7 @@ function marked(name: string, mark: string): FakePc {
   }));
   made.answers.set("alerts list", () => ({ unread: 1, worst: "warning", newest: "al_7", total: 1, next: null, items: [{ ...ALERTS["needs_sign_in"]!, id: "al_7", title: `A sign-in ${mark}`, message: `Sign in again ${mark}.`, read: false }] }));
   made.answers.set("version", () => ({ version: `0.3.0-${mark}`, engine: `0.3.0-${mark}`, python: "3.12.3" }));
+  made.answers.set("usage summary", () => ({ by: "harness", since: null, until: null, unknown_turns: 0, rows: [{ key: mark, turns: 1, input_tokens: 1, output_tokens: 1, cache_tokens: null, cost_usd: 1, cost_known: true }] }));
   const live = livePc({
     "connectors accounts": { accounts: [account("fake", "main", "SANDBOX", { strategy: { active: `${mark}@2`, pending: null } })] },
     "connectors account": (argv: string[]) => snapshot(argv.at(-1)!, { account_id: `acct-${mark}` }),
@@ -91,7 +92,7 @@ const PLACES: [string, string, boolean][] = [
   ["an account", "/live?account=fake%3Amain", true],
   ["Activity", "/activity", true],
   ["an alert", "/activity?alert=al_7", true],
-  ["Usage", "/usage", false],
+  ["Usage", "/usage", true],
   ["Settings", "/settings", false],
   ["New chats of Settings", "/settings/new-chat", true],
   ["Troubleshooting", "/settings/troubleshooting", false],

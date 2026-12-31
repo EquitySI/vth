@@ -3,12 +3,14 @@ import { Pressable, ScrollView, Text as NativeText, TextInput, View } from "reac
 import { useT } from "../i18n";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button, Checkbox, FootContext } from "./controls";
+import { useViewportWidth } from "./device";
 import { useInCard, InGroupCardContext } from "./grouped";
 import { Icon, type IconName } from "./icons";
 import { KeyboardRoom } from "./keyboard";
 import { useEdges } from "./safetop";
 import { InRowContext, RowLine } from "./spoken";
 import { InkContext, MONO, SCRIM, shadow, size as scale, useColors, useDensity, useDrawn, useHugeText, weight as weights } from "./theme";
+import { longestWord, useTitleFit } from "./titlefit";
 import { AppWindow, ChangePressable, ChangesWait, WindowPanel } from "./window";
 
 // The pieces of the phone and tablet look: a labelled section, a grouped list of rows, a status dot with its word,
@@ -613,6 +615,22 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
   const colors = useColors();
   const edges = useEdges();
   const close = dismissible ? onClose : undefined;
+  const huge = useHugeText();
+  const t = useT();
+  const doneSize = useDrawn(app.rowTitle);
+  // Each side of the title keeps the room of its button, whatever the title needs, and both the same: so the title stays in the
+  // middle. "Done" grows with the text.
+  const side = done ? Math.max(target.touch, Math.ceil(longestWord(t("Done")) * doneSize)) : target.touch;
+  const room = Math.min(useViewportWidth() - edges.left - edges.right, layout.sheet) - 2 * space[5];
+  const fit = useTitleFit(title, app.sheetTitle, huge ? room : room - 2 * (side + space[3]));
+  const words = (
+    <View style={{ alignItems: "center", flexShrink: huge ? 0 : 1, minWidth: 0 }}>
+      <NativeText accessibilityRole="header" maxFontSizeMultiplier={fit.maxFontSizeMultiplier} style={{ color: colors.text.default, fontSize: fit.fontSize, fontWeight: weights.bold, textAlign: "center" }}>
+        {title}
+      </NativeText>
+      {subtitle ? <NativeText style={{ color: colors.text.muted, fontSize: scale.sm, textAlign: "center" }}>{subtitle}</NativeText> : null}
+    </View>
+  );
   return (
     <AppWindow testID="bottom-sheet" motion="slide" onRequestClose={close} turns>
       <KeyboardRoom style={{ backgroundColor: SCRIM, flex: 1, justifyContent: "flex-end", paddingLeft: edges.left, paddingRight: edges.right, paddingTop: space[6] + edges.top }}>
@@ -637,14 +655,9 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
         >
           <View accessible={false} style={{ alignSelf: "center", backgroundColor: colors.text.faint, borderRadius: radius.pill, height: app.grabHeight, opacity: 0.5, width: app.grabWidth }} />
           <View style={{ alignItems: "center", flexDirection: "row", gap: space[3] }}>
-            <View style={{ alignItems: "flex-start", flex: 1 }}>{back ? <Round label="Back" icon="chevronLeft" onPress={back} /> : null}</View>
-            <View style={{ alignItems: "center", flexShrink: 1, minWidth: 0 }}>
-              <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.sheetTitle, fontWeight: weights.bold, textAlign: "center" }}>
-                {title}
-              </NativeText>
-              {subtitle ? <NativeText style={{ color: colors.text.muted, fontSize: scale.sm, textAlign: "center" }}>{subtitle}</NativeText> : null}
-            </View>
-            <View style={{ alignItems: "flex-end", flex: 1 }}>
+            <View style={{ alignItems: "flex-start", flex: 1, minWidth: side }}>{back ? <Round label="Back" icon="chevronLeft" onPress={back} /> : null}</View>
+            {huge ? null : words}
+            <View style={{ alignItems: "flex-end", flex: 1, minWidth: side }}>
               {done ? (
                 <Pressable accessibilityRole="button" onPress={done} style={{ justifyContent: "center", minHeight: target.touch, minWidth: target.touch }}>
                   <NativeText style={{ color: colors.text.link, fontSize: app.rowTitle, fontWeight: weights.medium }}>Done</NativeText>
@@ -654,6 +667,8 @@ export function BottomSheet({ title, subtitle, onClose, back, done, search, foot
               )}
             </View>
           </View>
+          {/* At a huge text nothing fits beside the title: it goes under the buttons, and keeps its height when the rows need more. */}
+          {huge ? words : null}
           {search ? <SearchInput key={`search ${step}`} search={search} soft /> : null}
           <ScrollView key={`content ${step}`} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: space[4] }} keyboardShouldPersistTaps="handled">
             <ChangesWait step={step}>{children}</ChangesWait>

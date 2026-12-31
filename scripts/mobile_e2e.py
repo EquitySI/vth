@@ -125,8 +125,11 @@ print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta
     "delta": {"type": "text_delta", "text": "hello "}}}), flush=True)
 print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
     "delta": {"type": "text_delta", "text": prompt}}}), flush=True)
+# Only this answer tells its use; the ones above end without, as a harness may.
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
-    "result": "hello " + prompt, "session_id": "sess-mobile-e2e"}), flush=True)
+    "result": "hello " + prompt, "session_id": "sess-mobile-e2e", "total_cost_usd": 0.0125,
+    "usage": {"input_tokens": 1200, "output_tokens": 340,
+              "cache_creation_input_tokens": 500, "cache_read_input_tokens": 41000}}), flush=True)
 '''
 
 
@@ -336,6 +339,29 @@ def _check_activity(milestones: dict[str, Any]) -> None:
         raise E2EFailure(f"the runner did not mark the event read: {read}")
     print("  activity: list ok")
     print("  activity: read ok")
+
+
+def _check_usage(home: Path, milestones: dict[str, Any]) -> None:
+    """Usage of the app has the sums of the command line for the same time (Spec 41 section 8.6)."""
+    seen = milestones.get("usage") or {}
+    periods = seen.get("periods") or []
+    if len(periods) != 3:
+        raise E2EFailure(f"the runner did not read the three periods of Usage: {seen}")
+    for period in periods:
+        bounds = ("--since", period["since"], "--until", seen["until"])
+        data = _cli(home, "usage", "summary", "--by", "harness", *bounds)["data"]
+        rows = data["rows"]
+        kinds = ("input_tokens", "output_tokens", "cache_tokens")
+        sums = {
+            "turns": sum(row["turns"] for row in rows),
+            "tokens": sum(row[kind] or 0 for row in rows for kind in kinds),
+            "cost": round(sum(row["cost_usd"] or 0 for row in rows), 6),
+            "silent": data["unknown_turns"],
+        }
+        read = {**{key: period[key] for key in sums}, "cost": round(period["cost"] or 0, 6)}
+        if read != sums or not all(sums.values()):
+            raise E2EFailure(f"Usage of the app has {read}, the command line {sums}")
+    print(f"  usage: the sums of the app are those of the command line: {sums}")
 
 
 def _check_plain_http_gets_no_answer(port: int) -> None:
@@ -1047,6 +1073,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         _check_two(home, second_home, milestones)
         _check_alerts(home, milestones)
         _check_activity(milestones)
+        _check_usage(home, milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])

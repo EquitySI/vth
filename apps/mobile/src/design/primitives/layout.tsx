@@ -2,7 +2,7 @@ import { Children, createContext, useContext, useRef, useState, type ReactNode }
 import { Pressable, ScrollView, type HostInstance, type ScrollViewInstance, Text as NativeText, View } from "react-native";
 import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
 import { Button } from "./controls";
-import { useDevice, useShellSlots, type ShellHost } from "./device";
+import { useDevice, useShellSlots, useViewportWidth, type ShellHost } from "./device";
 import { Icon } from "./icons";
 import { InCardContext } from "./grouped";
 import { useT } from "../i18n";
@@ -10,6 +10,7 @@ import { KeyboardRoom } from "./keyboard";
 import { Dot, type DotTone } from "./mobile";
 import { Heading } from "./text";
 import { InkContext, size as scale, useColors, useHugeText, weight as weights } from "./theme";
+import { useRoom, useTitleFit } from "./titlefit";
 
 export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -128,8 +129,11 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
   };
   const big = platform === "app" && !classic && Boolean(large);
   const huge = useHugeText();
+  const [room, onHead] = useRoom(Math.min(useViewportWidth(), layout.content) - 2 * space[5]);
+  const fit = useTitleFit(title, app.title, room);
+  const beside = Boolean(aside) && fit.grown && !huge;
   const header = big ? (
-    <View style={{ gap: space[3], minWidth: 0 }}>
+    <View testID="page-head" onLayout={onHead} style={{ gap: space[3], minWidth: 0 }}>
       {back ? (
         <Pressable
           accessibilityRole="button"
@@ -140,10 +144,15 @@ export function Screen({ title, subtitle, back, aside, large, status, host, dock
           <Icon name="chevronLeft" size={22} />
         </Pressable>
       ) : null}
-      {/* At a huge text nothing fits beside the title: it goes under it. Only the style changes, so nothing is built again. */}
-      <View style={{ alignItems: huge ? "stretch" : "flex-start", flexDirection: huge ? "column" : "row", gap: space[4], justifyContent: "space-between" }}>
-        <View style={{ flexShrink: 1, gap: space[1], minWidth: 0 }}>
-          <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weights.bold, lineHeight: Math.round(app.title * 1.2) }}>
+      {/* At a huge text nothing fits beside the title: it goes under it. At a large one it does when the longest word of the title
+          leaves it no room. Only the style changes, so nothing is built again. */}
+      <View style={{ alignItems: huge ? "stretch" : "flex-start", flexDirection: huge ? "column" : "row", gap: space[4], justifyContent: "space-between", ...(beside ? { flexWrap: "wrap" } : {}) }}>
+        <View style={{ flexShrink: 1, gap: space[1], minWidth: 0, ...(beside ? { flexBasis: fit.word, flexGrow: 1 } : {}) }}>
+          <NativeText
+            accessibilityRole="header"
+            maxFontSizeMultiplier={fit.maxFontSizeMultiplier}
+            style={{ color: colors.text.default, fontSize: fit.fontSize, fontWeight: weights.bold, lineHeight: Math.round(fit.fontSize * 1.2) }}
+          >
             {title}
           </NativeText>
           {host && slots.host ? (
