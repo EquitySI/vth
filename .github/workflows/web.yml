@@ -23,6 +23,7 @@ jobs:
     outputs:
       web: ${{ steps.changed.outputs.web }}
       web-e2e: ${{ steps.changed.outputs.web-e2e }}
+      mobile: ${{ steps.changed.outputs.mobile }}
       mobile-e2e: ${{ steps.changed.outputs.mobile-e2e }}
     steps:
       - name: Check out the merge commit and its parents
@@ -38,6 +39,7 @@ jobs:
           FILES: |
             web web scripts/seed_smoke_data.py crates/vt-io/migrations .github/workflows/web.yml
             web-e2e web scripts/web_e2e.py vector_trading crates alphas pyproject.toml Cargo.toml Cargo.lock rust-toolchain.toml Makefile .github/workflows/web.yml
+            mobile apps/mobile .github/workflows/web.yml
             mobile-e2e apps/mobile scripts/mobile_e2e.py vector_trading crates alphas pyproject.toml Cargo.toml Cargo.lock rust-toolchain.toml Makefile .github/workflows/web.yml
         run: |
           set -f
@@ -159,6 +161,30 @@ jobs:
         run: |
           echo "changed: $CHANGED, result: $RESULT"
           [ "$RESULT" = success ] || [ "$CHANGED:$RESULT" = false:skipped ]
+
+  # The phone app: types, lint and every test of it.
+  mobile:
+    name: mobile
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "apps/mobile/package-lock.json"
+
+      - name: Install dependencies and run the app's checks
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npm run check
 
   mobile-e2e:
     name: mobile-e2e
