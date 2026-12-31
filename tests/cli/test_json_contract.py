@@ -311,6 +311,8 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
         "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy",
         "--qty", "0.301", "--algo", "market", "--window", WINDOW, "--interval", "30m",
     ),
+    "vt.exec.profile.v1": ("exec", "profiles", "show", "futures-even"),
+    "vt.exec.profiles.list.v1": ("exec", "profiles", "list"),
     "vt.live.drift.v1": ("live", "drift", "fake:main"),
     "vt.ta.list.v1": ("ta", "list"),
     "vt.metrics.list.v1": ("metrics", "list"),
@@ -357,6 +359,19 @@ def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     registry.clear()  # an alpha a command registered must not reach a later test's home
 
 
+def _store_execution_profile(home: Path) -> None:
+    """The execution profile of the checker's example, as ``vth exec profiles save`` stores it."""
+    from vector_trading import extensions
+    from vector_trading.services.execution.profiles import store
+    from vector_trading.services.settings import load_settings
+
+    folder = Path(extensions.__file__).parent / "check_fixtures/_base/execution-profile/src"
+    data = (
+        (folder / "execution-profile.yaml").read_bytes().replace(b"id: demo", b"id: futures-even")
+    )
+    store.publish(load_settings({"VT_HOME": str(home)}), "local", data, source={"kind": "file"})
+
+
 def _seed_market_lists(home: Path) -> None:
     """The symbol list file of every broker market, so that ``data markets list`` ranks none."""
     from vector_trading.services import markets
@@ -392,6 +407,8 @@ def test_the_output_validates_against_its_schema_file(
     if schema_id.startswith("vt.data.markets."):
         serve(monkeypatch, "dnse")
         _seed_market_lists(fresh.home)
+    if schema_id.startswith("vt.exec.profile"):
+        _store_execution_profile(fresh.home)
     if schema_id == "vt.profiles.validate.v1":
         (fresh.home / "profiles").mkdir(exist_ok=True)
         shutil.copy(PROFILE_FILE, fresh.home / "profiles" / PROFILE_FILE.name)
