@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { readAsset } from "../../../api/plugins";
-import { Icon } from "../../../design/primitives";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { readAsset, type CatalogItem } from "../../../api/plugins";
+import { Cover as Tile, Icon } from "../../../design/primitives";
 import css from "./cover.module.css";
 
 export { ShotViewer, type ShotItem } from "../../../design/primitives";
@@ -10,11 +10,39 @@ export { ShotViewer, type ShotItem } from "../../../design/primitives";
 // SHA-256 and size check, so no request leaves the origin. The page reads it with `X-Requested-By` (an `<img>` cannot
 // send it, and without it a plain-http page on a LAN address is refused) and draws the bytes from a `blob:` address.
 // The three states of a picture: loading (a quiet block), failed (the alt text and "Image unavailable") and shown.
+// An entry without a picture is the design's tile (FINAL-77): its catalog icon on one of six tones.
 
 export type CoverSize = "row" | "hero" | "shot";
 
 /** Only an address of the asset route is drawn: anything else is no picture. */
 export const isAssetUrl = (url: string): boolean => /^\/api\/v1\/plugins\/assets\/[^?#]+$/.test(url) && !url.includes("..");
+
+/** Whether the entry has a picture that the page draws: a cover at an address of the asset route. */
+export const hasPicture = (item: Pick<CatalogItem, "cover">): boolean => item.cover !== null && isAssetUrl(item.cover.url);
+
+/** The tone of an entry, 0 to 5, from its id alone: the same on every page and after a restart. */
+export const toneOf = (id: string): number => [...id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 6;
+
+const altOf = (item: CatalogItem): string => item.cover?.alt || `The cover of ${item.title}`;
+
+/** The tile of an entry without a picture. An icon that the app does not know is drawn as the puzzle. */
+export function EntryTile({ item, size }: { item: CatalogItem; size: "tile" | "hero" }) {
+  return <Tile tone={toneOf(item.id)} title={item.title} icon={item.icon ?? "puzzle"} alt={altOf(item)} size={size} />;
+}
+
+/** The picture of an entry in a list or a card: its own, or else its tile. */
+export function EntryCover({ item }: { item: CatalogItem }) {
+  return hasPicture(item) ? <Cover url={item.cover?.url ?? null} alt={altOf(item)} /> : <EntryTile item={item} size="tile" />;
+}
+
+/** The place of a row's picture. In a list that holds a picture every row keeps its width, so the titles stay in one line. */
+export function PictureSlot({ pictured, children }: { pictured: boolean; children: ReactNode }) {
+  return (
+    <span className={css.slot} data-pictured={pictured || undefined}>
+      {children}
+    </span>
+  );
+}
 
 export interface CoverProps {
   /** The asset route's address, or null when the item has no picture. */

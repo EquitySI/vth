@@ -20,7 +20,7 @@ import { addedTo, addsText } from "./news";
 import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge, WithdrawnBadge } from "./parts/Badges";
-import { Cover, ShotViewer, type ShotItem } from "./parts/Pictures";
+import { Cover, EntryTile, ShotViewer, type ShotItem } from "./parts/Pictures";
 import { parseReadme } from "./parts/readme";
 import { placedPictures, Readme } from "./parts/Readme";
 import { ExtLink } from "./parts/Words";
@@ -30,7 +30,7 @@ import { Recipe } from "./Recipe";
 // The detail of one catalog item (PLG-30, the PLG-29 design; `/plugins?item=<id>&version=<v>`). The heading is the
 // shown name with the author's title under it. The left column says what it is: the owner's badge, the kind, how it stands
 // and the summary; the README of the version shown, with its pictures in place (FINAL-5112); the cover and the screenshots
-// the README does not place itself; a profile's fields; how it is installed, as the command the click runs and the same
+// the README does not place itself, or the tile of an entry without a picture; a profile's fields; how it is installed, as the command the click runs and the same
 // thing by hand; the downloads of a dataset recipe; the changelog by version, and what the version shown needs. The right column is the install card (one primary action
 // by state and the version) and the facts. A kind that does not change by click here says why and keeps its command;
 // nothing is a dead button. Opened from the marketplace the same page is one level (the UX-06 design): the button split
@@ -194,6 +194,9 @@ function About({ item, context, api, now, name, version, offer, clickable, why, 
           main={<Cover url={pictures[at]?.url ?? null} alt={pictures[at]?.alt ?? ""} size="hero" />}
           thumb={(_one, index) => <Cover url={pictures[index]?.url ?? null} alt={pictures[index]?.alt ?? ""} size="shot" />}
         />
+      ) : item.cover === null && entry.state.status !== "loading" && !data?.screenshots?.length ? (
+        // Only once the entry is read: one with screenshots and no cover shows no tile for a moment.
+        <EntryTile item={item} size="hero" />
       ) : null}
       {pluginKindOf(item) === "profile" ? <ProfileFacts item={item} read={api.profiles} now={now} /> : null}
       {pluginKindOf(item) === "execution-profile" ? <ExecutionRules name={name} entry={entry.state} rules={data?.execution_profile?.rules ?? null} /> : null}

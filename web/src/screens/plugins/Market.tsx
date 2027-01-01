@@ -6,7 +6,7 @@ import { filterCatalog, NoMatch } from "./Catalog";
 import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, KINDS, offeredKinds, primaryOf, releasedAt, statusOf, UNKNOWN_KIND, versionChoices } from "./model";
 import { addsText } from "./news";
 import { KindChip, KindFilter, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
-import { Cover } from "./parts/Pictures";
+import { EntryCover } from "./parts/Pictures";
 import { Strip } from "./PluginList";
 import type { PluginsContext } from "./Plugins";
 
@@ -150,7 +150,7 @@ function EntryCard({ item, address, context, fresh, navigate, onToggleYanked, on
   ].filter((part) => part !== null);
   return (
     <MarketCard
-      tile={<Cover url={item.cover?.url ?? null} alt={item.cover?.alt || `The cover of ${item.title}`} size="row" />}
+      tile={<EntryCover item={item} />}
       title={item.title}
       id={
         <Text variant="mono" size="sm">
