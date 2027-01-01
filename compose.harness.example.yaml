@@ -3,6 +3,7 @@
 # others (in .env or the shell) and start with
 #   VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
 # (leave compose.traefik.yaml out without Traefik). See docs/docker.md, "Harness CLIs in the container".
+# The image has the plugin of each harness and no program of one: this file adds the programs.
 #
 #   VT_HARNESS_CLAUDE_BIN  the claude program on the host (one self-contained file)  -> /usr/local/bin/claude, read-only
 #   VT_HARNESS_AGY_BIN     the agy program on the host                               -> /usr/local/bin/agy, read-only

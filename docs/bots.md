@@ -285,6 +285,11 @@ vth bots move <id> --unassigned
 vth bots delete <id> [--purge]
 ```
 
+The harness of a bot is a plugin: `vth plugins install equitysi/claude-code` for `claude`. While it is not
+installed, a chat with the bot says so and its schedules fail with the same sentence and one alert; no other
+harness takes over. `vth doctor` names it, and `vth plugins install --missing` installs it. A bot without a
+harness of its own uses the chat default (`vth chat harnesses` shows which one that is).
+
 ### Instructions, skills, memory and files
 
 ```bash

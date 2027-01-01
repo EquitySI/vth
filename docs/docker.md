@@ -81,7 +81,9 @@ gets its variables from the server.
 ## Plugins in the image
 
 `scripts/bundled_plugins.json` names the plugins the image includes, one row for each: its `id`, its
-`version` and the `commit` the plugin catalog lists for that version. The list may be empty.
+`version` and the `commit` the plugin catalog lists for that version. The list may be empty. It has the nine
+chat harnesses of the group `chat` too, so a chat in the container needs no install, only the
+[program of the harness](#harness-clis-in-the-container), which the image does not have.
 
 ```json
 [{"id": "<owner>/<name>", "version": "1.0.0", "commit": "<40 hex digits>"}]
@@ -113,7 +115,7 @@ VT_CODEX_HOME=/opt/tools/codex vth chat harnesses            # the variable wins
 The variable is `VT_<NAME>_HOME` (`VT_CLAUDE_HOME`, `VT_CODEX_HOME`, `VT_AGY_HOME`, ...). A configured `--path`
 still wins, and a program found on `PATH` is used as before.
 
-The image holds no harness. To use one from the container, mount its folder and set the variable, for example
+The image holds the plugins of the harnesses and no program of one. To use one from the container, mount its folder and set the variable, for example
 `-v /opt/tools/claude:/harness/claude` with `VT_CLAUDE_HOME=/harness/claude` in a `compose.override.yaml`.
 Keep credentials in the mounted folders: never write one into an image.
 
@@ -166,7 +168,7 @@ the other four and set only `VT_HARNESS_CODEX_DIR`.
   `PATH`: point each variable at the real, self-contained executable (for `claude`, the file in
   `~/.local/share/claude/versions/`), not at a launcher script or a symlink that needs other files. `codex`
   needs the files beside it, such as the `bwrap` program of its sandbox, so its whole release folder is
-  mounted; vth looks for the program at `/opt/codex/bin/codex` by itself. When the host updates a CLI to a new path, change the variable and run
+  mounted; its plugin looks for the program at `/opt/codex/bin/codex` by itself. When the host updates a CLI to a new path, change the variable and run
   `make docker-up` again.
 - **State folders are read-write** because the CLIs write their settings, sessions and refreshed logins there.
   `HOME` is `/tmp` in the container and it runs as `VT_UID:VT_GID`, so they land in `/tmp/.claude` and

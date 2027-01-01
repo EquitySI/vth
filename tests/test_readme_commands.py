@@ -31,6 +31,8 @@ TIMEOUT_S = 120
 
 #: Command prefix -> why the test does not run it.
 NOT_RUN: dict[str, str] = {
+    "vth plugins install": "reads the plugin catalog on the network and asks on a person's terminal",
+    "vth examples setup": "reads the plugin catalog on the network and installs its plugins",
     "vth serve": "starts a server that runs until stopped",
     "vth remote pair": "needs a running server",
     "vth remote status": "reads a running server",
