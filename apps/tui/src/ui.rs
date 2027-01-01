@@ -1110,7 +1110,7 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
 
     let h_lines: Vec<Line> = if app.chat.harnesses.is_empty() {
         vec![Line::from(Span::styled(
-            "No harnesses detected",
+            "No harness is installed",
             Style::new().fg(Color::DarkGray),
         ))]
     } else {
@@ -1200,7 +1200,7 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
         .active_session_title
         .as_deref()
         .unwrap_or("New Session");
-    let harness_str = app.chat.active_harness.as_deref().unwrap_or("agy");
+    let harness_str = app.chat.active_harness.as_deref().unwrap_or("-");
     let model_str = app.chat.active_model.as_deref().unwrap_or("-");
     let model_src = app
         .chat
@@ -1225,8 +1225,12 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
 
     let mut m_lines: Vec<Line> = Vec::new();
     if app.chat.messages.is_empty() && !app.chat.streaming {
+        let empty = match &app.chat.harness_hint {
+            Some(hint) => hint,
+            None => "No messages. Press 'i' to type a message and Enter to send.",
+        };
         m_lines.push(Line::from(Span::styled(
-            "No messages. Press 'i' to type a message and Enter to send.",
+            empty,
             Style::new().fg(Color::DarkGray),
         )));
     } else {

@@ -77,7 +77,13 @@ pub enum Loaded {
         id: String,
         data: Value,
     },
-    ChatHarnesses(Vec<Value>),
+    /// The installed harnesses, the one that vth takes when nobody names one, and what to run when
+    /// there is none.
+    ChatHarnesses {
+        rows: Vec<Value>,
+        default: Option<String>,
+        hint: Option<String>,
+    },
     ChatSessions(Vec<Value>),
     ChatSessionDetail {
         session: Value,
@@ -162,6 +168,8 @@ pub enum ChatPane {
 pub struct ChatState {
     pub harnesses: Vec<Value>,
     pub selected_harness: usize,
+    /// What vth says to run when no harness is installed.
+    pub harness_hint: Option<String>,
     pub sessions: Vec<Value>,
     pub selected_session: usize,
     pub messages: Vec<Value>,
@@ -180,6 +188,24 @@ pub struct ChatState {
     pub pane: ChatPane,
     pub search_query: String,
     pub searching: bool,
+}
+
+impl ChatState {
+    /// What the screen says while there is no harness to ask.
+    pub fn no_harness(&self) -> &str {
+        self.harness_hint
+            .as_deref()
+            .unwrap_or("no harness is chosen")
+    }
+
+    /// Takes the row `index` as the harness of the next chat, with the model it starts with.
+    fn choose_harness(&mut self, index: usize) {
+        if let Some(row) = self.harnesses.get(index) {
+            let word = |key| row.get(key).and_then(Value::as_str).map(str::to_owned);
+            self.active_harness = word("name");
+            self.active_model = word("default_model");
+        }
+    }
 }
 
 /// The form of the Download screen. `field`: 0 source, 1 market, 2 symbols, 3 dataset id,
@@ -532,7 +558,12 @@ impl App {
             Screen::Jobs => {}
             Screen::Chat => {
                 call(vec!["chat", "harnesses"], |v| {
-                    Loaded::ChatHarnesses(rows_of(&v))
+                    let word = |key| v.get(key).and_then(Value::as_str).map(str::to_owned);
+                    Loaded::ChatHarnesses {
+                        rows: rows_of(&v),
+                        default: word("default_harness"),
+                        hint: word("default_hint"),
+                    }
                 });
                 call(vec!["chat", "sessions", "list"], |v| {
                     Loaded::ChatSessions(rows_of(&v))
@@ -674,16 +705,22 @@ impl App {
             }
             Loaded::RunDetail { run, equity } => self.run_detail = Some((run, equity)),
             Loaded::Preview { id, data } => self.preview = Some((id, data)),
-            Loaded::ChatHarnesses(rows) => {
+            Loaded::ChatHarnesses {
+                rows,
+                default,
+                hint,
+            } => {
                 self.chat.harnesses = rows;
+                self.chat.harness_hint = hint;
                 if self.chat.active_harness.is_none() {
-                    if let Some(first) = self.chat.harnesses.first() {
-                        self.chat.active_harness =
-                            first.get("name").and_then(Value::as_str).map(str::to_owned);
-                        self.chat.active_model = first
-                            .get("default_model")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
+                    let chosen = |row: &Value| Some(text(row, "name")) == default.as_deref();
+                    match self.chat.harnesses.iter().position(chosen) {
+                        Some(index) => {
+                            self.chat.selected_harness = index;
+                            self.chat.choose_harness(index);
+                        }
+                        // The saved one may not be installed: then its send says what to install.
+                        None => self.chat.active_harness = default,
                     }
                 }
             }
@@ -1761,14 +1798,7 @@ impl App {
                 match self.chat.pane {
                     ChatPane::Sessions => self.open_selected_session(backend, tx),
                     ChatPane::Harnesses => {
-                        if let Some(h) = self.chat.harnesses.get(self.chat.selected_harness) {
-                            self.chat.active_harness =
-                                h.get("name").and_then(Value::as_str).map(str::to_owned);
-                            self.chat.active_model = h
-                                .get("default_model")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned);
-                        }
+                        self.chat.choose_harness(self.chat.selected_harness);
                     }
                     ChatPane::Input => self.chat.typing = true,
                     ChatPane::Messages => {}
@@ -1901,19 +1931,10 @@ impl App {
     }
 
     fn cycle_model(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>, refresh: bool) {
-        let harness = self
-            .chat
-            .active_harness
-            .clone()
-            .or_else(|| {
-                self.chat
-                    .harnesses
-                    .first()
-                    .and_then(|h| h.get("name"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "agy".to_owned());
+        let Some(harness) = self.chat.active_harness.clone() else {
+            self.status = self.chat.no_harness().to_owned();
+            return;
+        };
         let backend = Arc::clone(backend);
         let tx = tx.clone();
         thread::spawn(move || {
@@ -1940,19 +1961,10 @@ impl App {
     }
 
     fn cycle_reasoning(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>, refresh: bool) {
-        let harness = self
-            .chat
-            .active_harness
-            .clone()
-            .or_else(|| {
-                self.chat
-                    .harnesses
-                    .first()
-                    .and_then(|h| h.get("name"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "agy".to_owned());
+        let Some(harness) = self.chat.active_harness.clone() else {
+            self.status = self.chat.no_harness().to_owned();
+            return;
+        };
         let model = self.chat.active_model.clone();
         let backend = Arc::clone(backend);
         let tx = tx.clone();
@@ -2149,19 +2161,21 @@ mod tests {
                 ["paper", "status"] => {
                     json!({"session": {"id": "p_1", "alpha": "momo", "feed": "dataset:d1", "profile": "binance_spot"}, "control_state": "running", "last_bar": "2024-01-02T00:00:00Z", "equity": 10100.0, "cash": 50.0, "drawdown": -0.01, "positions": [{"symbol": "A", "qty": 2.0, "avg_price": 10.0, "market_value": 21.0}]})
                 }
-                ["chat", "harnesses"] => json!({"items": [
-                    {
-                        "name": "agy",
-                        "display_name": "Antigravity",
-                        "status": "ready",
-                        "detected": true,
-                        "path": "/bin/agy",
-                        "version": "1.0",
-                        "enabled": true,
-                        "default_model": "gemini-3.8-flash-low",
-                        "extra_args": []
-                    }
-                ]}),
+                ["chat", "harnesses"] => {
+                    json!({"default_harness": "agy", "default_hint": null, "items": [
+                        {
+                            "name": "agy",
+                            "display_name": "Antigravity",
+                            "status": "ready",
+                            "detected": true,
+                            "path": "/bin/agy",
+                            "version": "1.0",
+                            "enabled": true,
+                            "default_model": "gemini-3.8-flash-low",
+                            "extra_args": []
+                        }
+                    ]})
+                }
                 ["chat", "sessions", "list", ..] => json!({"items": [
                     {
                         "id": "s_1",
@@ -2703,6 +2717,56 @@ mod tests {
         );
         assert_eq!(app.chat.harnesses.len(), 1);
         assert_eq!(app.chat.sessions.len(), 1);
+    }
+
+    /// The chat screen after vth answered `chat harnesses` with `default` and `hint`.
+    fn chat_with(names: &[&str], default: Option<&str>, hint: Option<&str>) -> App {
+        let backend: Arc<dyn Backend> = Arc::new(Fake);
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new();
+        app.screen = Some(Screen::Chat);
+        let rows = names
+            .iter()
+            .map(|name| json!({"name": name, "default_model": format!("{name}-model")}))
+            .collect();
+        let loaded = Loaded::ChatHarnesses {
+            rows,
+            default: default.map(str::to_owned),
+            hint: hint.map(str::to_owned),
+        };
+        app.update(Msg::Loaded(loaded), &backend, &tx);
+        app
+    }
+
+    #[test]
+    fn the_chat_starts_with_the_harness_that_vth_reports_and_not_with_the_first_row() {
+        let app = chat_with(&["claude", "codex"], Some("codex"), None);
+        assert_eq!(app.chat.active_harness.as_deref(), Some("codex"));
+        assert_eq!(app.chat.active_model.as_deref(), Some("codex-model"));
+        assert_eq!(app.chat.selected_harness, 1);
+        // A saved default whose plugin is missing has no row. It is not exchanged for another one.
+        let app = chat_with(&["codex"], Some("claude"), None);
+        assert_eq!(app.chat.active_harness.as_deref(), Some("claude"));
+        assert_eq!(app.chat.active_model, None);
+    }
+
+    #[test]
+    fn without_a_harness_the_chat_says_what_to_install_and_names_none() {
+        let hint = "No chat harness is installed. Run: vth plugins install --starter chat";
+        let mut app = chat_with(&[], None, Some(hint));
+        assert_eq!(app.chat.active_harness, None);
+        let screen = screen_text(&app);
+        assert!(screen.contains(hint), "{screen}");
+        assert!(!screen.contains("agy"), "{screen}");
+        let backend: Arc<dyn Backend> = Arc::new(Fake);
+        let (tx, rx) = mpsc::channel();
+        for code in ['m', 'r'] {
+            app.status.clear();
+            app.update(key(KeyCode::Char(code)), &backend, &tx);
+            assert_eq!(app.status, hint);
+        }
+        let wait = std::time::Duration::from_millis(150);
+        assert!(rx.recv_timeout(wait).is_err(), "no harness was asked");
     }
 
     #[test]
