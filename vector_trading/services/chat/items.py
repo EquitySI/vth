@@ -125,7 +125,12 @@ def _shown_item(
     else:  # a subagent, or a hand-over stored before: its text is the command
         said = str(item.get("text", ""))
         send = handover.read_send(said)
-        cut_before_bot = send is not None and not send.bot and said.endswith(_CUT)
+        cut_before_bot = (
+            send is not None
+            and not send.bot
+            and said.endswith(_CUT)
+            and handover.ends_in_send(said)
+        )
         if send is None or not (send.bot == item.get("name") or cut_before_bot):
             return {**shown, "session_id": None}
         shown["text"] = _field(send.message, "text", home)

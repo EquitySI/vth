@@ -98,6 +98,48 @@ def _chat_of_father(home: Path) -> tuple[ChatStore, str, str]:
     return store, chat.id, question.id
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Read the orders. When you are done, use vth chat send to report.\n" + "Detail. " * 300,
+        "vth chat send is how you report back.\n" + "Detail. " * 300,
+    ],
+    ids=["in-a-sentence", "first-words"],
+)
+def test_a_long_prompt_that_only_names_the_send_keeps_its_words(
+    prompt: str, tmp_path: Path
+) -> None:
+    store, chat, turn = _chat_of_father(tmp_path)
+    transcript = _transcript(store, chat, turn)
+    streamed = transcript.add(
+        {"event": "agent", "key": "a", "name": "general-purpose", "text": prompt}
+    )
+    transcript.save(store.db_path, turn)
+    [stored] = session_items(store.db_path, chat)
+
+    assert streamed is not None
+    assert streamed["text"] == stored["text"] and stored["text"].startswith(prompt[:60])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "vth chat send --new -- new 'a very long task…",
+        "cd /tmp && vth chat send --new 'a very long task…",
+        "bash -lc 'vth chat send --new \"a very long task…",
+    ],
+    ids=["plain", "after-cd", "in-a-shell"],
+)
+def test_an_old_command_cut_before_its_bot_is_not_the_text(text: str, tmp_path: Path) -> None:
+    db = get_db_path(tmp_path)
+    _old_database(db, [_old_item("1", text)])
+
+    ChatStore(db)
+    [item] = session_items(db, "s_1", home=tmp_path)
+
+    assert item["text"] == "a very long task…"
+
+
 def _sent(store: ChatStore, sender: str, turn: str, words: str, answer: str | None) -> str:
     chat = store.create_session("claude", "haiku", bot_id="scout")
     store.add_message(chat.id, "user", words, by_agent=True, sender=("father", sender, turn))
