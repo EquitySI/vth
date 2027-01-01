@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from vector_trading.errors import ConfigError
+from vector_trading.errors import ConfigError, StoreError
 from vector_trading.extensions import ids
 from vector_trading.services import plugin_review_facts as facts
 from vector_trading.services.settings import Settings
@@ -99,7 +99,7 @@ def uses_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict[
         if kind == "execution-profile":
             return _items(_following(settings, plugin_id))
         served = _served(settings, kind, plugin_id, unread)
-    except (ConfigError, OSError, ValueError):
+    except (ConfigError, StoreError, OSError, ValueError):
         return [{"kind": UNREAD, "name": "what uses this plugin"}]
     found, unchecked = plugin_needs.uses(settings, served)
     return _items([*found, *((UNREAD, what) for what in (*unread, *unchecked))])

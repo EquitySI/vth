@@ -17,7 +17,13 @@ __all__ = [
     "ExecutionParam",
     "ExecutionParentConflict",
     "ExecutionPluginError",
+    "ExecutionProfileAlgo",
     "ExecutionProfileInvalid",
+    "ExecutionProfileMissing",
+    "ExecutionRuleData",
+    "ExecutionRuleSlice",
+    "ExecutionRuleTime",
+    "ExecutionRuleVolume",
     "ExecutionSliceTooSmall",
     "ExecutionUnfilled",
 ]
@@ -85,6 +91,44 @@ class ExecutionProfileInvalid(ExecutionError, ConfigError):  # type: ignore[misc
     is a ``ConfigError`` too, so an install, a check and a page treat it as any other bad file."""
 
     code = "EXEC_PROFILE_INVALID"
+
+
+class ExecutionProfileMissing(ExecutionError):
+    """The chosen execution profile, or its version, is not on this computer (Spec 44 section 12).
+    No other one takes its place."""
+
+    code = "EXEC_PROFILE_MISSING"
+
+
+class ExecutionProfileAlgo(ExecutionError):
+    """The algorithm of an execution profile is not installed, has another major version, follows no
+    execution profiles or refuses the options."""
+
+    code = "EXEC_PROFILE_ALGO"
+
+
+class ExecutionRuleTime(ExecutionError):
+    """No trading time of the execution profile is left on this trading day."""
+
+    code = "EXEC_RULE_TIME"
+
+
+class ExecutionRuleSlice(ExecutionError):
+    """The largest slice of the execution profile is below the smallest order of the venue."""
+
+    code = "EXEC_RULE_SLICE"
+
+
+class ExecutionRuleVolume(ExecutionError):
+    """The execution profile has a share of the volume and the 1-minute bars are not here."""
+
+    code = "EXEC_RULE_VOLUME"
+
+
+class ExecutionRuleData(ExecutionError):
+    """The venue gives no quote for the symbol, or none that the execution profile takes."""
+
+    code = "EXEC_RULE_DATA"
 
 
 class ExecutionUnfilled(ExecutionError):

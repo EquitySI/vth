@@ -1,9 +1,9 @@
 """What this home names and nothing here serves (Spec 37 section 16.3).
 
-``needs`` reads the accounts, the datasets, the follow list, the alphas, the strategies, the
-person's own profiles, the schedules, the bots and the chats of one home, and gives the ids that no
-installed code serves, each with the places that use it. It writes nothing and sends nothing; an
-account gives its connector and its environment, never a credential.
+``needs`` reads the accounts, the execution profiles they follow, the datasets, the follow list, the
+alphas, the strategies, the person's own profiles, the schedules, the bots and the chats of one
+home, and gives the ids that nothing here serves, each with the places that use it. It writes
+nothing and sends nothing; an account gives its connector and its environment, never a credential.
 
 ``uses`` reads the same places for the other question: what of this home uses the ids that one
 plugin serves, before that plugin is removed. It imports no plugin, and what it cannot read is
@@ -88,6 +88,30 @@ def _accounts(settings: Settings, skip: _Skip) -> Iterator[_Use]:
             if registry.is_legacy_account(connector_id, environment):
                 connector_id = registry.LEGACY_SANDBOX[connector_id]
             yield "connector", connector_id, f"account {document.key}"
+
+
+def _execution_profile(profile_id: str) -> str:
+    """The name that the list of plugins has for an execution profile: its own name when a plugin
+    of the list brings it, else the whole id."""
+    name = profile_id.rpartition("/")[2]
+    row = serving("execution-profile", name)
+    return name if row is not None and row.plugin == profile_id else profile_id
+
+
+def _followed_profiles(settings: Settings, skip: _Skip) -> Iterator[_Use]:
+    """The execution profile that each account follows, and the algorithm of it."""
+    from vector_trading.services.execution import profile_choice
+    from vector_trading.services.execution.profiles import store
+
+    for choice in profile_choice.choices(settings):
+        place = f"account {choice.account}"
+        yield "execution-profile", _execution_profile(choice.id), place
+        owner, name, _ = store.split(choice.id)
+        try:
+            _, profile = store.load(settings, str(owner), name, choice.version)
+        except ConfigError:
+            continue  # the account says what is wrong: ``exec profiles use``
+        yield "execution", profile.algorithm.name, place
 
 
 def _dataset_sources(settings: Settings, dataset_id: str) -> list[str]:
@@ -223,6 +247,10 @@ def _command_uses(args: Sequence[str], place: str) -> Iterator[_Use]:
 
     if args[:1] == ["exec"] and (algo := _option(args, "--algo")) is not None:
         yield "execution", algo, place
+    if args[:1] == ["exec"] and (named := _option(args, "--execution-profile")) is not None:
+        profile_id = named.partition("@")[0]
+        if "/" in profile_id:  # a name alone may mean any owner's: the run says what is missing
+            yield "execution-profile", _execution_profile(profile_id), place
     if args[:1] == ["chat"] and (name := _option(args, "--harness", "-h")) is not None:
         yield "harness", name, place
     if list(args[:2]) != ["data", "download"]:
@@ -280,6 +308,7 @@ def _schedules(settings: Settings, skip: _Skip) -> Iterator[_Use]:
 #: What of a home names an id, and how a person calls it.
 _READERS: Final[tuple[tuple[str, Callable[[Settings, _Skip], Iterator[_Use]]], ...]] = (
     ("accounts", _accounts),
+    ("execution profiles", _followed_profiles),
     ("datasets", _datasets),
     ("follows", _follows),
     ("alphas", _alphas),
@@ -305,6 +334,11 @@ def _here(settings: Settings) -> Callable[[str, str], bool]:
             return frozenset(profiles.profile_files(settings))
         if kind == "harness":
             return plugin_needs_harness.here()
+        if kind == "execution-profile":
+            from vector_trading.services.execution.profiles import store
+
+            found = (f"{owner}/{name}" for owner, name in store.names(settings))
+            return frozenset(map(_execution_profile, found))
         from vector_trading.services.execution.algos import BUILTIN_ALGOS
         from vector_trading.services.execution.plugins import discover_algos
 
@@ -323,8 +357,9 @@ def _here(settings: Settings) -> Callable[[str, str], bool]:
 def needs(settings: Settings) -> Home:
     """The ids this home names and nothing here serves: the connectors of its accounts, the data
     sources of its datasets, follows and download schedules, the market profiles of its alphas and
-    strategies and of ``extends`` in a person's own profile, the algorithms of its schedules, and
-    the chat harnesses of its bots, schedules, chats and saved default.
+    strategies and of ``extends`` in a person's own profile, the execution profiles of its accounts
+    and schedules, the algorithms of both, and the chat harnesses of its bots, schedules, chats and
+    saved default.
     It reads this home only and changes nothing."""
     here = _here(settings)
     found: dict[tuple[str, str], list[str]] = {}
@@ -505,6 +540,8 @@ def uses(
 
     if connectors:
         check("the accounts", accounts)
+    if ids.get("execution"):
+        check("the execution profiles", lambda: placed("account", _followed_profiles))
     if sources:
         check("the datasets", downloads)
     if sources or data:
