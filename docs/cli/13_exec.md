@@ -511,6 +511,13 @@ Give the same command again with the same `--parent-id`. It first settles what t
 time is left. Without `--parent-id` the command goes on with the newest run of the same order and profile that has not
 ended; the id is in the report.
 
+**Without `--parent-id` one command at a time works an order.** While one works it, the same command given again, with the
+version of the profile named or not, sends nothing: `EXEC_PARENT_CONFLICT`. It also never goes on with a run that has
+ended: it sends nothing when that run ends before the command can take it, or when a run of this order that began in this
+same second has ended already. Read the result of that run first: a new command sends the order once more. A process that
+is killed holds nothing. To send one order twice side by side, give the second command a `--parent-id` of its own. Other
+orders run side by side.
+
 **An unfinished run of an earlier day is ended first.** Its latest end is over, so the command takes its open order back, reads
 the results, sends nothing new and reports that run: `EXPIRED` with what it filled, or `DONE`. The new order then takes the
 command once more. A new `--parent-id` starts it at once, but leaves the old run unfinished and its order at the venue.
@@ -519,7 +526,8 @@ command once more. A new `--parent-id` starts it at once, but leaves the old run
 and the price of the decision come from the first journal row, also when a newer version was installed since.
 
 * `EXEC_PARENT_CONFLICT`: the `--parent-id` belongs to another order, another profile or a run without one, or another
-  process works that run now. Nothing is sent.
+  process works that run now. Without `--parent-id`: another process works this order, or the run of it has ended.
+  Nothing is sent.
 * The profile was removed or changed, or the algorithm is gone or has another version: the run takes its open orders back,
   reads their results, sends nothing new and is `STOPPED` with the code of 12.2.
 
