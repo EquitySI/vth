@@ -140,6 +140,15 @@ def fixed(plan: Mapping[tuple[str, int], str] | None = None, **more: Any) -> dic
 
 #: The example of ``EXP-R10``: the cancel has no answer, and a fill is read 20 s later.
 LATE = fixed({("cancel", 1): "late"}, finds=True, named=True)
+#: An order that filled in part is still open when the last order is due, for want of a quote until then.
+STILL_OPEN = fixed(
+    changes={
+        **PROFILE, **SHORT, "pace": "20s", "after": "130s", "last_order_before": "60s", "first": "cross",
+        "rest_for": "none", "share": "0.8", "value": "300",
+    },
+    crossing="drawn",
+    no_quote=((29, 99),),
+)  # fmt: skip
 #: The same order over a break from 20 s to 40 s: what rests is taken back before it.
 BREAK = fixed(
     changes={
@@ -148,6 +157,14 @@ BREAK = fixed(
         "pauses": '["09:03-09:04"]',
     },
     closed=((60, 120), (180, 240)),
+)  # fmt: skip
+
+
+#: One that is asked for anew every five seconds: the second before the break is between two looks.
+OFTEN = {**BREAK, "changes": {**BREAK["changes"], "rest_for": "5s", "cross_when_behind": "none"}}
+#: Every order crosses, and the venue tells each fill of one look twice.
+TWICE = fixed(
+    {("fills", 4): "twice"}, changes={**PROFILE, **SHORT, "first": "cross", "rest_for": "none"},
 )  # fmt: skip
 
 
@@ -366,7 +383,11 @@ def knows_its_end(world: World, run: ProfileRun, story: Mapping[str, Any]) -> No
         assert (run.state == "EXPIRED") <= (filled < world.qty), said
 
 
-@whole_runs(stories(), LATE)
+@whole_runs(
+    stories(), LATE, STILL_OPEN, TWICE,
+    # an order that is not listed yet comes late, and a lost cancel leaves one open that looks gone
+    fixed({("submit", 1): "late"}), fixed({("cancel", 1): "lost"}),
+)  # fmt: skip
 def test_exp_r10_a_run_ends_with_every_result_known_or_shown_as_unknown(
     story: dict[str, Any],
 ) -> None:
@@ -379,7 +400,7 @@ def test_exp_r10_a_run_ends_with_every_result_known_or_shown_as_unknown(
         assert world.now <= end + AT_MOST, f"EXP-R10: {story}: it still ran at {world.now}"
 
 
-@whole_runs(drawn(draw_breaks, size=96), BREAK)
+@whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN)
 def test_exp_r4_to_r9_every_order_of_a_run_over_a_break_keeps_the_hard_rules(
     story: dict[str, Any],
 ) -> None:
@@ -421,6 +442,9 @@ def writes_after(world: World, run: ProfileRun, story: Mapping[str, Any]) -> Non
 @whole_runs(
     drawn(draw_stopped, size=96), fixed(stop_after=2), fixed(halt_after=2),
     fixed(stop_after=1.1, latency=0.2),
+    # a halt right before a cancel, and a stop whose cancel is lost
+    fixed({("row", 5): "slow"}, halt_after=7),
+    fixed({("submit", 2): "late", ("cancel", 2): "lost"}, stop_after=12),
 )  # fmt: skip
 def test_exp_r15_a_stop_sends_one_cancel_for_each_open_order_and_a_halt_nothing(
     story: dict[str, Any],
