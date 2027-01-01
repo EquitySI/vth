@@ -1088,6 +1088,17 @@ def test_keys_orders_and_live_starts_stay_refused_to_the_phone(path: str, reason
     assert check(["connectors", "halt", "--", "binance:main"]) == "connectors halt"
 
 
+def test_the_phone_reads_what_an_account_follows_and_picks_nothing() -> None:
+    """Spec 44 section 12: one word reads, a second one would pick an execution profile."""
+    root_command()
+    path = "exec profiles use"
+    assert check([*path.split(), "--", "binance:main"]) == path
+    for choice in ("local/try", "none"):
+        with pytest.raises(CommandForbidden) as refused:
+            check([*path.split(), "--", "binance:main", choice])
+        assert refused.value.command == path
+
+
 #: What a paired laptop may run, written out: a row that sets up agents is the phone's alone.
 LAPTOP_PATHS = {
     "activity list",
@@ -1161,6 +1172,7 @@ LAPTOP_PATHS = {
     "exec profiles check",
     "exec profiles list",
     "exec profiles show",
+    "exec profiles use",
     "profiles list",
     "profiles show",
     "runs compare",

@@ -732,6 +732,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "exec profiles show": (("nope",), None),
     "exec profiles check": (("-",), EXECUTION_PROFILE.read_text(encoding="utf-8")),
     "exec profiles save": (("-",), "schema: nope"),
+    "exec profiles use": (("fake:main",), None),
     "exec profiles remove": (("nope",), None),
     "export keys create": (("contract",), None),
     "export keys list": ((), None),

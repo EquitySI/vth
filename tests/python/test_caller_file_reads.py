@@ -791,6 +791,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("exec profiles save", "file"): "runner._typed_local; gateway=False",
     ("exec profiles show", "name"): "an id of a stored execution profile; store.split checks it",
     ("exec profiles remove", "name"): "an id of a stored execution profile; gateway=False",
+    ("exec profiles use", "profile"): "an id of a stored execution profile; store.split checks it",
     ("plugins install", "path"): "runner._typed_local; gateway=False",
     ("plugins install", "folder"): "a folder name inside a git repository; gateway=False",
     ("plugins install", "name"): "a plugin id, not a file; gateway=False",
@@ -843,6 +844,9 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("bots audit", "target"): "a bot or department id",
     ("connectors halt", "reason"): "text",
     ("exec run", "fallback"): "an algorithm name",
+    ("exec run", "algo"): "an algorithm name",
+    ("exec run", "window"): "a time such as 30m",
+    ("exec run", "execution_profile"): "an id of a stored execution profile; store.split checks it",
     ("strategies returns", "target"): "a symbol, e.g. BTCUSDT; not a file",
     **{(c, p): "a strategy version reference, NAME@V"
        for c, p in (("backtest", "strategy"), ("paper start", "strategy"),

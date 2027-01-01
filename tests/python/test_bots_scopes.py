@@ -506,6 +506,7 @@ AGENTS_REMOTE = {
     "exec profiles check",
     "exec profiles list",
     "exec profiles show",
+    "exec profiles use",
     "profiles list",
     "profiles show",
     "runs compare",
