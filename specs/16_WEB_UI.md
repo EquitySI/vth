@@ -2883,8 +2883,9 @@ state, the reason or the start of the wait is another one, also after a reload. 
 stored and never sent. It is read as the card of 18.19 is, from `["connectors", "accounts"]` and `["live", "status",
 KEY]`; an account that does not answer keeps its last line, and a seat that may not ask has none.
 
-**The header** (the web from 1024 px up) has **New session** beside the tabs and a menu: Rename or Renew Home, Copy
-address, Delete and "New chat with another agent...". New chat is a button of its own only on the page without any chat.
+**The header** (the web from 1024 px up) has **New session** beside the tabs and a menu: Renew Home for a Home, else
+Rename, Copy address and Delete, then "New chat with another agent...". New chat is a button of its own only on the
+page without any chat.
 
 **A message between agents** (the web's Chat page and the dock) is a card with both agents, never the person's bubble.
 In the chat that sent it, the card says the message and "Open <agent>'s chat" opens the chat the hand-over started
