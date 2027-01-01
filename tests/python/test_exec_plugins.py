@@ -313,7 +313,8 @@ def test_the_file_of_next_step_is_read_by_the_lint_too(
     step = "import random\n\n\ndef next_step(self, view):\n    return random.choice([1, 2])\n"
     module = importlib.import_module(hostile(tmp_path, monkeypatch, "elsewhere", step))
     steps = importlib.import_module("xp_steps").StepsAlgo
-    borrowed: Any = type("Borrowed", (steps,), {"next_step": module.next_step})
+    body = {"next_step": module.next_step, "__module__": steps.__module__}
+    borrowed: Any = type("Borrowed", (steps,), body)
     with pytest.raises(ExtensionCheckError, match="imports random"):
         check_algo(borrowed)
     check_algo(steps)
