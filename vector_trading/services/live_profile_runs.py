@@ -71,6 +71,9 @@ Accepted = Sequence[tuple[OrderRequest, Decimal]]
 BROKEN: Final = (ExecutionProfileMissing, ExecutionProfileInvalid, ExecutionProfileAlgo)
 #: ``prepare`` wants an id as a person types one; the id of the order of the bar replaces it.
 _NAME: Final = "x-session"
+#: Why a run ends that a newer decision, or the end of its session, leaves behind.
+_NEWER: Final = "the run gave way to a newer decision, so nothing more of it is sent."
+_ENDED: Final = "the session ended, so nothing more of the run is sent."
 _HUGE: Final = Decimal(10) ** 30
 
 
@@ -240,7 +243,7 @@ class Runs:
         for symbol, item in list(self.items.items()):
             want = wanted.get(symbol)
             if item.ended or want is None or want.side is not item.want.side:
-                self._end(symbol)
+                self._end(symbol, _NEWER)
         now = self.ground.clock()
         for want in sorted(wants, key=lambda one: not one.reducing):  # the smaller ones first
             kept = self.items.get(want.symbol)
@@ -262,12 +265,11 @@ class Runs:
                 kept.due = now
         self._forget(now)
 
-    def _end(self, symbol: str) -> None:
+    def _end(self, symbol: str, said: str) -> None:
         item = self.items.pop(symbol)
         if item.run is None:
             item.dropped = True  # so nothing waits for it
             return
-        said = "the run gave way to a newer decision, so nothing more of it is sent."
         item.run.end(ExecutionSuperseded(said))
         if item.run.state is None:
             item.due = self.ground.clock()
@@ -556,7 +558,7 @@ class Runs:
         """Take back the open orders of every run, and end them (``EXP-R13``)."""
         await self.stand_down(settled)
         for symbol in list(self.items):
-            self._end(symbol)
+            self._end(symbol, _ENDED)
 
     async def recover(self, settled: Mapping[str, Mapping[str, Any]]) -> None:
         """Count the orders that an earlier process sent, and end its runs: no process goes on with
