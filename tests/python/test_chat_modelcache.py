@@ -11,6 +11,7 @@ from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
     make_cache_key,
+    resolve_cache_dir,
     save_cached,
 )
 
@@ -125,3 +126,11 @@ def test_load_cached_corrupt_file_returns_none(tmp_path: Path) -> None:
     entry, is_stale = load_cached(cache_path, key, ttl=DEFAULT_CACHE_TTL)
     assert entry is None
     assert is_stale is False
+
+
+def test_without_a_folder_the_cache_is_in_the_home_folder_of_the_person() -> None:
+    """``tests/test_run_home.py`` runs this file, and looks at what it left there."""
+    path = get_model_cache_path(resolve_cache_dir())
+    assert path.is_relative_to(Path.home())
+    save_cached(path, make_cache_key("agy", "/bin/agy", "1.0"), [{"id": "m1"}], "live")
+    assert path.is_file()
