@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from exec_algos import EvenSteps
 from logic import caps_cases
-from logic.profile_world import ACCOUNT, START, SYMBOL, World, profile_text, quick
+from logic.profile_world import ACCOUNT, PARENT, START, SYMBOL, World, profile_text, quick
 
 from vector_trading.connectors.errors import CallerGone
 from vector_trading.connectors.models import Side
@@ -662,6 +662,24 @@ def test_a_dry_run_names_every_rule_that_would_refuse_now() -> None:
 def test_a_sell_is_worked_the_same_way() -> None:
     with world_of(side=Side.SELL, changes=SHORT) as world:
         assert ended(world, "DONE", None).own.filled == 10
+
+
+def test_a_dry_run_of_a_rerun_counts_an_order_that_was_answered_as_filled() -> None:
+    """The process died after the row `profile_sent`: no row settles the order, and it counts whole."""
+    changes = SHORT | {
+        "window": "10s",
+        "share": "1",
+        "first": "cross",
+        "rest_for": "none",
+        "cross_when_behind": "none",
+    }
+    with world_of(changes=changes, plan={("row", 4): "dies after"}) as world:
+        assert world.run() is None and kinds(world)[-1] == "sent"
+        assert [send.qty for send in world.sends] == [10]
+        with quick(world):
+            ground = world.ground()
+            data = asyncio.run(profile_report.dry_run(ground, world.asked, world.pick, PARENT))
+    assert (data["filled_qty"], data["unfilled_qty"], data["slices"]) == ("10", "0", [])
 
 
 # -- what the connector service has for a run --------------------------------------------------------
