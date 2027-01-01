@@ -32,7 +32,16 @@ from vector_trading.services.execution.profiles.model import ExecutionProfile
 from vector_trading.services.execution.profiles.own_orders import OwnOrder
 from vector_trading.services.execution.profiles.read import read_profile
 
-__all__ = ["Asked", "RunJournal", "Started", "derived_id", "find_started", "held_by_one"]
+__all__ = [
+    "Asked",
+    "RunJournal",
+    "Started",
+    "derived_id",
+    "find_started",
+    "held_by_one",
+    "held_order",
+    "refuse_an_ended_run",
+]
 
 _PLAN: Final = "profile_plan"
 _ENDS: Final = frozenset({"profile_done", "profile_expired", "profile_stopped"})
@@ -237,10 +246,52 @@ def _conflict(parent_id: str, why: str) -> ExecutionParentConflict:
 
 
 @contextlib.contextmanager
+def held_order(home: Path, asked: Asked, pick: Pick, parent_id: str | None) -> Iterator[None]:
+    """Only one command without a parent id works an order by a profile at a time, from before it
+    looks for its run until it ends: one that sees no run yet would start a second one. A command
+    that names its run takes no such lock. The version is left out, because a command that names
+    none goes on with a run of any version."""
+    if parent_id is not None:
+        yield
+        return
+    key = _hash({**asked.content(), "execution_profile": pick.id})[:12]
+    busy = ExecutionParentConflict(
+        "another vth process works this order by this execution profile now, so nothing was sent. "
+        "Wait for it to end and read its result before you give the command again. To send the "
+        "order once more beside it, give a new --parent-id.",
+        details={"reason": "content_mismatch"},
+    )
+    with _locked(home, asked.account, f"order.{key}", busy):  # no parent id has a dot
+        yield
+
+
+@contextlib.contextmanager
 def held_by_one(home: Path, account: str, parent_id: str) -> Iterator[None]:
-    """Only one process works a run. The lock goes with the process, also when it is killed."""
+    """Only one process works a run."""
+    busy = _conflict(parent_id, "another vth process works this run now")
+    with _locked(home, account, parent_id, busy):
+        yield
+
+
+def refuse_an_ended_run(journal: ExecJournal, parent_id: str) -> None:
+    """A command without a parent id never goes on with a run that has ended. Ask it under the
+    lock of the run: the run can have ended since the command looked for it."""
+    rows = journal.read(parent_id)
+    if any(row.get("parent_id") == parent_id and row.get("row") in _ENDS for row in rows):
+        raise ExecutionParentConflict(
+            f"parent '{parent_id}' cannot be used: its run has ended, and a command without "
+            "--parent-id does not go on with an ended run. Nothing was sent. Read the result of "
+            "that run before you give the command again: a new command sends the order once more.",
+            details={"parent_id": parent_id, "reason": "content_mismatch"},
+        )
+
+
+@contextlib.contextmanager
+def _locked(home: Path, account: str, what: str, busy: ExecutionParentConflict) -> Iterator[None]:
+    """One holder for each ``what`` of the account, else ``busy``. The lock goes with the process,
+    also when it is killed."""
     connector, _, name = account.partition(":")
-    path = account_file(Path(home) / "connectors", connector, name, f".exec-{parent_id}.lock")
+    path = account_file(Path(home) / "connectors", connector, name, f".exec-{what}.lock")
     lock = FileLock(path)
     # A lock on a file that another process has just taken away holds nobody back: take it again.
     while lock.try_acquire():
@@ -251,7 +302,7 @@ def held_by_one(home: Path, account: str, parent_id: str) -> Iterator[None]:
             pass
         lock.release()
     if not lock.held:
-        raise _conflict(parent_id, "another vth process works this run now")
+        raise busy
     try:
         yield
     finally:

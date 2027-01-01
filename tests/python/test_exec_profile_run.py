@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -32,7 +33,7 @@ from vector_trading.services.execution.errors import (
     ExecutionRuleVolume,
 )
 from vector_trading.services.execution.profile_choice import Pick
-from vector_trading.services.execution.profile_journal import Asked
+from vector_trading.services.execution.profile_journal import Asked, held_order
 from vector_trading.services.execution.profile_run import look_gap
 from vector_trading.services.execution.profiles import store
 
@@ -521,6 +522,54 @@ def test_two_processes_never_work_one_run() -> None:
         with held_by_one(world.home, ACCOUNT, "p1"), pytest.raises(ExecutionParentConflict):
             world.run()
         assert world.sends == []
+
+
+def test_only_a_command_for_the_same_order_and_profile_is_held_back() -> None:
+    """The named version, where the choice came from and zeros after the point make no other
+    order."""
+    with world_of() as world:
+        home, asked, pick = world.home, world.asked, world.pick
+        with held_order(home, asked, pick, None):
+            for same in (
+                (replace(asked, qty=Decimal("10.0")), pick),
+                (asked, Pick("local/try", "1.0.0", None, "account")),
+            ):
+                with (
+                    pytest.raises(ExecutionParentConflict, match="works this order"),
+                    held_order(home, *same, None),
+                ):
+                    pass
+            for other, by in (
+                (replace(asked, qty=Decimal(12)), pick),
+                (replace(asked, side=Side.SELL), pick),
+                (replace(asked, symbol="BBB"), pick),
+                (replace(asked, limit_price=Decimal(99)), pick),
+                (replace(asked, account="fake:other"), pick),
+                (asked, Pick("local/other", None, None, "order")),
+            ):
+                with held_order(home, other, by, None):
+                    pass
+            with held_order(home, asked, pick, "p2"):  # it names its run
+                pass
+        with held_order(home, asked, pick, None):
+            pass  # free again, and no file stays
+        assert list((home / "connectors").glob("*.lock")) == []
+
+
+def test_a_command_in_the_second_in_which_the_run_of_its_order_ended_sends_nothing() -> None:
+    """Both derive one id. The run was stopped with the whole order left, and the command without
+    a parent id does not go on with it."""
+    with world_of(changes=SHORT, stop_after=0) as world:
+        first = world.run(parent_id=None)
+        assert first is not None and first.state == "STOPPED" and world.sends == []
+        world.stop_after = world.stopped_at = None
+        with pytest.raises(ExecutionParentConflict, match="its run has ended"):
+            world.run(parent_id=None)
+        assert world.sends == []
+        world.now += SECOND
+        run = world.run(parent_id=None)
+        assert run is not None and run.state == "DONE"
+        assert run.started.parent_id != first.started.parent_id
 
 
 # ---------------------------------------------------------------------- the dry run

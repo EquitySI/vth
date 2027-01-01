@@ -33,6 +33,8 @@ from vector_trading.services.execution.profile_journal import (
     derived_id,
     find_started,
     held_by_one,
+    held_order,
+    refuse_an_ended_run,
 )
 from vector_trading.services.execution.profile_run import ProfileRun
 from vector_trading.services.execution.profiles.own_orders import RETRY
@@ -221,20 +223,25 @@ async def work_to_the_end(
 ) -> ProfileRun:
     """Start the order, or go on with the run that this command began before, and work it to its
     end. ``sleep_until`` may come back early: ``stopped`` is asked at
-    every look and right before each send."""
+    every look and right before each send. Without a parent id one command at a time works an
+    order, and it never goes on with a run that has ended."""
     journal = ground.journal(asked.account)
-    known = find_started(journal, asked, pick, parent_id)
-    now = ground.clock().replace(microsecond=0)
-    name = parent_id or (derived_id(asked, pick, now) if known is None else known.parent_id)
-    with held_by_one(Path(ground.settings.home), asked.account, name):
-        known = find_started(journal, asked, pick, name)
-        if known is None:
-            run = await _begin(ground, asked, pick, name, journal, notify, stopped)
-        else:
-            run = await _again(ground, known, journal, notify, stopped)
-        while True:
-            due = await run.look()
-            if due is None:
-                return run
-            if due > ground.clock():
-                await sleep_until(due)
+    home = Path(ground.settings.home)
+    with held_order(home, asked, pick, parent_id):
+        known = find_started(journal, asked, pick, parent_id)
+        now = ground.clock().replace(microsecond=0)
+        name = parent_id or (derived_id(asked, pick, now) if known is None else known.parent_id)
+        with held_by_one(home, asked.account, name):
+            if parent_id is None:
+                refuse_an_ended_run(journal, name)
+            known = find_started(journal, asked, pick, name)
+            if known is None:
+                run = await _begin(ground, asked, pick, name, journal, notify, stopped)
+            else:
+                run = await _again(ground, known, journal, notify, stopped)
+            while True:
+                due = await run.look()
+                if due is None:
+                    return run
+                if due > ground.clock():
+                    await sleep_until(due)

@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -23,6 +26,7 @@ from vector_trading.cli import runner
 from vector_trading.cli.commands import exec as exec_cmd
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.services.execution import FakeClock
+from vector_trading.services.execution.journal import ExecJournal, journal_path
 from vector_trading.services.execution.profiles import store
 from vector_trading.services.settings import load_settings
 
@@ -451,6 +455,112 @@ def test_after_a_crash_a_run_without_its_profile_takes_its_order_back(
     again = run(pbt, *words)  # that run has ended, and a new order needs the profile
     assert again.code == 1 and json.loads(again.stdout)["error"]["code"] == "EXEC_PROFILE_MISSING"
     assert len(venue_orders(home)) == 1
+
+
+#: ``vth`` in a process of its own, with the algorithm of the tests and a fake clock that stands at
+#: ``NOW``. With ``WAITS`` it stops at its first wait, for good, and says so in that file.
+AS_A_PROCESS = """\
+import os, pathlib, time
+from datetime import datetime
+from exec_algos import EvenSteps, installed
+from vector_trading.cli.commands import exec as exec_cmd
+from vector_trading.cli.main import main
+from vector_trading.services.execution import FakeClock
+
+fake = FakeClock(datetime.fromisoformat(os.environ["NOW"]))
+exec_cmd._clock, exec_cmd._sleep_until = fake, fake.sleep_until
+if "WAITS" in os.environ:
+
+    async def stuck(at):
+        pathlib.Path(os.environ["WAITS"]).write_text("waits")
+        time.sleep(300)
+
+    exec_cmd._sleep_until = stuck
+with installed(EvenSteps()):
+    main()
+"""
+
+
+def process(home: Path, **env: str) -> subprocess.Popen[str]:
+    """The live command of ``run`` for 0.1 by ``local/try``, as another process would give it."""
+    tests = Path(__file__).parents[1]
+    words = (
+        "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty",
+        "0.1", "--execution-profile", "local/try", "--live", "--json", "--home", str(home),
+    )  # fmt: skip
+    return subprocess.Popen(
+        [sys.executable, "-c", AS_A_PROCESS, *words],
+        env={**os.environ, "PYTHONPATH": f"{tests}{os.pathsep}{tests.parent}", **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+
+
+def first_rows(home: Path) -> list[str]:
+    """The parent id of each run that the journal of the account has."""
+    rows = ExecJournal(journal_path(home, "fake", "main")).read()
+    return [row["parent_id"] for row in rows if row.get("row") == "profile_plan"]
+
+
+def test_the_same_command_in_a_second_process_sends_nothing_while_the_first_runs(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It comes a second later, while the first still reads the instrument and has no row yet."""
+    add_account(pbt)
+    save(home)
+    make, second = exec_cmd._market_source, []
+
+    def source(*given: Any) -> Any:
+        made = make(*given)
+        read = made.instrument
+
+        async def instrument(account: str, symbol: str) -> Any:
+            if not second:
+                other = process(home, NOW=(NOW + timedelta(seconds=1)).isoformat())
+                out, err = other.communicate(timeout=100)
+                second.append((other.returncode, out, err))
+            return await read(account, symbol)
+
+        made.instrument = instrument
+        return made
+
+    monkeypatch.setattr(exec_cmd, "_market_source", source)
+    data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
+    assert (data["state"], data["filled_qty"]) == ("DONE", "0.1")
+    ((code, out, err),) = second
+    said = json.loads(out)["error"]
+    assert (code, said["code"]) == (1, "EXEC_PARENT_CONFLICT"), out + err
+    assert "another vth process works this order" in said["message"]
+    assert [Decimal(row["qty"]) for row in venue_orders(home)] == [Decimal("0.05")] * 2
+    assert len(first_rows(home)) == 1
+
+
+def test_a_killed_process_leaves_no_lock_and_the_same_command_goes_on_with_its_run(
+    pbt: Pbt, home: Path, tmp_path: Path, clock: FakeClock
+) -> None:
+    add_account(pbt)
+    save(home)
+    waits = tmp_path / "waits"
+    first = process(home, NOW=NOW.isoformat(), WAITS=str(waits))
+    try:
+        deadline = time.monotonic() + 100
+        while not waits.exists():
+            assert first.poll() is None and time.monotonic() < deadline, first.communicate()
+            time.sleep(0.05)
+    finally:
+        first.kill()
+        first.communicate(timeout=100)
+    (parent_id,) = first_rows(home)
+    assert len(venue_orders(home)) == 1
+    # The files stay, and the kernel has freed the locks that the process had.
+    assert len(list((home / "connectors").glob("fake-main.exec-*.lock"))) == 2
+    clock.advance(seconds=5)
+    data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
+    assert (data["state"], data["filled_qty"], data["parent_id"]) == ("DONE", "0.1", parent_id)
+    assert first_rows(home) == [parent_id]
+    assert list((home / "connectors").glob("fake-main.exec-*.lock")) == []
 
 
 def test_a_dry_run_shows_the_schedule_and_writes_nothing(pbt: Pbt, home: Path, typed: None) -> None:

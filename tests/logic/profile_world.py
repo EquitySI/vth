@@ -750,7 +750,8 @@ class Command:
     def __post_init__(self) -> None:
         #: What it waits to do; ``None`` once it is over.
         self.at: str | None = "start"
-        #: The steps of the schedule in which it moved first and last.
+        #: The steps of the schedule in which it first looked or locked, and moved last. Before
+        #: that it has seen nothing of the others, so it is like a command given later.
         self.began: int | None = None
         self.ended: int | None = None
         #: ``done``, ``refused``, ``died`` or ``failed``.
@@ -829,7 +830,7 @@ class Together:
         over."""
         if command.at is None:
             return None
-        if command.began is None:
+        if command.began is None and command.at in ("lock", "look"):
             command.began = self.steps
         sends, events = len(self.world.sends), len(self.world.events)
         command.turn.release()
