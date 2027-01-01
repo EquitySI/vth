@@ -61,7 +61,7 @@ as they are, and after the install an old chat goes on in the same conversation 
   its own uses the same one.
 - **A default you saved is always used.** When it is turned off, or its plugin or its program is missing, a new
   chat says so. It does not go to another harness any more.
-- `vth chat harnesses` and the harness pickers list the installed harnesses only.
+- `vth chat harnesses` lists the installed harnesses, and with `no_plugin` the ones this home uses without a plugin.
 - With none installed a chat says `No chat harness is installed. Run: vth plugins install --starter chat`.
 
 ## A new home
