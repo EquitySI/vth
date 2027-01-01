@@ -1,10 +1,10 @@
 """The runs of a live session by an execution profile (Spec 44 section 15).
 
 :func:`runs_of` gives the session its runs, or :class:`NoRuns` for one without a profile, which
-does what a session did before (``EXP-R17``). The session calls them at each bar and between the
-bars. Each step of a run is done in a thread of its own, with a connector service of its own, as
-the decision of a bar is; every write goes through a
-:class:`~vector_trading.services.live_orders.Gate`.
+does what a session did before (``EXP-R17``), except that it does not start beside an order that a
+run by a profile left. The session calls them at each bar and between the bars. Each step of a run
+is done in a thread of its own, with a connector service of its own, as the decision of a bar is;
+every write goes through a :class:`~vector_trading.services.live_orders.Gate`.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services import live_choice, live_orders
 from vector_trading.services.execution.profile_choice import Pick
@@ -24,7 +25,14 @@ from vector_trading.services.execution.profile_run import error_entry
 from vector_trading.services.execution.profiles.starting import Ground
 from vector_trading.services.execution.source import CoreSource
 from vector_trading.services.live_errors import NOT_PLACED
-from vector_trading.services.live_profile import Execution, foresee, shown
+from vector_trading.services.live_profile import (
+    Execution,
+    foresee,
+    left_by_runs,
+    may_trade,
+    shown,
+    unsettled,
+)
 from vector_trading.services.live_profile_runs import (
     Accepted,
     Holdings,
@@ -44,6 +52,7 @@ from vector_trading.services.live_session_base import (
     Plan,
     SessionRefused,
 )
+from vector_trading.services.live_settle import READ_SECONDS
 from vector_trading.services.live_wait import Call, Ended, meaning, open_orders
 from vector_trading.services.paper import load_priced, newest_bar
 
@@ -68,19 +77,63 @@ _SERVICE: Final[contextvars.ContextVar[ConnectorService | None]] = contextvars.C
 def runs_of(runner: _Runner, plan: Plan, failures: int) -> SessionRuns | NoRuns:
     """The runs of the session of ``plan``; ``failures`` bars in a row end it."""
     pick = live_choice.profile_of(plan)
-    return NoRuns(runner) if pick is None else SessionRuns(runner, plan, pick, failures)
+    return NoRuns(runner, plan) if pick is None else SessionRuns(runner, plan, pick, failures)
 
 
 class NoRuns:
-    """A session without an execution profile: every step is what it was before."""
+    """A session without an execution profile: what it sends is what it sent before (``EXP-R17``).
+    It does not start while an order that a run by a profile left may still trade."""
 
-    def __init__(self, runner: _Runner) -> None:
+    def __init__(self, runner: _Runner, plan: Plan) -> None:
         self.runner = runner
+        #: Whether such an order is not ruled out yet. Paper sends nothing, so it does not look.
+        self._unsure = live_choice.sends(plan)
+
+    def begin(self) -> None:
+        """Before the session starts: ``LIVE_SESSION_UNSETTLED`` while such an order may still
+        trade, or the venue cannot say. A session that comes back asks before its first bar, and
+        waits for a venue that does not answer."""
+        if self.runner.comeback:
+            return
+        try:
+            self._look_for_left(wait=False)
+        except Ended as end:  # a stop that was asked for meanwhile
+            raise SessionRefused(end.stop["code"], end.stop["message"]) from end
+
+    def _look_for_left(self, wait: bool) -> None:
+        runner = self.runner
+        if not self._unsure:
+            return
+        ref, settings = runner.ref, runner.settings
+        if left := left_by_runs(settings, ref, runner.desk):
+
+            async def work(call: Call) -> list[str]:
+                async with runner.connect(lambda: True) as service:
+                    return await may_trade(settings, service, ref, left, runner.clock())
+
+            whose = f"a run by an execution profile of '{ref.key}'"
+            while True:
+                document = runner.ready(account=False) if wait else None
+                kind, value = runner._read(work, READ_SECONDS)
+                if kind == "report":
+                    break
+                if document is not None:
+                    runner._failed_read([value], document, [])
+                    continue
+                if not isinstance(value, ConnectorError):
+                    raise value
+                names = [one.client_order_id for one in left]
+                why = f"The venue could not be asked about them ({value.code}). "
+                raise unsettled(ref.key, whose, names, why) from value
+            if value:
+                raise unsettled(ref.key, whose, value)
+        self._unsure = False
 
     def seen_bar(self, bar: datetime) -> None:
         return None
 
     def before_bar(self) -> bool:
+        self._look_for_left(wait=True)
         return self.runner.style != "limit_at_close" or live_orders.clear(self.runner)
 
     def decision(self) -> None:
@@ -342,6 +395,9 @@ class SessionRuns:
                 runner._note(self.decided, "done", said)
 
     # -- the bars --
+
+    def begin(self) -> None:
+        return None  # its own orders are taken back and read before its first bar
 
     def seen_bar(self, bar: datetime) -> None:
         self.seen = bar

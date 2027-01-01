@@ -44,6 +44,7 @@ __all__ = [
     "Past",
     "RunJournal",
     "Started",
+    "began_by_bars",
     "close_past",
     "derived_id",
     "find_started",
@@ -492,6 +493,17 @@ class Past:
     qty: Decimal
     orders: tuple[OwnOrder, ...]
     ended: bool
+
+
+def began_by_bars(journal: ExecJournal) -> bool:
+    """Whether a live session or ``live run`` ever began a run of the account. It looks at the bytes
+    only, so a damaged journal of runs that a person started stops nothing here."""
+    try:
+        data = journal.path.read_bytes()
+    except FileNotFoundError:
+        return False
+    # As ``ExecJournal.append`` writes the field of a first row.
+    return any(f'"by":"{who}"'.encode() in data for who in BY_BARS)
 
 
 def past_runs(journal: ExecJournal) -> list[Past]:

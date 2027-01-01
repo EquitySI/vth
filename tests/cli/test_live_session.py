@@ -37,7 +37,6 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
-from exec_algos import EvenSteps, installed
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
@@ -3152,6 +3151,9 @@ class Sliced:
 @pytest.fixture
 def even_steps() -> Iterator[None]:
     """The algorithm of ``local/sliced`` is installed."""
+    # Only pytest has this module on its path, not a process that a test starts.
+    from exec_algos import EvenSteps, installed
+
     with installed(EvenSteps()):
         yield
 
@@ -3419,14 +3421,8 @@ def test_live_status_says_what_a_run_does_while_it_works(
     assert done[0].exit_code == 0, done[0].output
 
 
-@pytest.mark.usefixtures("even_steps")
-def test_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The process dies with the second order open, and 3 of it fill while it is gone. The next
-    session takes the rest back with one cancel before it decides, ends the old run, and works what
-    is still wanted in a run of its own, which counts what filled in the last minute."""
-    world = Slices(tmp_path / "home", monkeypatch)
+def die_at(world: Slices, monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    """The process of a session by a profile dies at ``moment``."""
     real_finish = live_session._Runner._finish
     dead: list[bool] = []
 
@@ -3439,13 +3435,137 @@ def test_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
         raise Died
 
     monkeypatch.setattr(live_session._Runner, "_finish", finish)
-    world.steps[at("00:00") + timedelta(seconds=30)] = lambda: setattr(world, "fills", False)
-    world.steps[at("00:01") + timedelta(seconds=30)] = die
+    world.steps[moment] = die
     with pytest.raises(Died):
         world.live("00:09")
+    monkeypatch.setattr(live_session._Runner, "_finish", real_finish)
+
+
+def die_with_an_open_order(world: Slices, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process dies at 00:01:30, with the first order filled and the second one resting."""
+    world.steps[at("00:00") + timedelta(seconds=30)] = lambda: setattr(world, "fills", False)
+    die_at(world, monkeypatch, at("00:01") + timedelta(seconds=30))
     assert world.sent_at() == [(0, "3.33333", "FILLED"), (1, "3.33333", "NEW")]
+
+
+def refused_without_a_profile(world: Slices, order: str) -> None:
+    """A session and ``live run`` do not start while ``order`` of a run rests: nothing is sent and
+    nothing is cancelled, and the refusal says how a person takes the order back."""
+    profile_choice.pick(world.settings, KEY, "none", world.clock())
+    before = len(world.mock.writes)
+    args = ("live", "run", "--connector", KEY, "-a", "steady", "-d", "feed",
+            "--max-order-value", "1000000", "--json")  # fmt: skip
+
+    for done in (world.live("00:09"), world.pbt(*args, "--live")):
+        assert done.exit_code != 0, done.output
+        error = answer_of(done)["error"]
+        assert error["code"] == "LIVE_SESSION_UNSETTLED", done.output
+        assert order in error["message"]
+        assert f"vth connectors cancel {KEY} --client-order-id" in error["message"]
+    assert world.pbt(*args).exit_code == 0  # a dry run sends nothing, so it is not refused
+    assert len(world.mock.writes) == before
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_no_run_without_a_profile_starts_beside_an_order_of_a_killed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    die_with_an_open_order(world, monkeypatch)
+    resting = name_of(1, 1)
+
+    refused_without_a_profile(world, resting)
+
+    taken = world.pbt("connectors", "cancel", KEY, "--client-order-id", resting)
+    assert taken.exit_code == 0, taken.output
+    world.fills = True
+    done = world.live("00:05")
+    assert done.exit_code == 0, done.output
+    # As today: one MARKET order for the difference, and only one.
+    assert [seen.body["type"] for seen in world.mock.writes[3:]] == ["MARKET"]
+    assert world.mock.held == {"BTCUSDT": 10}
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_no_run_without_a_profile_starts_beside_an_order_that_a_halt_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    world.fills = False
+    halt = functools.partial(world.service(lambda: False).halt, KEY)
+    world.steps[at("00:00") + timedelta(seconds=30)] = halt
+    assert answer_of(world.live("00:05"))["data"]["stop"]["code"] == "LIVE_SESSION_HALTED"
+    resumed = world.pbt("connectors", "resume", KEY)
+    assert resumed.exit_code == 0, resumed.output
+
+    refused_without_a_profile(world, name_of(0, 0))
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_an_order_without_an_answer_holds_a_start_until_a_person_settles_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second order gets no answer and never reaches the venue, and the process dies before
+    it asked. The venue cannot say that the order ended, so only a person's word frees the
+    account."""
+    world = Slices(tmp_path / "home", monkeypatch)
+    lose = functools.partial(world.mock.inject, "timeout", "POST", "/order")
+    world.steps[at("00:00") + timedelta(seconds=30)] = lose
+    die_at(world, monkeypatch, at("00:01") + timedelta(seconds=30))
+    assert len(world.mock.orders) == 1
+    unanswered = name_of(1, 1)
+
+    refused_without_a_profile(world, unanswered)
+
+    checked = live_wait.orders_checked(world.settings, KEY, world.service, clock=world.clock)
+    assert checked == [unanswered]
+    done = world.live("00:05")
+    assert done.exit_code == 0, done.output
+    assert world.mock.held == {"BTCUSDT": 10}
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_damaged_journal_of_runs_by_hand_stops_no_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    profile_choice.pick(world.settings, KEY, "none", world.clock())
+    journal = journal_path(world.home, "binance-demo", "main")
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_bytes(b"{half a row")
+
+    done = world.live("00:02")
+
+    assert done.exit_code == 0, done.output
+    assert world.mock.held == {"BTCUSDT": 10}
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_an_account_whose_runs_left_nothing_is_asked_nothing_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    assert world.live("00:03").exit_code == 0
+    profile_choice.pick(world.settings, KEY, "none", world.clock())
+    before = len(world.mock.requests)
+
+    done = world.live("00:05")
+
+    assert done.exit_code == 0, done.output
+    asked = {(seen.method, seen.path) for seen in world.mock.requests[before:]}
+    assert not asked & {("GET", "/openOrders"), ("GET", "/order")}, asked
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process dies with the second order open, and 3 of it fill while it is gone. The next
+    session takes the rest back with one cancel before it decides, ends the old run, and works what
+    is still wanted in a run of its own, which counts what filled in the last minute."""
+    world = Slices(tmp_path / "home", monkeypatch)
+    die_with_an_open_order(world, monkeypatch)
     world.mock.fill("1002", "3")
-    dead.clear()
     world.fills = True
 
     done = world.live("00:07")

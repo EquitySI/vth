@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from vector_trading.services.paper import SignalBar
 
 __all__ = [
+    "FINAL",
     "STILL_OPEN",
     "Gate",
     "Handed",
@@ -81,6 +82,7 @@ __all__ = [
     "hand_over",
     "instruments_of",
     "limit_price",
+    "numbers_of",
     "resting",
     "style_of",
 ]
@@ -90,7 +92,8 @@ OrderStyle = Literal["market", "limit_at_close"]
 STILL_OPEN: Final = "an earlier order is still open"
 
 Problem = dict[str, Any]
-_FINAL: Final = frozenset(
+#: The states in which an order can trade no more.
+FINAL: Final = frozenset(
     {OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.REJECTED, OrderStatus.EXPIRED}
 )
 _DAY: Final = timedelta(hours=24)
@@ -245,13 +248,13 @@ def resting(
     now: datetime,
 ) -> Resting:
     """What of ``sent`` (order id -> when it left) is open in ``listed``. ``numbers`` and ``extra``
-    are what :func:`_numbers` knows of the orders. In doubt it says so."""
+    are what :func:`numbers_of` knows of the orders. In doubt it says so."""
     ours: list[str] = []
     doubt = False
     recent = {order_id for order_id, at in sent.items() if now - at <= _DAY}
     unclear = not recent.isdisjoint(extra)
     for state in listed:
-        if state["status"] in _FINAL:
+        if state["status"] in FINAL:
             continue
         order_id = state["client_order_id"]
         if order_id in sent:
@@ -290,11 +293,14 @@ def _sent(runner: _Runner) -> dict[str, datetime]:
     }
 
 
-def _numbers(runner: _Runner) -> tuple[dict[str, set[str]], set[str]]:
-    """What is known of the orders beside their names, for :func:`resting`."""
-    rows = runner.desk.audit(runner.ref.key).read()
+def numbers_of(
+    desk: ConnectorService, key: str, settled: Mapping[str, Mapping[str, Any]]
+) -> tuple[dict[str, set[str]], set[str]]:
+    """What is known of the orders beside their names, for :func:`resting`. ``settled`` are the
+    words of the session journal."""
+    rows = desk.audit(key).read()
     numbers = {name: set(ids) for name, ids in acknowledged(rows).items()}
-    for order_id, line in runner.journal.settled().items():
+    for order_id, line in settled.items():
         if line["venue_order_id"]:
             numbers.setdefault(line["venue_order_id"], set()).add(order_id)
     ids = {
@@ -321,7 +327,8 @@ def _look(runner: _Runner, sent: Mapping[str, datetime]) -> Resting:
         runner._failed_read([value], document, [])
     runner.pauses.good()
     now = runner.clock()
-    found = resting(value, sent, *_numbers(runner), now)
+    known = numbers_of(runner.desk, key, runner.journal.settled())
+    found = resting(value, sent, *known, now)
     # A mark is of use while its order can still be shown as open.
     marks = runner.state["cancels"]
     kept = [i for i in marks if i in found.ours or (i in sent and now - sent[i] <= _DAY)]

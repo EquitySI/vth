@@ -435,17 +435,20 @@ def add(app: typer.Typer) -> None:
             execution = None
             if pick is not None:
                 execution = live_profile.Foreseen(env.settings, key, pick, utc_now)
-            data = _run(
-                env,
-                lambda service: live.run_live(
+
+            async def plain(service: Any) -> dict[str, Any]:
+                if pick is None and not dry_run:  # never beside an order of a run by a profile
+                    await live_profile.refuse_left(env.settings, service, key, utc_now)
+                return await live.run_live(
                     env.settings,
                     service=service,
                     target=connector,
                     dry_run=dry_run,
                     execution=execution,
                     **asked,
-                ),
-            )
+                )
+
+            data = _run(env, plain)
         codes = {str(error.get("code")) for error in data["errors"]}
         if codes == {"CANCELLED"}:
             code = EXIT_CANCELLED

@@ -263,6 +263,7 @@ class _Runner(Waiting):
             **kept,
         }
         self.runs = live_profile_session.runs_of(self, plan, MAX_FAILURES)
+        self.runs.begin()  # refused while an order of an earlier run by a profile may still trade
         self.files.write(self.state)
         return feed, plan
 

@@ -17,15 +17,24 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Protocol, cast
 
+from vector_trading.connectors.errors import ConnectorError
+from vector_trading.connectors.models import OrderStatus
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.services import live, live_choice, live_orders, profiles
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.execution import profile_choice
 from vector_trading.services.execution.errors import ExecutionError, ExecutionSuperseded
+from vector_trading.services.execution.journal import ExecJournal, journal_path
 from vector_trading.services.execution.models import iso_z
 from vector_trading.services.execution.profile_choice import Pick
+from vector_trading.services.execution.profile_journal import began_by_bars, past_runs
 from vector_trading.services.execution.profile_report import slices_of
+from vector_trading.services.execution.profiles.own_orders import (
+    UNKNOWN_AT_MOST,
+    OwnOrder,
+    status_of,
+)
 from vector_trading.services.execution.profiles.starting import Ground
 from vector_trading.services.execution.source import CoreSource
 from vector_trading.services.live_journal import Journal, of_a_session
@@ -59,9 +68,13 @@ __all__ = [
     "followed",
     "follows",
     "foresee",
+    "left_by_runs",
     "live_run",
+    "may_trade",
+    "refuse_left",
     "require_bars",
     "shown",
+    "unsettled",
 ]
 
 #: The connector service of ``live run``, on its one event loop.
@@ -129,6 +142,100 @@ def followed(
         )
     assert pick is not None  # noqa: S101 - one of the two is there, so both are
     return shown(pick)
+
+
+# -- orders that a run by a profile left -----------------------------------------------------------
+
+
+def left_by_runs(settings: Settings, ref: AccountRef, desk: ConnectorService) -> list[OwnOrder]:
+    """The orders of runs by a profile, of a session or of ``live run``, that the files do not say
+    to be over. An account that never had such a run has none, and no venue is asked for it."""
+    journal = ExecJournal(journal_path(settings.home, ref.connector, ref.account))
+    if not began_by_bars(journal):
+        return []
+    sent = desk.send_journal(ref.key).read()  # an order that is not there never left
+    words = Journal(settings.home, ref).settled()
+    return [
+        one
+        for run in past_runs(journal)
+        for one in run.orders
+        if one.handed
+        and one.state != "settled"
+        and one.client_order_id in sent
+        and words.get(one.client_order_id, {}).get("result", "at_venue") == "at_venue"
+    ]
+
+
+async def may_trade(
+    settings: Settings,
+    service: ConnectorService,
+    ref: AccountRef,
+    left: Sequence[OwnOrder],
+    at: datetime,
+) -> list[str]:
+    """The ids of ``left`` that may still trade, by reading only: listed as open, or not found to
+    be over. An order that the venue had taken, lists no more and cannot look up is over once it
+    had ``UNKNOWN_AT_MOST`` to show it, as for a run. A read that fails is raised."""
+    key, journal = ref.key, Journal(settings.home, ref)
+    unknown = set(open_orders(service, key, journal))  # without a known result
+    sent = {one.client_order_id: one.sent_at for one in left}
+    numbers = live_orders.numbers_of(service, key, journal.settled())
+    found = live_orders.resting(await service.open_orders(key), sent, *numbers, at)
+    if found.doubt:  # the venue lists an order that can be one of these
+        return sorted(sent)
+    rests = set(found.ours)
+    for one in left:
+        name = one.client_order_id
+        if name in rests:
+            continue
+        if service.finds_orders(key, unanswered=name in unknown):
+            state = await service.find_order(key, name)
+            status = None if state is None else status_of(state.get("status"))
+            if status is not None and status is not OrderStatus.UNKNOWN:
+                if status not in live_orders.FINAL:
+                    rests.add(name)
+                continue
+        if name in unknown or at - (one.earlier or one.sent_at) < UNKNOWN_AT_MOST:
+            rests.add(name)
+    return sorted(rests)
+
+
+def unsettled(key: str, whose: str, ids: Sequence[str], why: str = "") -> SessionRefused:
+    """``LIVE_SESSION_UNSETTLED``: orders of ``whose`` may still trade, and how to clear them."""
+    more = f" and {len(ids) - 3} more" if len(ids) > 3 else ""
+    return SessionRefused(
+        UNSETTLED,
+        f"{whose} left orders that may still trade: {', '.join(ids[:3])}{more}. {why}Nothing was "
+        f"decided or sent. Take an open one back with 'vth connectors cancel {key} "
+        "--client-order-id ID'. For one without a known result, look at the venue, then run "
+        f"'vth live start {key}' with its options and --orders-checked.",
+        account=key,
+        orders=list(ids),
+    )
+
+
+def _of_a_profile(key: str) -> str:
+    return f"a run by an execution profile of '{key}'"
+
+
+async def refuse_left(
+    settings: Settings, service: ConnectorService, key: str, clock: Callable[[], datetime]
+) -> None:
+    """``vth live run`` without a profile: ``LIVE_SESSION_UNSETTLED`` while an order that a run by a
+    profile left may still trade (``EXP-R17``). Paper sends nothing, so it is not asked."""
+    ref = AccountRef.parse(key)
+    if Choice.of(strategy_db.in_force(settings, ref.key, clock())).paper:
+        return
+    if not (left := left_by_runs(settings, ref, service)):
+        return
+    try:
+        ids = await may_trade(settings, service, ref, left, clock())
+    except ConnectorError as error:
+        ids = [one.client_order_id for one in left]
+        why = f"The venue could not be asked about them ({error.code}). "
+        raise unsettled(ref.key, _of_a_profile(ref.key), ids, why) from error
+    if ids:
+        raise unsettled(ref.key, _of_a_profile(ref.key), ids)
 
 
 # -- a dry run -------------------------------------------------------------------------------------
@@ -261,20 +368,8 @@ class _Foreground:
         listed = [str(row.get("client_order_id")) for row in await service.open_orders(key)]
         left = {*open_orders(service, key, journal)}
         left.update(one for one in listed if of_a_session(self.ref, one))
-        if not left:
-            return
-        ids = sorted(left)
-        more = f" and {len(ids) - 3} more" if len(ids) > 3 else ""
-        raise SessionRefused(
-            UNSETTLED,
-            f"an earlier session or live run of '{key}' left orders that may still trade: "
-            f"{', '.join(ids[:3])}{more}. Nothing was decided or sent. Take an open one back with "
-            f"'vth connectors cancel {key} --client-order-id ID'. For one without a known result, "
-            f"look at the venue, then run 'vth live start {key}' with its options and "
-            "--orders-checked.",
-            account=key,
-            orders=ids,
-        )
+        if left:
+            raise unsettled(key, f"an earlier session or live run of '{key}'", sorted(left))
 
     async def work(
         self, service: ConnectorService, accepted: Accepted, holdings: Holdings, *, dry_run: bool
