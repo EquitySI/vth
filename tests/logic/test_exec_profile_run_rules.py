@@ -732,6 +732,20 @@ def test_exp_r20_the_lock_of_a_command_holds_back_only_its_own_order() -> None:
         keeps_one_order(schedule, "after a death", calm=False)
 
 
+def test_exp_r21_a_command_without_an_id_sends_nothing_while_one_with_an_id_starts() -> None:
+    """The example of the rule: ``--parent-id p1`` reads the instrument and has no row yet, and the
+    same order is given without an id a second later. Both would send 10; the named one does."""
+    with overlapping(Command(parent_id="p1"), Command()) as schedule:
+        named, plain = schedule.commands
+        schedule.until(named, "instrument")
+        schedule.world.now += SECOND
+        schedule.finish(plain, named)
+        filled = sum(order.filled for order in schedule.world.orders.values())
+        assert filled == 10, f"EXP-R21: {filled} filled for one order of 10"
+        assert (named.said, plain.said, plain.sends) == ("done", "refused", [])
+        keeps_one_order(schedule, "one with an id starts", calm=True)
+
+
 # ---------------------------------------------------------------------- the runs of the TLA+ model
 
 
