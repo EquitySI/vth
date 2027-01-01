@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-#: It asks a made-up opencode for its models, which stores the answer in the home folder.
-WRITER = "tests/python/test_chat_model_lists.py"
+#: It stores a list of models in the home folder.
+WRITER = "tests/python/test_chat_modelcache.py"
 #: Writes where a program looks for its home, in the test's process and in one that it starts.
 PROBE = """
 import subprocess
