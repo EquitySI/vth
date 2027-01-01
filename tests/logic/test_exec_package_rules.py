@@ -285,7 +285,16 @@ def test_pkg_exe_r4_an_even_pace_steps_legally_in_every_run(seed: int) -> None:
     assert not found, f"PKG-EXE-R4: seed {seed}: {found}"
 
 
-@example([36877813992])  # a run that broke the rule once: it always runs
+#: Runs that broke the rule once: they always run.
+@example(
+    [
+        36877813992,  # no order can rest once the last slice is due, so the walk draws another run
+        # The look after a last second came too late to see that the market was open again:
+        50416176078,  # the next look was the next last second
+        558808743939,  # the next look was after the window
+        227057676165,  # a run of one slice: nothing was placed
+    ]
+)
 @every_run
 def test_pkg_exe_r5_an_even_pace_places_the_whole_order_in_every_run(seed: int) -> None:
     found = broken_by(EvenPace(), seed, smooth=True)

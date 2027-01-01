@@ -295,6 +295,28 @@ def test_what_rests_is_taken_back_a_second_before_the_break(cross: bool) -> None
     assert isinstance(said, RefusedStep) and said.reason == "rests-too-late"
 
 
+@pytest.mark.parametrize(
+    ("file", "sent", "last_second", "opening"),
+    [
+        (
+            {"pauses: none": 'pauses: ["10:00-10:15"]'},
+            ("09:56:30", "09:57:30", "09:58:30"),
+            "09:59:59",
+            "10:15:00",
+        ),
+        ({}, ("11:26:30", "11:27:30", "11:28:30"), "11:29:59", "13:00:00"),
+    ],
+)
+def test_the_look_after_a_last_second_is_at_the_opening(
+    file: dict[str, str], sent: tuple[str, ...], last_second: str, opening: str
+) -> None:
+    """Nothing rests in the second before a break. The slice interval that runs then ends 30 s after
+    the market is open again: the run looks at the opening, not at the end of that interval."""
+    desk = Desk(sent[0], file=file)
+    done = tuple(filled(clock(text)) for text in sent)
+    assert desk.at(last_second, *done).step() == Wait(clock(opening))
+
+
 def test_an_order_goes_out_only_on_a_fresh_quote() -> None:
     desk = Desk(file={"max_quote_age: 3s": "max_quote_age: 2s"})
     assert desk.at("09:00:00", quote_age="1.9").allowed() == (D(2), "size.largest_slice")
