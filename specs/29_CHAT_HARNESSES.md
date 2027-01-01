@@ -259,10 +259,14 @@ CREATE TABLE IF NOT EXISTS messages (
     items_json TEXT,
     thread_usage TEXT,
     files_json TEXT,
-    by_agent INTEGER
+    by_agent INTEGER,
+    from_bot TEXT,
+    from_session TEXT,
+    from_turn TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_session) WHERE from_session IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE home = 1;
 ```
 
@@ -284,6 +288,13 @@ Every read names its columns, so an older vth ignores the added ones.
 - A question stores in `files_json` the files sent with it, the list of the `start` event (section 6.4), `[]` for none,
   and in `by_agent` 1 when an agent sent it, else 0. Both are `NULL` for an answer and for a message from before.
   `by_agent` is in no message; the row of a question reads it ([Spec 31](31_BOT_MODE.md) section 7.1).
+- A question that an agent sent also keeps who sent it, taken from `VT_BOT_ID` and `VT_CHAT_SESSION` of the sending
+  process: the agent in `from_bot`, the chat it sent from in `from_session`, and in `from_turn` the question of the
+  turn that ran there. All three are `NULL` for a person's question (a scheduled run is one: its runner drops
+  `VT_BOT_ID`), for an answer and for a message from before.
+- `chat sessions show` has on each message `from_agent`: `{"bot_id", "session_id"}` for a question that an agent sent,
+  else `null`. Both are `null` for one stored before they were kept, and `session_id` is `null` once that chat is
+  deleted.
 - `chat sessions show` has on each message `attachments`: `null` where `files_json` is, else
   `[{name, kind, mime, bytes, sha256, present}]`. `present` is false when the session's folder no longer has a plain
   file of that name with that size. No content and no path of a file is stored or sent.
@@ -386,6 +397,25 @@ Full-text search indexing is implemented using SQLite `FTS5` virtual tables over
 If `FTS5` is unavailable in the Python SQLite build, search gracefully falls back to `LIKE %query%`.
 
 ---
+
+### 5.6 A hand-over between agents
+
+An `agent` item whose command is `vth chat send --bot <agent>` is a hand-over ([Spec 31](31_BOT_MODE.md) section 6.4).
+The core treats it the same way for every harness, so a plugin only gives the command as the item's text.
+
+- **`text` is the message, never the command.** It is the question stored in the chat the hand-over opened. While that
+  chat is not there yet, and when the send was refused, it is the message read from the command (quotes, several lines,
+  `--bot=<agent>`, a wrapping shell). A command that does not hold the message (standard input, a variable, a
+  substitution) gives `A message to <agent>` until the chat is there. The message is redacted and cut like every text
+  of an item.
+- **`session_id`** is the chat that this hand-over opened, else `null`. It is looked for among the questions that this
+  turn sent from this chat (`from_session`, `from_turn`), never in the newest chat of the agent. A chat that the
+  command's output names, or whose answer it ends with, is certain. The others get one each, in their order, only when
+  there is one for every one of them: when one of two equal hand-overs was refused, neither is given the other's chat.
+  A refused hand-over, one from before this field, and a deleted chat give `null`.
+- **Stored** with the item, in a field that is in no result: a certain chat as soon as the command ends, the others at
+  the end of the turn. A running turn shows what can be told so far. An item from before, whose text is a command, is
+  read the same way; nothing stored is rewritten.
 
 ## 6. Send & Streaming Event Contract
 
