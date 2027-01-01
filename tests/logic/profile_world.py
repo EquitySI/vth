@@ -10,6 +10,9 @@ The venue keeps the truth: what reached it, what it filled and when, and what is
 An order without an answer can show up later than it was sent. ``World.sends``, ``cancels`` and
 ``orders`` are what the rules are checked against, never what the run believes.
 
+Several commands can overlap in one world (``together``, for ``EXP-R18`` to ``EXP-R20``): each runs in a
+thread of its own and waits for its turn, so a test decides in which order things happen.
+
 ``PYTHONPATH=tests:. python3 -m logic.profile_world <dir>`` records the runs of ``STORIES`` for the TLA+
 model (``proofs/tla/ExecProfileRun.tla``), one event per line, at the moment at which it happens.
 """
@@ -24,9 +27,11 @@ import random
 import shutil
 import sys
 import tempfile
+import threading
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -55,12 +60,13 @@ from vector_trading.connectors.models import (
     Side,
     TimeInForce,
 )
-from vector_trading.services.execution.errors import ExecutionParentConflict
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.execution.errors import ExecutionError, ExecutionParentConflict
 from vector_trading.services.execution.journal import ExecJournal
 from vector_trading.services.execution.profile_choice import Pick
 from vector_trading.services.execution.profile_journal import Asked
 from vector_trading.services.execution.profile_run import ProfileRun
-from vector_trading.services.execution.profiles import store
+from vector_trading.services.execution.profiles import starting, store
 from vector_trading.services.execution.profiles.starting import Ground, work_to_the_end
 from vector_trading.services.settings import Settings, load_settings
 
@@ -320,6 +326,7 @@ class World:
 
     def fate(self, port: str) -> str:
         """What happens to this call of a port."""
+        _wait_for_turn(port)
         self.calls[port] += 1
         self.now += timedelta(seconds=self.latency)
         self.tick()
@@ -466,12 +473,13 @@ class Source:
     async def instrument(self, target: str, symbol: str) -> tuple[Constraints, str]:
         if self.world.fate("instrument") == "down":
             raise VenueUnavailable("the venue is down.")
-        return self.world.constraints, "USDT"
+        return replace(self.world.constraints, symbol=symbol), "USDT"
 
     async def quote(self, target: str, symbol: str, at: datetime) -> Quote | None:
         if self.world.fate("quote") == "down":
             raise VenueUnavailable("the venue is down.")
-        self.world.last_quote = self.world.quote()
+        found = self.world.quote()
+        self.world.last_quote = None if found is None else replace(found, symbol=symbol)
         return self.world.last_quote
 
     def kept_since(self, symbol: str) -> datetime | None:
@@ -710,6 +718,174 @@ def _guard(name: str, text: str) -> ConnectorError:
     error = ConstraintViolation(text)
     error.details[REFUSED_BY] = name
     return error
+
+
+# ---------------------------------------------------------------------- commands that overlap
+
+#: The command that this thread runs, in a schedule of several.
+_HERE: ContextVar[Command | None] = ContextVar("command", default=None)
+#: How long a command has for one step before it counts as hung.
+_HANGS = 30.0
+
+
+def _wait_for_turn(step: str) -> None:
+    """A command of a schedule waits here until it is its turn; a command alone goes on."""
+    command = _HERE.get()
+    if command is not None:
+        command.wait_for_turn(step)
+
+
+@dataclass(eq=False)
+class Command:
+    """One ``exec run --live`` by the profile, in a thread of its own."""
+
+    qty: int = 10
+    side: Side = Side.BUY
+    symbol: str = SYMBOL
+    limit: str | None = None
+    #: As the command names it: with or without the owner and the version.
+    profile: str = "local/try"
+    parent_id: str | None = None
+
+    def __post_init__(self) -> None:
+        #: What it waits to do; ``None`` once it is over.
+        self.at: str | None = "start"
+        #: The steps of the schedule in which it moved first and last.
+        self.began: int | None = None
+        self.ended: int | None = None
+        #: ``done``, ``refused``, ``died`` or ``failed``.
+        self.said: str | None = None
+        #: The run it worked, when it is ``done``.
+        self.result: ProfileRun | None = None
+        self.error: BaseException | None = None
+        self.sends: list[Send] = []
+        self.stop = self.dying = False
+        self.turn, self.waits = threading.Semaphore(0), threading.Semaphore(0)
+
+    @property
+    def order(self) -> tuple[str, Side, int, str | None, str]:
+        """What makes two commands the same one: the order and the profile, its version named or
+        not."""
+        name = self.profile.partition("@")[0].rpartition("/")[2]
+        return (self.symbol, self.side, self.qty, self.limit, name)
+
+    def wait_for_turn(self, step: str) -> None:
+        self.at = step
+        self.waits.release()
+        self.turn.acquire()
+        if self.dying:
+            raise Died
+
+    def work(self, world: World) -> None:
+        """The thread of the command."""
+        _HERE.set(self)
+        limit = None if self.limit is None else Decimal(self.limit)
+        asked = Asked(ACCOUNT, self.symbol, self.side, Decimal(self.qty), limit)
+        name, _, version = self.profile.partition("@")
+        pick = Pick(name, version or None, None, "order")
+
+        async def sleep_until(due: datetime) -> None:
+            assert due > world.now, "the run does not wait for the past"
+            _wait_for_turn("wait")
+            world.now = max(world.now, due)
+            world.tick()
+
+        def stopped() -> bool:
+            world.tick()
+            return self.stop
+
+        try:
+            self.turn.acquire()
+            if self.dying:
+                raise Died
+            order = (world.ground(), asked, pick, self.parent_id)
+            self.result = asyncio.run(work_to_the_end(*order, sleep_until, stopped))
+            self.said = "done"
+        except ExecutionError as error:
+            self.said, self.error = "refused", error
+        except Died:
+            self.said = "died"
+        except BaseException as error:  # the test reads it: a thread would only print it
+            self.said, self.error = "failed", error
+        finally:
+            self.at = None
+            self.waits.release()
+
+
+class Together:
+    """Commands that overlap in one world. Each waits before every call of a port, every wait for a
+    time, every look for its run and every lock, and only one of them moves at a time."""
+
+    def __init__(self, world: World, commands: Sequence[Command]) -> None:
+        self.world, self.commands = world, tuple(commands)
+        self.steps = 0
+        #: The command that wrote each row of the journal, in the order of the rows.
+        self.writers: list[Command] = []
+        for command in self.commands:
+            threading.Thread(target=command.work, args=(world,), daemon=True).start()
+
+    def step(self, command: Command) -> str | None:
+        """Let ``command`` do what it waits to do. What it waits to do then, ``None`` once it is
+        over."""
+        if command.at is None:
+            return None
+        if command.began is None:
+            command.began = self.steps
+        sends, events = len(self.world.sends), len(self.world.events)
+        command.turn.release()
+        assert command.waits.acquire(timeout=_HANGS), f"{command} hangs after {command.at}"
+        command.sends += self.world.sends[sends:]
+        written = sum(one["event"] == "row" for one in self.world.events[events:])
+        self.writers += [command] * written
+        if command.at is None:
+            command.ended = self.steps
+        self.steps += 1
+        return command.at
+
+    def until(self, command: Command, *steps: str) -> str | None:
+        """Step it until it waits to do one of ``steps``, or is over."""
+        while self.step(command) not in (None, *steps):
+            pass
+        return command.at
+
+    def finish(self, *commands: Command) -> None:
+        """Let each run to its end, one after the other; all of them when none is named."""
+        for command in commands or self.commands:
+            while self.step(command) is not None:
+                pass
+
+    def kill(self, command: Command) -> None:
+        """Its process dies where it waits."""
+        if command.at is not None:
+            command.dying = True
+            self.step(command)
+
+
+@contextlib.contextmanager
+def together(world: World, *commands: Command) -> Iterator[Together]:
+    """The commands, each before its first step. They are all over when the block is left."""
+    look, take = starting.find_started, FileLock.try_acquire
+
+    def looked(*args: Any) -> Any:
+        _wait_for_turn("look")
+        return look(*args)
+
+    def taken(lock: FileLock) -> bool:
+        if ".exec-" in lock.path.name:  # the account comes first in the name
+            _wait_for_turn("lock")
+        return take(lock)
+
+    with (
+        quick(world),
+        mock.patch.object(starting, "find_started", looked),
+        mock.patch.object(FileLock, "try_acquire", taken),
+    ):
+        schedule = Together(world, commands)
+        try:
+            yield schedule
+        finally:
+            for command in commands:
+                schedule.kill(command)
 
 
 # ---------------------------------------------------------------------- the runs for the model

@@ -1,6 +1,6 @@
 """The rules of a whole run by an execution profile (Spec 43 section 3.23) on the real code: ``EXP-R2``,
-``EXP-R3``, ``EXP-R10``, ``EXP-R15`` and ``EXP-R16``, and ``EXP-R4`` to ``EXP-R9`` again for every order that
-reached the venue. A failure starts with the rule.
+``EXP-R3``, ``EXP-R10``, ``EXP-R15``, ``EXP-R16`` and ``EXP-R18`` to ``EXP-R20``, and ``EXP-R4`` to ``EXP-R9``
+again for every order that reached the venue. A failure starts with the rule.
 
 The venue of ``profile_world`` keeps the truth, and only the truth is checked: what it got, when, and what
 it filled. What is due and what may go out is worked out here, never by the code that is tested.
@@ -25,7 +25,19 @@ from hypothesis import strategies as st
 from logic import builtin_orders
 from logic.every import AT_ONCE, CASES, drawn, examples_of
 from logic.exec_cases import Draws, often
-from logic.profile_world import ACCOUNT, PROFILE, SHORT, START, STORIES, World, quick, record
+from logic.profile_world import (
+    ACCOUNT,
+    PROFILE,
+    SHORT,
+    START,
+    STORIES,
+    Command,
+    Together,
+    World,
+    quick,
+    record,
+    together,
+)
 from logic.saved import ADVICE, FOLDER
 from vector_trading.connectors.models import Side
 from vector_trading.services.execution import profile_choice, profile_report
@@ -552,6 +564,155 @@ def test_exp_r16_the_example_keeps_a_pace_of_1m_and_refuses_another_profile() ->
         run = world.run()
         assert run is not None and run.started.chosen.version == "1.0.0"
         assert run.plan.pace == MINUTE and run.state == "DONE"
+
+
+# ---------------------------------------------------------------------- commands that overlap
+
+#: Every order crosses and fills at once: a run is three orders and a few looks.
+QUICK = {**SHORT, "first": "cross", "rest_for": "none", "cross_when_behind": "none"}
+#: What a command of a schedule changes of the same order.
+CHANGES: tuple[dict[str, Any], ...] = (
+    {}, {}, {}, {"profile": "try"}, {"profile": "local/try@1.0.0"}, {"parent_id": "p1"}, {"qty": 12},
+    {"side": Side.SELL}, {"symbol": "BBB"}, {"limit": "101"}, {"profile": "local/other"},
+)  # fmt: skip
+ENDS = ("profile_done", "profile_expired", "profile_stopped")
+LOCKED = "another vth process"
+
+
+@contextmanager
+def overlapping(*commands: Command) -> Iterator[Together]:
+    """The commands in one world that has the profiles ``try`` and ``other``."""
+    world = World(changes=QUICK, resting="all")
+    try:
+        world.install(**QUICK, id="other")
+        with together(world, *commands) as schedule:
+            yield schedule
+    finally:
+        world.close()
+
+
+def keeps_one_order(schedule: Together, said: str, *, calm: bool) -> None:
+    """``EXP-R18`` to ``EXP-R20`` on a schedule that is over. ``calm``: nobody was killed or stopped."""
+    commands = schedule.commands
+    failed = [one for one in commands if one.said == "failed"]
+    assert not failed, f"{said}: {failed[0]} failed: {failed[0].error!r}"
+
+    unnamed = [one for one in commands if one.parent_id is None and one.began is not None]
+    for one, other in itertools.combinations(unnamed, 2):
+        if one.order == other.order and one.began <= other.ended and other.began <= one.ended:
+            sent = [[send.id for send in each.sends] for each in (one, other)]
+            assert not all(sent), f"EXP-R18: {said}: {one} sent {sent[0]} and {other} {sent[1]}"
+
+    over: set[str] = set()
+    for row, writer in zip(schedule.world.journal(), schedule.writers, strict=True):
+        went_on = writer.parent_id is None and row["parent_id"] in over
+        assert not went_on, (
+            f"EXP-R19: {said}: {writer} wrote {row['row']} into a run that had ended"
+        )
+        if row["row"] in ENDS:
+            over.add(row["parent_id"])
+
+    for one in commands:
+        if one.said == "refused" and LOCKED in str(one.error):
+            there = [
+                other for other in commands
+                if other is not one and other.began is not None and other.began <= one.ended <= other.ended
+                and (other.order == one.order or (one.parent_id and other.parent_id == one.parent_id))
+            ]  # fmt: skip
+            assert there, f"EXP-R20: {said}: {one} was refused with nobody in its way: {one.error}"
+    for order in {one.order for one in commands} if calm else ():
+        same = [one for one in commands if one.order == order]
+        turned_away = [one for one in same if one.said == "refused" and LOCKED in str(one.error)]
+        assert len(turned_away) < len(same), f"EXP-R20: {said}: all were locked out of {order}"
+
+
+def draw_together(rng: Draws) -> dict[str, Any]:
+    """Two or three commands, and who moves when: bursts of steps, a death or a stop by a person, and
+    the seconds that pass in between."""
+    commands = [rng.choice(CHANGES) for _ in range(rng.randint(2, 3))]
+    moves = [
+        (
+            "go" if often(rng, 90) else rng.choice(("kill", "stop")),
+            rng.randint(0, len(commands) - 1),
+            rng.choice((1, 1, 2, 3, 4, 6, 9, 99)),
+            rng.choice((0, 0, 0, 1, 1, 30)),
+        )
+        for _ in range(rng.randint(3, 20))
+    ]
+    return {"commands": commands, "moves": moves}
+
+
+@whole_runs(drawn(draw_together, size=96))
+def test_exp_r18_to_r20_commands_that_overlap(case: dict[str, Any]) -> None:
+    with overlapping(*(Command(**changes) for changes in case["commands"])) as schedule:
+        for what, who, burst, later in case["moves"]:
+            schedule.world.now += later * SECOND
+            command = schedule.commands[who]
+            if what == "kill":
+                schedule.kill(command)
+            elif what == "stop":
+                command.stop = True
+            else:
+                for _ in range(burst):
+                    if schedule.step(command) is None:
+                        break
+        schedule.finish()
+        calm = all(what == "go" for what, *_ in case["moves"])
+        keeps_one_order(schedule, f"{case}", calm=calm)
+
+
+def test_exp_r18_two_commands_at_once_send_one() -> None:
+    """The example of the rule: the same command is given again a second later, while the first still
+    reads the instrument. Both would send 10; one does."""
+    with overlapping(Command(), Command()) as schedule:
+        first, second = schedule.commands
+        schedule.until(first, "instrument")
+        schedule.world.now += SECOND
+        schedule.finish(second)
+        schedule.finish(first)
+        filled = sum(order.filled for order in schedule.world.orders.values())
+        assert filled == 10, f"EXP-R18: {filled} filled for one order of 10"
+        assert (first.said, second.said, second.sends) == ("done", "refused", [])
+        keeps_one_order(schedule, "two at once", calm=True)
+
+
+def test_exp_r19_a_command_does_not_go_on_with_a_run_that_ended() -> None:
+    """The example of the rule: a command finds the run of ``p1``, and before it can lock that run a
+    person stops it with 7 of 10 left. The command without an id sends none of them."""
+    with overlapping(Command(parent_id="p1"), Command()) as schedule:
+        first, second = schedule.commands
+        schedule.until(first, "submit")
+        schedule.step(first)  # its first order, 3 of the 10, is filled
+        schedule.until(second, "look")
+        schedule.step(second)  # it has looked and found p1
+        first.stop = True
+        schedule.finish(first)
+        assert first.result is not None and first.result.state == "STOPPED"
+        left = 10 - sum(order.filled for order in schedule.world.orders.values())
+        schedule.finish(second)
+        assert second.sends == [], f"EXP-R19: {left} were left, it sent {second.sends}"
+        assert second.said == "refused" and "has ended" in str(second.error), second.error
+        keeps_one_order(schedule, "a run that ended", calm=False)
+
+
+def test_exp_r20_the_lock_of_a_command_holds_back_only_its_own_order() -> None:
+    """The example of the rule: 10 and 12 of one symbol run side by side on one account, and a command
+    that was killed with everything locked holds back nobody."""
+    with overlapping(Command(), Command(qty=12)) as schedule:
+        first, second = schedule.commands
+        schedule.until(first, "instrument")
+        schedule.finish(second)
+        schedule.finish(first)
+        assert (first.said, second.said) == ("done", "done"), (first.error, second.error)
+        keeps_one_order(schedule, "two orders", calm=True)
+    with overlapping(Command(), Command()) as schedule:
+        first, second = schedule.commands
+        schedule.until(first, "submit")
+        schedule.kill(first)
+        schedule.finish(second)
+        assert second.said == "done", f"EXP-R20: a dead command holds the next back: {second.error}"
+        assert second.result is not None and second.result.state == "DONE"
+        keeps_one_order(schedule, "after a death", calm=False)
 
 
 # ---------------------------------------------------------------------- the runs of the TLA+ model
