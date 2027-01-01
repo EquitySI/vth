@@ -162,7 +162,6 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
   const renew = handlers.onRenew;
   const actions = (
     <>
-      {app ? null : <Button size="sm" variant="secondary" icon="plus" label="New chat" popup="dialog" onPress={handlers.onNew} />}
       <Menu
         label="Chat actions"
         icon="more"
@@ -183,7 +182,7 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
                   { id: "delete", label: "Delete chat", icon: "trash", danger: true, disabled: running },
                 ],
           },
-          ...(app ? [{ id: "other", items: [{ id: "new", label: "New chat with another agent...", icon: "plus" as const }] }] : []),
+          { id: "other", items: [{ id: "new", label: "New chat with another agent...", icon: "plus" }] },
         ]}
         onPick={(id) => {
           if (id === "renew" && active) {

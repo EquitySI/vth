@@ -1,0 +1,11 @@
+/* A question of another agent: its card, then its files at the card's start side, not the person's end side. */
+.asked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.asked .files {
+  justify-content: flex-start;
+}

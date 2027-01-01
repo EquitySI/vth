@@ -134,9 +134,14 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       setTransport(chatBackend([sessionOf("s_old")], { streamEvents: [{ event: "delta", text: "done" }], streamResult: { ok: true, schema: "vt.chat.send.v1", data: { message: { id: "m_r", role: "assistant", content: "done", created_at: "2026-11-22T05:06:00Z" } } } }));
       renderChat("/chat?session=s_old");
       await screen.findByRole("textbox", { name: "Message" });
+      // New chat stands in the menu of the header.
+      const newChat = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: /New chat with another agent/ }));
+      };
 
       // 1. A chat with the chief of staff
-      fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      await newChat();
       const dialog = await screen.findByRole("dialog");
       pickValue("Agent", "father", dialog);
       fireEvent.click(within(dialog).getByRole("button", { name: "Start chat" }));
@@ -151,8 +156,8 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       expect(seenStreams[0]).toEqual(["chat", "send", "--", "s_new_1", "father question"]);
 
       // 2. A plain chat
-      await waitFor(() => expect(screen.getByRole("button", { name: "New chat" })).toBeEnabled());
-      fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Chat actions" })).toBeEnabled());
+      await newChat();
       const second = await screen.findByRole("dialog");
       pickValue("Agent", "", second);
       await waitFor(() => expect(within(second).getByRole("button", { name: "Start chat" })).toBeEnabled());

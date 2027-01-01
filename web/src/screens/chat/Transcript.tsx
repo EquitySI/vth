@@ -19,6 +19,7 @@ import {
   type ReplyPicture,
   type TranscriptRowData,
 } from "../../design/primitives";
+import { UnknownSenderMessage, WithFiles } from "./AgentCards";
 import { clockText, durationText } from "./format";
 import type { ChatItem } from "./items";
 import { announceOf, followOf, rowsOf, type Row } from "./rows";
@@ -80,22 +81,24 @@ function Item({ item, props }: { item: ChatItem; props: ChatTranscriptProps }) {
     case "agent": {
       const from = props.bots?.find((bot) => bot.id === item.from.id);
       const to = props.bots?.find((bot) => bot.id === item.to.id);
-      return (
-        <AgentMessage
-          from={item.from.name}
-          to={item.to.name}
-          fromArt={from?.avatar}
-          toArt={to?.avatar}
-          fromSrc={from?.picture ?? undefined}
-          toSrc={to?.picture ?? undefined}
-          incoming={item.direction === "incoming"}
-          text={item.text}
-          status={item.state}
-          address={item.chat_url}
-          other={item.direction === "incoming" ? item.from.name : item.to.name}
-          onOpen={onNavigate}
-        />
-      );
+      const shown = {
+        from: item.from.name,
+        to: item.to.name,
+        fromArt: from?.avatar,
+        toArt: to?.avatar,
+        fromSrc: from?.picture ?? undefined,
+        toSrc: to?.picture ?? undefined,
+        incoming: item.direction === "incoming",
+        text: item.text,
+        status: item.state,
+      };
+      const card =
+        item.chat_url === null ? (
+          <UnknownSenderMessage {...shown} />
+        ) : (
+          <AgentMessage {...shown} address={item.chat_url} other={item.direction === "incoming" ? item.from.name : item.to.name} onOpen={onNavigate} />
+        );
+      return item.files ? <WithFiles files={item.files}>{card}</WithFiles> : card;
     }
     case "notice": {
       const pick = item.makeDefault;

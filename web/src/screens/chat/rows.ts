@@ -52,7 +52,7 @@ export function announceOf(items: readonly ChatItem[], author: string): string {
     case "assistant":
       return last.streaming || last.muted ? "" : `${author} replied`;
     case "agent":
-      return last.direction === "incoming" ? `${last.from.name} replied to ${author}` : "";
+      return last.direction === "incoming" && !last.received ? `${last.from.name} replied to ${author}` : "";
     case "error":
       return "The reply failed";
     default:

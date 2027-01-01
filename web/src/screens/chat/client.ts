@@ -133,6 +133,7 @@ export function messageOf(message: ChatMessage | DockMessage): ChatMessageRow {
     context: contextOf(stored.context),
     usage: usageOf((message as { usage?: unknown }).usage),
     attachments: (message as ChatMessage).attachments?.map(({ name, kind, bytes, present }) => ({ name, kind, bytes, present })) ?? null,
+    from_agent: (message as ChatMessage).from_agent ?? null,
   };
 }
 

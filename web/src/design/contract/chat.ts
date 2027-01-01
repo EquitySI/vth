@@ -33,6 +33,13 @@ export interface ChatContext {
   sent_to: string | null;
 }
 
+/** Who sent a question that an agent sent (`from_agent` of `chat sessions show`): the agent and the chat it sent from,
+ * both null for a question from before they were kept; the chat is null too once it is deleted. */
+export interface FromAgent {
+  bot_id: string | null;
+  session_id: string | null;
+}
+
 export interface ChatMessageRow {
   id: string;
   role: "user" | "assistant";
@@ -46,6 +53,8 @@ export interface ChatMessageRow {
   usage?: TurnUsage | null | undefined;
   /** The files sent with a question; null for an answer and for a message from before the PC kept them. */
   attachments?: ChatAttachment[] | null | undefined;
+  /** Null for a question of a person, for an answer and for a scheduled run; absent from an older server. */
+  from_agent?: FromAgent | null | undefined;
 }
 
 /** A file of a stored question (Spec 29 section 5.4). The PC gives no path and no content. */
@@ -74,6 +83,8 @@ export interface StoredItem {
   state?: string | undefined;
   /** How long a tool call took, in milliseconds; absent while it runs and for a call stored without its time. */
   ms?: number | undefined;
+  /** The chat that a hand-over between agents opened; absent while it has none, and for any other row. */
+  session_id?: string | undefined;
 }
 
 /** The `usage` of a turn's `result` (Spec 30 section 6.10.9): whatever the harness reports. The client shows it with
