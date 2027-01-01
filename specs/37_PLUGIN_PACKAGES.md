@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). CCR-37-24 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5505): the starter list, the plugins a home misses and the plugins that come with a program (section 16). CCR-37-25 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6703): the read of the manifest of a version for its page (section 12). CCR-37-26 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6702): the read of the times of the releases with the catalog (section 12). CCR-37-27 (FINAL-7403): `remove` names what uses the plugin and asks, the words of a cancel, a lost network said as one, and six plugins read at a time (sections 4, 6, 10 and 16.4). CCR-37-28 (FINAL-7603): the sixth kind `harness`, its starter group `chat`, and the bots, schedules, chats and the default that use one (sections 3, 3.1, 6, 13 and 16). CCR-37-29 (FINAL-7610): the seventh kind `execution-profile`, whose versions are stored side by side, and its three starter plugins (sections 3, 3.1, 4.1, 12 and 16.1). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12), withdrawn by CCR-37-17. CCR-37-17 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-02): the five plugin kinds in `list`, `pins.json` v2, the record folders and `vth plugins migrate` (section 3.1); every package is built from its source. CCR-37-18 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5101): a commit is on a branch or a tag of its repository, and the files of an install are read at the release commit the catalog names (sections 3.1, 4, 6, 10 and 12). CCR-37-23 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5102): `display_name`, and the tier by the recorded source (section 3). CCR-37-22 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5103): a plugin of any of the five kinds is installed, updated and rolled back from an address, whose releases are its tags, or from a local folder (sections 3, 4.1, 6, 10 and 12). CCR-37-24 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-5505): the starter list, the plugins a home misses and the plugins that come with a program (section 16). CCR-37-25 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6703): the read of the manifest of a version for its page (section 12). CCR-37-26 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, FINAL-6702): the read of the times of the releases with the catalog (section 12). CCR-37-27 (FINAL-7403): `remove` names what uses the plugin and asks, the words of a cancel, a lost network said as one, and six plugins read at a time (sections 4, 6, 10 and 16.4). CCR-37-28 (FINAL-7603): the sixth kind `harness`, its starter group `chat`, and the bots, schedules, chats and the default that use one (sections 3, 3.1, 6, 13 and 16). CCR-37-29 (FINAL-7610): the seventh kind `execution-profile`, whose versions are stored side by side, and its three starter plugins (sections 3, 3.1, 4.1, 12 and 16.1). CCR-37-30 (FINAL-7607): every chat harness is a plugin; `vth examples setup` offers the group `chat`, and an update names `vth doctor` (sections 16.1, 16.5 and 16.6). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and FINAL-02, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules, the releases of an address and the inspect), `vector_trading/services/plugin_address.py` (section 4.1), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -498,7 +498,7 @@ macOS). `list` runs everywhere.
 
 * **A set of plugins (CCR-37-24).** `install --starter [group]` and `install --missing` have the rights
   of `install`: a person's own terminal, and nothing else. They add no scope for a bot, the Father, the
-  phone or a paired computer. `vth examples setup` may install the plugins of its accounts, only when a
+  phone or a paired computer. `vth examples setup` may install the plugins of its accounts and the chat harnesses, only when a
   person typed it on their own terminal; from any other caller it asks nothing and installs nothing,
   with `--yes` too (section 16.5).
 
@@ -1254,8 +1254,11 @@ account and no strategy follows one because it is installed.
 `equitysi/antigravity`, and `kimnt93/devin`, `grok`, `oh-my-pi`, `opencode`, `pi` and `qwen-code`. It offers those
 **whose program is found on this computer**, and the three of `equitysi` when none is found. A program is
 looked for by its name in the folders of [Spec 29](29_CHAT_HARNESSES.md) section 4; none is started for this. The
-rows also say whose name a harness is (Spec 29 section 10.5), and while the core has the nine drivers itself,
-a missing plugin of the nine stops nothing.
+rows also say whose name a harness is (Spec 29 section 10.5), and their order is the order in which vth looks for
+the harness of a turn that names none (Spec 29 section 3.2). The core has no harness of its own (CCR-37-30), so
+without one of these a chat answers `No chat harness is installed. Run: vth plugins install --starter chat`, and a
+bot, a schedule or an old chat that names one of the nine fails with the message of section 16.2 until its
+plugin is installed.
 
 ### 16.2 The one message
 
@@ -1306,8 +1309,8 @@ commit, hosts, sends, credentials, error, restart_required}`. `status` is `ready
 
 ### 16.5 Where it is offered
 
-* `vth examples setup` names the plugins its accounts need and this machine lacks, asks and installs
-  them. After a no, after a failure and for a caller that is no person's terminal it goes on: the step of
+* `vth examples setup` names the plugins its accounts need and, since CCR-37-30, those of the group `chat`
+  (section 16.1), as far as this machine lacks them, asks **once** for all and installs them. After a no, after a failure and for a caller that is no person's terminal it goes on: the step of
   that account is `skipped` with the reason, and a setup with such a step is not complete.
 * `vth doctor` has the check `plugins`: the missing plugins, each with one place that uses it, and
   `vth plugins install --missing`. It is a warning, so the exit code does not change.
@@ -1316,14 +1319,22 @@ commit, hosts, sends, credentials, error, restart_required}`. `status` is `ready
   Plugins page has one button for a starter group, whose plugins open one after the other. Both use the
   review of [Spec 41](41_EXTENSION_INTERFACES.md) section 16: one yes for each plugin.
 
-An existing home keeps its accounts, credentials, caps, bots and schedules. An upgrade installs nothing.
+* `vth update install` ends, when it installed something, with the line `After the restart, vth doctor names the
+  plugins that this home misses.` (CCR-37-30).
+
+An existing home keeps its accounts, credentials, caps, bots, schedules and chats. An upgrade installs nothing.
+
+**The first run of a new home** is three commands: `vth plugins install --starter chat`, `vth examples setup` and
+`vth serve`. A home without the first one works, and its chat says what to run (section 16.1).
 
 ### 16.6 The plugins that come with a program
 
 The Docker image and the desktop app include plugins at fixed commits.
 
 * **The rows.** `scripts/bundled_plugins.json` is a list of `{id, version, commit}`: Python packages, a chat
-  harness too, and market profiles. The list may be empty; then no catalog is read.
+  harness too, and market profiles. The list may be empty; then no catalog is read. It has every plugin that an id of the
+  core moved to, the nine harnesses of the group `chat` included, because the desktop app cannot install a package.
+  No program of a harness is in the image or the app.
 * **The build.** `scripts/bundle_plugins.py OUT` runs on the build machine. Every row is looked up before
   the first is installed: a commit the catalog does not list for that version stops the build, and `OUT` is
   not written. A package is installed through section 6, with all its checks, and its files are copied; a

@@ -805,9 +805,9 @@ names: a text, a tool, a sentence, an exception, the conversation of its answer.
 stored message and the log are read, and none may show the key. A second test runs one turn with a real process, a
 real home and a stored key, and reads every file of that home.
 
-**HAR-R2** has a small table of names, with and without a row and a driver of the core, and draws which packages are
-installed, what each offers, whether its install is proved and whether its class is broken. The test works out by
-itself who may serve a name, and asks for the driver of every name.
+**HAR-R2** has a small table of names, with and without a row, and draws which packages are installed, what each
+offers and whether its class is broken. The test works out by itself who may serve a name, and asks for the
+driver of every name. The core has no driver since FINAL-7607, so its words on a proved install apply to no name.
 
 **HAR-R3** draws the provider of a chat, with a key or without, and the model of a turn: none, one of the provider, one
 of another whose name begins alike or has another capital letter, an empty id, an id with a variant, and one that the

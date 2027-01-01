@@ -964,7 +964,7 @@ Directories `0700`, files `0600`. Every write of a JSON file takes `bots_lock` a
 | `on` | string, may be absent | where a `command` schedule runs: `main`, or the node id (`n_` and 16 hex) of one worker (8.12); `agent`: `main`. Written only when it is a worker, and absent means `main`, so a file with no placed schedule stays readable by an older build; that build refuses a file with one (reason `file`) instead of running the command on the main |
 | `trigger` | object | 7.3 |
 | `enabled` | bool | `false` = paused |
-| `harness` | string or null | a key of `KNOWN_DRIVERS` or null (the bot's harness); null for `command` |
+| `harness` | string or null | an installed harness or one of the core's list ([Spec 29](29_CHAT_HARNESSES.md) section 2.1), or null (the bot's harness); null for `command` |
 | `model`, `reasoning` | string or null | Spec 31 2.3 rules for `harness.model` / `harness.reasoning`; null for `command` |
 | `misfire` | string | `run-once` (default) or `skip` |
 | `catchup_minutes` | int | 5 to 10 080 (7 days), default 360 |
@@ -1964,7 +1964,7 @@ Rules, in order:
    reason `prompt`). `P` is a path below the **target bot's** `files/`, confined with
    `paths.confine(root, bot_id, Area.FILES, P, for_write=False)`; at most 64 KiB, UTF-8 (reason
    `prompt`). The text is copied into the schedule (later changes of the file do not change it).
-3. Trigger and options (10.2); `--harness` a known driver (reason `harness`).
+3. Trigger and options (10.2); `--harness` an installed harness or one of the core's list (reason `harness`).
 4. **Bot-actor frequency gate**: when `VT_BOT_ID` is set and `fires_per_day > 24` and not
    `--dry-run`: `BOT_CONFIRM_REQUIRED` reason `frequency`, message
    `'bots schedules add' fires <n> times a day and needs the user's confirmation; ask the user to run: vth <quoted argv>`,
