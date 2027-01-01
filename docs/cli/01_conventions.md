@@ -226,7 +226,7 @@ would read `data` of a passing run.
 ## 8. NDJSON events
 
 `--ndjson` is supported by the long commands: `backtest`, `check`, `optimize`, `data download`,
-`data refresh` (and `paper start`, [06](06_misc_and_later.md)). It exists so a UI can show progress.
+`data refresh` (and `paper start`, [06](06_misc_and_later.md), and `exec run` by an execution profile, [13](13_exec.md)). It exists so a UI can show progress.
 
 ### 8.1 Event types
 
@@ -235,6 +235,7 @@ would read `data` of a passing run.
 | `start` | First line | `command` (`backtest`, `check`, `optimize`, `data download`, `data refresh`), `total` (number of units or `null`) |
 | `progress` | Repeatedly | `done`, `total`, `percent`; optional `stage`, `label`, `message`, `best` |
 | `notice` | A thing the user should know (same text as the stderr notice) | `message` |
+| `exec` | A change of `exec run` by an execution profile ([13_exec.md](13_exec.md) §12.7) | `change`, `at`, `parent_id`, `attempt` and the fields of that change |
 | `result` | Success, last line | `ok: true`, `schema`, `data` (the same payload `--json` prints) |
 | `cancelled` | After a cancel | `message` |
 | `error` | Failure, last line | `ok: false`, `schema: "vt.error.v1"`, `error` (the same payload `--json` prints) |

@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Built: the file, its versions, the plugin kind and `vth exec profiles` (FINAL-7610); the trading time, the hard rules, the step of an algorithm and its check (FINAL-7611). No order follows an execution profile yet: the choice for an account or a strategy, and the run by its rules, come with later packages, and no run calls the functions of sections 9 to 11 |
+| **Status** | Ready. Built: the file, its versions, the plugin kind and `vth exec profiles` (FINAL-7610); the trading time, the hard rules, the step of an algorithm and its check (FINAL-7611); the choice for an order and for an account, and the run of `vth exec run` (FINAL-7612). The choice of a strategy, a live session by an execution profile and the comparison of plan and result come with later packages |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/execution/profiles/` (`document.py`, `read.py`, `model.py`, `words.py`, `store.py`), `vector_trading/services/execution/` (`trading_clock.py`, `rules.py`, `step_check.py`, `algos/pace.py`), `vector_trading/extensions/execution_profile_file.py`, `vector_trading/services/plugin_exec_profiles.py`, `vector_trading/cli/commands/exec_profiles.py` |
-| **Decision** | [D-158 and D-159](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| **Code** | `vector_trading/services/execution/profiles/` (`document.py`, `read.py`, `model.py`, `words.py`, `store.py`), `vector_trading/services/execution/` (`trading_clock.py`, `rules.py`, `step_check.py`, `algos/pace.py`, `profile_choice.py`, `profile_run.py`, `profile_journal.py`, `profile_report.py`, and in `profiles/` `starting.py`, `start_checks.py`, `order_desk.py`, `own_orders.py`), `vector_trading/extensions/execution_profile_file.py`, `vector_trading/services/plugin_exec_profiles.py`, `vector_trading/cli/commands/exec_profiles.py`, `exec_orders.py` |
+| **Decision** | [D-158, D-159 and D-161](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | **Amends** | [Spec 30](30_MOBILE_REMOTE.md) sections 3.9, 4.1 and 4.2 and [Spec 31](31_BOT_MODE.md) sections 5.2 and 5.3: what a paired device and a bot may ask (section 7.1) |
-| **Related** | [35 Execution model](35_EXECUTION_MODEL.md), [37 Plugin packages](37_PLUGIN_PACKAGES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) sections 1.1, 15.6 and 17.3, [43 Logic proof](43_LOGIC_PROOF.md) sections 3.21, 3.22 and 5, [docs/cli/16](../docs/cli/16_exec_profiles.md), [docs/extending](../docs/extending/execution-profile.md) |
+| **Related** | [35 Execution model](35_EXECUTION_MODEL.md), [37 Plugin packages](37_PLUGIN_PACKAGES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) sections 1.1, 15.6 and 17.3, [43 Logic proof](43_LOGIC_PROOF.md) sections 3.21 to 3.23 and 5, [docs/cli/13](../docs/cli/13_exec.md), [docs/cli/16](../docs/cli/16_exec_profiles.md), [docs/extending](../docs/extending/execution-profile.md) |
 
 ---
 
@@ -24,7 +24,7 @@ The name is always written in full. Two other things have a similar name and are
 | **market profile** | the fees, lots and hours of a market ([Spec 07](07_MARKET_PROFILES.md)): `vth profiles`, `--profile` |
 | the field `profile` of `vt.exec.run.v1` | the shape of the slices of one run: `touch`, `uniform` or `volume` ([Spec 35](35_EXECUTION_MODEL.md)) |
 
-The option that names an execution profile is `--execution-profile`.
+The option that names an execution profile is `--execution-profile` (section 12).
 
 ## 2. The file
 
@@ -163,12 +163,13 @@ of a plugin (section 8) show the same two.
 | `vth exec profiles check <file>` | the same for a file; nothing is stored |
 | `vth exec profiles save <file>` | stores it as `local/<id>` |
 | `vth exec profiles remove <id>[@<version>]` | removes one version, or all of them |
+| `vth exec profiles use <account> [<id>[@<version>]\|none]` | picks the one that an account follows, or none; without a profile it shows the choice (`vt.exec.profiles.choice.v1`, section 12) |
 
 ### 7.1 Who may
 
-A person at the PC may use each of them. `save` and `remove` run only when they are typed on a
+A person at the PC may use each of them. `save`, `remove` and a pick with `use` run only when they are typed on a
 person's own terminal, as a change of a plugin does ([Spec 37](37_PLUGIN_PACKAGES.md) section 5). A bot and a paired
-device may use `list`, `show` and `check`. They, and every program, give `check` the text on standard input (`-`): only a
+device may use `list`, `show` and `check`, and read the choice of an account. They, and every program, give `check` the text on standard input (`-`): only a
 person's own command reads a path. A paired device sends at most 128,000 bytes of text.
 
 | Command | The scopes `mobile` and `operator` | A bot with `platform_access: "read"`, the Father |
@@ -176,7 +177,11 @@ person's own command reads a path. A paired device sends at most 128,000 bytes o
 | `exec profiles list` | no argument, no option | yes |
 | `exec profiles show` | one argument, `<id>[@<version>]` | yes |
 | `exec profiles check` | one argument, `-`, with the text in `stdin`; it is the third row that takes and needs a `stdin`, beside `bots soul set` and `bots schedules add` | yes |
+| `exec profiles use` | one argument, `<connector>:<account>`, which only reads; a second one is refused | yes, and a pick is refused |
 | `exec profiles save`, `exec profiles remove` | refused | refused |
+
+`--execution-profile` of `exec run` follows the scope of `exec run`: who may send an order there may name a stored profile,
+or none, for it.
 
 ### 7.2 The plugin kind
 
@@ -192,7 +197,7 @@ release, its hash is recorded, no code runs and no restart is needed.
 
 **What a removal says.** Both removals name the accounts and strategies that use the execution profile and ask before
 they go on. The next order of each is then refused, never worked in another way. `store.uses` is the one place that
-answers who uses it. Nothing can choose one before FINAL-7612, so it answers that nothing does.
+answers who uses it: the accounts of section 12. No strategy can choose one yet.
 
 **The starter plugins** `equitysi/futures-even`, `equitysi/thin-market` and `equitysi/crypto-around-the-clock` are in the
 group `execution` ([Spec 37](37_PLUGIN_PACKAGES.md) section 16.1).
@@ -289,7 +294,7 @@ for the order.
 **Own orders are taken back before the hours end, a pause or the latest end** (`Schedule.take_back_at`): one second
 before, and from that second on no order rests, also the rest of one that crossed. That second is enough for a caller
 that looks at least once a second. **A caller that looks less often must take its orders back earlier,** at the last
-look before that second.
+look before that second. A run looks at that second itself (section 13).
 
 ## 11. One step of an algorithm
 
@@ -334,7 +339,120 @@ curve hands over the weight of each slice; no algorithm of the core does yet.
   limit, and one that only crosses waits.
 * After a break or a time without data the order is the largest slice at most, not all that was missed.
 
-## 12. Acceptance checklist
+## 12. Which one an order follows
+
+**The narrowest choice counts** (EXP-R2): that of the order, else that of the strategy, else that of the account, else none.
+It counts whole, and two are never mixed. `none` is a choice too. The choice of a strategy is for the orders of that
+strategy, so never for `vth exec run`.
+
+* **For one order:** `vth exec run --execution-profile <id>[@<version>]|none`. Without a version it is the one of section 6.
+* **For an account:** `vth exec profiles use <connector>:<account> <id>[@<version>]|none`. It is one row of the table
+  `execution_profile_choices` of the store (migration `0009`): the id, the version, the SHA-256 of the file and the time. It
+  is not in the encrypted document of the account. A store without the table says that none was picked.
+* **The version and the hash are fixed at the choice.** An update of a plugin changes nothing. When the version was removed
+  and stored again with other content, the choice is `EXEC_PROFILE_INVALID` until a person picks again; with the same
+  content it is taken.
+* A profile that cannot be used, or whose algorithm is not here or follows none, is refused at the choice, and the earlier
+  one stays. A pick needs the account; to take a choice away does not, and a choice outlives its account.
+* **Reading a choice changes nothing:** it opens the store read only, makes no file and waits for no writer. It shows what
+  was picked and when, the problem with its code, and a higher version that is here.
+
+**A chosen one is never passed over.** Each of these refuses the order before anything is written or sent. No other
+profile takes its place, and no default stands in for a missing value.
+
+| Code | When |
+|---|---|
+| `EXEC_PROFILE_MISSING` | the profile or the version is not on this computer; the text names the plugin and the command |
+| `EXEC_PROFILE_INVALID` | the file is incomplete, contradicts itself or was changed, or its hash is not the one of the choice |
+| `EXEC_PROFILE_ALGO` | the algorithm is not installed, has another major version, follows none (contract revision 1, `market`, `limit`), or refuses its options |
+| `EXEC_RULE_TIME` | the hours are over for this trading day, or no trading time is left before the latest end |
+| `EXEC_RULE_SLICE` | the largest slice is below the smallest order of the venue |
+| `EXEC_RULE_VOLUME` | the profile has a volume share and no 1-minute bars of the symbol are kept here; the text gives the `vth data follow` command |
+| `EXEC_RULE_DATA` | the venue gives no quote for the symbol, or none that is new enough. Before the opening only a venue that gives none at all |
+
+All of them have exit code 1. While a profile is in force, `--algo`, `--window`, `--interval`, `--param`, `--touch`,
+`--lookback-days`, `--fallback` and `--max-quote-age-seconds` are `EXEC_PARAM`. A venue that takes no resting `LIMIT` order is
+`EXEC_PARAM` too.
+
+**What follows none.** `vth connectors submit`, the order ticket and the export act are single orders with the price that was
+typed. Their dry run says so, in the passing check `execution_profile`, when the account has one. **A live session and
+`vth live run` cannot follow one yet,** so they refuse such an account with `CONFIG_ERROR` before anything is sent, a dry run
+too, and name `vth exec profiles use <account> none`.
+
+## 13. The run
+
+`vth exec run` works the order until its end. Without a profile it is the run of [Spec 35](35_EXECUTION_MODEL.md), with
+the same plan, ids, requests and journal rows; its report has only the new key, null (EXP-R3).
+
+**One look** (`ProfileRun.look`) is one call. It reads the own orders and the fills, asks for the next step, does it and says
+when the next look is due. It never sleeps and takes the time from its caller, so several runs can be worked side by side. The
+next look is a tenth of the pace later, at least every 15 s and at most every 2 s. It is also due at each second that the rules name,
+whatever that distance is: one second before a break, a pause or the latest end, the opening, and the time of the last order. While
+a result is missing, and from the last order on, it is due after 2 s.
+
+**An order.** The algorithm proposes a step, which `check_step` and the hard rules of section 10 judge again for every
+single order. It goes out as a `LIMIT` order through `ConnectorService.submit`, with two limits of the profile in
+`CallerLimits`: what the largest slice leaves in value, and the age of the quote. The service takes the smaller cap and the shorter age
+(EXP-R12), and keeps the demo check, the caps, Halt and the one-time send. Right before the send journal line the time, a
+halt and a stop are read once more.
+
+**What may have reached the venue counts as sent until its result is read** (EXP-R10). Whether it may have says what the
+service wrote down before it sent, never the error. While a result is missing nothing new goes out. A result is:
+
+* the whole order is filled;
+* the connector looks the order up and finds a final state. One that cannot go by the client id is asked about an order
+  without an answer only after 90 s, because it could show an equal order of somebody else;
+* where the connector cannot look one up: the cancel was confirmed and the open orders no longer list it. That an order
+  without an answer is not listed says nothing. Only for an order of an earlier attempt that the venue had acknowledged
+  it is the result, once nothing was sent about it for 90 s.
+
+| What happens | What the run does |
+|---|---|
+| a hard rule allows nothing now | it waits; one journal row with the code when the reason changes |
+| a cap of the account refuses | it waits for the next slice; one row |
+| the venue rejects an order | it takes its open orders back and is `STOPPED` with the code of the venue |
+| a send or a cancel has no answer | it only reads until the answer is known, at most 90 s; then it is `STOPPED` and shows the quantity as unknown. An order that is known to be open is still taken back when its time is over |
+| Halt | it writes nothing any more, cancels included, and is `STOPPED` (EXP-R15) |
+| a person stops it, also by an interrupt or a terminate signal | it takes its open orders back with at most one cancel for each, waits for their results and is `STOPPED` (EXP-R15). When all is filled by then it is `DONE` |
+| the algorithm gives no legal step | as for a rejected order, with `EXEC_PLUGIN` |
+| the process dies | the same command with the same `--parent-id` first settles what is open, then goes on while trading time is left |
+
+**The end** is done here and not by the algorithm. In all three cases nothing of the run is left open at the venue.
+
+* `last-order`: at the latest end less `last_order_before` the open order is taken back and its result is read. Only then the last
+  order gets its size: the rest, inside every hard rule. It crosses. When a cap refuses it, it is tried again in the
+  next interval while there is time.
+* `cancel`: the open order is taken back, and a rest is `EXPIRED` with `EXEC_UNFILLED`.
+* `leave`: the same, and the rest is accepted: `DONE` with `rest_qty`, exit code 0.
+
+**A run keeps what it started with** (EXP-R16). The first row of the journal, `profile_plan`, is on the disk before the first
+order. It holds the order; the id, version, hash, values and text of the profile; the version of the algorithm; the time of
+the decision, the touch and its middle; where the choice came from; and `price_unit`, the `quote` of the instrument as the
+connector gives it. A rerun goes by that row, also when something newer was installed.
+
+* The same `--parent-id` with another profile, another order, or of a run without one is `EXEC_PARENT_CONFLICT`. So is a row
+  that cannot be read, and a second process on the same run.
+* Without `--parent-id` the command goes on with the newest run of the same order and profile that has not ended. The id of a
+  new one is derived from the order, the profile and the second of the decision.
+* A rerun whose profile is missing or was changed is refused and sends nothing. When only the algorithm is missing or has
+  another version, the run takes its open orders back and stops with `EXEC_PROFILE_ALGO`.
+
+The other rows are `profile_started`, `profile_order` (on the disk before the order is handed over), `profile_sent`,
+`profile_not_sent`, `profile_take_back`, `profile_taken_back`, `profile_filled`, `profile_settled`, `profile_waits` and the last one,
+`profile_done`, `profile_expired` or `profile_stopped`, with the filled, the left and the unknown quantity. They are in the
+journal of the account ([Spec 35](35_EXECUTION_MODEL.md) section 11). `--ndjson` prints the changes among them as events.
+
+**The report** is `vt.exec.run.v1` with the key `execution_profile`: the id, the version, the hash, `from` and the rules with
+their kind, the decision, the unit of a price, the latest end, `rest_qty` and `unknown_qty`. Each slice is one order as it
+went out.
+
+**A dry run** shows the slices of an even pace, the latest end, the rules, and in `errors` all that would refuse the order now. It
+waits for nothing, sends nothing and writes no row of a run. `orders_per_day` and `value_per_day` compare the plan with the daily caps
+for each UTC day, with what the guard has counted today (`CAP-R1`), at the price of the decision and in the currency of the
+caps. A day that does not fit is one sentence in the text and refuses nothing. An order that is sent again, and the last
+order, count too, so a run can need more than `planned`.
+
+## 14. Acceptance checklist
 
 - [x] The file of section 2 without `at_end` is refused with `timing.at_end` and what is allowed.
 - [x] Each field left out, written twice or beside an unknown one is refused at every depth.
@@ -351,3 +469,13 @@ curve hands over the weight of each slice; no algorithm of the core does yet.
 - [x] Each hard rule holds for every drawn order, fill, bar and quote (EXP-R4 to EXP-R9).
 - [x] An algorithm that raises, answers something else or asks for more is a refused step with a name.
 - [x] The five test packages of revision 2 get the verdict that each was made for.
+- [x] An order follows the narrowest choice; a chosen profile that is missing, changed or without its algorithm refuses it with 0
+      requests that write.
+- [x] A version that was removed and stored again with other content is refused for the choice of an account and for a rerun; with
+      the same content it is taken.
+- [x] The saved runs of before give the same bytes without a profile; the report has only the new key, null.
+- [x] Each row of the table of section 13 and each of the three ends, on the fake venue, with nothing left open at an end.
+- [x] A process that dies after each row and each call goes on with what it started with and never sends more than the order.
+- [x] A dry run of 10 slices with 4 orders sent today does not fit a cap of 12 and fits one of 14.
+- [x] A bot and a paired device read the choice of an account and cannot pick.
+- [x] A live session and `vth live run` refuse an account with an execution profile, with 0 requests that write.

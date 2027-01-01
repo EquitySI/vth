@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Amends D12 of [Spec 33](33_LIVE_CONNECTORS.md). A change needs a CCR (section 13). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/execution/` (`models.py`, `runtime.py`, `journal.py`, `discovery.py`, `plugins.py`, `testing.py`, `algos/`), `vector_trading/cli/commands/exec.py` |
+| **Code** | `vector_trading/services/execution/` (`models.py`, `runtime.py`, `journal.py`, `discovery.py`, `plugins.py`, `testing.py`, `algos/`), `vector_trading/cli/commands/exec.py`; for a run by an execution profile see [Spec 44](44_EXECUTION_PROFILES.md) |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D12, [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 (CCR-35-1), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (CCR-35-2) |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) sections 3 to 9, [Spec 06](06_CAUSALITY_AND_PARITY.md) section 5, [Spec 15](15_PAPER_TRADING.md) sections 4.3 and 7, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (bars), [CLI conventions](../docs/cli/01_conventions.md) section 5 |
 
@@ -25,7 +25,7 @@ These are the only terms this spec adds; every later section uses them and defin
 | **journal** | the append-only JSONL file of one account under `<home>/connectors/`; rows of kind `plan`, `run_started`, `slice_*`, `run_*`. |
 | **plan row** | the journal's `plan` row: the persisted slice list and its content hash; a rerun reuses it. |
 | **report** | the `vt.exec.run.v1` document one parent returns. |
-| **profile** (the field) | the shape of the slices of one run in the report and the plan row: `touch`, `uniform` or `volume`. It is not an **execution profile**, the file that says how an order is worked ([Spec 44](44_EXECUTION_PROFILES.md)). No run follows an execution profile yet. |
+| **profile** (the field) | the shape of the slices of one run in the report and the plan row: `touch`, `uniform` or `volume`. It is not an **execution profile**, the file that says how an order is worked ([Spec 44](44_EXECUTION_PROFILES.md)). A run by an execution profile always says `uniform`. |
 
 ## 2. Decision D14
 
@@ -143,7 +143,9 @@ class SteppingAlgo(ExecutionAlgo, Protocol):
 - `next_step` gives exactly one step for every view and never raises. `follow(view)` is the whole answer for an even
   pace; `StepView`, `OpenOrder`, `Place`, `TakeBack`, `Step` and `follow` are exported with the other models.
 - Without an execution profile an algorithm of revision 2 is planned and decided as one of revision 1: nothing calls
-  `next_step` yet, and the plan, the decisions, the journal and the report are the same.
+  `next_step`, and the plan, the decisions, the journal and the report are the same.
+- A run by an execution profile ([Spec 44](44_EXECUTION_PROFILES.md) section 13) calls `validate` and `next_step` only. The
+  runtime of section 5 and the state machine of section 6 are those of a run without one.
 
 ## 5. Runtime
 
@@ -462,6 +464,9 @@ The other rows — `run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `s
 plus their own fields (`index`, `client_order_id`, `qty`, `price`, `code`, `field`, `message`,
 `duplicate`, `filled_qty`, `unfilled_qty`, `reason`). The journal is internal; it is not a CLI schema.
 
+A run by an execution profile writes rows of its own into the same file, `profile_plan` first
+([Spec 44](44_EXECUTION_PROFILES.md) section 13). A run without one writes none of them and reads the file as before.
+
 **Corrupted rows.** A line that is not valid JSON, lacks `row`, lacks a required plan field, or
 carries a `content_hash` that is not 64 hex, and a `slice_priced` row that is no child of the plan,
 is `EXEC_PARENT_CONFLICT` with `details.reason: "plan_unreadable"`, `details.path` and
@@ -487,6 +492,7 @@ zero `service.submit` calls and the named error.
 | `totals` | object | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
 | `errors` | list | `code`, `message`, `details`, ordered |
 | `journal` | object | `path`, `plan_hash` |
+| `execution_profile` | object or null | null without an execution profile; else what the run followed ([Spec 44](44_EXECUTION_PROFILES.md) section 13) |
 
 `plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
 `would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. `duplicate` is also a child that
@@ -555,7 +561,13 @@ vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+             [--execution-profile <id>[@<version>]|none]
+             [--limit-price D] [--parent-id ID] [--dry-run|--live] [--json|--ndjson]
 ```
+
+The second form follows an execution profile ([Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13). `--algo` and `--window`
+are needed only without one, and are refused beside one.
 
 `--param KEY=VALUE` (repeatable) sets an option the algorithm declares in `options_schema`, such as an
 installed algorithm's own (section 12). The command checks every `--param` before it builds the
@@ -594,6 +606,8 @@ mapping; `docs/cli/01_conventions.md` section 5 gains no new exit code and no ne
 | `EXEC_PARENT_CONFLICT` | `ExecutionError` | 1 | `parent_id`, `reason` (`content_mismatch`, `plan_unreadable`), `path`, `line` |
 | `EXEC_PLUGIN` | `ExecutionPluginError` | 1 | `package`, `algo`, `reason` |
 | `EXEC_UNFILLED` | `ExecutionUnfilled` | 1 | the full `vt.exec.run.v1` report |
+| `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID`, `EXEC_PROFILE_ALGO` | `ExecutionError` | 1 | the execution profile that cannot be used ([Spec 44](44_EXECUTION_PROFILES.md) section 12) |
+| `EXEC_RULE_TIME`, `EXEC_RULE_SLICE`, `EXEC_RULE_VOLUME`, `EXEC_RULE_DATA` | `ExecutionError` | 1 | `execution_profile`, `rule`: the rule of it that refuses the order |
 
 All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 `services/execution/errors.py`. No API route is added by this spec; a later card wraps the same service
@@ -611,6 +625,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-6 | Sections 5, 8 and 9 (FINAL-7301). `vth exec run` works on a venue that takes `LIMIT` day orders only and has no list of its instruments and no market data: one instrument is read at a time, a reported gap of a sandbox is no touch, `DAY` stands in for a `GTC` or `IOC` that the venue lacks and is cancelled before the next slice, and a plan with a `MARKET` slice is refused before the plan row. `market` with a price runs as `limit` there. A venue with the time in force and `MARKET` gets what it got before. The plan row, the journal, the report and `EXEC_CONTRACT_REVISION` (1) are unchanged. | This spec, [Spec 33](33_LIVE_CONNECTORS.md) section 5.8, [Spec 43](43_LOGIC_PROOF.md) section 3.2.3, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.3 |
 | CCR-35-7 | Section 1 (FINAL-7610). The field `profile` of the plan row and the report is named beside the new **execution profile** of [Spec 44](44_EXECUTION_PROFILES.md), so that nobody takes one for the other. Words only: no order, no plan and no report changes. | [Spec 44](44_EXECUTION_PROFILES.md) section 1 |
 | CCR-35-8 | Sections 4 and 12 (FINAL-7611). **Contract revision 2** of an algorithm: the pure method `next_step(view)` for a run by an execution profile, beside the methods of revision 1. The core takes 1 and 2; `EXEC_CONTRACT_REVISION` stays 1 and `EXEC_MAX_CONTRACT_REVISION` is new. No run calls `next_step` yet, and every algorithm of before loads, plans, decides and reports as it did. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 3, [Spec 43](43_LOGIC_PROOF.md) sections 3.22 and 5, [Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11 |
+| CCR-35-9 | Sections 1, 4, 11 and 13 (FINAL-7612). `vth exec run` follows an execution profile: the option `--execution-profile`, the choice of an account, the run of [Spec 44](44_EXECUTION_PROFILES.md) section 13 with rows of its own in the journal, and the new key `execution_profile` of `vt.exec.run.v1`, null without one. The codes `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_ALGO` and `EXEC_RULE_*` are new. Without an execution profile the plan, the ids, the requests, the journal and the report are the same but for that key. No contract revision changes. | This spec, [Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13, [Spec 43](43_LOGIC_PROOF.md) section 3.23, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 12 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
@@ -628,6 +643,7 @@ is a data statement, not a connector limitation.
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
 | `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. Revision 2 loads with `next_step` and is refused without it, 3 is refused, and one of revision 2 runs without a profile as one of revision 1. |
 | `tests/python/test_trading_clock.py`, `tests/python/test_exec_pace.py` | [Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11: the trading time at every edge, the hard rules, the step, its check and the even pace. |
+| `tests/python/test_exec_profile_choice.py`, `tests/python/test_exec_profile_run.py`, `tests/cli/test_exec_run_profile.py` | [Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13: which profile counts and what refuses the order; every row of the run, its three ends, a crash at each step and the dry run; the same from the command line, once by the real clock. |
 | `tests/python/test_exec_discovery.py` | Each package is judged alone: a broken one of any kind stops only the names it claims, two packages with one name are refused in both orders, and the names of the core belong to the core and to the official packages; a touch price needs `needs_touch`; a copy of each built-in passes `check_algo`. |
 | `tests/cli/test_exec.py` | `market` and `limit` open and close a position with no plugin and while other packages are broken. A moved name without its plugin stops with no order. `--touch`, `--lookback-days` and `--fallback` reach an installed algorithm that declares the option. A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |

@@ -19,7 +19,14 @@ vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+
+vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+             [--execution-profile <id>[@<version>]|none]
+             [--limit-price D] [--parent-id ID] [--dry-run|--live] [--json|--ndjson]
 ```
+
+The second form follows an **execution profile** ([16_exec_profiles.md](16_exec_profiles.md)), which decides the
+algorithm and the times itself: section 12. Sections 1 to 11 are about a run without one.
 
 **`--dry-run` is the default.** `--live` is the only switch that sends, and it passes straight through
 to `ConnectorService.submit`: the service guard is the only guard and there is no second cap check in
@@ -33,8 +40,8 @@ the command.
 | `--symbol` | required | The instrument, exactly as the connector lists it. |
 | `--side` | required | `buy` or `sell` (case-insensitive). |
 | `--qty` | required | The parent quantity as a decimal; it must be a multiple of the instrument's `step_size`. Never rounded silently. |
-| `--algo` | required | `market` or `limit`, which are built in, or an algorithm an installed package adds (§11), such as `twap`, `vwap` and `best-bid-ask` (§1.2). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
-| `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
+| `--algo` | required without an execution profile | `market` or `limit`, which are built in, or an algorithm an installed package adds (§11), such as `twap`, `vwap` and `best-bid-ask` (§1.2). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
+| `--window` | required without an execution profile | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
 | `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Ignored by `market` and `limit`; required by `twap`, `vwap` and `best-bid-ask`. |
 | `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` takes one only on a venue without MARKET orders, and runs there as `limit` (§1.3). |
 | `--parent-id` | derived | `[a-z0-9-]{1,32}`. Absent, it is `x-<sha256(canonical parent)[:12]>`, so the same command repeats the same id. |
@@ -42,6 +49,7 @@ the command.
 | `--touch` | `join` | For `best-bid-ask` of the plugin `equitysi/best-bid-ask`: `join` (passive side, GTC) or `take` (aggressive side, IOC). The same as `--param touch=`. |
 | `--lookback-days` | `5` | For `vwap` of the plugin `equitysi/vwap`: prior sessions in the volume profile, 3 to 20; 1 and 2 only with `--fallback twap`. The same as `--param lookback_days=`. |
 | `--fallback` | none | For `vwap` of the plugin `equitysi/vwap`: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. The same as `--param fallback=`. |
+| `--execution-profile` | the one of the account | The execution profile this order follows, or `none` (§12). |
 | `--param` | none | `KEY=VALUE`, repeatable: an option the algorithm declares in its `options_schema` (§1.1), such as an installed algorithm's own. |
 | `--dry-run` / `--live` | dry run | The mode. A dry run never advances the clock, never sleeps and never writes a venue order. |
 | `--json` | text | One `{"ok", "schema", "data"}` envelope (01 §4). |
@@ -176,6 +184,7 @@ types are in [07_json_schemas.md](07_json_schemas.md) §4.45.
 | `totals` | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
 | `errors` | `code`, `message`, `details`, `exit_code`, and `slice` when the error names one; ordered by slice then occurrence |
 | `journal` | `path` (absolute) and `plan_hash` (SHA-256 of the canonical plan) |
+| `execution_profile` | `null`, or what the run followed (§12.6) |
 
 `plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
 `would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. Prices, quantities and weights
@@ -387,7 +396,7 @@ checks each one before anything is planned:
 - `name` matches `[a-z0-9-]+` and is not a built-in name. Only `equitysi.twap`, `equitysi.vwap` and
   `equitysi.best-bid-ask` may declare the name that they are called after;
 - `version` is a non-empty string and `contract_revision` is `1` or `2`; an algorithm of revision 2 also
-  has `next_step`, which no run calls yet;
+  has `next_step`, which a run by an execution profile calls (§12);
 - `options_schema` maps `[a-z0-9_]+` keys to `int`, `decimal`, `str` or `enum`, and `validate`,
   `plan` and `decide` are callable;
 - `needs_touch`, when it is there, is `True` or `False`. An algorithm that plans a touch price must declare
@@ -431,3 +440,125 @@ algorithm declares reaches it through `--param KEY=VALUE` (§1.1).
 the command: a dynamic import with a computed name, `getattr`, `exec` or a C extension gets past it,
 and so does any module the algorithm imports from outside its own package. Install only packages
 you have reviewed.
+
+## 12. A run by an execution profile
+
+Sources: [Spec 44](../../specs/44_EXECUTION_PROFILES.md) sections 12 and 13.
+
+```bash
+vth exec run --account binance-demo:main --symbol BTCUSDT --side buy --qty 0.5 \
+             --execution-profile local/careful@1.0.0            # a dry run: the schedule and what refuses it
+vth exec run --account binance-demo:main --symbol BTCUSDT --side buy --qty 0.5 \
+             --execution-profile local/careful@1.0.0 --live     # works the order to its end
+```
+
+### 12.1 Which one counts
+
+The profile of the order (`--execution-profile`) counts, else the one a person picked for the account with
+`vth exec profiles use` ([16_exec_profiles.md](16_exec_profiles.md) section 5), else none. `--execution-profile none` is a
+choice too: the order then follows none, whatever the account follows. Two profiles are never mixed.
+
+**A chosen profile is never passed over.** One that is missing or was changed refuses the order, and no other one takes its
+place. While one is in force, `--algo`, `--window`, `--interval`, `--param`, `--touch`, `--lookback-days`, `--fallback` and
+`--max-quote-age-seconds` are `EXEC_PARAM`: leave them out, or give `--execution-profile none`.
+
+### 12.2 What refuses the order
+
+All of it is checked before anything is written or sent. Exit code `1`.
+
+| Code | When |
+|---|---|
+| `EXEC_PROFILE_MISSING` | the profile or the version is not on this computer; the text names the command that gets it |
+| `EXEC_PROFILE_INVALID` | the file is incomplete, contradicts itself or was changed, or is not the one that was picked |
+| `EXEC_PROFILE_ALGO` | the algorithm is not installed, has another major version, follows no execution profile (as `market` and `limit`), or refuses its options |
+| `EXEC_RULE_TIME` | the hours are over for this trading day, or no trading time is left |
+| `EXEC_RULE_SLICE` | the largest slice is below the smallest order of the venue |
+| `EXEC_RULE_VOLUME` | the profile limits the share of the volume, and no 1-minute bars of the symbol are kept here; the text has the `vth data follow` command |
+| `EXEC_RULE_DATA` | the venue gives no quote of the symbol, or none that is new enough |
+
+The venue must take `LIMIT` orders that rest; one that takes none is `EXEC_PARAM`.
+
+### 12.3 While it runs
+
+The command stays until the run is over. It looks at the quote, its own orders and the new fills every tenth of the pace, at
+least every 15 s and at most every 2 s, and at each second that the rules name. Every order is a `LIMIT` order, is
+checked against every hard rule once more and goes through `ConnectorService.submit`: the demo check, the caps and Halt are
+as for every order, and the profile can only make them tighter.
+
+| What happens | What the run does |
+|---|---|
+| a hard rule allows nothing now, such as in a break | it waits |
+| a cap of the account refuses | it waits for the next slice |
+| the venue rejects an order | it takes its open orders back and is `STOPPED` with the code of the venue |
+| a send or a cancel has no answer | it only reads until the answer is known, at most 90 s; then it is `STOPPED` and `unknown_qty` says how much may still fill |
+| `vth connectors halt` | it writes nothing any more, no cancel either, and is `STOPPED`. Its open order stays at the venue |
+| Ctrl-C, or a terminate signal | it takes its open orders back, waits for their results and is `STOPPED`, exit code `4` |
+| the process dies | see 12.5 |
+
+### 12.4 The three ends
+
+`timing.at_end` of the profile says what happens to a rest. In all three no order of the run is left open at the venue.
+
+| `at_end` | The end |
+|---|---|
+| `last-order` | `last_order_before` the latest end the open order is taken back, its result is read, and one order that crosses goes out for the rest, inside every hard rule. What is still left is `EXPIRED` |
+| `cancel` | the open order is taken back; a rest is `EXPIRED` with `EXEC_UNFILLED`, exit code `1` |
+| `leave` | the same, and the rest is accepted: `DONE` with `rest_qty`, exit code `0` |
+
+### 12.5 After a crash
+
+Give the same command again with the same `--parent-id`. It first settles what the run had open, then goes on while trading
+time is left. Without `--parent-id` the command goes on with the newest run of the same order and profile that has not
+ended; the id is in the report.
+
+**A run keeps what it started with.** The profile with its version and its content, the version of the algorithm, the time
+and the price of the decision come from the first journal row, also when a newer version was installed since.
+
+* `EXEC_PARENT_CONFLICT`: the `--parent-id` belongs to another order, another profile or a run without one, or another
+  process works that run now. Nothing is sent.
+* The profile was removed or changed: refused with its code of 12.2, and nothing is sent. Look at the open orders with
+  `vth connectors orders <account>`.
+* The algorithm is gone or has another version: the run takes its open orders back and is `STOPPED`.
+
+### 12.6 The report and the dry run
+
+`execution_profile` of the report has the `id`, the `version`, the `sha256`, `from` (`order`, `strategy` or `account`; no
+strategy can choose one yet), the `rules` with their kind, the time of the decision, the unit of a price, the latest end and the
+time of the last order, `rest_qty` and `unknown_qty`. Each of `slices` is one order as it went out. The fields are in
+[07_json_schemas.md](07_json_schemas.md) §4.45.
+
+**A dry run** waits for nothing, sends nothing and writes no row in the execution journal. Its `slices` are an even pace from
+now on when every slice fills at once; an algorithm may shape them in another way. `errors` has everything that would refuse
+the order now: the rules of 12.2 and, as `EXEC_WOULD_REFUSE`, each check of the service on the first order. It exits `0`, except
+when the profile, its algorithm or the order itself cannot be used at all.
+
+It also compares the plan with the daily caps of the account, for each UTC day:
+
+* `orders_per_day`: `planned` (one order for each slice), `sent` (counted so far), `cap` and `fits`; `null` without
+  `max_orders_per_day`.
+* `value_per_day`: the same for the value at the price of the decision, against `max_notional_per_day`, in the currency of the caps.
+
+```text
+On 2026-07-01 (UTC) the plan is 10 orders, 4 were sent, and the account allows 12 orders per day. The run waits at the cap and can end with a rest.
+```
+
+That refuses nothing. An order that is taken back and sent again, and the last order, count too, so a run can need more than
+`planned`.
+
+### 12.7 Progress
+
+With `--ndjson` the command prints one row for each change and the report as the last row:
+
+```json
+{"event": "exec", "change": "sent", "at": "2026-07-01T09:00:00Z", "parent_id": "x-5d0c7f21a9be", "attempt": 1, "client_order_id": "x-5d0c7f21a9be-0000", "...": "..."}
+```
+
+`change` is `started`, `sent`, `not_sent`, `filled`, `taken_back`, `settled`, `waits` (with the `code` and the `rule`), `done`,
+`expired` or `stopped`.
+
+### 12.8 What follows none
+
+`vth connectors submit`, the order ticket and an order of an agent stay single orders with the price that was typed. When the
+account follows an execution profile, their dry run says so in the check `execution_profile`. A live session and
+`vth live run` cannot follow one yet: they refuse such an account with `CONFIG_ERROR`. To limit every order of an account,
+set its caps.

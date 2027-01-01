@@ -248,6 +248,7 @@ failing check named in `details.guard` (or `details.field`):
 | `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). They count every send of the day at its own value, not each id once: an id an older release sent twice (a rejected id resent) counts twice. See Spec 33 section 5.6. |
 | `venue_rules` | The connector's own check says that it would send this order. Listed only for a connector that has such a check, for an account that is signed in and an id that was not used. The check reads and sends nothing, so a refused order is not sent: it uses no daily cap and its id stays free (Spec 33 section 5.6). |
 | `order_id` | Dry run only: the id was used before. `would_submit` is false, and the check says what `--live` would answer: the first acknowledgement (then `duplicate: true`), `ORDER_DUPLICATE` or `ORDER_UNKNOWN`. |
+| `execution_profile` | Dry run only, and only when the account follows an execution profile ([13_exec.md](13_exec.md) section 12): a single order keeps the price that was typed and does not follow it. Always `ok` |
 | `send_journal` | The account's send journal reads and writes cleanly; listed only when it fails, and then nothing is sent (Spec 33 section 5.6). |
 | `order_audit` | For an id the send journal does not hold: every line of the order audit is a complete row, or a person has checked it. Listed only when it fails, and then this call sends nothing (Spec 33 section 5.6). |
 

@@ -104,7 +104,8 @@ vth
 │       ├── show <id>[@<version>]   Every rule of one, hard or aim                M6   -> 16
 │       ├── check <file>            The same for a file; stores nothing           M6   -> 16
 │       ├── save <file>             Store your own (terminal)                     M6   -> 16
-│       └── remove <id>[@<version>] Remove one version, or all (terminal)         M6   -> 16
+│       ├── remove <id>[@<version>] Remove one version, or all (terminal)         M6   -> 16
+│       └── use <account> [<id>|none] What an account follows; a pick (terminal) M6   -> 16
 └── plugins
     ├── list                        Plugin packages, their source and status      M6   -> 14
     ├── install <name>              From an https git URL or a folder (terminal)  M6   -> 14
