@@ -33,6 +33,7 @@ from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.scheduler import Scheduler
+from vector_trading.services.chat import ChatStore
 from vector_trading.services.settings import load_settings
 
 __all__ = ["site"]
@@ -80,6 +81,9 @@ class OldHome:
         self.programs = root / "programs"
         self.programs.mkdir()
         _unpack(self.path)
+        # The columns that this vth adds to the home's chats when it first opens them (the test
+        # after this class shows that nothing else changes); after that, reading writes nothing.
+        ChatStore(self.path / "chat" / "chat.sqlite3")
         for name in NAMES:
             said = {"type": "result", "session_id": f"conv-{name}", "result": ANSWER}
             program = self.programs / name
@@ -136,6 +140,37 @@ class OldHome:
         path = load_settings({"VT_HOME": str(self.path)}).db_path
         items: list[dict[str, Any]] = AlertStore(path, lambda: datetime.now(UTC)).list()["items"]
         return items
+
+
+def _tables(path: Path) -> dict[str, list[dict[str, object]]]:
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return {
+            "sessions": [
+                dict(row) for row in conn.execute("SELECT * FROM sessions ORDER BY rowid")
+            ],
+            "messages": [
+                dict(row) for row in conn.execute("SELECT * FROM messages ORDER BY rowid")
+            ],
+        }
+
+
+def test_the_first_open_of_the_old_chats_adds_empty_columns_and_changes_no_row(
+    tmp_path: Path,
+) -> None:
+    _unpack(tmp_path)
+    path = tmp_path / "chat" / "chat.sqlite3"
+    before = _tables(path)
+
+    ChatStore(path)
+
+    after = _tables(path)
+    added = set(after["messages"][0]) - set(before["messages"][0])
+    assert added == {"from_bot", "from_session", "from_turn"}
+    assert after["sessions"] == before["sessions"]
+    assert all(row[name] is None for row in after["messages"] for name in added)
+    kept = [{k: v for k, v in row.items() if k not in added} for row in after["messages"]]
+    assert kept == before["messages"]
 
 
 @pytest.fixture

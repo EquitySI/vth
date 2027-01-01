@@ -605,11 +605,16 @@ def add(app: typer.Typer) -> None:
                     reason="session",
                 )
         from vector_trading.services.chat.attachments import session_attachments
+        from vector_trading.services.chat.handover import senders
         from vector_trading.services.chat.items import session_items
 
         messages = store.get_messages(session_id)
         files = session_attachments(env.settings.home, store.db_path, session_id)
-        msg_rows = [{**m.to_dict(), "attachments": files.get(m.id)} for m in messages]
+        sent = senders(store.db_path, session_id)
+        msg_rows = [
+            {**m.to_dict(), "attachments": files.get(m.id), "from_agent": sent.get(m.id)}
+            for m in messages
+        ]
 
         header = render.record(
             [
@@ -634,7 +639,7 @@ def add(app: typer.Typer) -> None:
             {
                 "session": session.to_dict(),
                 "messages": msg_rows,
-                "items": session_items(store.db_path, session_id),
+                "items": session_items(store.db_path, session_id, home=env.settings.home),
             },
             "\n".join(body_parts).strip(),
         )
@@ -1030,6 +1035,8 @@ def add(app: typer.Typer) -> None:
             sent_prompt = f"{sent_prompt}\n\n{attachment_note(attached)}"
         sent_files = [f.to_dict() for f in attached]
         shown = {"attachments": sent_files} if attached else {}
+        from vector_trading.services.chat import handover
+
         by_agent = bool(os.environ.get("VT_BOT_ID"))
 
         # Last, so a turn that ends before this leaves no empty session (Spec 32 section 8.7).
@@ -1052,6 +1059,7 @@ def add(app: typer.Typer) -> None:
                 context=page.to_record() if page is not None else None,
                 files=sent_files,
                 by_agent=by_agent,
+                sender=handover.sent_from(store.db_path, os.environ, datetime.now(UTC)),
             )
         except BaseException:
             if opened:
@@ -1068,7 +1076,8 @@ def add(app: typer.Typer) -> None:
         started = time.monotonic()
         from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
 
-        transcript = Transcript(home, lambda: datetime.now(UTC))
+        chats = functools.partial(handover.questions_of, store.db_path, sess.id, asked.id)
+        transcript = Transcript(home, lambda: datetime.now(UTC), opened=chats)
         # What a chat needs is cleared when the person writes in it, not when an agent does.
         with TurnWork(
             functools.partial(store.change_work, sess.id),

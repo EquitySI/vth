@@ -39,6 +39,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE home = 1;",
     "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_session) "
+    "WHERE from_session IS NOT NULL;",
 )
 _SEARCH = """
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
@@ -54,6 +56,7 @@ _NAMES = frozenset(
         "idx_sessions_bot",
         "idx_sessions_home",
         "idx_messages_session",
+        "idx_messages_from",
         "messages_fts",
     }
 )
@@ -77,6 +80,10 @@ _COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("thread_usage", "TEXT"),
         ("files_json", "TEXT"),
         ("by_agent", "INTEGER"),
+        # Who sent a question an agent sent: the agent, its chat and the turn there.
+        ("from_bot", "TEXT"),
+        ("from_session", "TEXT"),
+        ("from_turn", "TEXT"),
     ),
 }
 
