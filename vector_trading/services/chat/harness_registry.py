@@ -2,13 +2,11 @@
 
 An installed package offers a harness with an entry point in ``vector_trading.harnesses`` whose
 name is the harness name, so who offers what is known without an import, and a turn imports the
-plugin of its own harness and no other.
+plugin of its own harness and no other. The core has no harness of its own.
 
-A name in the list of the core (``plugin_starter.json``) belongs to the package of its row. While
-the core still has a driver of the name, that package must also be proved to be the one it says it
-is (``install_proof``); then it takes the name over. A name without a row that the core has is the
-core's alone, and any other name is served by the one package that offers it: when two do, neither
-serves it. A package that is refused is a ``Problem`` with its reason; it breaks nothing else.
+A name in the list of the core (``plugin_starter.json``) belongs to the package of its row. Any
+other name is served by the one package that offers it: when two do, neither serves it. A package
+that is refused is a ``Problem`` with its reason; it breaks nothing else.
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ import logging
 import sqlite3
 import sys
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from importlib import metadata
@@ -42,8 +40,8 @@ __all__ = [
     "entry_points",
     "forget",
     "installed_names",
-    "instruction_files",
     "is_choosable",
+    "listed_names",
     "missing",
     "offers",
     "plugin_of",
@@ -85,8 +83,6 @@ class Problem:
 _LOCK = threading.RLock()
 #: What was read of each offer: its class, or why there is none. A module is imported once.
 _READ: dict[tuple[str, str, str, str], type[ChatHarness] | str] = {}
-#: The classes whose install was proved. A change of the package needs a new start of vth.
-_PROVED: set[type] = set()
 _FOUND: tuple[object, list[Any]] | None = None
 _WARNED: set[Problem] = set()
 
@@ -97,7 +93,6 @@ def forget() -> None:
     with _LOCK:
         _FOUND = None
         _READ.clear()
-        _PROVED.clear()
         _WARNED.clear()
 
 
@@ -148,10 +143,11 @@ def _row_of(name: str) -> tuple[str, str] | None:
     return None if row is None else (row.plugin, distribution_of(row.plugin.replace("/", ".")))
 
 
-def _core() -> Mapping[str, Any]:
-    from vector_trading.services.chat import harnesses  # it imports this module
+def listed_names() -> tuple[str, ...]:
+    """The harnesses in the list of the core, in its order, installed or not."""
+    from vector_trading.services import plugin_starter
 
-    return harnesses.KNOWN_DRIVERS
+    return tuple(name for row in plugin_starter.rows() if row.kind == KIND for name in row.provides)
 
 
 def decide(offered: Iterable[Offer]) -> tuple[dict[str, Offer], list[Problem]]:
@@ -168,8 +164,6 @@ def decide(offered: Iterable[Offer]) -> tuple[dict[str, Offer], list[Problem]]:
             why = "the name is not 1 to 64 lower-case letters, digits and '-'"
         elif row is not None:
             why = f"the name belongs to the plugin {row[0]}"
-        elif name in _core():
-            why = "the core itself serves this name"
         allowed = [o for o in here if row is not None and _key(o.package) == _key(row[1])]
         if not why:
             allowed = here
@@ -184,17 +178,12 @@ def decide(offered: Iterable[Offer]) -> tuple[dict[str, Offer], list[Problem]]:
 
 def _loaded(offer: Offer) -> type[ChatHarness] | str:
     """The class of an offer, checked; or why it does not run. Its source is read first."""
-    from vector_trading.connectors import install_proof
-
     entry = offer.entry
-    dist = entry.dist
-    key = (offer.name, offer.package, str(entry.value), str(getattr(dist, "version", "")))
+    version = str(getattr(entry.dist, "version", ""))
+    key = (offer.name, offer.package, str(entry.value), version)
     with _LOCK:
         if key not in _READ:
             _READ[key] = read_class(offer)
-            held = _READ[key]
-            if isinstance(held, type):
-                install_proof.record_origin(held, dist)
         return _READ[key]
 
 
@@ -217,19 +206,6 @@ def read_class(offer: Offer) -> type[ChatHarness] | str:
     return cls  # type: ignore[no-any-return]
 
 
-def _served(offer: Offer) -> type[ChatHarness] | str:
-    from vector_trading.connectors import install_proof
-
-    cls = _loaded(offer)
-    if isinstance(cls, str) or offer.name not in _core() or cls in _PROVED:
-        return cls
-    why = install_proof.problem(cls, offer.package)
-    if why is not None:
-        return f"{why}, so the core goes on to serve the name"
-    _PROVED.add(cls)
-    return cls
-
-
 def _warn(problem: Problem) -> None:
     with _LOCK:
         if problem in _WARNED:
@@ -239,11 +215,11 @@ def _warn(problem: Problem) -> None:
 
 
 def serving(name: str) -> type[ChatHarness] | None:
-    """The class of the plugin that serves ``name``, or ``None``: the core does, or nobody."""
+    """The class of the plugin that serves ``name``, or ``None`` when nobody does."""
     offer = decide(o for o in offers() if o.name == name)[0].get(name)
     if offer is None:
         return None
-    cls = _served(offer)
+    cls = _loaded(offer)
     if isinstance(cls, str):
         _warn(Problem(offer.package, name, cls))
         return None
@@ -254,40 +230,28 @@ def problems() -> tuple[Problem, ...]:
     """Every offer that serves nothing, with its reason. This imports every plugin."""
     may, refused = decide(offers())
     for name, offer in may.items():
-        cls = _served(offer)
+        cls = _loaded(offer)
         if isinstance(cls, str):
             refused.append(Problem(offer.package, name, cls))
     return tuple(sorted(refused, key=lambda p: (p.name, p.package)))
 
 
 def installed_names() -> tuple[str, ...]:
-    """The names an installed package may serve. Nothing is imported."""
-    return tuple(sorted(decide(offers())[0]))
+    """The names an installed package may serve: in the order of the list of the core, then the
+    others by name. Nothing is imported."""
+    may = decide(offers())[0]
+    return tuple(dict.fromkeys((*(n for n in listed_names() if n in may), *sorted(may))))
 
 
 def choosable() -> tuple[str, ...]:
-    """The names a new bot or schedule may have: the core's, the installed ones, and those in the
-    core's list of plugins, installed or not."""
-    from vector_trading.services import plugin_starter
-
-    listed = (name for row in plugin_starter.rows() if row.kind == KIND for name in row.provides)
-    return tuple(sorted({*_core(), *installed_names(), *listed}))
+    """The names a new bot or schedule may have: the installed ones, and those in the core's list
+    of plugins, installed or not."""
+    return tuple(sorted({*installed_names(), *listed_names()}))
 
 
 def is_choosable(name: str) -> bool:
     """Whether ``name`` is one of ``choosable``."""
-    return name in _core() or name in choosable()
-
-
-def instruction_files() -> tuple[str, ...]:
-    """The files a harness here reads in place of ``AGENTS.md``. Every plugin is imported, and one
-    that does not run is left out: its file belongs to nobody then and is not touched."""
-    found = {driver.instruction_file for driver in _core().values()}
-    for name in installed_names():
-        cls = serving(name)
-        if cls is not None:
-            found.add(cls.instruction_file)
-    return tuple(sorted(found - {"AGENTS.md"}))
+    return name in choosable()
 
 
 def plugin_of(name: str) -> str | None:
@@ -316,7 +280,7 @@ def missing(name: str) -> str:
         return f"The harness '{name}' is in the package '{here[0].package}', but {reason}."
     if row is not None:
         return str(plugin_starter.sentence(KIND, name))
-    known = ", ".join(sorted({*_core(), *installed_names()}))
+    known = ", ".join(sorted(installed_names())) or "none"
     return (
         f"No harness '{name}' is installed. Look for its plugin with: "
         f"vth plugins catalog --kind harness. Installed: {known}."
@@ -327,7 +291,7 @@ def problems_of(name: str) -> tuple[Problem, ...]:
     """``problems`` of one name; only its own plugin is imported."""
     may, refused = decide(o for o in offers() if o.name == name)
     offer = may.get(name)
-    cls = _served(offer) if offer is not None else None
+    cls = _loaded(offer) if offer is not None else None
     if offer is not None and isinstance(cls, str):
         refused.append(Problem(offer.package, name, cls))
     return tuple(refused)

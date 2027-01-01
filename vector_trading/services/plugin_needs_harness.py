@@ -54,7 +54,7 @@ def using(
 
 
 def here() -> frozenset[str]:
-    """The harnesses the core or an installed package serves, by name."""
-    from vector_trading.services.chat import harness_registry, harnesses
+    """The harnesses an installed package serves, by name. The core has none."""
+    from vector_trading.services.chat import harness_registry
 
-    return frozenset({*harnesses.KNOWN_DRIVERS, *harness_registry.installed_names()})
+    return frozenset(harness_registry.installed_names())

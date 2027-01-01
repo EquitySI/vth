@@ -2,7 +2,7 @@
 the state on this computer, the models and efforts, the colour token and the default effort.
 
 Nothing here starts a harness program. The models are the driver's own list when its CLI has no
-model listing (claude: a fixed list; qwen: its settings file) and otherwise the list
+model listing (a fixed list, or that of its settings file) and otherwise the list
 ``vth chat models NAME`` last cached (``models_source`` says which, ``none`` until that ran). The
 efforts are the reasoning levels of those models. ``needs-login`` is known only from the last turn:
 vth never runs a sign-in or status command, so a harness reads ``ready`` until a turn fails for its
@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "STATES",
-    "STATIC_MODELS",
     "check_effort",
     "meta",
     "missing_rows",
@@ -38,19 +37,14 @@ __all__ = [
 
 #: The states of a provider: ready, installed but not signed in, or not found on this computer.
 STATES = ("ready", "needs-login", "not-installed")
-#: The harnesses whose models the driver knows without starting a program: claude's list is fixed,
-#: qwen's comes from its settings file.
-STATIC_MODELS = frozenset({"claude", "qwen"})
-#: The sentences of a failed turn that mean the harness is not signed in (``turn_message``).
-SIGN_IN_SENTENCES = frozenset({"Devin is not logged in. Run 'devin auth login' to authenticate."})
 
 
 def state_of(
-    status: str, last_turn: dict[str, Any] | None, signs: frozenset[str] = SIGN_IN_SENTENCES
+    status: str, last_turn: dict[str, Any] | None, signs: frozenset[str] = frozenset()
 ) -> str:
     """The provider state of a harness row's ``status`` and last turn; ``signs`` are the sentences
     of a turn that failed because nobody is signed in."""
-    if status in ("not_detected", "planned", "no_plugin"):
+    if status in ("not_detected", "no_plugin"):
         return "not-installed"
     if last_turn and not last_turn["ok"] and last_turn.get("message") in signs:
         return "needs-login"
@@ -70,7 +64,7 @@ def _models(
 ) -> tuple[list[ModelInfo], str]:
     if path is None:
         return [], "none"
-    if getattr(driver, "static_models", driver.name in STATIC_MODELS):
+    if driver.static_models:
         return list(driver.list_models(path, cache_dir=cache_dir).items), "static"
     key = driver.models_cache_key(path, version)
     entry, _stale = load_cached(get_model_cache_path(cache_dir), key, ttl=float("inf"))
@@ -103,7 +97,7 @@ def meta(
 ) -> dict[str, Any]:
     """The fields a harness row gains (see the module text)."""
     cls = harness_registry.serving(driver.name)
-    signs = SIGN_IN_SENTENCES if cls is None else frozenset(cls.sign_in_sentences)
+    signs = frozenset(cls.sign_in_sentences) if cls is not None else frozenset[str]()
     state = state_of(status, last_turn, signs)
     models, source = _models(driver, path, version, cache_dir)
     efforts = list(dict.fromkeys(level for m in models for level in m.reasoning_levels))
@@ -123,11 +117,12 @@ def meta(
 
 
 def _colour(name: str) -> str:
-    """The colour token of a harness the app has a colour for, else the colour its plugin says."""
-    from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
-
+    """The colour token of a harness in the list of the core, which the app has a colour for, else
+    the colour its plugin says."""
     cls = harness_registry.serving(name)
-    return f"harness.{name}" if cls is None or name in KNOWN_DRIVERS else cls.colour
+    if cls is None or name in harness_registry.listed_names():
+        return f"harness.{name}"
+    return cls.colour
 
 
 def _missing_meta(name: str, h_cfg: Any) -> dict[str, Any]:

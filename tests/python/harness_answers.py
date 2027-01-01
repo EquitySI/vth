@@ -20,10 +20,9 @@ Every line is made up. Three things are written as a name in braces, because the
 run to the next: ``{home}`` and ``{files}`` are scratch folders and ``{key}`` is the provider's
 key. A measured time (``duration_seconds``) is left out.
 
-``answer`` plays one turn against a driver in a scratch home, with a program that prints the saved
-lines, and returns the second half; ``listed`` does so for one list. ``python
-tests/python/harness_answers.py`` writes the second half of the turns and lists that have none; it
-never changes one that is there.
+The second halves were recorded from the drivers that the core once had, so they say what a plugin
+must go on to do. ``answer`` plays one turn against a harness in a scratch home, with a program
+that prints the saved lines, and returns the second half; ``listed`` does so for one list.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -228,25 +226,3 @@ def listed(driver: Any, case: dict[str, Any], scratch: Path) -> tuple[dict[str, 
     }
     named: dict[str, Any] = _named(outcome, {str(home): "{home}"})
     return named, found.note or ""
-
-
-def main() -> int:
-    from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
-
-    for name in names():
-        document = saved(name)
-        for turn in document["turns"]:
-            if "events" not in turn:
-                with tempfile.TemporaryDirectory(prefix="vth-answers-") as scratch:
-                    turn.update(answer(KNOWN_DRIVERS[name], turn, Path(scratch)))
-        for case in document.get("lists", []):
-            if "items" not in case:
-                with tempfile.TemporaryDirectory(prefix="vth-answers-") as scratch:
-                    case.update(listed(KNOWN_DRIVERS[name], case, Path(scratch))[0])
-        text = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
-        (ANSWERS / f"{name}.json").write_text(text, encoding="utf-8")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

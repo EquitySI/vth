@@ -20,7 +20,7 @@ import contextlib
 import logging
 import os
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,7 +59,8 @@ TAIL_MARKER: Final = (
     "<!-- vt-bot: everything below this line is generated before every turn; "
     "edit the text above, SOUL.md and MEMORY.md -->"
 )
-#: The first line of a generated ``CLAUDE.md`` or ``QWEN.md``: a full copy of ``AGENTS.md`` follows.
+#: The first line of a generated file of one harness, such as ``NAME.md``: a full copy of
+#: ``AGENTS.md`` follows.
 MARKER: Final = (
     "<!-- vt-bot: generated copy of AGENTS.md; edit AGENTS.md, SOUL.md and MEMORY.md, "
     "not this file -->"
@@ -80,20 +81,10 @@ GENERATED_AGENTS_V1: Final = "AGENTS.generated.md"
 MAX_AGENT_BYTES: Final = 64 * 1024
 
 _BOM: Final = "﻿"
+#: The files of a bot directory that are never a copy.
+_BOT_FILES: Final = frozenset({AGENTS_FILE, LEGACY_AGENT_FILE, SOUL_FILE, MEMORY_INDEX_FILE})
 _STEP_ORDER: Final = ("agent", "soul", "memory", "skills", "copies")
 
-
-class _CopyFiles:
-    """The instruction files that are copies of ``AGENTS.md``: those the harnesses here declare. A
-    file of a harness whose plugin is not installed is not among them, so it is left as it is."""
-
-    def __iter__(self) -> Iterator[str]:
-        from vector_trading.services.chat.harness_registry import instruction_files
-
-        return iter(instruction_files())
-
-
-_COPY_FILES: Final = _CopyFiles()
 
 Direction = Literal["migrate", "rollback"]
 
@@ -141,7 +132,7 @@ def _first_line(data: bytes) -> str:
 
 
 def is_generated_copy(data: bytes) -> bool:
-    """Whether a ``CLAUDE.md`` or ``QWEN.md`` is ours: its first line is a current or old marker."""
+    """Whether the file of one harness is ours: its first line is a current or old marker."""
     return _first_line(data) in (MARKER, *LEGACY_MARKERS)
 
 
@@ -356,9 +347,30 @@ def _step_skills(ctx: _Context) -> _Outcome:
     return _Outcome(Step("skills", "conflict" if left else "done", detail), moved)
 
 
+def copy_files(bdir: Path) -> tuple[str, ...]:
+    """The files of a bot directory that may be a generated copy of ``AGENTS.md``: those that begin
+    with one of our markers, whether the plugin of their harness is installed or not. A link counts
+    by what it points to. One that cannot be read is among them, for the caller to report."""
+    found = []
+    with os.scandir(bdir) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".md") or entry.name in _BOT_FILES:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                with open(entry.path, "rb") as handle:
+                    ours = is_generated_copy(handle.readline(4096))
+            except OSError:
+                ours = True
+            if ours:
+                found.append(entry.name)
+    return tuple(sorted(found))
+
+
 def _step_copies(ctx: _Context) -> _Outcome:
     stale: list[str] = []
-    for name in _COPY_FILES:
+    for name in copy_files(ctx.bdir):
         path = ctx.bdir / name
         info = lstat_or_none(path)
         if info is None or is_link_or_junction(path) or not stat.S_ISREG(info.st_mode):

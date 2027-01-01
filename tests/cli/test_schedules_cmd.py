@@ -20,6 +20,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.paths import (
@@ -29,6 +30,9 @@ from vector_trading.services.bots.paths import (
     schedule_file,
     scheduler_file,
 )
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

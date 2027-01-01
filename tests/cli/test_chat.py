@@ -17,7 +17,8 @@ import pytest
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person, seed_harness, stand_in_harnesses
-from tests.python.test_chat_items import BEARER, CLAUDE_STREAM, CODEX_STREAM, SECRET
+from tests.python.fake_harness_plugin import made_harnesses
+from tests.python.test_chat_items import BEARER, MADE_STREAM, SECRET
 from tests.python.test_exec_plugins_namespace import Site
 from tests.python.test_harness_registry import demo_package, site
 from tests.python.test_harness_run import FAMILY, gone, until
@@ -25,51 +26,27 @@ from vector_trading.services import plugin_starter
 from vector_trading.services.chat import ChatStore, get_db_path, harness_registry
 from vector_trading.services.chat.records import need_confirm
 
-__all__ = ["site"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
+__all__ = ["made_harnesses", "site"]
 
 
 def _make_fake_agy(directory: Path) -> Path:
-    """Create a mock agy script that prints expected JSON/stream-json outputs."""
-    fake_bin = directory / ("fake_agy.bat" if sys.platform == "win32" else "fake_agy.sh")
-    if sys.platform == "win32":
-        script_body = """@echo off
-if "%1"=="--version" (
-    echo 1.2.3
-    exit /b 0
-)
-if "%1"=="models" (
-    echo gemini-3.8-flash-high     Gemini 3.8 Flash (High)
-    echo gemini-3.8-flash-low      Gemini 3.8 Flash (Low)
-    exit /b 0
-)
-if "%1"=="-p" (
-    echo {"event":"init","conversation_id":"c-456","init":{"model":"gemini-3.8-flash-low"}}
-    echo {"event":"step_update","step_update":{"conversation_id":"c-456","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}
-    echo {"event":"step_update","step_update":{"conversation_id":"c-456","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"world","usage":{"total_tokens":20}}}
-    echo {"event":"result","result":{"conversation_id":"c-456","status":"SUCCESS","response":"hello world","usage":{"total_tokens":20}}}
-    exit /b 0
-)
-exit /b 0
-"""
-    else:
-        script_body = """#!/usr/bin/env bash
-if [ "$1" = "--version" ]; then
-    echo "1.2.3"
-    exit 0
-fi
-if [ "$1" = "models" ]; then
+    """A program that lists two models and answers one turn."""
+    fake_bin = directory / "fake_agy.sh"
+    script_body = """#!/bin/sh
+case "$1" in
+  --version)
+    echo "1.2.3" ;;
+  models)
     echo "gemini-3.8-flash-high     Gemini 3.8 Flash (High)"
-    echo "gemini-3.8-flash-low      Gemini 3.8 Flash (Low)"
-    exit 0
-fi
-if [ "$1" = "-p" ]; then
-    echo '{"event":"init","conversation_id":"c-456","init":{"model":"gemini-3.8-flash-low"}}'
-    echo '{"event":"step_update","step_update":{"conversation_id":"c-456","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}'
-    echo '{"event":"step_update","step_update":{"conversation_id":"c-456","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"world","usage":{"total_tokens":20}}}'
-    echo '{"event":"result","result":{"conversation_id":"c-456","status":"SUCCESS","response":"hello world","usage":{"total_tokens":20}}}'
-    exit 0
-fi
-exit 0
+    echo "gemini-3.8-flash-low      Gemini 3.8 Flash (Low)" ;;
+  -p)
+    echo '{"type":"system","session_id":"c-456"}'
+    echo '{"type":"text","text":"hello "}'
+    echo '{"type":"text","text":"world"}'
+    echo '{"type":"result","result":"hello world","usage":{"total_tokens":20}}' ;;
+esac
 """
     fake_bin.write_text(script_body, encoding="utf-8")
     fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
@@ -379,14 +356,14 @@ case "$mode" in
     cat "$here/rest.jsonl"
     exit 0 ;;
   paced)
-    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first "}}}'
+    echo '{"type":"text","text":"first "}'
     n=0
     while [ ! -e "$here/go" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n+1)); done ;;
   binary)
     printf '\\377\\376 STDERR-TEXT\\n'
     exit 1 ;;
   output)
-    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"MODEL-OUTPUT-42"}}}'
+    echo '{"type":"text","text":"MODEL-OUTPUT-42"}'
     exit 1 ;;
   result)
     echo '{"type":"result","is_error":true,"result":"MODEL-OUTPUT-sorry"}'
@@ -399,11 +376,11 @@ case "$mode" in
     exit 1 ;;
   devin)
     msg=$(cat "$here/devin_message")
-    echo "{\\"type\\":\\"error\\",\\"error\\":{\\"message\\":\\"$msg $last\\"}}"
+    echo "{\\"type\\":\\"error\\",\\"kind\\":\\"said\\",\\"message\\":\\"$msg $2\\"}"
     exit 0 ;;
 esac
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}}'
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"world"}}}'
+echo '{"type":"text","text":"hello "}'
+echo '{"type":"text","text":"world"}'
 echo '{"type":"result","is_error":false,"result":"hello world","session_id":"c-1"}'
 exit 0
 """
@@ -554,11 +531,31 @@ def test_a_reader_that_closes_the_ndjson_pipe_records_nothing(
 
 
 @posix_only
-def test_a_driver_error_that_is_not_a_vth_error_records_internal(
+def test_bytes_that_are_no_text_on_the_error_output_end_the_turn_as_any_failure(
     pbt: Callable[..., Out], home: Path
 ) -> None:
     fake = _fake_cli(home, "claude", "binary")
     seed_harness(home, "claude", fake)
+
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
+
+    turn = _last_turns(pbt)["claude"]
+    told = (False, "CONFIG_ERROR", "Harness 'claude' exited with code 1")
+    assert (turn["ok"], turn["code"], turn["message"]) == told
+    assert not [leak for leak in LEAKS if leak in _status_text(home)]
+
+
+@posix_only
+def test_an_error_that_is_not_a_vth_error_records_internal(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services.chat.harness_driver import PluginDriver
+
+    def breaks(self: PluginDriver, binary_path: str, request: Any) -> Any:
+        raise RuntimeError(f"MODEL-OUTPUT {PROMPT}")
+
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+    monkeypatch.setattr(PluginDriver, "send", breaks)
 
     assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
 
@@ -695,19 +692,11 @@ def _chat_files(home: Path) -> bytes:
 
 
 @posix_only
-@pytest.mark.parametrize(
-    ("name", "stream", "kinds"),
-    [
-        ("claude", CLAUDE_STREAM, ["reasoning", "tool", "agent"]),
-        ("codex", CODEX_STREAM, ["reasoning", "tool", "tool", "tool", "notice", "agent"]),
-    ],
-)
-def test_a_turn_streams_and_stores_its_items_redacted(
-    pbt: Callable[..., Out], home: Path, name: str, stream: list[dict[str, Any]], kinds: list[str]
-) -> None:
-    seed_harness(home, name, _recorded(home, name, stream))
+def test_a_turn_streams_and_stores_its_items_redacted(pbt: Callable[..., Out], home: Path) -> None:
+    kinds = ["reasoning", "tool", "agent", "notice"]
+    seed_harness(home, "claude", _recorded(home, "claude", MADE_STREAM))
 
-    sent = pbt("chat", "send", "--harness", name, "--new", "--ndjson", "new", "hi")
+    sent = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", "hi")
 
     assert sent.code == 0, sent.stderr
     events = sent.lines()
@@ -735,21 +724,12 @@ def test_a_turn_streams_and_stores_its_items_redacted(
 
 @posix_only
 def test_a_stopped_turn_keeps_its_items_and_says_stopped_by_you(
-    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+    pbt: Callable[..., Out], home: Path
 ) -> None:
-    from vector_trading.errors import CancelledError
-    from vector_trading.services.chat.drivers.claude import ClaudeDriver
-    from vector_trading.services.chat.items import claude_events
+    # Thinking, then a shell call and its end, then the Stop.
+    stopped = [*MADE_STREAM[:4], {"type": "error", "kind": "stopped"}]
+    seed_harness(home, "claude", _recorded(home, "claude", stopped))
 
-    seed_harness(home, "claude", _fake_cli(home, "claude"))
-
-    def stopped(self: ClaudeDriver, binary_path: str, request: Any) -> Any:
-        agents: set[str] = set()
-        for frame in CLAUDE_STREAM[:5]:  # thinking, then a shell call and its output
-            yield from claude_events(frame, agents)
-        raise CancelledError("Chat send was cancelled")
-
-    monkeypatch.setattr(ClaudeDriver, "send", stopped)
     sent = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", "hi")
 
     events = sent.lines()
@@ -777,9 +757,9 @@ def _until(read: Callable[[], Any], seconds: float = 20.0) -> Any:
 @posix_only
 def test_a_running_turn_shows_its_finished_tool_call(pbt: Callable[..., Out], home: Path) -> None:
     """Another window reads the rows of a turn while it runs, each once, and again at its end."""
-    fake = _recorded(home, "claude", CLAUDE_STREAM[:5])  # thinking, then a shell call and its end
+    fake = _recorded(home, "claude", MADE_STREAM[:4])  # thinking, then a shell call and its end
     (fake.parent / "rest.jsonl").write_text(
-        "".join(json.dumps(frame) + "\n" for frame in CLAUDE_STREAM[5:]), encoding="utf-8"
+        "".join(json.dumps(frame) + "\n" for frame in MADE_STREAM[4:]), encoding="utf-8"
     )
     (fake.parent / "mode").write_text("held", encoding="utf-8")
     seed_harness(home, "claude", fake)
@@ -810,7 +790,8 @@ def test_a_running_turn_shows_its_finished_tool_call(pbt: Callable[..., Out], ho
     shown = pbt("chat", "sessions", "show", session, "--json").json()["data"]
     assert running[0]["message_id"] == shown["messages"][0]["id"]
     assert tool() == running
-    assert [row["kind"] for row in shown["items"]] == ["reasoning", "tool", "agent"]
+    kinds = [row["kind"] for row in shown["items"]]
+    assert kinds == ["reasoning", "tool", "agent", "notice"]
 
 
 def test_a_session_without_items_shows_an_empty_list(pbt: Callable[..., Out], home: Path) -> None:

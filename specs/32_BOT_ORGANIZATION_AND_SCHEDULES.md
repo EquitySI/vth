@@ -728,8 +728,8 @@ Always first: show the user the exact command and wait for the user's yes in thi
 - Read a bot: `vth bots show <bot> --json`, `vth bots agent show <bot> --json`, `vth bots memory show <bot> --json`, `vth bots skills list <bot> --json`, `vth bots files list <bot> --json`.
 - Instructions of a bot: write the text to a file, then `vth bots agent set <bot> - < file.md`.
 - Skills, memory, files: `vth bots skills set <bot> <skill> - < SKILL.md`, `vth bots memory append <bot> -- "<note>"`, `vth bots files write <bot> <path> - < file`.
-- Settings: `vth bots edit <bot> --harness claude --model <model>`; `vth bots disable <bot>`, `vth bots enable <bot>`.
-- A new bot in the department: `vth bots create <id> --department {department} --name "<Name>" --harness claude`.
+- Settings: `vth bots edit <bot> --harness <harness> --model <model>`; `vth bots disable <bot>`, `vth bots enable <bot>`.
+- A new bot in the department: `vth bots create <id> --department {department} --name "<Name>" --harness <harness>`.
 - Order: `vth bots move <bot> --department {department} --position <n>`; take a bot out: `vth bots move <bot> --unassigned`.
 - Delete: only the user can; `vth bots delete <bot>` shows the command to give the user.
 - Hand a task: `vth chat send --bot <bot> --new -- new "<task>"`; its chats: `vth chat sessions list --bot <bot> --json`.
@@ -750,7 +750,7 @@ description: Create, change, move and delete bots, departments, heads and schedu
 # Manage bots
 Always first: show the user the exact command and wait for the user's yes in this chat.
 - List: `vth bots list --json`, `vth departments list --json`, `vth bots schedules list --json`.
-- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness claude`.
+- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness <harness>`.
 - Instructions: write the text to a file, then `vth bots agent set <id> - < file.md`.
 - Move: `vth bots move <id> --department <dept>`; out of a department: `vth bots move <id> --unassigned`.
 - Disable or delete: `vth bots disable <id>`, `vth bots delete <id>` (kept in bots/.trash).

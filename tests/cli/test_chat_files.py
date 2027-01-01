@@ -2,7 +2,7 @@
 
 A file a person attaches is copied from standard input into its session's folder: at most ten
 files of 10 MiB each, of a type its bytes prove, under a plain name that stays inside the folder.
-``chat send --file`` hands those files to the harness; only ``claude`` and ``codex`` take them.
+``chat send --file`` hands those files to a harness that declares it takes them, and to no other.
 Pictures an agent writes to the session's pictures folder are served as ``img:<id>`` in base64, up
 to 2 MiB each. No file's content reaches a log, an error, the stored message or its items.
 """
@@ -26,10 +26,14 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.services.chat import ChatStore, get_config_path, get_db_path
 from vector_trading.services.chat import files as chat_files
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 MIB = 1024 * 1024
 MARKER = "CONTENT-MARKER-7f3a9c"
@@ -405,34 +409,28 @@ def test_pictures_of_an_unknown_session_are_refused(home: Path) -> None:
 
 
 def _fake_harness(home: Path, name: str) -> Path:
-    """A fake ``claude`` or ``codex`` that records its argv and the attached files it can read."""
+    """A program that records its argv and reads ``notes.txt`` of a folder that it is given."""
     from vector_trading.services.chat import update_harness_config
 
     log = home / f"{name}.jsonl"
-    reply = (
-        {"type": "result", "result": "done", "session_id": "conv-1"}
-        if name == "claude"
-        else {"type": "turn.completed"}
-    )
     script = home / f"fake-{name}"
     script.write_text(
         f"#!{sys.executable}\n"
-        "import json, sys\n"
+        "import json, os, sys\n"
         "if sys.argv[1:2] == ['--version']:\n"
         "    print('1.0.0')\n"
         "    sys.exit(0)\n"
-        "if sys.argv[1:2] in (['models'], ['debug']):\n"
+        "if sys.argv[1:2] == ['models']:\n"
         "    sys.exit(1)\n"
         f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        # claude reads notes.txt with its Read tool, as the real one does with the path it is given
         "if '--add-dir' in sys.argv:\n"
         "    path = sys.argv[sys.argv.index('--add-dir') + 1] + '/notes.txt'\n"
-        "    use = {'type': 'tool_use', 'id': 't1', 'name': 'Read', 'input': {'file_path': path}}\n"
-        "    print(json.dumps({'type': 'assistant', 'message': {'content': [use]}}))\n"
-        "    done = {'type': 'tool_result', 'tool_use_id': 't1', 'content': open(path).read()}\n"
-        "    print(json.dumps({'type': 'user', 'message': {'content': [done]}}))\n"
-        f"print({json.dumps(json.dumps(reply))})\n",
+        "    call = {'type': 'tool', 'key': 't1', 'name': 'Read', 'input': path}\n"
+        "    print(json.dumps(call))\n"
+        "    if os.path.exists(path):\n"
+        "        print(json.dumps({**call, 'state': 'done', 'output': open(path).read()}))\n"
+        "print(json.dumps({'type': 'result', 'result': 'done', 'session_id': 'conv-1'}))\n",
         encoding="utf-8",
     )
     script.chmod(0o700)
@@ -441,7 +439,7 @@ def _fake_harness(home: Path, name: str) -> Path:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-def test_send_hands_the_attached_files_to_claude(
+def test_send_hands_the_attached_files_to_the_harness(
     home: Path, session: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     log = _fake_harness(home, "claude")
@@ -474,7 +472,7 @@ def test_send_hands_the_attached_files_to_claude(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-def test_send_gives_codex_the_pictures_as_images(home: Path) -> None:
+def test_every_harness_that_takes_files_gets_them(home: Path) -> None:
     session = ChatStore(get_db_path(home)).create_session(harness="codex", model="gpt-5").id
     log = _fake_harness(home, "codex")
     assert _add(home, session, "chart.png", _png()).code == 0
@@ -484,9 +482,8 @@ def test_send_gives_codex_the_pictures_as_images(home: Path) -> None:
     assert out.code == 0, out.stdout
     argv = json.loads(log.read_text().splitlines()[-1])
     folder = _attached(home, session).resolve()
-    assert f"--image={folder / 'chart.png'}" in argv
-    assert not any(word.startswith("--image") and "report.pdf" in word for word in argv)
-    assert str(folder / "report.pdf") in argv[-1]
+    assert argv[argv.index("--add-dir") + 1] == str(folder)
+    assert str(folder / "report.pdf") in argv[1]
 
 
 def _shown(home: Path, session: str) -> list[Any]:

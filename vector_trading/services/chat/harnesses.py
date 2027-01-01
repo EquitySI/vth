@@ -22,23 +22,10 @@ from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.chat import harness_registry
-from vector_trading.services.chat.drivers import (
-    AntigravityDriver,
-    ClaudeDriver,
-    CodexDriver,
-    DevinDriver,
-    Driver,
-    GrokDriver,
-    OmpDriver,
-    OpencodeDriver,
-    PiDriver,
-    PlannedDriver,
-    QwenDriver,
-)
+from vector_trading.services.chat.drivers import Driver
 from vector_trading.services.chat.harness_contract import is_harness_name
 from vector_trading.services.chat.harness_driver import PluginDriver
 from vector_trading.services.chat.harness_home import (
-    HOME_VARIABLES,
     driver_at_home,
     harness_environment,
     harness_home,
@@ -48,8 +35,6 @@ from vector_trading.services.chat.harness_home import (
 from vector_trading.services.chat.provider import CustomProvider
 
 __all__ = [
-    "HOME_VARIABLES",
-    "LOGIN_HINTS",
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
@@ -75,19 +60,6 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-KNOWN_DRIVERS: dict[str, Driver] = {
-    "agy": AntigravityDriver(),
-    "claude": ClaudeDriver(),
-    "codex": CodexDriver(),
-    "devin": DevinDriver(),
-    "grok": GrokDriver(),
-    "omp": OmpDriver(),
-    "opencode": OpencodeDriver(),
-    "pi": PiDriver(),
-    "qwen": QwenDriver(),
-}
-
-
 #: One driver for each plugin class, so ``cancel`` finds the send of another thread.
 _PLUGIN_DRIVERS: dict[type, PluginDriver] = {}
 
@@ -112,13 +84,6 @@ def get_status_path(home: Path) -> Path:
     return get_chat_dir(home) / STATUS_FILE
 
 
-#: The command a person runs on the PC to sign a harness in. Shown only; vth never runs it.
-LOGIN_HINTS: dict[str, str] = {
-    "codex": "codex login",
-    "grok": "grok login --device-code",
-    "devin": "devin auth login",
-}
-
 STATUS_FILE = "harness_status.json"
 _STATUS_MAX_BYTES = 1024 * 1024
 _MESSAGE_MAX = 200
@@ -127,12 +92,11 @@ _AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _CODE = re.compile(r"[A-Z][A-Z_]{0,39}")
 _NUMBER = r"-?[0-9]{1,6}"
 _SECONDS = r"[0-9]{1,6}(?:\.[0-9]{1,3})?"
-_DEVIN_LOGIN = "Devin is not logged in. Run 'devin auth login' to authenticate."
 
 
 def _served(harness: str) -> bool:
-    """Whether the core or an installed plugin serves the name."""
-    return harness in KNOWN_DRIVERS or harness_registry.serving(harness) is not None
+    """Whether an installed plugin serves the name."""
+    return harness_registry.serving(harness) is not None
 
 
 def _sentences(harness: str) -> list[tuple[str, str]]:
@@ -154,10 +118,6 @@ def _sentences(harness: str) -> list[tuple[str, str]]:
         (rf"Harness {quoted} failed", "Harness '{h}' failed"),
         (rf"Harness {quoted} error", "Harness '{h}' error"),
     ]
-    if harness == "devin":
-        found.append(
-            (rf"Devin CLI exited with code (?P<n>{_NUMBER})", "Devin CLI exited with code {n}")
-        )
     cls = harness_registry.serving(harness)
     for sentence in cls.sentences if cls is not None else ():
         pattern = re.escape(sentence).replace(re.escape("{code}"), f"(?P<n>{_NUMBER})")
@@ -173,8 +133,6 @@ def turn_message(harness: str, error_text: str, binary_path: str | None = None) 
     """
     if not _served(harness):
         return None
-    if harness == "devin" and error_text == _DEVIN_LOGIN:
-        return _DEVIN_LOGIN
     if binary_path and error_text.startswith(f"Failed to start harness '{binary_path}': "):
         return f"Failed to start harness '{harness}'"
     for pattern, template in _sentences(harness):
@@ -203,8 +161,6 @@ def _is_vth_message(harness: str, message: str) -> bool:
     if len(message) > _MESSAGE_MAX or not _served(harness):
         return False
     if message == f"Failed to start harness '{harness}'":
-        return True
-    if harness == "devin" and message == _DEVIN_LOGIN:
         return True
     return any(re.fullmatch(pattern, message) for pattern, _ in _sentences(harness))
 
@@ -351,7 +307,7 @@ class HarnessInfo:
 
     name: str
     display_name: str
-    status: str  # ready | not_detected | disabled | planned | no_plugin
+    status: str  # ready | not_detected | disabled | no_plugin
     detected: bool
     path: str | None
     version: str | None
@@ -454,27 +410,22 @@ def detect_harness(driver: Driver, h_cfg: HarnessConfig | None) -> tuple[str | N
 
 
 def get_driver(name: str) -> Driver:
-    """The driver of a harness: its plugin's, else the core's. A name that nothing here serves is
+    """The driver of the plugin that serves a harness. A name that nothing here serves is
     ``CONFIG_ERROR`` with the plugin that has it: no other harness takes its place."""
     cls = harness_registry.serving(name)
-    if cls is not None:
-        return _PLUGIN_DRIVERS.setdefault(cls, PluginDriver(cls))
-    driver = KNOWN_DRIVERS.get(name)
-    if driver is None:
+    if cls is None:
         raise ConfigError(harness_registry.missing(name))
-    return driver
+    return _PLUGIN_DRIVERS.setdefault(cls, PluginDriver(cls))
 
 
 def login_hint(name: str) -> str | None:
-    """The command that signs a harness in, as its plugin says it, else as the core does."""
+    """The command that signs a harness in, as its plugin says it."""
     cls = harness_registry.serving(name)
-    return cls.login_hint if cls is not None else LOGIN_HINTS.get(name)
+    return cls.login_hint if cls is not None else None
 
 
-def _status(driver: Driver, detected: bool, enabled: bool) -> str:
-    """``planned``, ``not_detected``, ``disabled`` or ``ready``."""
-    if isinstance(driver, PlannedDriver):
-        return "planned"
+def _status(detected: bool, enabled: bool) -> str:
+    """``not_detected``, ``disabled`` or ``ready``."""
     if not detected:
         return "not_detected"
     return "ready" if enabled else "disabled"
@@ -483,7 +434,8 @@ def _status(driver: Driver, detected: bool, enabled: bool) -> str:
 def list_harnesses(
     config: ChatConfig, turns: dict[str, dict[str, Any]] | None = None, home: Path | None = None
 ) -> list[HarnessInfo]:
-    """List all known harnesses with detection and configuration status.
+    """The installed harnesses, in the order of ``installed_names``, each with what was found of it
+    and its settings; then those that this home names and nothing here serves.
 
     ``turns`` (from ``load_turns``) fills each row's ``last_turn``; without it every one is null.
     ``home`` adds the fields of ``harness_meta`` (models from its cache).
@@ -492,7 +444,7 @@ def list_harnesses(
 
     turns = turns or {}
     result: list[HarnessInfo] = []
-    for name in dict.fromkeys((*KNOWN_DRIVERS, *harness_registry.installed_names())):
+    for name in harness_registry.installed_names():
         try:
             driver = get_driver(name)
         except ConfigError:
@@ -516,7 +468,7 @@ def _info(
         default_model = driver.default_model_for(path, ask=False)
     else:
         default_model = getattr(driver, "default_model", "")
-    status = _status(driver, detected, enabled)
+    status = _status(detected, enabled)
     return HarnessInfo(
         name=name,
         display_name=driver.display_name,

@@ -1,9 +1,9 @@
-"""The default model of an Antigravity chat is the CLI's own, never a name vth hard-codes (#726).
+"""The default model of a harness whose program names it (#726): never a name that vth holds.
 
-``agy`` rejects a model its own ``agy models`` list does not hold, and a new release renames them.
-Every test runs a fake ``agy`` that lists a fixed set of models and fails any other model, so a
-chat on a name vth invented fails exactly as the real CLI failed. The driver takes its default from
-that list at run time, asks once per process, and says so when a saved model is no longer listed.
+Such a program rejects a model its own list does not hold, and a new release renames them. Every
+test runs a program that lists a fixed set of models and fails any other one, so a chat on a name
+vth invented fails exactly as a real one would. The driver takes its default from that list at run
+time, asks once per process, and says so when a saved model is no longer listed.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.errors import CancelledError
 from vector_trading.server.app import create_app
@@ -31,15 +32,16 @@ from vector_trading.services.chat import (
     update_harness_config,
 )
 from vector_trading.services.chat.drivers import SendRequest
-from vector_trading.services.chat.drivers.agy import (
-    DEFAULT_AGY_MODELS,
-    FALLBACK_AGY_MODEL,
-    AntigravityDriver,
-)
-from vector_trading.services.chat.drivers.base import ModelNotOffered
+from vector_trading.services.chat.drivers.base import Driver, ModelNotOffered
+from vector_trading.services.chat.harnesses import get_driver
 from vector_trading.services.settings import load_settings
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a script")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the program is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 LISTED = "gemini-4-hydrogen-low"
 REPLY = "OK agy"
@@ -48,14 +50,11 @@ REPLY = "OK agy"
 def fake_agy(
     directory: Path, listed: list[str], *, models_fail: bool = False, name: str = "agy"
 ) -> tuple[Path, Path]:
-    """A fake ``agy`` and its call log; it answers only a model it lists, as the real one does."""
+    """A program and its call log; it answers only a model it lists."""
     log = directory / f"{name}.calls.jsonl"
     script = directory / name
     listing = "".join(f"{model}\t{model.title()}\n" for model in listed)
-    result = {
-        "event": "result",
-        "result": {"conversation_id": "c-1", "status": "SUCCESS", "response": REPLY},
-    }
+    result = {"type": "result", "session_id": "c-1", "result": REPLY}
     script.write_text(
         f"#!{sys.executable}\n"
         "import json, sys\n"
@@ -89,11 +88,11 @@ def calls(log: Path) -> list[list[str]]:
 
 
 def model_flags(log: Path) -> list[str]:
-    """The ``--model`` value of each turn the fake agy ran."""
+    """The ``--model`` value of each turn the program ran."""
     return [c[c.index("--model") + 1] for c in calls(log) if c[:1] == ["-p"] or "-p" in c[:1]]
 
 
-def run(driver: AntigravityDriver, binary: Path, model: str | None) -> list[dict[str, Any]]:
+def run(driver: Driver, binary: Path, model: str | None) -> list[dict[str, Any]]:
     request = SendRequest(prompt="Reply with exactly: OK agy", session_id="s_1", model=model)
     return list(driver.send(str(binary), request))
 
@@ -120,12 +119,6 @@ def gateway_send(home: Path, *argv: str) -> list[dict[str, Any]]:
 def chat_send(home: Path, *words: str) -> Any:
     argv = ["chat", "send", "--home", str(home), "--json", *words]
     return CliRunner().invoke(app, argv)
-
-
-def test_the_fallback_is_a_name_the_current_cli_lists() -> None:
-    assert FALLBACK_AGY_MODEL == LISTED
-    assert AntigravityDriver().default_model == FALLBACK_AGY_MODEL
-    assert [m.id for m in DEFAULT_AGY_MODELS if m.is_default] == [FALLBACK_AGY_MODEL]
 
 
 def test_a_new_chat_with_no_model_answers(home: Path, tmp_path: Path) -> None:
@@ -188,24 +181,24 @@ def test_a_saved_model_the_list_no_longer_holds_fails_and_keeps_the_session(
 
 def test_a_listed_saved_model_is_kept_without_a_notice(tmp_path: Path) -> None:
     binary, log = fake_agy(tmp_path, ["gemini-4-neon-low", LISTED])
-    events = run(AntigravityDriver(), binary, "gemini-4-neon-low")
+    events = run(get_driver("agy"), binary, "gemini-4-neon-low")
 
     assert model_flags(log) == ["gemini-4-neon-low"]
     assert not [e for e in events if e["event"] == "notice"]
     assert events[-1]["model"] == "gemini-4-neon-low"
 
 
-def test_the_driver_never_runs_another_model_than_the_named_one(tmp_path: Path) -> None:
+def test_a_turn_never_runs_another_model_than_the_named_one(tmp_path: Path) -> None:
     binary, log = fake_agy(tmp_path, [LISTED])
 
     with pytest.raises(ModelNotOffered, match=r"'gemini-3\.8-flash-low' is not offered by"):
-        run(AntigravityDriver(), binary, "gemini-3.8-flash-low")
+        run(get_driver("agy"), binary, "gemini-3.8-flash-low")
     assert model_flags(log) == []
 
 
 def test_the_list_is_asked_once_per_process(tmp_path: Path) -> None:
     binary, log = fake_agy(tmp_path, [LISTED])
-    driver = AntigravityDriver()
+    driver = get_driver("agy")
 
     for _ in range(3):
         run(driver, binary, None)
@@ -218,14 +211,14 @@ def test_the_list_is_asked_once_per_process(tmp_path: Path) -> None:
 def test_a_cli_that_cannot_list_models_gets_the_model_as_saved(tmp_path: Path) -> None:
     """With no list there is nothing to check a saved model against: the CLI answers for itself."""
     binary, log = fake_agy(tmp_path, [LISTED], models_fail=True)
-    events = run(AntigravityDriver(), binary, LISTED)
+    events = run(get_driver("agy"), binary, LISTED)
 
     assert not [e for e in events if e["event"] == "notice"]
     assert model_flags(log) == [LISTED]
 
     again, again_log = fake_agy(tmp_path, [LISTED], models_fail=True, name="agy2")
-    run(AntigravityDriver(), again, None)
-    assert model_flags(again_log) == [FALLBACK_AGY_MODEL]
+    run(get_driver("agy"), again, None)
+    assert model_flags(again_log) == [LISTED]
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +243,7 @@ def test_a_stop_ends_a_hung_model_list_without_leaving_the_program(tmp_path: Pat
 
     def turn() -> None:
         try:
-            list(AntigravityDriver().send(str(binary), request))
+            list(get_driver("agy").send(str(binary), request))
             outcome.append(None)
         except BaseException as exc:
             outcome.append(exc)

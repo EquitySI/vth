@@ -16,13 +16,16 @@ from pathlib import Path
 import pytest
 
 from tests.cli.conftest import Out
+from tests.python.fake_harness_plugin import made_harnesses
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a sh script")
+__all__ = ["made_harnesses"]
 
-_REPLY = (
-    '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS",'
-    '"response":"hello","usage":{"total_tokens":1}}}'
-)
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a sh script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
+
+_REPLY = '{"type":"result","result":"hello","session_id":"c-1","usage":{"total_tokens":1}}'
 
 
 def _fake_agy(home: Path) -> Path:
@@ -33,6 +36,7 @@ def _fake_agy(home: Path) -> Path:
         "#!/bin/sh\n"
         f'printf "%s\\n" "$*" >> "{log}"\n'
         'if [ "$1" = "--version" ]; then echo 1.2.3; exit 0; fi\n'
+        'if [ "$1" = "models" ]; then exit 1; fi\n'
         f"echo '{_REPLY}'\n",
         encoding="utf-8",
     )

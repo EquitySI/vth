@@ -1,18 +1,16 @@
 """The custom provider of a harness and the model that is not offered (Spec 29 section 2.4).
 
-The fake ``opencode`` reads the provider block from ``OPENCODE_CONFIG_CONTENT`` only with
-``--standalone``, as opencode v2.4 does, and calls a fake OpenAI-compatible server on loopback
-with the key it finds in its own environment. Every key here is a fake.
+The made-up program reads the provider from the one variable that its plugin declares, and calls an
+OpenAI-compatible server on loopback with the key it finds in its own environment. Every key here
+is made up.
 """
 
 from __future__ import annotations
 
 import json
-import socket
 import stat
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,15 +18,17 @@ from typing import Any
 
 import pytest
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.errors import ConfigError
-from vector_trading.services.chat.drivers import AntigravityDriver, OpencodeDriver, SendRequest
+from vector_trading.services.chat.drivers import SendRequest
 from vector_trading.services.chat.drivers.base import ModelNotOffered, ProviderEndpoint
-from vector_trading.services.chat.drivers.opencode_provider import (
-    PROVIDER_CONFIG_VARIABLE,
-    PROVIDER_KEY_VARIABLE,
-    provider_config,
+from vector_trading.services.chat.harness_contract import KEY_VARIABLE
+from vector_trading.services.chat.harnesses import (
+    get_config_path,
+    get_driver,
+    list_harnesses,
+    load_config,
 )
-from vector_trading.services.chat.harnesses import get_config_path, list_harnesses, load_config
 from vector_trading.services.chat.provider import (
     CustomProvider,
     check_base_url,
@@ -36,6 +36,10 @@ from vector_trading.services.chat.provider import (
     provider_endpoint,
     set_harness_provider,
 )
+
+__all__ = ["made_harnesses"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
 
@@ -46,16 +50,17 @@ MODEL = "ollama/tiny-model"
 #: The name of the key in the secret store.
 KEY_REF = "OLLAMA_API_KEY"
 
-FAKE_OPENCODE = """#!{python}
+#: ``run`` in the log is a turn. The plugin gives the address and the name of the key's variable.
+FAKE_PROGRAM = """#!{python}
 import json, os, sys, time, urllib.error, urllib.request
 
 argv = sys.argv[1:]
 with open({log!r}, "a", encoding="utf-8") as log:
     seen = {{"argv": argv, "key_in_env": {key_var!r} in os.environ,
-            "config": os.environ.get({config_var!r})}}
+            "config": os.environ.get("MADE_CONFIG")}}
     log.write(json.dumps(seen) + "\\n")
 if argv[:1] == ["--version"]:
-    print("opencode v2.5.1")
+    print("2.5.1")
     sys.exit(0)
 if argv[:1] == ["models"]:
     print("opencode/big-pickle")
@@ -67,26 +72,20 @@ def emit(event):
 
 
 model = argv[argv.index("--model") + 1].split("#")[0] if "--model" in argv else ""
-sid = argv[argv.index("--session") + 1] if "--session" in argv else "ses_fake1"
-emit({{"type": "step_start", "sessionID": sid, "part": {{"type": "step-start"}}}})
+emit({{"type": "system", "session_id": argv[argv.index("--resume") + 1]
+      if "--resume" in argv else "ses_fake1"}})
 provider, _, model_id = model.partition("/")
 if provider == "opencode":
-    emit({{"type": "text", "sessionID": sid, "part": {{"id": "p1", "type": "text", "text": "OK"}}}})
+    emit({{"type": "text", "text": "OK"}})
     sys.exit(0)
-# Without --standalone the shared service answers, which never read this run's variables.
-config = json.loads(os.environ.get({config_var!r}) or "{{}}") if "--standalone" in argv else {{}}
-block = config.get("provider", {{}}).get(provider)
-if block is None or model_id not in block.get("models", {{}}):
-    emit({{"type": "error", "sessionID": sid,
-          "error": {{"type": "provider.no-route", "message": "Model unavailable: " + model}}}})
+config = json.loads(os.environ.get("MADE_CONFIG") or "null")
+if config is None:
+    emit({{"type": "error", "kind": "exit", "message": "Model unavailable: " + model}})
     sys.exit(1)
-options = block["options"]
-key = options.get("apiKey", "")
-if key.startswith("{{env:"):
-    key = os.environ.get(key[5:-1], "")
-body = json.dumps({{"model": model_id, "messages": [{{"role": "user", "content": argv[-1]}}]}})
+key = os.environ.get(config["key"] or "", "")
+body = json.dumps({{"model": model_id, "messages": [{{"role": "user", "content": argv[1]}}]}})
 request = urllib.request.Request(
-    options["baseURL"].rstrip("/") + "/chat/completions", data=body.encode(),
+    config["url"].rstrip("/") + "/chat/completions", data=body.encode(),
     headers={{"Authorization": "Bearer " + key, "Content-Type": "application/json"}},
 )
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}))
@@ -95,38 +94,21 @@ try:
         answer = json.load(response)
 except urllib.error.HTTPError as exc:
     message = json.loads(exc.read().decode())["error"]["message"]
-    kind = "provider.auth" if exc.code == 401 else "provider.api"
-    emit({{"type": "error", "sessionID": sid,
-          "error": {{"type": kind, "message": message, "status": exc.code}}}})
+    emit({{"type": "error", "message": message}})
     sys.exit(1)
-except OSError:
-    attempt = 2
-    while True:  # opencode retries an unreachable provider for minutes
-        emit({{"type": "retry", "sessionID": sid, "attempt": attempt,
-              "error": {{"type": "provider.transport", "message": "ECONNREFUSED"}}}})
-        attempt += 1
-        time.sleep(5)
-text = answer["choices"][0]["message"]["content"]
-emit({{"type": "text", "sessionID": sid, "part": {{"id": "p1", "type": "text", "text": text}}}})
+emit({{"type": "text", "text": answer["choices"][0]["message"]["content"]}})
 if answer.get("more"):  # the rest of the answer does not come
     time.sleep(60)
-emit({{"type": "step_finish", "sessionID": sid,
-      "part": {{"type": "step-finish", "tokens": {{"input": 5, "output": 1}}}}}})
 """
 
 
 def fake_opencode(folder: Path) -> tuple[Path, Path]:
-    """A fake ``opencode`` and the log of what each run saw (never a key value)."""
+    """The program and the log of what each start saw (never a key value)."""
     folder.mkdir(parents=True, exist_ok=True)
     log = folder / "runs.log"
     binary = folder / "opencode"
     binary.write_text(
-        FAKE_OPENCODE.format(
-            python=sys.executable,
-            log=str(log),
-            key_var=PROVIDER_KEY_VARIABLE,
-            config_var=PROVIDER_CONFIG_VARIABLE,
-        ),
+        FAKE_PROGRAM.format(python=sys.executable, log=str(log), key_var=KEY_VARIABLE),
         encoding="utf-8",
     )
     binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
@@ -134,9 +116,9 @@ def fake_opencode(folder: Path) -> tuple[Path, Path]:
 
 
 def runs(log: Path) -> list[dict[str, Any]]:
-    """What each ``run`` of the fake saw."""
+    """What each turn of the program saw."""
     lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-    return [r for r in map(json.loads, lines) if r["argv"][:1] == ["run"]]
+    return [r for r in map(json.loads, lines) if r["argv"][:1] == ["-p"]]
 
 
 class FakeProvider:
@@ -144,7 +126,7 @@ class FakeProvider:
 
     ``mode``: ``ok`` answers PONG; ``echo`` answers 401 and repeats the key it got, as a careless
     proxy does; ``slow`` holds the request until ``release`` is set; ``half`` answers the first
-    words, and opencode then waits a minute for the rest.
+    words, and the program then waits a minute for the rest.
     """
 
     def __init__(self, key: str) -> None:
@@ -201,32 +183,24 @@ def provider() -> Iterator[FakeProvider]:
     fake.close()
 
 
-def closed_url() -> str:
-    """A loopback base URL where nothing listens: the proxy is down."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    return f"http://127.0.0.1:{port}/v1"
-
-
 def send(binary: Path, endpoint: ProviderEndpoint | None, model: str = MODEL) -> list[Any]:
     request = SendRequest(
         prompt="Reply with exactly PONG", session_id="s_1", model=model, provider=endpoint
     )
-    return list(OpencodeDriver().send(str(binary), request))
+    return list(get_driver("opencode").send(str(binary), request))
 
 
 # -- the model that is not offered --------------------------------------------------------------
 
 
 @posix_only
-def test_a_named_model_opencode_does_not_list_fails_and_runs_nothing(tmp_path: Path) -> None:
+def test_a_named_model_the_program_does_not_list_runs_nothing(tmp_path: Path) -> None:
     binary, log = fake_opencode(tmp_path / "bin")
 
     with pytest.raises(ModelNotOffered) as caught:
         send(binary, None)
 
-    assert "'ollama/tiny-model' is not offered by opencode" in str(caught.value)
+    assert "'ollama/tiny-model' is not offered by OpenCode" in str(caught.value)
     assert isinstance(caught.value, ConfigError)
     assert runs(log) == []
 
@@ -248,11 +222,11 @@ def test_no_model_named_still_takes_the_default(tmp_path: Path) -> None:
 
     assert events[-1]["model"] == "opencode/big-pickle"
     assert not [e for e in events if e["event"] == "notice"]
-    assert "--standalone" not in runs(log)[0]["argv"]
+    assert runs(log)[0]["config"] is None
 
 
-def test_agy_fails_on_a_named_model_it_does_not_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    driver = AntigravityDriver()
+def test_a_named_model_that_is_not_listed_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    driver = get_driver("agy")
     monkeypatch.setattr(driver, "live_model_ids", lambda *a, **k: ["gemini-9-xenon-low"])
 
     with pytest.raises(ModelNotOffered, match=r"'gemini-3\.8-flash-low' is not offered by"):
@@ -264,7 +238,7 @@ def test_a_named_model_missing_from_an_old_list_is_asked_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The server keeps the list for its life: a model added since then is not refused."""
-    driver = AntigravityDriver()
+    driver = get_driver("agy")
     asked: list[bool] = []
 
     def listed(*args: Any, fresh: bool = False, **kwargs: Any) -> list[str]:
@@ -280,27 +254,10 @@ def test_a_named_model_missing_from_an_old_list_is_asked_again(
 # -- the provider block, the key and the run ----------------------------------------------------
 
 
-def test_the_config_names_the_key_variable_never_the_key() -> None:
-    endpoint = ProviderEndpoint("ollama", "https://llm.example/v1", FAKE_KEY)
-
-    config = json.loads(provider_config(endpoint, "ollama/qwen2.5:0.5b#high"))
-
-    block = config["provider"]["ollama"]
-    assert block["npm"] == "@ai-sdk/openai-compatible"
-    assert block["options"] == {
-        "baseURL": "https://llm.example/v1",
-        "apiKey": "{env:VT_PROVIDER_API_KEY}",
-    }
-    assert list(block["models"]) == ["qwen2.5:0.5b"]
-    assert FAKE_KEY not in json.dumps(config)
-    no_key = json.loads(provider_config(ProviderEndpoint("ollama", "http://127.0.0.1:1"), MODEL))
-    assert "apiKey" not in no_key["provider"]["ollama"]["options"]
-
-
 def test_the_key_is_kept_out_of_every_repr() -> None:
     endpoint = ProviderEndpoint("ollama", "https://llm.example/v1", FAKE_KEY)
     request = SendRequest(
-        prompt="hi", session_id="s", provider=endpoint, env={PROVIDER_KEY_VARIABLE: FAKE_KEY}
+        prompt="hi", session_id="s", provider=endpoint, env={KEY_VARIABLE: FAKE_KEY}
     )
 
     assert FAKE_KEY not in repr(endpoint)
@@ -319,7 +276,7 @@ def test_the_provider_answers_with_the_key_in_the_environment_only(
     assert events[-1]["model"] == MODEL
     assert provider.requests == [{"path": "/v1/chat/completions", "model": "tiny-model"}]
     seen = runs(log)[0]
-    assert seen["argv"][:4] == ["run", "--format", "json", "--standalone"]
+    assert json.loads(seen["config"]) == {"url": provider.base_url, "key": KEY_VARIABLE}
     assert seen["key_in_env"] is True
     assert FAKE_KEY not in json.dumps(seen)
     assert FAKE_KEY not in json.dumps(events)
@@ -336,21 +293,6 @@ def test_a_key_the_provider_echoes_is_masked(tmp_path: Path, provider: FakeProvi
     assert str(caught.value).startswith("Harness 'opencode' exited with code 1")
     assert "invalid key [redacted]" in str(caught.value)
     assert FAKE_KEY not in str(caught.value)
-
-
-@posix_only
-def test_an_unreachable_provider_fails_at_its_first_retry(tmp_path: Path) -> None:
-    binary, _log = fake_opencode(tmp_path / "bin")
-    started = time.monotonic()
-
-    with pytest.raises(ConfigError) as caught:
-        send(binary, ProviderEndpoint("ollama", closed_url(), FAKE_KEY))
-
-    assert time.monotonic() - started < 15
-    assert str(caught.value) == (
-        "Harness 'opencode' failed: the provider 'ollama' did not answer at its base URL "
-        "(provider.transport)"
-    )
 
 
 # -- the settings ------------------------------------------------------------------------------

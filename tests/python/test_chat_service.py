@@ -1,25 +1,26 @@
-"""Unit tests for the chat service: detection, config, store, and Antigravity driver."""
+"""Unit tests for the chat service: detection, config, store and one turn."""
 
 from __future__ import annotations
 
 import contextlib
 import functools
 import json
-import os
 import re
 import sqlite3
 import stat
-import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat import records
-from vector_trading.services.chat.drivers import AntigravityDriver, SendRequest
+from vector_trading.services.chat.drivers import SendRequest
+from vector_trading.services.chat.harness_driver import PluginDriver
 from vector_trading.services.chat.harnesses import (
     HarnessConfig,
     get_driver,
@@ -34,50 +35,28 @@ from vector_trading.services.chat.harnesses import (
 from vector_trading.services.chat.records import TurnWork, need_confirm, shown_work, stamp
 from vector_trading.services.chat.store import ChatStore
 
+__all__ = ["made_harnesses"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
 
 def _create_fake_agy(directory: Path, script_body: str | None = None) -> Path:
-    """Create a mock agy script for deterministic testing without external calls."""
-    fake_bin = directory / ("fake_agy.bat" if sys.platform == "win32" else "fake_agy.sh")
+    """A program that lists two models and answers one turn, or what ``script_body`` does."""
+    fake_bin = directory / "fake_agy.sh"
     if script_body is None:
-        if sys.platform == "win32":
-            script_body = """@echo off
-if "%1"=="--version" (
-    echo 1.2.3
-    exit /b 0
-)
-if "%1"=="models" (
-    echo gemini-3.8-flash-high     Gemini 3.8 Flash (High)
-    echo gemini-3.8-flash-low      Gemini 3.8 Flash (Low)
-    exit /b 0
-)
-if "%1"=="-p" (
-    echo {"event":"init","conversation_id":"c-123","init":{"model":"gemini-3.8-flash-low"}}
-    echo {"event":"step_update","step_update":{"conversation_id":"c-123","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}
-    echo {"event":"step_update","step_update":{"conversation_id":"c-123","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"world","usage":{"total_tokens":42}}}
-    echo {"event":"result","result":{"conversation_id":"c-123","status":"SUCCESS","response":"hello world","usage":{"total_tokens":42}}}
-    exit /b 0
-)
-exit /b 0
-"""
-        else:
-            script_body = """#!/usr/bin/env bash
-if [ "$1" = "--version" ]; then
-    echo "1.2.3"
-    exit 0
-fi
-if [ "$1" = "models" ]; then
+        script_body = """#!/bin/sh
+case "$1" in
+  --version)
+    echo "1.2.3" ;;
+  models)
     echo "gemini-3.8-flash-high     Gemini 3.8 Flash (High)"
-    echo "gemini-3.8-flash-low      Gemini 3.8 Flash (Low)"
-    exit 0
-fi
-if [ "$1" = "-p" ]; then
-    echo '{"event":"init","conversation_id":"c-123","init":{"model":"gemini-3.8-flash-low"}}'
-    echo '{"event":"step_update","step_update":{"conversation_id":"c-123","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}'
-    echo '{"event":"step_update","step_update":{"conversation_id":"c-123","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"world","usage":{"total_tokens":42}}}'
-    echo '{"event":"result","result":{"conversation_id":"c-123","status":"SUCCESS","response":"hello world","usage":{"total_tokens":42}}}'
-    exit 0
-fi
-exit 0
+    echo "gemini-3.8-flash-low      Gemini 3.8 Flash (Low)" ;;
+  -p)
+    echo '{"type":"system","session_id":"c-123"}'
+    echo '{"type":"text","text":"hello "}'
+    echo '{"type":"text","text":"world"}'
+    echo '{"type":"result","result":"hello world","usage":{"total_tokens":42}}' ;;
+esac
 """
     fake_bin.write_text(script_body, encoding="utf-8")
     fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
@@ -121,7 +100,7 @@ def test_harness_detection_and_listing(tmp_path: Path) -> None:
     config_file = tmp_path / "harnesses.json"
 
     driver = get_driver("agy")
-    assert isinstance(driver, AntigravityDriver)
+    assert isinstance(driver, PluginDriver)
 
     # Configured path wins over auto-detect
     path, ver = driver.detect(configured_path=str(fake_bin))
@@ -157,9 +136,9 @@ def test_harness_detection_and_listing(tmp_path: Path) -> None:
     assert names["claude"].status in ("ready", "not_detected")
 
 
-def test_agy_driver_models(tmp_path: Path) -> None:
+def test_a_harness_lists_the_models_of_its_program(tmp_path: Path) -> None:
     fake_bin = _create_fake_agy(tmp_path)
-    driver = AntigravityDriver()
+    driver = get_driver("agy")
     models = driver.models(str(fake_bin))
     assert len(models) == 2
     assert models[0].id == "gemini-3.8-flash-high"
@@ -168,9 +147,9 @@ def test_agy_driver_models(tmp_path: Path) -> None:
     assert [m.id for m in models if m.is_default] == ["gemini-3.8-flash-high"]
 
 
-def test_agy_driver_send_streaming(tmp_path: Path) -> None:
+def test_a_turn_streams_its_text(tmp_path: Path) -> None:
     fake_bin = _create_fake_agy(tmp_path)
-    driver = AntigravityDriver()
+    driver = get_driver("agy")
     req = SendRequest(prompt="hello", session_id="s_test", model="gemini-3.8-flash-low")
 
     events = list(driver.send(str(fake_bin), req))
@@ -189,51 +168,16 @@ def test_agy_driver_send_streaming(tmp_path: Path) -> None:
     assert res["usage"] == {"total_tokens": 42}
 
 
-def test_agy_driver_cancellation(tmp_path: Path) -> None:
-    if sys.platform == "win32":
-        sleep_script = """@echo off
-if "%1"=="--version" (
-    echo 1.0.0
-    exit /b 0
-)
-:loop
-ping 127.0.0.1 -n 2 >nul
-goto loop
-"""
-    else:
-        sleep_script = """#!/usr/bin/env bash
-if [ "$1" = "--version" ]; then
-    echo "1.0.0"
-    exit 0
-fi
-while true; do
-    sleep 0.1
-done
-"""
-    fake_bin = _create_fake_agy(tmp_path, sleep_script)
-    driver = AntigravityDriver()
+def test_a_program_that_never_tells_its_version_is_not_found(tmp_path: Path) -> None:
+    program = _create_fake_agy(tmp_path, "#!/bin/sh\nexec sleep 30\n")
+    began = time.monotonic()
+    assert get_driver("agy").detect(str(program)) == (None, None)
+    assert time.monotonic() - began < 10
 
-    class FakeCancelToken:
-        def __init__(self) -> None:
-            self.cancelled = False
 
-    token = FakeCancelToken()
-    req = SendRequest(prompt="test", session_id="s_test", cancel_token=token)
-
-    import threading
-    import time
-
-    def cancel_later() -> None:
-        time.sleep(0.15)
-        token.cancelled = True
-        driver.cancel()
-
-    t = threading.Thread(target=cancel_later)
-    t.start()
-
-    with pytest.raises(CancelledError):
-        list(driver.send(str(fake_bin), req))
-    t.join()
+def test_a_program_that_cannot_tell_its_version_is_not_found(tmp_path: Path) -> None:
+    program = _create_fake_agy(tmp_path, "#!/bin/sh\necho 1.2.3\nexit 1\n")
+    assert get_driver("agy").detect(str(program)) == (None, None)
 
 
 def test_chat_store_sessions_and_messages(tmp_path: Path) -> None:
@@ -288,22 +232,6 @@ def test_chat_store_sessions_and_messages(tmp_path: Path) -> None:
     assert store.delete_session(sess.id) is True
     assert store.get_session(sess.id) is None
     assert store.get_messages(sess.id) == []
-
-
-@pytest.mark.network
-def test_real_agy_live() -> None:
-    """Optional live test against installed agy CLI. Skipped unless explicitly enabled."""
-    if not os.environ.get("VT_TEST_NETWORK"):
-        pytest.skip("Set VT_TEST_NETWORK=1 to run the real agy network test.")
-
-    driver = AntigravityDriver()
-    path, _ver = driver.detect()
-    if not path:
-        pytest.skip("agy binary not detected on this host.")
-
-    req = SendRequest(prompt="ok", session_id="s_live", model="gemini-3.8-flash-low")
-    events = list(driver.send(path, req))
-    assert any(e.get("event") == "result" for e in events)
 
 
 # -- harness sign-in fields: login hints and the last turn (Spec 29 section 4.1) ---------------

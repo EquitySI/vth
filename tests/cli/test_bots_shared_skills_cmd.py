@@ -15,10 +15,14 @@ from tests.cli.conftest import Out
 from tests.cli.test_chat_bots import _make_fake_claude
 from tests.cli.test_harness_program_caller import seed_harness
 from tests.cli.test_head_guard import _error, _run_pbt, _setup_org
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMANDS = ("list", "show", "set", "delete")

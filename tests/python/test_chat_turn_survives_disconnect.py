@@ -29,6 +29,7 @@ import pytest
 import uvicorn
 
 from tests.cli.test_harness_program_caller import stand_in_harnesses
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.server.app import create_app
 from vector_trading.services.chat import (
     ChatStore,
@@ -39,7 +40,12 @@ from vector_trading.services.chat import (
 )
 from vector_trading.services.settings import load_settings
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a script")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 DEADLINE = 20.0
 REPLY = "the reply of a long turn"
@@ -68,8 +74,7 @@ if slow:
 if "[[fail]]" in prompt:
     sys.stderr.write("the model is not available\\n")
     sys.exit(1)
-result = {{"event": "result", "result": {{"conversation_id": "c-1", "status": "SUCCESS",
-                                         "response": {reply!r}}}}}
+result = {{"type": "result", "session_id": "c-1", "result": {reply!r}}}
 print(json.dumps(result))
 """
 

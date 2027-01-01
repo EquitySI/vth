@@ -2,9 +2,10 @@
 
 ``AGENTS.md`` holds the text people write, then one marker line, then a tail that the platform
 rewrites before every turn: the platform text of the bot's role, ``SOUL.md``, the department of a
-head, the skills and the memory index. ``CLAUDE.md`` and ``QWEN.md`` are a marker line plus a full
-copy of ``AGENTS.md``. Only the files of the bot directory are written, and a ``CLAUDE.md`` or
-``QWEN.md`` whose first line is not one of our markers belongs to the user and is never touched.
+head, the skills and the memory index. The file of a harness that reads another one, as its plugin
+declares it, is a marker line plus a full copy of ``AGENTS.md``. Only the files of the bot
+directory are written, and such a file whose first line is not one of our markers belongs to the
+user and is never touched.
 """
 
 from __future__ import annotations
@@ -366,7 +367,7 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
     """Write ``AGENTS.md`` and the instruction file of one bot; return a notice, or ``None``.
 
     The bot is migrated to layout 2 first. ``AGENTS.md`` keeps its user part byte for byte and
-    gets a fresh tail. When ``file`` is ``CLAUDE.md`` or ``QWEN.md`` it is written as
+    gets a fresh tail. When ``file`` is another one it is written as
     :data:`MARKER` plus a copy of ``AGENTS.md``, and only when it is missing or starts with one
     of our markers: a file written by hand is left untouched and the notice of Spec 31 section
     6.2 is returned. Files are written only when the content differs.

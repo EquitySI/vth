@@ -1,152 +1,56 @@
-"""Tests for reasoning level queries, flag construction, and store migration."""
+"""Tests for reasoning levels, the effort of a turn and the store migration."""
 
 from __future__ import annotations
 
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
 
+from tests.python.fake_harness import fake_harness, started
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.errors import ConfigError
-from vector_trading.services.chat.drivers import (
-    agy,
-    base,
-    claude,
-    codex,
-    omp,
-    opencode,
-    qwen,
-)
+from vector_trading.services.chat.drivers.base import SendRequest
+from vector_trading.services.chat.harness_contract import Failure
+from vector_trading.services.chat.harness_driver import PluginDriver
+from vector_trading.services.chat.harnesses import get_driver
 from vector_trading.services.chat.store import ChatStore
 
+__all__ = ["made_harnesses"]
 
-def test_driver_reasoning_levels_static() -> None:
-    agy_drv = agy.AntigravityDriver().reasoning_levels("/bin/agy")
-    assert agy_drv.source == "static"
-    assert "low" in agy_drv.items
-    assert "high" in agy_drv.items
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the program is a script")
 
-    claude_drv = claude.ClaudeDriver().reasoning_levels("/bin/claude")
-    assert claude_drv.source == "static"
-    assert "medium" in claude_drv.items
-
-    omp_drv = omp.OmpDriver().reasoning_levels("/bin/omp")
-    assert omp_drv.source == "static"
-    assert "off" in omp_drv.items
-    assert "auto" in omp_drv.items
-
-    opencode_drv = opencode.OpencodeDriver().reasoning_levels("/bin/opencode")
-    assert opencode_drv.source == "static"
-    assert opencode_drv.items == ["low", "medium", "high"]
-
-    qwen_drv = qwen.QwenDriver().reasoning_levels("/bin/qwen")
-    assert qwen_drv.source == "static"
-    assert qwen_drv.items == []
+ANSWER = [{"type": "text", "text": "ok"}, {"type": "result"}]
 
 
-def test_codex_reasoning_levels_per_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    driver = codex.CodexDriver()
-    mock_models = [
-        base.ModelInfo(
-            id="gpt-5",
-            name="GPT 5",
-            reasoning_levels=["minimal", "max"],
-        )
-    ]
-    monkeypatch.setattr(
-        driver,
-        "list_models",
-        lambda *args, **kwargs: base.ListResult(items=mock_models, source="live"),
-    )
-
-    res_model = driver.reasoning_levels("/bin/codex", model="gpt-5")
-    assert res_model.source == "live"
-    assert res_model.items == ["minimal", "max"]
-
-    res_unknown = driver.reasoning_levels("/bin/codex", model="other")
-    assert res_unknown.source == "live"
-    assert res_unknown.items == list(codex.DEFAULT_CODEX_REASONING)
-
-
-def test_argv_construction_reasoning_flags(
-    monkeypatch: pytest.MonkeyPatch,
+@posix_only
+@pytest.mark.parametrize("name", NAMES)
+def test_the_effort_of_a_turn_reaches_the_program_and_none_is_not_named(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured_argv: list[str] = []
+    monkeypatch.setattr(PluginDriver, "live_model_ids", lambda *_args, **_options: None)
+    program = fake_harness(tmp_path, ANSWER)
+    for effort in ("high", None):
+        list(get_driver(name).send(str(program), SendRequest("hi", "s1", reasoning=effort)))
+    asked, plain = (start["argv"] for start in started(program))
+    assert asked[asked.index("--effort") + 1] == "high"
+    assert "--effort" not in plain
 
-    class DummyProc:
-        def __init__(self, argv: list[str]) -> None:
-            captured_argv.clear()
-            captured_argv.extend(argv)
-            self.stdout = iter([])
-            self.stderr = iter([])
-            self.poll = lambda: 0
-            self.returncode = 0
-            self.pid = 9999
 
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
-    # 1. Antigravity: --effort <level>
-    monkeypatch.setattr(agy.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    agy_drv = agy.AntigravityDriver()
-    req_agy = base.SendRequest(prompt="hello", session_id="s1", reasoning="high")
-    list(agy_drv.send("/bin/agy", req_agy))
-    assert "--effort" in captured_argv
-    idx_agy = captured_argv.index("--effort")
-    assert captured_argv[idx_agy + 1] == "high"
-
-    # Without reasoning -> no --effort
-    list(agy_drv.send("/bin/agy", base.SendRequest(prompt="hello", session_id="s1")))
-    assert "--effort" not in captured_argv
-
-    # 2. Claude: --effort <level>
-    monkeypatch.setattr(claude.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    claude_drv = claude.ClaudeDriver()
-    req_claude = base.SendRequest(prompt="hello", session_id="s1", reasoning="low")
-    list(claude_drv.send("/bin/claude", req_claude))
-    assert "--effort" in captured_argv
-    idx_claude = captured_argv.index("--effort")
-    assert captured_argv[idx_claude + 1] == "low"
-
-    # 3. Codex: -c model_reasoning_effort="<level>"
-    monkeypatch.setattr(codex.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    codex_drv = codex.CodexDriver()
-    req_codex = base.SendRequest(prompt="hello", session_id="s1", reasoning="medium")
-    list(codex_drv.send("/bin/codex", req_codex))
-    assert "-c" in captured_argv
-    assert 'model_reasoning_effort="medium"' in captured_argv
-
-    # 4. Omp: --thinking=<level>
-    monkeypatch.setattr(omp.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    omp_drv = omp.OmpDriver()
-    req_omp = base.SendRequest(prompt="hello", session_id="s1", reasoning="xhigh")
-    list(omp_drv.send("/bin/omp", req_omp))
-    assert any(a == "--thinking=xhigh" for a in captured_argv)
-
-    # 5. Opencode: model#<variant>
-    monkeypatch.setattr(opencode.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    opencode_drv = opencode.OpencodeDriver()
-    req_opencode = base.SendRequest(
-        prompt="hello",
-        session_id="s1",
-        model="anthropic/claude-3-7-sonnet",
-        reasoning="high",
-    )
-    list(opencode_drv.send("/bin/opencode", req_opencode))
-    assert "--model" in captured_argv
-    idx_open = captured_argv.index("--model")
-    assert captured_argv[idx_open + 1] == "anthropic/claude-3-7-sonnet#high"
-
-    # 6. Qwen Code has no flag for it: the turn is refused before the program starts
-    monkeypatch.setattr(qwen.subprocess, "Popen", lambda a, **kw: DummyProc(a))
-    qwen_drv = qwen.QwenDriver()
-    req_qwen = base.SendRequest(prompt="hello", session_id="s1", reasoning="high")
-    captured_argv.clear()
-    with pytest.raises(ConfigError, match="Qwen Code has no reasoning level"):
-        list(qwen_drv.send("/bin/qwen", req_qwen))
-    assert captured_argv == []
-    list(qwen_drv.send("/bin/qwen", base.SendRequest(prompt="hello", session_id="s1")))
-    assert "--effort" not in captured_argv
+@posix_only
+def test_an_effort_that_the_plugin_refuses_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = fake_harness(tmp_path, ANSWER)
+    driver = get_driver("qwen")
+    assert isinstance(driver, PluginDriver)
+    refused = Failure("said", "Qwen Code has no reasoning level")
+    monkeypatch.setattr(type(driver.harness), "start", lambda _self, _turn: refused)
+    with pytest.raises(ConfigError, match="has no reasoning level"):
+        list(driver.send(str(program), SendRequest("hi", "s1", reasoning="high")))
+    assert started(program) == []
 
 
 def test_sqlite_store_migration_adds_reasoning(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 """A cancelled send never cancels a later send of the same driver (issue #679).
 
-Every harness driver is one instance shared by all calls of the server. Its cancel flag belongs to
+The driver of a harness is one instance shared by all calls of the server. Its cancel flag belongs to
 one ``send``: the cancel watcher of a cancelled call may react late, after the next call began, and
 must stop only its own process.
 """
@@ -17,30 +17,17 @@ from typing import Any
 
 import pytest
 
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.errors import CancelledError
 from vector_trading.services.chat.drivers import SendRequest
-from vector_trading.services.chat.drivers.agy import AntigravityDriver
 from vector_trading.services.chat.drivers.base import Driver
-from vector_trading.services.chat.drivers.claude import ClaudeDriver
-from vector_trading.services.chat.drivers.codex import CodexDriver
-from vector_trading.services.chat.drivers.devin import DevinDriver
-from vector_trading.services.chat.drivers.grok import GrokDriver
-from vector_trading.services.chat.drivers.omp import OmpDriver
-from vector_trading.services.chat.drivers.opencode import OpencodeDriver
-from vector_trading.services.chat.drivers.pi import PiDriver
-from vector_trading.services.chat.drivers.qwen import QwenDriver
+from vector_trading.services.chat.harness_driver import PluginDriver
+from vector_trading.services.chat.harnesses import get_driver
 
-DRIVERS = [
-    AntigravityDriver,
-    ClaudeDriver,
-    CodexDriver,
-    DevinDriver,
-    GrokDriver,
-    OmpDriver,
-    OpencodeDriver,
-    PiDriver,
-    QwenDriver,
-]
+__all__ = ["made_harnesses"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
 WAIT = 10.0
 
 
@@ -104,11 +91,9 @@ def _no_cancel_file(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VT_CANCEL_FILE", raising=False)
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
-def test_a_late_cancel_of_one_send_leaves_the_next_send_running(
-    driver_class: type[Driver], tmp_path: Path
-) -> None:
-    driver = driver_class()
+@pytest.mark.parametrize("name", NAMES)
+def test_a_late_cancel_of_one_send_leaves_the_next_send_running(name: str, tmp_path: Path) -> None:
+    driver = get_driver(name)
     first_token, second_token = Gate(), Gate()
     first = Call(driver, tmp_path, "first", first_token)
     first.pid()
@@ -126,11 +111,11 @@ def test_a_late_cancel_of_one_send_leaves_the_next_send_running(
     assert isinstance(second.ended(), CancelledError)
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize("name", NAMES)
 def test_the_driver_cancel_reaches_the_newest_send_after_an_older_one_ended(
-    driver_class: type[Driver], tmp_path: Path
+    name: str, tmp_path: Path
 ) -> None:
-    driver = driver_class()
+    driver = get_driver(name)
     first_token = Gate()
     first = Call(driver, tmp_path, "first", first_token)
     first.pid()
@@ -144,9 +129,9 @@ def test_the_driver_cancel_reaches_the_newest_send_after_an_older_one_ended(
     assert isinstance(second.ended(), CancelledError)
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize("name", NAMES)
 def test_a_driver_cancel_right_after_the_process_started_ends_the_send(
-    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The sending thread is held between the start of the process and the driver's next step."""
     started, release = threading.Event(), threading.Event()
@@ -160,8 +145,8 @@ def test_a_driver_cancel_right_after_the_process_started_ends_the_send(
         return proc
 
     monkeypatch.setattr(subprocess, "Popen", held)
-    monkeypatch.setattr(driver_class, "live_model_ids", lambda *_args, **_options: None)
-    driver = driver_class()
+    monkeypatch.setattr(PluginDriver, "live_model_ids", lambda *_args, **_options: None)
+    driver = get_driver(name)
     call = Call(driver, tmp_path, "held", Gate())
     try:
         assert started.wait(WAIT), "the harness did not start"
@@ -172,9 +157,9 @@ def test_a_driver_cancel_right_after_the_process_started_ends_the_send(
     assert isinstance(call.ended(), CancelledError)
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize("name", NAMES)
 def test_an_older_send_that_starts_slowly_does_not_take_the_cancel_of_a_newer_one(
-    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first send is held right after the start of its process, until the second one runs."""
     first_started, release = threading.Event(), threading.Event()
@@ -188,12 +173,12 @@ def test_an_older_send_that_starts_slowly_does_not_take_the_cancel_of_a_newer_on
         return proc
 
     def watchers() -> int:
-        return sum(thread.name.endswith("-cancel-watch") for thread in threading.enumerate())
+        return sum(thread.name == "harness-watch" for thread in threading.enumerate())
 
     monkeypatch.setattr(subprocess, "Popen", held)
-    monkeypatch.setattr(driver_class, "live_model_ids", lambda *_args, **_options: None)
+    monkeypatch.setattr(PluginDriver, "live_model_ids", lambda *_args, **_options: None)
     before = watchers()
-    driver = driver_class()
+    driver = get_driver(name)
     first_token = Gate()
     first = Call(driver, tmp_path, "first", first_token)
     try:
@@ -213,3 +198,22 @@ def test_an_older_send_that_starts_slowly_does_not_take_the_cancel_of_a_newer_on
     assert first.thread.is_alive(), "the cancel of the second send ended the first send"
     first_token.opened.set()
     assert isinstance(first.ended(), CancelledError)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_cancel_file_ends_the_turn_and_its_program(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is how another process asks for the end of a turn."""
+    monkeypatch.setattr(PluginDriver, "live_model_ids", lambda *_args, **_options: None)
+    asked = tmp_path / "cancel"
+    monkeypatch.setenv("VT_CANCEL_FILE", str(asked))
+    call = Call(get_driver(name), tmp_path, "one", Gate())
+    pid = call.pid()
+    asked.touch()
+    assert isinstance(call.ended(), CancelledError)
+    assert not _running(pid)
+
+
+def test_a_cancel_with_nothing_running_does_nothing() -> None:
+    get_driver(NAMES[0]).cancel()

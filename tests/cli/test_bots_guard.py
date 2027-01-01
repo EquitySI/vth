@@ -14,13 +14,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from tests.python.fake_harness_plugin import NAMES, made_harnesses, python_path
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.guard import _HARNESS_NAME, FIX_CONFIRM, FIX_FORBIDDEN
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS, get_db_path
+from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.records import TurnWork
 from vector_trading.services.chat.store import ChatStore
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,7 +44,7 @@ def _run_pbt(
     session: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     if home is not None:
         env["VT_HOME"] = str(home)
     else:
@@ -128,7 +134,7 @@ def test_guard_takes_the_form_of_a_harness_name_and_no_other(tmp_path: Path) -> 
         assert read_with(name) == 0, name
     for name in ("../pi", "/opt/pi", "pi agent", "pi\n", "-pi", "Pi", "", "a" * 65):
         assert read_with(name) == 1, name
-    for name in KNOWN_DRIVERS:
+    for name in NAMES:
         assert _HARNESS_NAME.fullmatch(name), name
 
 
@@ -428,7 +434,7 @@ def test_pbt_help_with_vt_bot_id_imports_no_heavy_modules(tmp_path: Path) -> Non
     """Deterministic guard: ``pbt --help`` must not import polars, fastapi, httpx or uvicorn."""
     home, _ = _setup_home(tmp_path)
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     env["VT_BOT_ID"] = "analyst"
     env.pop("VT_BOT_ORIGIN", None)
@@ -455,7 +461,7 @@ def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
     """
     home, _ = _setup_home(tmp_path)
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     env["VT_BOT_ID"] = "analyst"
     env.pop("VT_BOT_ORIGIN", None)
@@ -580,7 +586,7 @@ main.main()
 
 def _run_whole(*args: str, home: Path, bot_id: str, origin: str | None) -> Any:
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     env["VT_BOT_ID"] = bot_id
     env.pop("VT_BOT_ORIGIN", None)
@@ -657,7 +663,7 @@ def test_scopes_read_the_whole_registry_after_a_run_registered_one_word(tmp_path
         except Exception as exc:
             expected_remote.append(type(exc).__name__)
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(tmp_path)
     env.pop("VT_BOT_ID", None)
     done = subprocess.run(
@@ -846,7 +852,9 @@ def test_a_schedule_added_from_a_phone_runs_with_the_rights_of_every_schedule(
     ]
     record, script = tmp_path / "record.json", tmp_path / "claude.py"
     source = ACTING_CLAUDE.replace("@PYTHON@", sys.executable).replace("@CALLS@", repr(calls))
-    source = source.replace("@ROOT@", repr(str(REPO_ROOT))).replace("@RECORD@", repr(str(record)))
+    source = source.replace("@ROOT@", repr(python_path(REPO_ROOT))).replace(
+        "@RECORD@", repr(str(record))
+    )
     script.write_text(source, encoding="utf-8")
     script.chmod(0o755)
     seed_harness(home, "claude", script)

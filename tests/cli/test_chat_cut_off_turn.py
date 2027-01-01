@@ -15,9 +15,15 @@ import pytest
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
 from tests.python.fake_harness import fake_harness, leave, pause, started
-from tests.python.test_chat_conversation import FIRST, NAMES, REPLY, RESUME
+from tests.python.fake_harness_plugin import made_harnesses
+from tests.python.test_chat_conversation import NAMES, REPLY, first
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a script")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 
 def _alive(pid: int) -> bool:
@@ -51,9 +57,8 @@ def _show(pbt: Callable[..., Out], session_id: str) -> dict[str, Any]:
 def test_the_message_after_a_stopped_first_turn_resumes_it(
     pbt: Callable[..., Out], home: Path, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, first = FIRST[name]
     program = fake_harness(
-        home / "bin", [first("conv-1"), pause(20)], [first("conv-1"), *REPLY[name]], name=name
+        home / "bin", [first("conv-1"), pause(20)], [first("conv-1"), *REPLY], name=name
     )
     seed_harness(home, name, program)
     cancel_file = home / "stop"
@@ -71,7 +76,7 @@ def test_the_message_after_a_stopped_first_turn_resumes_it(
     again = pbt("chat", "send", session_id, "more", "--json")
     assert again.code == 0, again.stdout
     argv = started(program)[1]["argv"]
-    assert RESUME[name] in argv
+    assert "--resume" in argv
     assert "conv-1" in argv
     assert again.json()["data"]["message"]["content"] == "ok"
 
@@ -79,12 +84,11 @@ def test_the_message_after_a_stopped_first_turn_resumes_it(
 def test_a_failed_first_turn_keeps_its_conversation_and_a_refused_one_is_said(
     pbt: Callable[..., Out], home: Path
 ) -> None:
-    _, first = FIRST["omp"]
     program = fake_harness(
         home / "bin",
         [first("conv-1"), leave(1)],
         [leave(1)],
-        [first("conv-2"), *REPLY["omp"]],
+        [first("conv-2"), *REPLY],
         name="omp",
     )
     seed_harness(home, "omp", program)

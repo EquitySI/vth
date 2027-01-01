@@ -323,6 +323,11 @@ def _v1_loader(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
         pytest.skip("the v1 commit is not in this checkout's history")
     module = types.ModuleType("schedule_model_v1")
     monkeypatch.setitem(sys.modules, module.__name__, module)
+    # That build had the harnesses in the core, and it asks this name for them.
+    from vector_trading.services.chat import harness_registry, harnesses
+
+    names = dict.fromkeys(harness_registry.listed_names())
+    monkeypatch.setattr(harnesses, "KNOWN_DRIVERS", names, raising=False)
     exec(compile(shown.stdout, "schedule_model_v1.py", "exec"), module.__dict__)  # noqa: S102
     loader = module.__dict__["load_schedules_file"]
     assert callable(loader)

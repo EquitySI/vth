@@ -22,16 +22,21 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat import harness_registry
+from vector_trading.services.chat.harnesses import get_driver
 from vector_trading.services.remote import scopes
 from vector_trading.services.settings import load_settings
 
-pytestmark = pytest.mark.skipif(
-    os.name != "posix", reason="the fake harness and the pty need POSIX"
-)
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(os.name != "posix", reason="the fake harness and the pty need POSIX"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 PROGRAM_MESSAGE = "work only on a command a person types on their own terminal"
 
@@ -53,13 +58,13 @@ def seed_harness(
 
 
 def stand_in_harnesses(monkeypatch: pytest.MonkeyPatch, **versions: str) -> None:
-    """Fix what every known harness detects, so a test starts no program to ask for a version.
+    """Fix what every installed harness detects, so a test starts no program to ask for a version.
 
     ``versions`` names the harnesses that are found, with their version; a configured program
     keeps its path. Every other harness is not detected. The real detection gives a program 2 s to
     answer, so on a busy machine it may find one now and miss it a moment later.
     """
-    for name, driver in KNOWN_DRIVERS.items():
+    for name in harness_registry.installed_names():
 
         def detect(
             configured_path: str | None = None, name: str = name
@@ -68,7 +73,7 @@ def stand_in_harnesses(monkeypatch: pytest.MonkeyPatch, **versions: str) -> None
                 return None, None
             return configured_path or f"/stand-in/{name}", versions[name]
 
-        monkeypatch.setattr(driver, "detect", detect)
+        monkeypatch.setattr(get_driver(name), "detect", detect)
 
 
 def as_person(monkeypatch: pytest.MonkeyPatch, *words: str) -> None:

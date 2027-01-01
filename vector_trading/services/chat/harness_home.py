@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from vector_trading.services.chat.harnesses import HarnessConfig
 
 __all__ = [
-    "HOME_VARIABLES",
     "driver_at_home",
     "harness_environment",
     "harness_home",
@@ -24,8 +23,6 @@ __all__ = [
     "home_variable_name",
 ]
 
-#: The variable each harness reads for its own settings folder.
-HOME_VARIABLES: dict[str, str] = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 #: Where, inside a harness home, its program may be (the first existing file wins).
 _HOME_SUBFOLDERS = (
     "bin",
@@ -38,7 +35,7 @@ _HOME_SUBFOLDERS = (
 
 
 def home_variable_name(harness: str) -> str:
-    """``VT_<NAME>_HOME``: the variable that sets a harness home, for claude."""
+    """``VT_<NAME>_HOME``: the variable that sets the home of a harness."""
     return "VT_" + re.sub(r"[^A-Za-z0-9]", "_", harness).upper() + "_HOME"
 
 
@@ -62,10 +59,9 @@ def harness_environment(harness: str, h_cfg: HarnessConfig | None) -> dict[str, 
     """The variables a harness process gets for its home folder (none when no home is set)."""
     home = harness_home(harness, h_cfg)
     cls = harness_registry.serving(harness)
-    variable = cls.home_variable if cls is not None else HOME_VARIABLES.get(harness)
-    if home is None or variable is None:
+    if home is None or cls is None or cls.home_variable is None:
         return {}
-    return {variable: str(home)}
+    return {cls.home_variable: str(home)}
 
 
 def driver_at_home(driver: Driver, h_cfg: HarnessConfig | None) -> Driver:

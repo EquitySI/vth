@@ -12,8 +12,12 @@ from fastapi.testclient import TestClient
 
 from tests.cli.test_chat import _make_fake_agy
 from tests.cli.test_harness_program_caller import seed_harness, stand_in_harnesses
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 
 @pytest.fixture

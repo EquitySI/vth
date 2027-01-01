@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_chat_bots import _setup_bot_env
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
@@ -25,6 +26,9 @@ from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.chat.page_context import MAX_BLOCK_BYTES
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 RUN = "aaaa1111bbbb2222"
 ALPHA = """\

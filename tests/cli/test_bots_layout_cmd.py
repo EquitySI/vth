@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from tests.cli.conftest import Out
 from tests.cli.test_chat_bots import _make_fake_claude
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.services.bots.defaults import (
     CHIEF_AGENT_MD,
@@ -22,6 +23,9 @@ from vector_trading.services.bots.defaults import (
 )
 from vector_trading.services.bots.instructions import LEGACY_MARKERS, MARKER, TAIL_MARKER
 from vector_trading.services.bots.model import Bot, HarnessSettings, dump_bot
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 OLD_AGENT = "# Analyst\n\nYou read the runs and say what changed.\n"
 OLD_INDEX = "# Memory\n- 2026-11-01: sharpe above 1 is good enough here\n"

@@ -400,6 +400,17 @@ def _names(settings: Settings, name: str, **places: bool) -> None:
     )
 
 
+def _install_claude(site: Any) -> None:  # noqa: F811
+    """The plugin of the harness that the rest of the home of ``_names`` uses."""
+    demo_package(site, "claude", "equitysi.claude-code")
+
+
+def _remove_demo(monkeypatch: pytest.MonkeyPatch) -> None:
+    left = [entry for entry in harness_registry.entry_points() if entry.name != "demo-harness"]
+    monkeypatch.setattr(harness_registry, "entry_points", lambda: left)
+    harness_registry.forget()
+
+
 USES = {
     "bot": ("agent", "scout"),
     "schedule": ("schedule", "scout/daily"),
@@ -421,12 +432,12 @@ def test_each_place_that_names_a_harness_is_a_use_of_its_plugin(
     place: str,
 ) -> None:
     demo_package(site)
+    _install_claude(site)
     _names(settings, "demo-harness", **{place: True})
     kind, name = USES[place]
     assert uses_of_removal(settings, "harness", "ann.demo") == [{"kind": kind, "name": name}]
     assert plugin_needs.needs(settings).needs == (), "it is installed"
-    monkeypatch.setattr(harness_registry, "entry_points", list)
-    harness_registry.forget()
+    _remove_demo(monkeypatch)
     (need,) = plugin_needs.needs(settings).needs
     assert (need.kind, need.id, need.places) == ("harness", "demo-harness", (PLACES[place],))
 
@@ -437,13 +448,13 @@ def test_the_settings_of_a_harness_alone_do_not_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     demo_package(site)
+    _install_claude(site)
     _names(settings, "demo-harness")
     assert uses_of_removal(settings, "harness", "ann.demo") == []
     assert stops_of_removal(settings, "harness", "ann.demo") == [
         {"kind": "harness", "name": "demo-harness"}
     ]
-    monkeypatch.setattr(harness_registry, "entry_points", list)
-    harness_registry.forget()
+    _remove_demo(monkeypatch)
     assert plugin_needs.needs(settings).needs == ()
 
 
@@ -467,21 +478,24 @@ def test_the_page_names_all_that_stops_and_what_it_could_not_read(
     assert any("the chats" in line for line in plugin_needs.needs(settings).unread)
 
 
-def test_a_core_harness_goes_on_after_the_removal_of_a_plugin_with_its_name(
+def test_nothing_uses_a_plugin_that_only_claims_the_name_of_another(
     site: Any,  # noqa: F811
     settings: Settings,
 ) -> None:
-    demo_package(site, "claude", "ann.demo")
-    _names(settings, "claude", bot=True, chat=True, default=True)
+    """``codex`` belongs to one plugin: to remove another package that offers it stops nothing."""
+    demo_package(site, "codex", "ann.demo")
+    _names(settings, "codex", bot=True, chat=True, default=True)
     assert uses_of_removal(settings, "harness", "ann.demo") == []
+    demo_package(site, "codex", "equitysi.codex")
+    used = uses_of_removal(settings, "harness", "equitysi.codex")
+    assert {"kind": "agent", "name": "scout"} in used
+    assert {"kind": "default", "name": "codex"} in used
 
 
 def test_a_home_that_names_a_harness_of_the_list_needs_its_plugin(
     site: Any,  # noqa: F811
     settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(harnesses, "KNOWN_DRIVERS", {})
     _names(settings, "pi", bot=True)
     wanted = [need for need in plugin_needs.needs(settings).needs if need.id == "pi"]
     assert [need.plugin for need in wanted] == ["kimnt93/pi"]

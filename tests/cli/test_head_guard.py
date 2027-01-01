@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 import vector_trading.services.bots.authority as authority
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.services.bots.audit import BotAudit
@@ -24,6 +25,9 @@ from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat import ChatStore, get_db_path
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

@@ -6,7 +6,6 @@ Spec 29 section 2.3 (stop) and section 2 (the stream of a harness).
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import signal
 import subprocess
@@ -19,7 +18,7 @@ from typing import Any
 import pytest
 
 from tests.python.fake_harness import fake_harness, pause, started
-from tests.python.test_chat_conversation import FIRST, NAMES, REPLY
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.errors import CancelledError
 from vector_trading.services.chat.drivers.base import (
     SendRequest,
@@ -27,23 +26,18 @@ from vector_trading.services.chat.drivers.base import (
 )
 from vector_trading.services.chat.harnesses import get_driver
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
+
+FIRST = {"type": "system", "session_id": "c-1"}
+REPLY = [{"type": "result", "result": "ok"}]
 
 #: One record of text before the turn ends.
-_TEXT: dict[str, dict[str, Any]] = {
-    "codex": {"type": "item.completed", "item": {"id": "i", "type": "agent_message", "text": "a"}},
-    "omp": {
-        "type": "message_update",
-        "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
-    },
-    "qwen": {
-        "type": "stream_event",
-        "event": {
-            "type": "content_block_delta",
-            "delta": {"type": "text_delta", "text": "a"},
-        },
-    },
-}
+_TEXT = {"type": "text", "text": "a"}
 
 #: A child that keeps the output open and does not end on the first signal.
 _STUBBORN = (
@@ -59,10 +53,6 @@ def _own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("VT_CANCEL_FILE", raising=False)
-
-
-def _first(name: str) -> dict[str, Any]:
-    return dict(FIRST[name][1]("c-1"))
 
 
 def _runs(pid: int) -> bool:
@@ -126,7 +116,7 @@ def test_a_program_whose_exit_was_read_gets_no_signal(monkeypatch: pytest.Monkey
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_stopped_turn_leaves_no_process(name: str, tmp_path: Path) -> None:
-    program = fake_harness(tmp_path / "bin", [_first(name), pause(20)])
+    program = fake_harness(tmp_path / "bin", [FIRST, pause(20)])
     driver = get_driver(name)
     threading.Timer(0.8, driver.cancel).start()
     with pytest.raises(CancelledError):
@@ -136,7 +126,7 @@ def test_a_stopped_turn_leaves_no_process(name: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_turn_nobody_reads_to_its_end_leaves_no_process(name: str, tmp_path: Path) -> None:
-    program = fake_harness(tmp_path / "bin", [_first(name), _TEXT[name], pause(20)])
+    program = fake_harness(tmp_path / "bin", [FIRST, _TEXT, pause(20)])
     events: Any = get_driver(name).send(str(program), SendRequest(prompt="hi", session_id="s1"))
     next(events)
     events.close()
@@ -159,13 +149,7 @@ def test_a_turn_nobody_reads_to_its_end_leaves_no_process(name: str, tmp_path: P
     ids=["bytes", "cut", "deep", "number", "list", "odd-type", "huge", "empty"],
 )
 def test_an_unreadable_line_does_not_end_the_turn(name: str, line: bytes, tmp_path: Path) -> None:
-    program = fake_harness(tmp_path / "bin", [_first(name), line, *REPLY[name]])
+    program = fake_harness(tmp_path / "bin", [FIRST, line, *REPLY])
     events = list(get_driver(name).send(str(program), SendRequest(prompt="hi", session_id="s1")))
     assert events[-1]["event"] == "result"
     assert events[-1]["response"]
-
-
-def test_a_record_after_a_byte_order_mark_is_read() -> None:
-    from vector_trading.services.chat.drivers.base import read_record
-
-    assert read_record("\ufeff" + json.dumps({"type": "a"}) + "\r\n") == {"type": "a"}

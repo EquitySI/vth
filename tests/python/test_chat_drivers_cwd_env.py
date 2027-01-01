@@ -1,8 +1,8 @@
-"""Every chat driver runs its harness in the requested directory with extra environment.
+"""Every harness runs in the requested directory with extra environment.
 
 A bot turn sets ``SendRequest.cwd`` to the bot directory and ``SendRequest.env`` to the ``VT_BOT_*``
 variables; a plain turn leaves both unset and the child inherits the parent's directory and
-environment as before. Each driver also names the instruction file its harness reads.
+environment as before. Each harness also names the instruction file it reads.
 """
 
 from __future__ import annotations
@@ -15,118 +15,16 @@ from typing import Any
 
 import pytest
 
-from vector_trading.services.chat.drivers.agy import AntigravityDriver
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.services.chat.drivers.base import Driver, SendRequest
-from vector_trading.services.chat.drivers.claude import ClaudeDriver
-from vector_trading.services.chat.drivers.codex import CodexDriver
-from vector_trading.services.chat.drivers.devin import DevinDriver
-from vector_trading.services.chat.drivers.grok import GrokDriver
-from vector_trading.services.chat.drivers.omp import OmpDriver
-from vector_trading.services.chat.drivers.opencode import OpencodeDriver
-from vector_trading.services.chat.drivers.pi import PiDriver
-from vector_trading.services.chat.drivers.qwen import QwenDriver
+from vector_trading.services.chat.harness_driver import PluginDriver
+from vector_trading.services.chat.harnesses import get_driver
 
-DRIVERS: list[type[Driver]] = [
-    AntigravityDriver,
-    ClaudeDriver,
-    CodexDriver,
-    DevinDriver,
-    GrokDriver,
-    OmpDriver,
-    OpencodeDriver,
-    PiDriver,
-    QwenDriver,
-]
+__all__ = ["made_harnesses"]
 
-DRIVER_IDS = [driver_class.__name__ for driver_class in DRIVERS]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
-# One successful reply in each harness's own protocol, so the fake CLI looks like the real one.
-PROTOCOL_EVENTS: dict[str, list[str]] = {
-    "agy": [
-        json.dumps(
-            {
-                "event": "result",
-                "result": {
-                    "conversation_id": "conv-agy",
-                    "response": "ok",
-                    "status": "SUCCESS",
-                },
-            }
-        )
-    ],
-    "claude": [
-        json.dumps(
-            {
-                "type": "result",
-                "subtype": "success",
-                "is_error": False,
-                "result": "ok",
-                "session_id": "sess-claude",
-            }
-        )
-    ],
-    "codex": [
-        json.dumps(
-            {
-                "type": "result",
-                "result": {
-                    "conversation_id": "conv-codex",
-                    "response": "ok",
-                    "status": "SUCCESS",
-                },
-            }
-        )
-    ],
-    "devin": [json.dumps({"session_id": "sess-devin", "text": "ok"})],
-    "grok": [
-        json.dumps({"type": "text", "sessionId": "sess-grok", "data": "ok"}),
-        json.dumps({"type": "end", "sessionId": "sess-grok"}),
-    ],
-    "omp": [
-        json.dumps(
-            {
-                "type": "result",
-                "result": {
-                    "conversation_id": "conv-omp",
-                    "response": "ok",
-                    "status": "SUCCESS",
-                },
-            }
-        )
-    ],
-    "opencode": [
-        json.dumps(
-            {
-                "type": "text",
-                "sessionID": "sess-opencode",
-                "part": {"id": "part-1", "text": "ok"},
-            }
-        )
-    ],
-    "pi": [
-        json.dumps({"type": "session", "version": 3, "id": "sess-pi", "cwd": "/work"}),
-        json.dumps(
-            {
-                "type": "message_end",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "ok"}],
-                    "stopReason": "stop",
-                },
-            }
-        ),
-    ],
-    "qwen": [
-        json.dumps(
-            {
-                "type": "result",
-                "session_id": "sess-qwen",
-                "is_error": False,
-                "result": "ok",
-            }
-        )
-    ],
-}
+REPLY = [{"type": "result", "result": "ok", "session_id": "c-1"}]
 
 INSTRUCTION_FILES: dict[str, str] = {
     "agy": "AGENTS.md",
@@ -162,27 +60,24 @@ def _make_fake_cli(directory: Path, harness: str, record_file: Path) -> str:
         "    )",
         "",
     ]
-    lines.extend(
-        f"sys.stdout.write({json.dumps(event + chr(10))})" for event in PROTOCOL_EVENTS[harness]
-    )
+    lines.extend(f"sys.stdout.write({json.dumps(json.dumps(event) + chr(10))})" for event in REPLY)
     script.write_text("\n".join(lines) + "\n", encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return str(script)
 
 
 def _send(
-    driver_class: type[Driver], binary_path: str, record_file: Path, request: SendRequest
+    harness: str, binary_path: str, record_file: Path, request: SendRequest
 ) -> dict[str, Any]:
-    events = list(driver_class().send(binary_path, request))
+    events = list(get_driver(harness).send(binary_path, request))
     assert events[-1]["event"] == "result", events
     return json.loads(record_file.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=DRIVER_IDS)
+@pytest.mark.parametrize("harness", NAMES)
 def test_cwd_and_env_reach_the_harness(
-    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    harness: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    harness = driver_class().name
     workdir = tmp_path / "bot"
     workdir.mkdir()
     record_file = tmp_path / f"{harness}-record.json"
@@ -190,7 +85,7 @@ def test_cwd_and_env_reach_the_harness(
     monkeypatch.setenv("VT_DRIVER_TEST_INHERITED", "kept")
 
     record = _send(
-        driver_class,
+        harness,
         binary_path,
         record_file,
         SendRequest(
@@ -207,11 +102,10 @@ def test_cwd_and_env_reach_the_harness(
     assert "hi" in record["argv"]
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=DRIVER_IDS)
+@pytest.mark.parametrize("harness", NAMES)
 def test_without_cwd_and_env_the_old_behaviour_holds(
-    driver_class: type[Driver], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    harness: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    harness = driver_class().name
     record_file = tmp_path / f"{harness}-record.json"
     binary_path = _make_fake_cli(tmp_path, harness, record_file)
     monkeypatch.delenv("VT_BOT_ID", raising=False)
@@ -224,25 +118,37 @@ def test_without_cwd_and_env_the_old_behaviour_holds(
     assert request.cwd is None
     assert request.env is None
 
-    record = _send(driver_class, binary_path, record_file, request)
+    record = _send(harness, binary_path, record_file, request)
 
-    if harness == "devin":
-        neutral = home / ".local" / "share" / "devin"
-        assert record["cwd"] == str(neutral.resolve())
-    else:
-        assert record["cwd"] == str(Path.cwd().resolve())
+    assert record["cwd"] == str(Path.cwd().resolve())
     assert record["bot_id"] is None
     assert record["inherited"] is None
     assert "hi" in record["argv"]
+
+
+def test_a_harness_with_a_folder_of_its_own_runs_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A declared folder below the home is made and used, but never in place of a bot's own."""
+    record_file = tmp_path / "record.json"
+    binary_path = _make_fake_cli(tmp_path, "devin", record_file)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    driver = get_driver("devin")
+    assert isinstance(driver, PluginDriver)
+    monkeypatch.setattr(type(driver.harness), "folder", ".local/share/made-up")
+
+    plain = _send("devin", binary_path, record_file, SendRequest(prompt="hi", session_id="s_1"))
+    assert plain["cwd"] == str((home / ".local/share/made-up").resolve())
+    asked = SendRequest(prompt="hi", session_id="s_1", cwd=tmp_path)
+    assert _send("devin", binary_path, record_file, asked)["cwd"] == str(tmp_path.resolve())
 
 
 def test_base_driver_default_instruction_file() -> None:
     assert Driver.instruction_file == "AGENTS.md"
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS, ids=DRIVER_IDS)
-def test_instruction_file_per_driver(driver_class: type[Driver]) -> None:
-    harness = driver_class().name
-    expected = INSTRUCTION_FILES[harness]
-    assert driver_class.instruction_file == expected
-    assert driver_class().instruction_file == expected
+@pytest.mark.parametrize("harness", NAMES)
+def test_instruction_file_per_driver(harness: str) -> None:
+    assert get_driver(harness).instruction_file == INSTRUCTION_FILES[harness]

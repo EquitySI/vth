@@ -23,10 +23,16 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses, python_path
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="the fake harness needs POSIX")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(os.name != "posix", reason="the fake harness needs POSIX"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FAKE_KEY = "fake-dnse-key-e2e-5c1a"
@@ -100,7 +106,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
 def _vth(home: Path, *argv: str, stdin: str | None = None, **extra: str) -> dict[str, Any]:
     """One real ``vth --json`` process of the person (no terminal), with ``extra`` variables."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
-    env.update({"PYTHONPATH": str(REPO_ROOT), "VT_HOME": str(home), **extra})
+    env.update({"PYTHONPATH": python_path(REPO_ROOT), "VT_HOME": str(home), **extra})
     words = list(argv)
     words.insert(words.index("--") if "--" in words else len(words), "--json")
     done = subprocess.run(

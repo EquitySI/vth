@@ -23,6 +23,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
 from vector_trading.services.bots import _lock, instructions
@@ -32,6 +33,9 @@ from vector_trading.services.bots.triggers import TriggerInput, local_text
 from vector_trading.services.chat import harnesses
 from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 HANOI = "Asia/Ho_Chi_Minh"
 
@@ -108,7 +112,7 @@ def pbt(home: Path) -> Callable[..., Out]:
 
 
 @pytest.fixture
-def setup(home: Path) -> tuple[Path, Path]:
+def setup(made_harnesses: Path, home: Path) -> tuple[Path, Path]:
     """A home with the ``analyst`` bot, a fake ``claude`` and two schedules."""
     record_file = home / "claude_record.json"
     fake = _make_fake_claude(home, record_file)

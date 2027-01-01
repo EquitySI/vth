@@ -32,7 +32,6 @@ KNOWN_EXCEPTIONS: frozenset[str] = frozenset(
         "services/bots/schedule_store.py",
         "services/bots/scopes.py",
         "services/bots/store.py",
-        "services/chat/drivers/codex.py",
         "services/downloads.py",
         "services/execution/runtime.py",
         "services/optimize.py",

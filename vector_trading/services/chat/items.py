@@ -1,10 +1,9 @@
 """The transcript items of a chat turn: reasoning, tool calls, agent messages and notices.
 
-The ``claude``, ``codex`` and ``omp`` drivers turn their harness's stream into item events with
-``claude_events``, ``codex_events`` and ``omp_events``; the other drivers send text only, and some
-a notice. ``vth chat send``
-passes each event through a ``Transcript``, which cleans it, streams it and keeps the turn's
-items:
+The plugin of a harness says what its program did in the events of ``harness_contract``, and
+``harness_driver`` turns them into those of the app; a harness that tells no steps sends text only.
+``vth chat send`` passes each event through a ``Transcript``, which cleans it, streams it and keeps
+the turn's items:
 
 - at most ``MAX_ITEMS`` items a turn, each at most ``MAX_ITEM_BYTES`` bytes of JSON;
 - every text redacted the way page context is: a line that looks like a secret is removed, an
@@ -28,7 +27,7 @@ import shlex
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,9 +42,6 @@ __all__ = [
     "MAX_ITEM_BYTES",
     "STOPPED",
     "Transcript",
-    "claude_events",
-    "codex_events",
-    "omp_events",
     "session_items",
 ]
 
@@ -58,8 +54,6 @@ ITEM_EVENTS = frozenset({"reasoning", "tool", "agent", "notice"})
 _LIMITS = {"name": 80, "input": 300, "output": 1000, "reply": 1000, "text": 2000}
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _CUT = "…"
-#: Tools that start another agent: Claude Code's subagent tools.
-_SUBAGENT_TOOLS = frozenset({"Task", "Agent"})
 _TOOL_STATES = frozenset({"running", "done", "failed"})
 _AGENT_STATES = {"running": "sent", "done": "replied", "failed": "failed"}
 
@@ -274,28 +268,6 @@ def session_items(
     return found
 
 
-# -- Claude Code -------------------------------------------------------------------------------
-
-
-def _summary(name: str, value: Any) -> str:
-    """One line that says what a tool call was asked to do."""
-    if not isinstance(value, dict):
-        return str(value or "")
-    for field in ("command", "file_path", "path", "pattern", "url", "query", "description"):
-        if isinstance(value.get(field), str):
-            return str(value[field])
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
-
-
-def _result_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [b.get("text", "") for b in content if isinstance(b, dict)]
-        return "\n".join(p for p in parts if isinstance(p, str) and p)
-    return ""
-
-
 def _vth_agent(command: str) -> str | None:
     """The agent a shell command sends a message to: ``vth chat send --bot ID``, else None."""
     try:
@@ -315,178 +287,7 @@ def _vth_agent(command: str) -> str | None:
     return None
 
 
-def _unwrap_shell(command: str) -> str:
-    """The script of ``bash -lc '<script>'``; any other command as it is."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return command
-    if (
-        len(words) == 3
-        and words[0].rsplit("/", 1)[-1] in ("bash", "sh", "zsh")
-        and (words[1] in ("-c", "-lc"))
-    ):
-        return words[2]
-    return command
-
-
-def _call(key: str, name: str, value: Any) -> dict[str, Any]:
-    """The event of a call that starts: an agent message or a tool call."""
-    if name in _SUBAGENT_TOOLS and isinstance(value, dict):
-        agent = value.get("subagent_type") or "agent"
-        text = value.get("description") or value.get("prompt") or ""
-        return {"event": "agent", "key": key, "name": agent, "text": text}
-    command = value.get("command") if isinstance(value, dict) else None
-    target = _vth_agent(command) if isinstance(command, str) else None
-    if target is not None:
-        return {"event": "agent", "key": key, "name": target, "text": _summary(name, value)}
-    return {"event": "tool", "key": key, "name": name, "input": _summary(name, value)}
-
-
 def _reasoning(text: str) -> dict[str, Any]:
     """The event of a finished thinking block; the same text again is the same item."""
     digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
     return {"event": "reasoning", "key": f"r:{digest}", "text": text}
-
-
-def claude_events(frame: dict[str, Any], agents: set[str]) -> Iterator[dict[str, Any]]:
-    """The item events of one Claude Code ``stream-json`` frame.
-
-    ``assistant`` frames give ``thinking`` blocks as reasoning and ``tool_use`` blocks as calls;
-    ``user`` frames give ``tool_result`` blocks as their results. Frames from inside a subagent
-    (``parent_tool_use_id`` set) are left out: the subagent is one agent item. ``agents`` holds
-    the ids of the turn's agent calls, so their results are agent events too.
-    """
-    if frame.get("parent_tool_use_id"):
-        return
-    message = frame.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        kind = block.get("type")
-        if kind == "thinking" and block.get("thinking"):
-            yield _reasoning(str(block["thinking"]))
-        elif kind == "tool_use" and block.get("id"):
-            call = _call(str(block["id"]), str(block.get("name") or "tool"), block.get("input"))
-            if call["event"] == "agent":
-                agents.add(call["key"])
-            yield call
-        elif kind == "tool_result" and block.get("tool_use_id"):
-            key = str(block["tool_use_id"])
-            yield {
-                "event": "agent" if key in agents else "tool",
-                "key": key,
-                "state": "failed" if block.get("is_error") else "done",
-                "output": _result_text(block.get("content")),
-            }
-
-
-# -- Codex -------------------------------------------------------------------------------------
-
-
-def _codex_state(item: dict[str, Any], started: bool) -> str:
-    if started:
-        return "running"
-    status = item.get("status")
-    exit_code = item.get("exit_code")
-    if status in ("failed", "declined") or (isinstance(exit_code, int) and exit_code != 0):
-        return "failed"
-    return "done" if status in (None, "completed") else "running"
-
-
-def _mcp_output(item: dict[str, Any]) -> str:
-    error = item.get("error")
-    if isinstance(error, dict) and error.get("message"):
-        return str(error["message"])
-    result = item.get("result")
-    if isinstance(result, dict):
-        return _result_text(result.get("content"))
-    return ""
-
-
-def codex_events(ev_type: str, item: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """The item events of one ``codex exec --json`` item frame (started, updated or completed)."""
-    key = str(item.get("id") or "")
-    kind = item.get("type")
-    started = ev_type in ("item.started", "item_started")
-    if kind == "reasoning" and not started and item.get("text"):
-        yield {"event": "reasoning", "key": key or None, "text": item["text"]}
-    elif kind == "error" and item.get("message"):
-        yield {"event": "notice", "key": key or None, "message": item["message"]}
-    elif kind == "command_execution":
-        command = _unwrap_shell(str(item.get("command") or ""))
-        call = _call(key, "shell", {"command": command})
-        yield {
-            **call,
-            "state": _codex_state(item, started),
-            "output": item.get("aggregated_output"),
-        }
-    elif kind == "file_change":
-        listed = item.get("changes")
-        changes = [
-            f"{c.get('kind', 'update')} {Path(str(c.get('path', ''))).name}"
-            for c in (listed if isinstance(listed, list) else [])
-            if isinstance(c, dict)
-        ]
-        yield {
-            "event": "tool",
-            "key": key,
-            "name": "edit",
-            "input": ", ".join(changes),
-            "state": _codex_state(item, started),
-        }
-    elif kind == "mcp_tool_call":
-        name = f"{item.get('server', 'mcp')}.{item.get('tool', 'tool')}"
-        yield {
-            "event": "tool",
-            "key": key,
-            "name": name,
-            "input": _summary(name, item.get("arguments")),
-            "state": _codex_state(item, started),
-            "output": _mcp_output(item),
-        }
-    elif kind == "web_search":
-        yield {
-            "event": "tool",
-            "key": key,
-            "name": "web_search",
-            "input": item.get("query"),
-            "state": _codex_state(item, started),
-        }
-
-
-# -- oh-my-pi ----------------------------------------------------------------------------------
-
-
-def omp_events(record: dict[str, Any], agents: set[str]) -> Iterator[dict[str, Any]]:
-    """The item events of one ``omp --mode json`` record.
-
-    A finished thinking block is reasoning. A call runs from ``tool_execution_start`` to
-    ``tool_execution_end``; what it prints in between is left out, the end has all of it.
-    ``agents`` holds the ids of the turn's agent calls, as in ``claude_events``.
-    """
-    kind = record.get("type")
-    key = record.get("toolCallId")
-    if kind == "message_update":
-        event = record.get("assistantMessageEvent")
-        if isinstance(event, dict) and event.get("type") == "thinking_end":
-            text = event.get("content")
-            if isinstance(text, str) and text.strip():
-                yield _reasoning(text)
-    elif kind == "tool_execution_start" and key:
-        call = _call(str(key), str(record.get("toolName") or "tool"), record.get("args"))
-        if call["event"] == "agent":
-            agents.add(call["key"])
-        yield {**call, "state": "running"}
-    elif kind == "tool_execution_end" and key:
-        result = record.get("result")
-        content = result.get("content") if isinstance(result, dict) else result
-        yield {
-            "event": "agent" if str(key) in agents else "tool",
-            "key": str(key),
-            "state": "failed" if record.get("isError") else "done",
-            "output": _result_text(content),
-        }
