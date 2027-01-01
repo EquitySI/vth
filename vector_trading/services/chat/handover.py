@@ -24,6 +24,7 @@ __all__ = [
     "HandOver",
     "Question",
     "Send",
+    "ends_in_send",
     "match",
     "questions",
     "questions_of",
@@ -256,8 +257,8 @@ def _program(word: str) -> str:
     return word.rsplit("/", 1)[-1]
 
 
-def _script_of(words: list[_Word]) -> _Word | None:
-    """The script a simple command hands to a shell with ``-c``, as in ``bash -lc '...'``."""
+def _program_at(words: list[_Word]) -> int:
+    """Where the program of a simple command stands, after assignments and wrappers."""
     at = 0
     while at < len(words):
         word = words[at].text
@@ -265,6 +266,12 @@ def _script_of(words: list[_Word]) -> _Word | None:
         if not (before or (at and (word.startswith("-") or word[:1].isdigit()))):
             break
         at += 1
+    return at
+
+
+def _script_of(words: list[_Word]) -> _Word | None:
+    """The script a simple command hands to a shell with ``-c``, as in ``bash -lc '...'``."""
+    at = _program_at(words)
     if at >= len(words) or _program(words[at].text) not in _SHELLS:
         return None
     for index in range(at + 1, len(words) - 1):
@@ -272,6 +279,12 @@ def _script_of(words: list[_Word]) -> _Word | None:
         if option.startswith("-") and not option.startswith("--") and "c" in option:
             return words[index + 1]
     return None
+
+
+def _sends(words: list[_Word], at: int) -> bool:
+    """Whether the words of a simple command say ``vth chat send`` from ``at`` on."""
+    said = [word.text for word in words[at : at + 3]]
+    return len(said) == 3 and _program(said[0]) == "vth" and said[1:] == ["chat", "send"]
 
 
 def _message(new: bool, words: list[_Word]) -> str | None:
@@ -327,17 +340,28 @@ def read_send(command: str, depth: int = 0) -> Send | None:
             # The outer shell filled the script in: a ``$`` left in the message is not its words.
             if send and script.dynamic and send.message and re.search("[$`]", send.message):
                 send = Send(send.bot, None)
-        for start, word in enumerate(words):
-            if _program(word.text) == "vth" and [w.text for w in words[start + 1 : start + 3]] == [
-                "chat",
-                "send",
-            ]:
+        for start in range(len(words)):
+            if _sends(words, start):
                 send = _arguments(words[start + 3 :])
                 break
         if send is not None and send.bot:
             return send
         first = first or send
     return first
+
+
+def ends_in_send(command: str, depth: int = 0) -> bool:
+    """Whether ``command`` ends inside a ``vth chat send`` that it runs, as one does that was cut
+    before its ``--bot``. Text that only names the send does not."""
+    shell = _Shell(command)
+    shell.read()
+    if not shell.commands:
+        return False
+    words = shell.commands[-1]
+    script = _script_of(words)
+    if script is not None and depth < 3:
+        return ends_in_send(script.text, depth + 1)
+    return _sends(words, _program_at(words))
 
 
 @dataclass(frozen=True)
