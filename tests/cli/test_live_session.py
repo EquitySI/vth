@@ -3188,28 +3188,29 @@ def test_a_live_run_works_its_order_by_the_profile_to_the_end(
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_a_second_live_run_is_refused_while_the_first_one_works(
+def test_a_second_live_run_and_a_session_are_refused_while_a_live_run_works(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sliced = Sliced(world, monkeypatch)
     refused: list[str] = []
 
-    def another() -> None:
+    def another(start: Callable[[], Any]) -> None:
         try:
-            sliced.call()
+            start()
         except live_session_base.SessionRefused as refusal:
             refused.append(refusal.code)
 
     def meanwhile() -> None:
-        second = threading.Thread(target=another, daemon=True)
-        second.start()
-        second.join(30)
+        for start in (sliced.call, world.run):  # one lock for an account
+            second = threading.Thread(target=another, args=(start,), daemon=True)
+            second.start()
+            second.join(30)
 
     sliced.meanwhile = meanwhile
 
     assert sliced.run("--live").exit_code == 0
 
-    assert refused == [live_session_base.RUNNING]
+    assert refused == [live_session_base.RUNNING] * 2
     assert len(world.sends()) == 2
 
 
@@ -3361,6 +3362,29 @@ def test_a_session_works_one_run_through_three_bars(
     assert world.mock.held == {"BTCUSDT": 10}
     plans = [row for row in world.journal_of_runs() if row["row"] == "profile_plan"]
     assert [(row["parent_id"], row["by"]) for row in plans] == [(name_of(0, 0)[:-5], "session")]
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_live_run_is_refused_while_a_session_works_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    found: list[Any] = []
+
+    def another() -> None:
+        args = ("live", "run", "--connector", KEY, "-a", "steady", "-d", "feed",
+                "--max-order-value", "1000000", "--live", "--json")  # fmt: skip
+        second = threading.Thread(target=lambda: found.append(world.pbt(*args)), daemon=True)
+        second.start()
+        second.join(30)
+
+    world.steps[at("00:01") + timedelta(seconds=30)] = another
+
+    assert world.live("00:03").exit_code == 0
+
+    (beside,) = found
+    assert answer_of(beside)["error"]["code"] == "LIVE_SESSION_RUNNING"
+    assert len(world.sends()) == 3
 
 
 @pytest.mark.usefixtures("even_steps")
