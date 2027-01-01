@@ -37,6 +37,7 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
+from exec_algos import EvenSteps, installed
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
@@ -68,6 +69,7 @@ from vector_trading.services import (
     follows,
     live,
     live_process,
+    live_profile,
     live_session,
     live_session_base,
     live_wait,
@@ -75,6 +77,8 @@ from vector_trading.services import (
 )
 from vector_trading.services import data as data_service
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.execution import profile_choice
+from vector_trading.services.execution.profiles import store
 from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_want import Want
 from vector_trading.services.profiles import get_profile
@@ -3075,3 +3079,185 @@ def test_a_reader_that_looks_at_the_lock_does_not_refuse_a_start(world: World) -
     threading.Timer(0.3, lock.release).start()
     world.start()
     assert world.status()["state"] == "running"
+
+
+# -- ``live run`` by an execution profile (Spec 44 section 15) -------------------------------------
+
+#: Two slices that cross, five seconds apart, so a run ends within ten seconds.
+SLICED = """\
+schema: vt.exec.profile.v1
+id: sliced
+version: 1.0.0
+title: Sliced
+summary: Two slices that cross.
+algorithm: {name: even-steps, version: "1", options: {}}
+timing:
+  hours: always
+  window: 10s
+  pace: 5s
+  latest_end: {after: 15s, before_close: none}
+  pauses: none
+  at_end: cancel
+  last_order_before: none
+price: {first: cross, rest_for: none, cross_when_behind: none}
+size: {largest_slice: {share_of_order: 0.5, value: none}, volume_share: none}
+data: {max_quote_age: 2s}
+"""
+#: The options of ``live run`` on the world, as the function takes them.
+ASKED = {"alpha": "steady", "dataset": "feed", "max_order_value": 1_000_000.0}
+
+
+class Sliced:
+    """``vth live run`` of the world's account, which follows ``local/sliced``, on a new bar. A
+    pause of the run only moves the clock; then an order whose limit is reached fills, unless
+    ``fills`` is off. What ``meanwhile`` holds runs in the next pause."""
+
+    def __init__(self, world: World, patch: pytest.MonkeyPatch) -> None:
+        store.publish(world.settings, store.LOCAL, SLICED.encode(), source={"kind": "file"})
+        profile_choice.pick(world.settings, KEY, "local/sliced", world.clock())
+        world.mock.settles = True
+        world.bar()
+        self.world, self.pbt = world, the_command_line(world, patch)
+        self.fills = True
+        self.meanwhile: Callable[[], None] | None = None
+        patch.setitem(live_profile.live_run.__kwdefaults__, "sleep", self.pause)
+
+    async def pause(self, seconds: float) -> None:
+        self.world.ahead += timedelta(seconds=seconds)
+        if (act := self.meanwhile) is not None:
+            self.meanwhile = None
+            act()
+        for row in list(self.world.mock.orders.values()):
+            if self.fills and row["status"] == "NEW" and self.world.mock.reached(row):
+                self.world.mock.fill(row["id"])
+
+    def run(self, *extra: str, text: bool = False) -> Any:
+        args = ("live", "run", "--connector", KEY, "-a", "steady", "-d", "feed",
+                "--max-order-value", "1000000")  # fmt: skip
+        return self.pbt(*args, *(() if text else ("--json",)), *extra)
+
+    def call(self) -> dict[str, Any]:
+        """The same run without the command line around it."""
+        return live_profile.live_run(
+            self.world.settings,
+            self.world.service,
+            _core.CancelToken(),
+            target=KEY,
+            clock=self.world.clock,
+            **ASKED,
+        )
+
+
+@pytest.fixture
+def even_steps() -> Iterator[None]:
+    """The algorithm of ``local/sliced`` is installed."""
+    with installed(EvenSteps()):
+        yield
+
+
+def answer_of(done: Any) -> dict[str, Any]:
+    return dict(json.loads(done.stdout))
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_live_run_works_its_order_by_the_profile_to_the_end(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+
+    done = sliced.run("--live")
+
+    assert done.exit_code == 0, done.stdout
+    data = answer_of(done)["data"]
+    told = data["execution_profile"]
+    assert (told["id"], told["version"], told["from"]) == ("local/sliced", "1.0.0", "account")
+    bar = int(world.bars[-1].timestamp())
+    assert [row["client_order_id"] for row in data["orders"]] == [
+        f"binance-demo-main-{bar}-BTCUSDT-1-{n:04d}" for n in (0, 1)
+    ]
+    assert [(row["side"], row["type"], row["status"]) for row in data["orders"]] == [
+        ("BUY", "LIMIT", "FILLED")
+    ] * 2
+    assert (data["errors"], data["rejected"]) == ([], [])
+    (wanted,) = data["accepted"]
+    sent = [Decimal(one["qty"]) for one in world.mock.orders.values()]
+    assert sum(sent) == Decimal(wanted["qty"]) and max(sent) <= Decimal(wanted["qty"]) / 2
+    assert [seen.method for seen in world.mock.writes] == ["POST", "POST"]
+    assert world.mock.held == {"BTCUSDT": sum(sent)}
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_second_live_run_is_refused_while_the_first_one_works(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+    refused: list[str] = []
+
+    def another() -> None:
+        try:
+            sliced.call()
+        except live_session_base.SessionRefused as refusal:
+            refused.append(refusal.code)
+
+    def meanwhile() -> None:
+        second = threading.Thread(target=another, daemon=True)
+        second.start()
+        second.join(30)
+
+    sliced.meanwhile = meanwhile
+
+    assert sliced.run("--live").exit_code == 0
+
+    assert refused == [live_session_base.RUNNING]
+    assert len(world.sends()) == 2
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_live_run_waits_for_a_person_while_an_order_of_a_dead_one_rests(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+    sliced.fills = False
+
+    def dies() -> None:
+        raise Died
+
+    sliced.meanwhile = dies
+    with pytest.raises(Died):
+        sliced.call()
+    (left,) = [row for row in world.mock.orders.values() if row["status"] == "NEW"]
+    world.bar()
+
+    error = answer_of(sliced.run("--live"))["error"]
+
+    assert error["code"] == "LIVE_SESSION_UNSETTLED"
+    (order_id,) = error["details"]["orders"]
+    assert "vth connectors cancel binance-demo:main --client-order-id ID" in error["message"]
+    assert len(world.sends()) == 1 and left["status"] == "NEW"
+    cancel = ("connectors", "cancel", KEY, "--client-order-id", order_id, "--json")
+    assert sliced.pbt(*cancel).exit_code == 0 and left["status"] == "CANCELED"
+    sliced.fills = True
+    done = sliced.run("--live")
+    assert done.exit_code == 0, done.stdout
+    assert [row["status"] for row in answer_of(done)["data"]["orders"]] == ["FILLED"] * 2
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_dry_run_by_a_profile_shows_the_schedule_and_sends_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+
+    done = sliced.run()
+
+    assert done.exit_code == 0, done.stdout
+    data = answer_of(done)["data"]
+    assert data["dry_run"] is True and data["execution_profile"]["id"] == "local/sliced"
+    (row,) = data["orders"]
+    assert (row["side"], row["would_submit"]) == ("BUY", True)
+    parts = [Decimal(part["qty"]) for part in row["schedule"]]
+    assert len(parts) == 2 and sum(parts) == Decimal(row["qty"])
+    assert row["schedule"][0]["due_at"] < row["schedule"][1]["due_at"]
+    assert world.mock.writes == []
+    said = sliced.run(text=True).stdout
+    assert "local/sliced@1.0.0 (of the account)" in said and "Schedule" in said

@@ -25,6 +25,7 @@ import typer
 
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import (
+    EXIT_CANCELLED,
     EXIT_OK,
     EXIT_RETRY,
     EXIT_USER,
@@ -64,6 +65,15 @@ def _bar(text: str | None, label: str = "--bar") -> datetime | None:
 _MODE = {"paper": "paper: no order is sent"}
 
 
+def _profile_pairs(data: dict[str, Any]) -> list[tuple[str, Any]]:
+    """The execution profile of a report or a session, when one counts."""
+    told = data.get("execution_profile")
+    if told is None:
+        return []
+    name = told["id"] + (f"@{told['version']}" if told["version"] else "")
+    return [("execution profile", f"{name} (of the {told['from']})")]
+
+
 def _text(data: dict[str, Any]) -> str:
     from vector_trading.cli import render
 
@@ -78,6 +88,7 @@ def _text(data: dict[str, Any]) -> str:
             ("max orders/bar", limits["max_orders_per_bar"]),
             ("environment", limits["environment"]),
             ("orders", f"{len(data['orders'])} reported, {len(data['rejected'])} rejected"),
+            *_profile_pairs(data),
         ]
     )
     orders = render.table(
@@ -115,6 +126,14 @@ def _text(data: dict[str, Any]) -> str:
         ],
     )
     blocks = [head, "Orders\n" + orders, "Rejected\n" + rejected]
+    planned = [
+        {"symbol": row["symbol"], "side": row["side"], **slice_}
+        for row in data["orders"]
+        for slice_ in row.get("schedule", ())
+    ]
+    if planned:
+        columns = [("symbol", "Symbol", "l"), ("side", "Side", "l"), ("due_at", "Due", "l")]
+        blocks.append("Schedule\n" + render.table(planned, [*columns, ("qty", "Qty", "r")]))
     if data["errors"]:
         blocks.append("Errors\n" + errors)
     if data["switch_deferred"]:
@@ -272,6 +291,7 @@ def _session_text(data: dict[str, Any]) -> str:
             ("strategy" if data["strategy"] else "alpha", data["strategy"] or data["alpha"]),
             ("dataset", data["dataset"]),
             ("max order value", data["max_order_value"]),
+            *_profile_pairs(data),
             ("evidence", data["evidence"]),
             ("started", f"{data['started_at']} by {data['started_by']}"),
             ("stopped", data["stopped_at"] or "-"),
@@ -281,11 +301,22 @@ def _session_text(data: dict[str, Any]) -> str:
                      f"{counts['failed']} failed"),
             ("orders", f"{counts['orders']} sent, {counts['errors']} errors"),
         ]  # fmt: skip
-    return render.record(pairs)
+    if not data["runs"]:
+        return render.record(pairs)
+    columns = [
+        ("symbol", "Symbol", "l"),
+        ("side", "Side", "l"),
+        ("filled_qty", "Filled", "r"),
+        ("qty", "Qty", "r"),
+        ("latest_end", "Latest end", "l"),
+        ("waits", "Waits for", "l"),
+    ]
+    return render.join(render.record(pairs), "Runs\n" + render.table(data["runs"], columns))
 
 
-def demo_service(settings: Any) -> Callable[[Callable[[], bool]], Any]:
-    """Builds the service of a live session: demo-only mode always, actor ``live``."""
+def demo_service(settings: Any, actor: str = "live") -> Callable[[Callable[[], bool]], Any]:
+    """Builds the service of a live session, and of a ``live run`` by an execution profile:
+    demo-only mode always; ``actor`` is who its writes are for."""
     from vector_trading.cli.commands.connectors import _overrides
     from vector_trading.connectors.credentials import FileStore
     from vector_trading.connectors.service import ConnectorService, utc_now
@@ -304,7 +335,7 @@ def demo_service(settings: Any) -> Callable[[Callable[[], bool]], Any]:
             overrides=overrides,
             abandoned=abandoned,
             on_alert=on_alert,
-            actor="live",
+            actor=actor,
             demo_only=True,
             demo_transport=SendGate(abandoned),
         )
@@ -372,30 +403,53 @@ def add(app: typer.Typer) -> None:
         # place that reads VT_CONNECTORS_*); the import is inside the call so ``vth --help``
         # does not load it. ``services.live`` pulls ``services.paper``/``_core`` the same way.
         from vector_trading.cli.commands.connectors import _run
-        from vector_trading.services import live
+        from vector_trading.connectors.service import AccountRef, utc_now
+        from vector_trading.services import live, live_profile
 
         # Read (and caller-check) the risk file before any connector or order work starts.
         risk_config = c.read_mapping(env, risk, "--risk")
-        data = _run(
-            env,
-            lambda service: live.run_live(
+        asked: dict[str, Any] = {
+            "alpha": alpha or "",
+            "dataset": dataset,
+            "profile": profile,
+            "strategy": strategy,
+            "params": c.parse_params(param),
+            "risk": risk_config,
+            "bar": _bar(bar),
+            "max_order_value": max_order_value,
+            "max_orders_per_bar": max_orders_per_bar,
+        }
+        key = AccountRef.parse(connector).key
+        pick = live_profile.follows(env.settings, key, utc_now())
+        if pick is not None and not dry_run:  # the orders are worked to their end
+            data = live_profile.live_run(
                 env.settings,
-                service=service,
+                demo_service(env.settings, env.actor),
+                env.cancel,
                 target=connector,
-                alpha=alpha or "",
-                dataset=dataset,
-                profile=profile,
-                strategy=strategy,
-                params=c.parse_params(param),
-                risk=risk_config,
-                bar=_bar(bar),
-                max_order_value=max_order_value,
-                max_orders_per_bar=max_orders_per_bar,
-                dry_run=dry_run,
-            ),
-        )
+                gone=env.gone,
+                clock=utc_now,
+                **asked,
+            )
+        else:
+            execution = None
+            if pick is not None:
+                execution = live_profile.Foreseen(env.settings, key, pick, utc_now)
+            data = _run(
+                env,
+                lambda service: live.run_live(
+                    env.settings,
+                    service=service,
+                    target=connector,
+                    dry_run=dry_run,
+                    execution=execution,
+                    **asked,
+                ),
+            )
         codes = {str(error.get("code")) for error in data["errors"]}
-        if codes & live.RETRYABLE:
+        if codes == {"CANCELLED"}:
+            code = EXIT_CANCELLED
+        elif codes & live.RETRYABLE:
             code = EXIT_RETRY
         elif codes:
             code = EXIT_USER
@@ -471,9 +525,7 @@ def add(app: typer.Typer) -> None:
         The session runs in a process of its own and goes on when this command, the chat or the
         terminal ends. It runs the account's strategy version, or --alpha with the settings of its
         paper session. The dataset is kept current by `vth data follow`."""
-        from vector_trading.connectors.service import AccountRef
         from vector_trading.services import live_process, live_session
-        from vector_trading.services.execution.profile_choice import refuse_an_account_with_one
 
         if foreground and env.actor.startswith("bot:"):  # it would end with the bot's turn
             from vector_trading.services.bots.scopes import bot_forbidden
@@ -481,7 +533,6 @@ def add(app: typer.Typer) -> None:
             raise bot_forbidden(env.actor[4:], "live start", "option", option="--foreground")
         if foreground and os.environ.get(live_process.MARK):  # the process, in the packaged app
             raise typer.Exit(live_process.main([target]))
-        refuse_an_account_with_one(env.settings, AccountRef.parse(target).key)
         options = live_session.Options(
             target=target,
             max_order_value=max_order_value,

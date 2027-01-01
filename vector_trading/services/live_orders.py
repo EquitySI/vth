@@ -10,17 +10,26 @@ orders (Spec 33 sections 10.1 and 14.9).
   An open one is cancelled once. In doubt no cancel is sent and the bar is skipped.
 - LIV-R23: :func:`style_of` gives this price only to a session whose connector declares no MARKET
   orders. ``live run`` never asks for it, and no option or setting turns it on.
+
+The runs of an execution profile send through a :class:`Gate` (Spec 44 section 15): each send is
+asked again before it is written down, and each order is taken back at most once. At the end of a
+session ``live stop`` waits for a cancel that is on its way, and no other one goes out after its
+answer (:func:`answer`, LIV-R18).
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import dataclasses
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
-from vector_trading.connectors import registry
+from vector_trading.connectors import account_files, registry
 from vector_trading.connectors.caller_limits import (
     REFUSED_BY,
     RUN_CAP,
@@ -28,7 +37,11 @@ from vector_trading.connectors.caller_limits import (
     CallerLimits,
 )
 from vector_trading.connectors.credentials import AccountDocument
-from vector_trading.connectors.errors import ConnectorConfigError, ConnectorError
+from vector_trading.connectors.errors import (
+    ConnectorConfigError,
+    ConnectorError,
+    UnknownOrderState,
+)
 from vector_trading.connectors.models import (
     Constraints,
     OrderRequest,
@@ -38,21 +51,31 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.send_journal import NOT_PLACED, acknowledged, stored_ack
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import AccountRef, ConnectorService
 from vector_trading.connectors.valuation import exactly, order_value
 from vector_trading.services import live_cut
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.live_journal import of_a_session
+from vector_trading.services.live_session_base import Files
 from vector_trading.services.live_settle import READ_SECONDS
 from vector_trading.services.live_wait import Call, meaning
+from vector_trading.services.paper import _iso
 
 if TYPE_CHECKING:
     from vector_trading.services.live_session import _Runner
+    from vector_trading.services.paper import SignalBar
 
 __all__ = [
     "STILL_OPEN",
+    "Gate",
     "Handed",
     "OrderStyle",
+    "answer",
+    "answered",
     "at_the_close",
+    "bad_rows",
+    "cancel_lock",
     "clear",
     "close_price",
     "hand_over",
@@ -71,6 +94,14 @@ _FINAL: Final = frozenset(
     {OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.REJECTED, OrderStatus.EXPIRED}
 )
 _DAY: Final = timedelta(hours=24)
+#: What the stop file says once ``live stop`` answered while its runner still took orders back.
+_ANSWERED: Final = b"answered\n"
+#: How long ``live stop``, or a cancel at the end of a session, waits for the other.
+_CANCEL_WAIT: Final = 30.0
+#: Set while a cancel of a :class:`Gate` goes out: its last look is the one of a cancel.
+_CANCELLING: Final[contextvars.ContextVar[bool]] = contextvars.ContextVar(
+    "live_cancelling", default=False
+)
 
 
 def style_of(document: AccountDocument) -> OrderStyle:
@@ -345,3 +376,157 @@ def _cancel(runner: _Runner, order_id: str) -> bool:
         runner.refuse(document)
     # The venue refused it, or it did not leave because the order is not open: the next look tells.
     return error.code in NOT_PLACED or (unsent and error.code == "ORDER_UNKNOWN")
+
+
+def bad_rows(signal: SignalBar) -> list[dict[str, Any]]:
+    """A row of ``rejected`` for each symbol that has bars with a bad price: a person sees which
+    bars the decision left out. It is no order, so it has no id and no quantity."""
+    rows: list[dict[str, Any]] = []
+    for symbol, bars in sorted(signal.bad.items()):
+        problems = [
+            {
+                "field": name,
+                "message": (
+                    f"'{symbol}' has the {name} {price} at the decision bar: the symbol counts as "
+                    "without a bar and is not traded."
+                ),
+            }
+            for when, prices in bars
+            if when == signal.bar_end
+            for name, price in prices.items()
+        ]
+        earlier = [when for when, _ in bars if when < signal.bar_end]
+        if earlier:
+            text = (
+                f"{len(earlier)} earlier bar(s) of '{symbol}' have a bad price, the newest at "
+                f"{_iso(earlier[-1])}: the alpha did not see them."
+            )
+            problems.append({"field": "bars", "message": text})
+        rows.append(
+            {
+                "client_order_id": "",
+                "symbol": symbol,
+                "delta_qty": 0.0,
+                "reason": "BAD_PRICE",
+                "reference_price": None,
+                "problems": problems,
+            }
+        )
+    return rows
+
+
+# -- the runs of an execution profile --------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Gate:
+    """The connector service of the runs of a profile: ``service`` is the one of the step that runs
+    now, and everything but a send and a cancel is asked of it.
+
+    ``send_refused`` and ``cancel_refused`` answer ``True`` or raise when a write must not leave.
+    ``mark`` notes the one cancel of an order before it leaves, ``False`` when one went out before,
+    and ``unmark`` takes the note back when this one did not leave (LIV-R22). ``lock`` is the file
+    that a cancel holds while it may go out after a stop, else ``None``.
+    """
+
+    service: Callable[[], ConnectorService]
+    send_refused: Callable[[], bool]
+    cancel_refused: Callable[[], bool]
+    mark: Callable[[str], bool]
+    unmark: Callable[[str], None]
+    lock: Callable[[], Path | None]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.service(), name)
+
+    def refused(self) -> bool:
+        """The last look of the transport, right before a write leaves."""
+        return self.cancel_refused() if _CANCELLING.get() else self.send_refused()
+
+    async def submit(
+        self,
+        target: str,
+        order: OrderRequest,
+        *,
+        dry_run: bool = True,
+        abandoned: Callable[[], bool] | None = None,
+        limits: CallerLimits | None = None,
+    ) -> dict[str, Any]:
+        def gone() -> bool:
+            return (abandoned is not None and abandoned()) or self.send_refused()
+
+        return await self.service().submit(
+            target, order, dry_run=dry_run, abandoned=gone, limits=limits
+        )
+
+    async def cancel(
+        self, target: str, client_order_id: str, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict[str, Any]:
+        def gone() -> bool:
+            return (abandoned is not None and abandoned()) or self.cancel_refused()
+
+        held = None if (path := self.lock()) is None else FileLock(path)
+        until = time.monotonic() + _CANCEL_WAIT
+        while held is not None and not held.try_acquire():
+            if time.monotonic() >= until:
+                raise UnknownOrderState("no cancel went out: live stop answers now.")
+            await asyncio.sleep(0.05)
+        try:
+            if not self.mark(client_order_id):
+                said = f"a cancel of '{client_order_id}' went out before, and no second one does."
+                raise UnknownOrderState(said, client_order_id=client_order_id)
+            token = _CANCELLING.set(True)
+            try:
+                return await self.service().cancel(target, client_order_id, abandoned=gone)
+            except BaseException:
+                if _unsent(self.service(), target, client_order_id):
+                    self.unmark(client_order_id)
+                raise
+            finally:
+                _CANCELLING.reset(token)
+        finally:
+            if held is not None:
+                held.release()
+
+
+def _unsent(service: ConnectorService, target: str, client_order_id: str) -> bool:
+    """Whether the order audit says that the last cancel of this order did not leave."""
+    try:
+        rows = service.audit(target).read()
+    except (ConnectorError, OSError):
+        return False
+    for row in reversed(rows):
+        if row.get("action") == "cancel" and row.get("client_order_id") == client_order_id:
+            return row.get("sent") is False
+    return False
+
+
+def cancel_lock(home: Path, ref: AccountRef) -> Path:
+    """The file that a cancel after a stop holds, and ``live stop`` before it answers."""
+    root = Path(home) / "connectors"
+    return account_files.lock_file(root, ref.connector, ref.account, ".live.cancel.lock")
+
+
+def answered(files: Files) -> bool:
+    """Whether ``live stop`` has answered: no cancel goes out after that (LIV-R18). What cannot be
+    read counts as an answer."""
+    try:
+        return files.stop.read_bytes() == _ANSWERED
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def answer(home: Path, ref: AccountRef) -> None:
+    """``live stop`` answers while the runner holds its lock: a cancel that is on its way is waited
+    for, and no other one goes out after that."""
+    files, lock = Files(home, ref), FileLock(cancel_lock(home, ref))
+    until = time.monotonic() + _CANCEL_WAIT
+    while not lock.try_acquire() and time.monotonic() < until:
+        time.sleep(0.05)
+    try:
+        if files.locked():
+            atomic_write(files.stop, _ANSWERED)
+    finally:
+        lock.release()

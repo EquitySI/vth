@@ -37,7 +37,6 @@ good price at a bar, the bar is skipped before its claim. An older bar never tak
 from __future__ import annotations
 
 import contextlib
-import math
 import threading
 import time
 import uuid
@@ -50,7 +49,7 @@ from vector_trading.connectors.credentials import AccountDocument
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import live, live_choice, live_feed, live_orders
+from vector_trading.services import live, live_choice, live_feed, live_orders, live_profile_session
 from vector_trading.services.live_errors import NOT_PLACED
 from vector_trading.services.live_session_base import (
     CLOCK,
@@ -66,6 +65,7 @@ from vector_trading.services.live_session_base import (
     Plan,
     SendGate,
     SessionRefused,
+    check_options,
     make_plan,
     own_reason,
     require_demo_account,
@@ -125,20 +125,6 @@ def _some(what: str, named: list[str]) -> str:
     return f"{what}: {'; '.join(named[:_NAMED])}{more}"
 
 
-def check_options(options: Options) -> None:
-    """Refuse a session without its limits."""
-    value = options.max_order_value
-    if value is None or not math.isfinite(value) or value <= 0:
-        raise ConfigError(
-            "live start needs --max-order-value: a finite number greater than zero, the largest "
-            "value of one order."
-        )
-    if options.max_orders_per_bar < 1:
-        raise ConfigError("--max-orders-per-bar must be at least 1.")
-    if not math.isfinite(options.poll) or not 0 < options.poll <= 3600:
-        raise ConfigError("--poll must be more than 0 and at most 3600 seconds.")
-
-
 def start(
     settings: Settings,
     options: Options,
@@ -177,6 +163,8 @@ class _Runner(Waiting):
     signed: AccountDocument
     #: How it prices its orders: by what the connector of the account declares (LIV-R23).
     style: live_orders.OrderStyle = "market"
+    #: Its runs by an execution profile, or what a session without one does.
+    runs: live_profile_session.SessionRuns | live_profile_session.NoRuns
 
     # -- the start --
 
@@ -227,7 +215,11 @@ class _Runner(Waiting):
         panel, _ = load_priced(self.settings, plan.dataset)
         self.interval = timedelta(seconds=int(_core.panel_seconds(panel.interval)))
         feed = DatasetFeed(
-            self.settings, plan.dataset, follow=True, poll=self.options.poll, sleep=self._pause
+            self.settings,
+            plan.dataset,
+            follow=True,
+            poll=self.options.poll,
+            sleep=lambda seconds: self.runs.between(seconds),
         )
         feed.history()  # every bar that exists now is history: it is never decided
         back = dict(EMPTY["back"])
@@ -270,6 +262,7 @@ class _Runner(Waiting):
             "unseen_to": before.get("unseen_to") if before is not None and kept else None,
             **kept,
         }
+        self.runs = live_profile_session.runs_of(self, plan, MAX_FAILURES)
         self.files.write(self.state)
         return feed, plan
 
@@ -302,9 +295,10 @@ class _Runner(Waiting):
             return
         if bar > self.clock() + CLOCK_SLACK:
             raise _Ended(CLOCK, f"bar {_iso(bar)} is later than the clock of this PC.")
+        self.runs.seen_bar(bar)
         if (late := self._late(bar, plan)) is not None:
             return self._skip(bar, late, plan)
-        if self.style == "limit_at_close" and not live_orders.clear(self):
+        if not self.runs.before_bar():
             return self._skip(bar, live_orders.STILL_OPEN, plan)
         self.signed = self.ready(account=True)
         if (late := self._late(bar, plan)) is not None:  # time passed while it waited
@@ -315,6 +309,7 @@ class _Runner(Waiting):
         kind, value = self._decide(bar, plan)
         if kind == "report":
             self._report(bar, value, plan)
+            self.runs.after_bar(bar)
         else:
             self._raised(bar, value)
 
@@ -385,6 +380,8 @@ class _Runner(Waiting):
         and the service asks :meth:`_before_send` before each send.
         """
 
+        execution = self.runs.decision()
+
         async def work(call: Call) -> dict[str, Any]:
             async with self.connect(lambda: self._before_send(bar, call.left, plan)) as service:
                 self._proved(service)
@@ -395,7 +392,7 @@ class _Runner(Waiting):
                     alpha=plan.alpha,
                     dataset=plan.dataset if plan.alpha else None,
                     profile=plan.profile,
-                    params=plan.params if plan.alpha else None,
+                    params=live_choice.alpha_params(plan) if plan.alpha else None,
                     risk=plan.risk,
                     strategy=plan.strategy,
                     bar=bar,
@@ -404,6 +401,7 @@ class _Runner(Waiting):
                     dry_run=not live_choice.sends(plan),
                     clock=self.clock,
                     order_style=self.style,
+                    execution=execution,
                 )
 
         try:
@@ -455,7 +453,7 @@ class _Runner(Waiting):
         counts["orders"] += len(sent)
         counts["errors"] += len(errors)
         if not errors:
-            self.failures = 0
+            self.failures = self.failures if self.runs.failed_since_bar() else 0
             counts["decided"] += 1
             left_out = [
                 problem["message"]
@@ -586,7 +584,9 @@ class _Runner(Waiting):
 
     def _finish(self, ended: dict[str, Any] | None) -> None:
         """Write the end of the session. ``None``: the process was told to die at once."""
-        stop = ended or _Ended(STOPPED, "the runner was interrupted.").stop
+        stop = _Ended(STOPPED, "the runner was interrupted.").stop
+        if ended is not None:
+            stop = self.runs.wind_down(ended)
         now = _iso(self.clock())
         self.state |= {"state": "stopped", "stopped_at": now, "stop": stop, "wait": None}
         with contextlib.suppress(OSError):  # then the state reads as interrupted

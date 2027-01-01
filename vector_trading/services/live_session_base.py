@@ -1,4 +1,5 @@
-"""What a live session rests on: the demo check, its state on disk and its paper evidence.
+"""What a live session rests on: the demo check and its state on disk. ``make_plan`` reads the
+paper evidence through ``services.live_choice``.
 
 ``live status`` and ``live stop`` are here too. The runner is ``services.live_session``; the
 rules of both are Spec 33 sections 14.8 and 14.9. Nothing here calls a venue.
@@ -9,13 +10,12 @@ the stored account only.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shlex
-import sqlite3
 import time
 from collections.abc import Callable, Mapping
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -33,9 +33,6 @@ from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.paper import _iso
 from vector_trading.services.settings import Settings
-from vector_trading.services.strategies import db as strategy_db
-from vector_trading.services.strategies import evidence
-from vector_trading.services.strategies.versions import parse_ref
 
 __all__ = [
     "EMPTY",
@@ -46,6 +43,7 @@ __all__ = [
     "Plan",
     "SendGate",
     "SessionRefused",
+    "check_options",
     "make_plan",
     "require_demo_account",
     "require_sign_in",
@@ -203,6 +201,20 @@ class Options:
     stop_grace: float = 30.0
 
 
+def check_options(options: Options) -> None:
+    """Refuse a session without its limits."""
+    value = options.max_order_value
+    if value is None or not math.isfinite(value) or value <= 0:
+        raise ConfigError(
+            "live start needs --max-order-value: a finite number greater than zero, the largest "
+            "value of one order."
+        )
+    if options.max_orders_per_bar < 1:
+        raise ConfigError("--max-orders-per-bar must be at least 1.")
+    if not math.isfinite(options.poll) or not 0 < options.poll <= 3600:
+        raise ConfigError("--poll must be more than 0 and at most 3600 seconds.")
+
+
 @dataclass(frozen=True)
 class Change:
     """A session began to wait, is back or stopped: what the runner tells ``on_change`` once.
@@ -310,8 +322,14 @@ def is_held(lock: Path) -> bool:
 
 
 _WAIT: Final = frozenset({"reason", "since", "next_try", "message"})
-#: The keys that section 14.9 added to the state.
-_LATER: Final[Mapping[str, Any]] = {"wait": None, "back": {"count": 0, "last_at": None}}
+#: The keys that section 14.9 and the execution profiles added to the state: an older file has
+#: none of them.
+_LATER: Final[Mapping[str, Any]] = {
+    "wait": None,
+    "back": {"count": 0, "last_at": None},
+    "execution_profile": None,
+    "runs": [],
+}
 
 EMPTY: Final[Mapping[str, Any]] = {
     "session": None,
@@ -395,6 +413,7 @@ def status(
         "needs_restart": False,
         **{key: source[key] for key in EMPTY},
         "wait": source["wait"] if state == "waiting" else None,
+        "runs": source["runs"] if locked else [],
         "wanted": wanted == "running",
         "at": _iso(clock()),
     }
@@ -455,8 +474,11 @@ def stop(
     """Ask the session to stop and wait up to ``wait`` seconds; the answer is its status.
 
     From the moment the request is on disk the runner sends nothing: it looks for it right before
-    each send. An order that is already on its way is finished and recorded.
+    each send. An order that is already on its way is finished and recorded. A session with an
+    execution profile still takes its open orders back, until this answers (LIV-R18).
     """
+    from vector_trading.services import live_orders  # it needs this module
+
     ref = AccountRef.parse(target)
     files = Files(settings.home, ref)
     deadline = monotonic() + wait
@@ -467,6 +489,8 @@ def stop(
         if monotonic() >= deadline:
             break
         sleep(0.1)
+    if files.locked():
+        live_orders.answer(settings.home, ref)  # no cancel goes out after the answer
     return status(settings, ref.key, clock=clock)
 
 
@@ -488,113 +512,6 @@ class Plan:
 
 def make_plan(settings: Settings, key: str, options: Options, now: datetime) -> Plan:
     """The version of the account, or the alpha, with its paper evidence; or a refusal."""
-    with strategy_db.connect(settings) as conn:
-        active = strategy_db.assigned(conn, key, strategy_db.stamp(now))["active"]
-        if active is None or active["strategy"] is None:
-            if not options.alpha:
-                raise ConfigError(
-                    f"{key} runs no strategy version. Assign one with 'vth strategies assign', "
-                    "or name an alpha with --alpha and --dataset."
-                )
-            return _alpha_plan(settings, options)
-        ref = f"{active['strategy']}@{active['version']}"
-        if options.alpha or options.dataset:
-            raise ConfigError(f"{key} runs {ref}, which pins its data; take out --alpha/--dataset.")
-        name, number = parse_ref(ref)
-        ctx = evidence.Context(settings, now, [], lambda _: [])
-        # The gate leaves out a database it cannot read, so it is asked before and after it.
-        unread = _unread(settings)
-        ok, words = evidence.paper_stage(ctx, conn, name, number, False)
-        if not ok:
-            if unread := unread or _unread(settings):
-                raise _not_read(ref, unread)
-            raise SessionRefused(NO_EVIDENCE, f"{words} Nothing was started.", account=key)
-        pins = strategy_db.version(conn, name, number)["pins"]
-    return Plan(dataset=str(pins["data"]["dataset"]), evidence=words, strategy=ref)
+    from vector_trading.services.live_choice import evidenced_plan  # it needs this module
 
-
-def _alpha_plan(settings: Settings, options: Options) -> Plan:
-    """The alpha with the parameters, profile and risk settings of its own paper session.
-
-    Section 14.4 rule 4: the newest paper session of the alpha that followed this dataset for
-    ``paper_bars`` decided bars gives them, so a session cannot run with other ones.
-    """
-    if not options.dataset:
-        raise ConfigError("--alpha needs --dataset: the dataset its paper session followed.")
-    need = int(evidence.numbers(settings)["paper_bars"])
-    feed = f"dataset:{options.dataset}:follow"
-    best = 0
-    unread: list[str] = []
-    found: list[tuple[str, Plan]] = []
-    for path in evidence._archives(settings):
-        try:
-            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as conn:
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute("SELECT * FROM sessions").fetchall()
-                bars = conn.execute("SELECT COUNT(*) FROM equity WHERE decided = 1").fetchone()[0]
-            if len(rows) != 1:
-                continue  # the bars of a state file belong to its one session
-            row = dict(rows[0])
-            if (row.get("alpha"), row.get("feed")) != (options.alpha, feed) or row.get("strategy"):
-                continue
-            best = max(best, bars)
-            if bars < need:
-                continue
-            params, risk = json.loads(row["params"] or "{}"), json.loads(row["risk"] or "{}")
-            words = f"{bars} decided bars of {options.alpha} on a live feed (session {row['id']})"
-            plan = Plan(
-                options.dataset, words, str(options.alpha), None, row["profile"], params, risk
-            )
-            found.append((str(row["started_at"]), plan))
-        except (sqlite3.Error, ValueError, KeyError) as exc:
-            if not _older(exc):
-                unread.append(_problem(path, exc))
-    if not found and unread:
-        raise _not_read(str(options.alpha), unread)
-    if not found:
-        raise SessionRefused(
-            NO_EVIDENCE,
-            f"Paper stage: {best} of {need} decided bars of {options.alpha} on a live feed of "
-            f"'{options.dataset}'. Run 'vth paper start --alpha {options.alpha} --feed {feed}' "
-            "until it has them. Nothing was started.",
-            bars=best,
-            need_bars=need,
-        )
-    return max(found, key=lambda item: item[0])[1]
-
-
-def _older(exc: Exception) -> bool:
-    """Whether the file is readable and lacks a table or a column: it is from an older vth."""
-    code = getattr(exc, "sqlite_errorcode", None)
-    return code is not None and code & 0xFF == sqlite3.SQLITE_ERROR
-
-
-def _problem(path: Path, exc: Exception) -> str:
-    code = getattr(exc, "sqlite_errorcode", None) or 0
-    locked = code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-    return f"{path.name} {'is locked by another program' if locked else 'is damaged or unreadable'}"
-
-
-def _unread(settings: Settings) -> list[str]:
-    """The paper databases that cannot be read now, each with what is wrong."""
-    found = []
-    for path in evidence._archives(settings):
-        for table in ("sessions", "member_targets", "decisions"):
-            try:
-                with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as conn:
-                    conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()  # noqa: S608
-            except sqlite3.Error as exc:
-                if not _older(exc):
-                    found.append(_problem(path, exc))
-                    break
-    return found
-
-
-def _not_read(what: str, unread: list[str]) -> SessionRefused:
-    """The refusal of a start whose paper evidence is not known. It names no number of bars."""
-    return SessionRefused(
-        NO_EVIDENCE,
-        f"the paper stage of {what} could not be read: {'; '.join(unread)}. This does not mean "
-        "that bars are missing. Nothing was started. Try again.",
-        reason="unreadable",
-    )
+    return evidenced_plan(settings, key, options, now)

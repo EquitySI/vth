@@ -53,8 +53,7 @@ from vector_trading.connectors.models import Constraints, OrderRequest, OrderTyp
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.services import strategy_run
-from vector_trading.services.execution.profile_choice import refuse_an_account_with_one
-from vector_trading.services.paper import SignalBar, _iso, load_priced, newest_bar, signal_bar
+from vector_trading.services.paper import _iso, load_priced, newest_bar, signal_bar
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import decide
@@ -62,6 +61,7 @@ from vector_trading.services.strategies.choice import PAPER, Choice
 
 if TYPE_CHECKING:
     from vector_trading.services.live_orders import OrderStyle
+    from vector_trading.services.live_profile import Execution
 
 __all__ = ["client_order_id", "run_live"]
 
@@ -274,6 +274,7 @@ async def run_live(
     clock: Callable[[], datetime] | None = None,
     strategy: str | None = None,
     order_style: OrderStyle = "market",
+    execution: Execution | None = None,
 ) -> dict[str, Any]:
     """Decide one bar and send it through the connector service; return ``vt.live.run.v1``.
 
@@ -282,8 +283,12 @@ async def run_live(
     account's own with ``--live``. On paper the run is a dry run whatever ``dry_run`` says.
 
     ``order_style`` is for the session runner only: ``limit_at_close`` sends LIMIT day orders at
-    the close of the bar, and only through a service in demo-only mode (LIV-R21, LIV-R23)."""
-    from vector_trading.services import live_orders  # it needs this module
+    the close of the bar, and only through a service in demo-only mode (LIV-R21, LIV-R23).
+
+    An account with an execution profile at the bar needs an ``execution`` that works by it
+    (Spec 44 section 15); it gets the accepted orders at the close of the bar, and the report
+    names the profile."""
+    from vector_trading.services import live_orders, live_profile  # they need this module
 
     at_close = order_style == "limit_at_close"
     if at_close and not service.demo_only:
@@ -298,7 +303,6 @@ async def run_live(
     most = Decimal(str(max_order_value))
     now = utc_now() if clock is None else clock()
     reference = AccountRef.parse(target)
-    refuse_an_account_with_one(settings, reference.key)
     view = service.get_account(reference.key)
     snapshot = await service.account_snapshot(reference.key)
     cash, holdings = _account(snapshot)
@@ -356,6 +360,7 @@ async def run_live(
             f"bar {_iso(signal.bar_end)} is older than now ({_iso(now)}) by {age}, more than "
             f"2 x {signal.interval}; a live run acts only on a current bar. Refresh the dataset."
         )
+    followed = live_profile.followed(settings, reference.key, signal.bar_end, execution)
     if at_close:
         symbols = [str(intent["symbol"]) for intent in signal.intents]
         listed = await live_orders.instruments_of(service, reference.key, symbols)
@@ -363,14 +368,14 @@ async def run_live(
         listed = await service.instruments(reference.key)
     constraints = _constraints(listed)
     intents: list[dict[str, Any]] = []
-    rejected = _bad_rows(signal)
+    rejected = live_orders.bad_rows(signal)
     accepted: list[tuple[OrderRequest, Decimal]] = []
     for index, intent in enumerate(signal.intents, start=1):
         symbol = str(intent["symbol"])
         delta = float(intent["delta_qty"])
         close = signal.closes.get(symbol)
         price = None if close is None else Decimal(str(close))
-        if at_close and close is not None:
+        if (at_close or followed) and close is not None:
             price = live_orders.close_price(close)
         order_id = client_order_id(reference, signal.bar_end, symbol, index)
         row = {
@@ -420,7 +425,9 @@ async def run_live(
             qty=Decimal(str(abs(delta))),
             note=str(intent.get("reason", "")),
         )
-        if at_close:
+        if followed:
+            problems = []  # the profile sets the price, and each of its orders is checked
+        elif at_close:
             request, problems = live_orders.at_the_close(request, price, constraints[symbol], most)
         else:
             problems = [
@@ -437,7 +444,10 @@ async def run_live(
     # The bar that was decided may be newer than the one of the plan, so its row counts too.
     if not dry_run and (plan.paper or _on_paper(settings, reference.key, signal.bar_end, plan)):
         dry_run, plan = True, replace(plan, choice=Choice(PAPER, plan.symbols))
-    for request, price in accepted:
+    if execution is not None and followed:
+        orders, errors, refused = await execution.work(service, accepted, holdings, dry_run=dry_run)
+        rejected += refused
+    for request, price in accepted if followed is None else ():
         rules = constraints[request.symbol]
         try:
             handed = await live_orders.hand_over(
@@ -512,49 +522,13 @@ async def run_live(
         "orders": orders,
         "errors": errors,
         "at": _iso(now),
+        **({} if followed is None else {"execution_profile": followed}),
         **_version_fields(plan, members),
     }
 
 
 def _on_paper(settings: Settings, key: str, bar: datetime, plan: _Plan) -> bool:
     return plan.assigned and Choice.of(strategy_db.in_force(settings, key, bar)).paper
-
-
-def _bad_rows(signal: SignalBar) -> list[dict[str, Any]]:
-    """A row of ``rejected`` for each symbol that has bars with a bad price: a person sees which
-    bars the decision left out. It is no order, so it has no id and no quantity."""
-    rows: list[dict[str, Any]] = []
-    for symbol, bars in sorted(signal.bad.items()):
-        problems = [
-            {
-                "field": name,
-                "message": (
-                    f"'{symbol}' has the {name} {price} at the decision bar: the symbol counts as "
-                    "without a bar and is not traded."
-                ),
-            }
-            for when, prices in bars
-            if when == signal.bar_end
-            for name, price in prices.items()
-        ]
-        earlier = [when for when, _ in bars if when < signal.bar_end]
-        if earlier:
-            text = (
-                f"{len(earlier)} earlier bar(s) of '{symbol}' have a bad price, the newest at "
-                f"{_iso(earlier[-1])}: the alpha did not see them."
-            )
-            problems.append({"field": "bars", "message": text})
-        rows.append(
-            {
-                "client_order_id": "",
-                "symbol": symbol,
-                "delta_qty": 0.0,
-                "reason": "BAD_PRICE",
-                "reference_price": None,
-                "problems": problems,
-            }
-        )
-    return rows
 
 
 def _limits(
