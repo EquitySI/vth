@@ -41,8 +41,12 @@ vth serve                            # the web UI on http://127.0.0.1:8000
 
 The first two commands show what they install and ask once. A chat harness is the program of a coding agent,
 such as Claude Code, Codex or Antigravity; vth has none of its own, and you install and sign in to the program
-yourself. The account `fake:demo` takes orders at once. The Binance demo account needs its demo key once:
-`vth examples list` shows the command for it, `vth connectors add binance-demo --account demo`.
+yourself.
+
+The account `fake:demo` is there at once and needs no key. Like every account it sends an order only after its
+sign-in and with a cap: `vth connectors auth fake:demo` and
+`vth connectors enable fake:demo --max-order-value 1000 --caps-currency USDT`. The Binance demo account needs its
+demo key once: `vth examples list` shows the command for it, `vth connectors add binance-demo --account demo`.
 
 ## A small alpha
 
