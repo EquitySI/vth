@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -146,8 +146,9 @@ def add_version(
 
 def assignments(conn: sqlite3.Connection, account: str, limit: int) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT action, strategy, version, run_mode, symbols_json, effective_from, preview_id, "
-        "gates_json, by, at FROM account_assignments WHERE account = ? ORDER BY seq DESC LIMIT ?",
+        "SELECT action, strategy, version, run_mode, symbols_json, execution_profile_json, "
+        "effective_from, preview_id, gates_json, by, at FROM account_assignments "
+        "WHERE account = ? ORDER BY seq DESC LIMIT ?",
         (account, limit),
     ).fetchall()
     out = []
@@ -159,11 +160,13 @@ def assignments(conn: sqlite3.Connection, account: str, limit: int) -> list[dict
 
 
 def _chosen(row: sqlite3.Row) -> dict[str, Any]:
-    """An assignment with its ``run_mode`` and ``symbols``. A file that no vth has upgraded yet has
-    no column for them, and every row of it is from before the choice."""
+    """An assignment with its ``run_mode``, ``symbols`` and ``execution_profile``. A file that no
+    vth has upgraded yet has no column for them, and every row of it is from before the choice."""
     item = {"run_mode": None, **dict(row)}
     symbols = item.pop("symbols_json", None)
     item["symbols"] = None if symbols is None else json.loads(symbols)
+    profile = item.pop("execution_profile_json", None)
+    item["execution_profile"] = None if profile is None else json.loads(profile)
     return item
 
 
@@ -176,6 +179,7 @@ def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
         "SELECT * FROM account_assignments WHERE account = ? ORDER BY seq", (account,)
     ).fetchall()
     keep = ("seq", "action", "strategy", "version", "effective_from", "run_mode", "symbols")
+    keep += ("execution_profile",)
     found = [{key: row[key] for key in keep} for row in map(_chosen, rows)]
     active = [row for row in found if row["effective_from"] <= at]
     pending = [row for row in found if row["effective_from"] > at]
@@ -217,15 +221,18 @@ def add_assignment(
     *,
     run_mode: str | None = None,
     symbols: Sequence[str] | None = None,
+    execution_profile: Mapping[str, str] | None = None,
 ) -> None:
     """Insert one change of an account. The table is inserts only: nothing is updated or
-    deleted, so every earlier version stays available to roll back to. ``run_mode`` and
-    ``symbols`` are what the person chose (``strategies.choice``), ``None`` without a choice."""
+    deleted, so every earlier version stays available to roll back to. ``run_mode``, ``symbols``
+    and ``execution_profile`` are what the person chose (``strategies.choice``), ``None`` without
+    a choice."""
     name, number = target if target is not None else (None, None)
+    kept = None if execution_profile is None else json.dumps(dict(execution_profile))
     conn.execute(
         "INSERT INTO account_assignments "
         "(account, action, strategy, version, effective_from, preview_id, gates_json, by, at, "
-        "run_mode, symbols_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "run_mode, symbols_json, execution_profile_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             account,
             action,
@@ -238,6 +245,7 @@ def add_assignment(
             at,
             run_mode,
             None if symbols is None else json.dumps(list(symbols)),
+            kept,
         ),
     )
 

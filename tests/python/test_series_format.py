@@ -312,6 +312,7 @@ def test_a_version_2_file_upgrades_keeps_its_copy_and_reads_as_before(home: Path
             7,
             8,
             9,
+            10,
         ]
         after = db.execute("SELECT run_id, name, payload, format, chart FROM run_series")
         assert after.fetchall() == [(*rows_before[0], None, None)]
