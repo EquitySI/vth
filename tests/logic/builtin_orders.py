@@ -263,8 +263,13 @@ async def _run(case: Case, parent: ParentOrder, home: Path, watched: Watched, dr
     with in_core(watched), mock.patch.object(runtime, "get_algo", return_value=watched):
         try:
             report = await engine.run(parent, dry_run=dry)
+            plain: Any = report
         except ExecutionError as error:
             report = {"error": error.code, "message": str(error), "details": error.details}
+            plain = error.details  # the whole report, of a run that left a rest
+    if plain.get("schema") == "vt.exec.run.v1":
+        # The one key that came later (EXP-R3). It is null here, and all the rest is as saved.
+        assert plain.pop("execution_profile") is None
     text = _document([report, venue.handed, venue.cancelled]).replace(str(home), "<home>")
     return report, text
 

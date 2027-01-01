@@ -203,6 +203,12 @@ class ExecJournal:
     ) -> dict[str, Any] | None:
         """The persisted plan for ``parent_id``, or ``None``; a different hash is a conflict."""
         for row in rows:
+            if row.get("row") == "profile_plan" and row.get("parent_id") == parent_id:
+                raise ExecutionParentConflict(
+                    f"parent '{parent_id}' follows an execution profile; nothing was sent. "
+                    "Use a new --parent-id.",
+                    details={"parent_id": parent_id, "reason": "content_mismatch"},
+                )
             if row.get("row") != "plan" or row.get("parent_id") != parent_id:
                 continue
             if row.get("content_hash") != expected_hash:
@@ -289,5 +295,19 @@ _KNOWN_ROWS = frozenset(
         "run_done",
         "run_expired",
         "run_stopped",
+        # The rows of a run by an execution profile (``profile_journal``).
+        "profile_plan",
+        "profile_started",
+        "profile_order",
+        "profile_sent",
+        "profile_not_sent",
+        "profile_filled",
+        "profile_take_back",
+        "profile_taken_back",
+        "profile_settled",
+        "profile_waits",
+        "profile_done",
+        "profile_expired",
+        "profile_stopped",
     }
 )

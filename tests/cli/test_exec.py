@@ -51,6 +51,7 @@ REPORT_KEYS = {
     "totals",
     "errors",
     "journal",
+    "execution_profile",
 }
 SLICE_KEYS = {
     "index",
@@ -979,6 +980,7 @@ TWAP_TEXT = (
     "\n"
     "Dry run: nothing was sent. Add --live to send the plan.\n"
 )
+NEW_KEY = ',"execution_profile":null'
 UNCHANGED_SHA256 = {
     "twap_json": "46e3adb4bc0fcadd07607576399b176aa6ef01f9f839dbe75b7933905ff913b8",
     "vwap_text": "24de7ca418e655d8aac4eed5a076590761830f89d896b131c7c9ce233b01491e",
@@ -1006,6 +1008,11 @@ def test_runs_without_param_print_the_same_bytes(pbt: Pbt, home: Path) -> None:
         assert out.code == 0 and out.stderr == "", out.stdout + out.stderr
         printed[name] = out.stdout.replace(str(home), "<home>")
     assert printed.pop("twap_text") == TWAP_TEXT
+    # EXP-R3: the report of a run without an execution profile has one new key, null, and every other
+    # byte is what it was.
+    new = [name for name, text in printed.items() if NEW_KEY in text]
+    assert new == ["twap_json", "bba_json"]
+    printed = {name: text.replace(NEW_KEY, "", 1) for name, text in printed.items()}
     digests = {
         name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in printed.items()
     }

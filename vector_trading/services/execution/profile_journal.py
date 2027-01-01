@@ -1,0 +1,346 @@
+"""What a run by an execution profile keeps, and how a rerun finds it again (Spec 44 section 13).
+
+The rows are in the execution journal of the account (Spec 35 section 11), each on the disk before
+the next step. The first one, ``profile_plan``, holds all that the run started with: the profile
+with its text and its hash, the version of the algorithm, the time and the price of the decision,
+where the choice came from and the unit of a price. A rerun goes by that row and by nothing newer
+(``EXP-R16``). An order has its row before it is handed over, so after a crash it is known that it
+may have been sent. A row that cannot be read is ``EXEC_PARENT_CONFLICT``, and nothing is sent.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Final, cast
+
+from vector_trading.connectors.account_files import account_file
+from vector_trading.connectors.models import Side
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.execution.errors import ExecutionParentConflict
+from vector_trading.services.execution.journal import JOURNAL_SCHEMA, ExecJournal
+from vector_trading.services.execution.models import iso_z
+from vector_trading.services.execution.profile_choice import Chosen, From, Pick
+from vector_trading.services.execution.profiles.model import ExecutionProfile
+from vector_trading.services.execution.profiles.own_orders import OwnOrder
+from vector_trading.services.execution.profiles.read import read_profile
+
+__all__ = ["Asked", "RunJournal", "Started", "derived_id", "find_started", "held_by_one"]
+
+_PLAN: Final = "profile_plan"
+_ENDS: Final = frozenset({"profile_done", "profile_expired", "profile_stopped"})
+
+
+@dataclass(frozen=True)
+class Asked:
+    """The order as a person gave it."""
+
+    account: str
+    symbol: str
+    side: Side
+    qty: Decimal
+    limit_price: Decimal | None
+
+    def content(self) -> dict[str, Any]:
+        return {
+            "account": self.account,
+            "symbol": self.symbol,
+            "side": self.side.value,
+            "qty": str(self.qty.normalize()),
+            "limit_price": None if self.limit_price is None else str(self.limit_price.normalize()),
+        }
+
+
+@dataclass(frozen=True)
+class Started:
+    """What a run started with. It is never anything else, whatever is installed later."""
+
+    parent_id: str
+    asked: Asked
+    chosen: Chosen
+    algo_version: str
+    #: The time of the decision, in whole seconds.
+    decided: datetime
+    #: The touch of the decision; ``None`` when there was none. ``price`` is its middle.
+    bid: Decimal | None
+    ask: Decimal | None
+    price: Decimal | None
+    price_unit: str
+
+    @property
+    def content_hash(self) -> str:
+        """The order, the profile and the decision: what makes this run this run."""
+        content = {
+            **self.asked.content(),
+            "execution_profile": [self.chosen.id, self.chosen.version, self.chosen.sha256],
+            "decided": iso_z(self.decided),
+        }
+        return _hash(content)
+
+    def row(self) -> dict[str, Any]:
+        """The first row, without its frame."""
+        chosen = self.chosen
+        algorithm = {"name": chosen.profile.algorithm.name, "version": self.algo_version}
+        return {
+            **self.asked.content(),
+            "qty": str(self.asked.qty),
+            "content_hash": self.content_hash,
+            "execution_profile": {
+                "id": chosen.id,
+                "version": chosen.version,
+                "sha256": chosen.sha256,
+                "from": chosen.origin,
+                "values": chosen.profile.values,
+                "text": chosen.text,
+            },
+            "algorithm": algorithm,
+            "decision": {
+                "at": iso_z(self.decided),
+                "price": _text(self.price),
+                "bid": _text(self.bid),
+                "ask": _text(self.ask),
+            },
+            "price_unit": self.price_unit,
+        }
+
+
+def _text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _hash(content: Mapping[str, Any]) -> str:
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def derived_id(asked: Asked, pick: Pick, decided: datetime) -> str:
+    """``x-<12 hex>`` of the order, the profile and the second of the decision."""
+    content = {**asked.content(), "execution_profile": str(pick), "decided": iso_z(decided)}
+    return "x-" + _hash(content)[:12]
+
+
+# ---------------------------------------------------------------------- reading a run again
+
+
+def _read(row: Mapping[str, Any]) -> Started:
+    """A ``profile_plan`` row; ``ValueError``, ``KeyError`` or ``TypeError`` for a damaged one."""
+    told = row["execution_profile"]
+    data = str(told["text"]).encode("utf-8")
+    if hashlib.sha256(data).hexdigest() != told["sha256"]:
+        raise ValueError("the profile of the row is not the one of its hash")
+    profile: ExecutionProfile = read_profile(data)
+    if told["from"] not in ("order", "strategy", "account"):
+        raise ValueError("the row does not say where the choice came from")
+    chosen = Chosen(
+        str(told["id"]),
+        str(told["version"]),
+        str(told["sha256"]),
+        cast(From, told["from"]),
+        profile,
+        str(told["text"]),
+    )
+    limit, decision = row["limit_price"], row["decision"]
+    asked = Asked(
+        account=str(row["account"]),
+        symbol=str(row["symbol"]),
+        side=Side(row["side"]),
+        qty=Decimal(row["qty"]),
+        limit_price=None if limit is None else Decimal(limit),
+    )
+    return Started(
+        parent_id=str(row["parent_id"]),
+        asked=asked,
+        chosen=chosen,
+        algo_version=str(row["algorithm"]["version"]),
+        decided=datetime.fromisoformat(decision["at"]),
+        bid=_money(decision["bid"]),
+        ask=_money(decision["ask"]),
+        price=_money(decision["price"]),
+        price_unit=str(row["price_unit"]),
+    )
+
+
+def _money(text: str | None) -> Decimal | None:
+    return None if text is None else Decimal(text)
+
+
+def find_started(
+    journal: ExecJournal, asked: Asked, pick: Pick, parent_id: str | None
+) -> Started | None:
+    """The run that this command goes on with, or ``None`` for a new one.
+
+    With a parent id it is the run of that id, and another order, another profile or a run without
+    one under that id is ``EXEC_PARENT_CONFLICT``. Without one it is the newest run of the same
+    order and profile that has not ended: a process that died leaves one.
+    """
+    rows = journal.read(parent_id or "")
+    if parent_id is not None:
+        mine = [row for row in rows if row.get("parent_id") == parent_id]
+        if not mine:
+            return None
+        if mine[0].get("row") != _PLAN:
+            raise _conflict(parent_id, "it is the id of a run without an execution profile")
+        started = _readable(mine[0])
+        if started.asked.content() != asked.content():
+            raise _conflict(parent_id, "it is the id of another order")
+        if not _same(pick, started.chosen):
+            raise _conflict(
+                parent_id, f"it follows the execution profile {started.chosen}, not {pick}"
+            )
+        return started
+    ended = {row.get("parent_id") for row in rows if row.get("row") in _ENDS}
+    for row in reversed(rows):
+        if row.get("row") != _PLAN or row.get("parent_id") in ended:
+            continue
+        if row.get("account") != asked.account or row.get("symbol") != asked.symbol:
+            continue
+        started = _readable(row)
+        if started.asked.content() == asked.content() and _same(pick, started.chosen):
+            return started
+    return None
+
+
+def _same(pick: Pick, chosen: Chosen) -> bool:
+    """Whether a command means the profile that a run follows. One that names no version means the
+    version of the run, also when a newer one is here by now."""
+    return (
+        pick.id == chosen.id
+        and pick.version in (None, chosen.version)
+        and pick.sha256 in (None, chosen.sha256)
+    )
+
+
+def _readable(row: Mapping[str, Any]) -> Started:
+    try:
+        return _read(row)
+    except (ArithmeticError, KeyError, TypeError, ValueError) as error:
+        why = f"its first journal row cannot be read ({type(error).__name__})"
+        raise _conflict(str(row.get("parent_id")), why) from None
+
+
+def _conflict(parent_id: str, why: str) -> ExecutionParentConflict:
+    return ExecutionParentConflict(
+        f"parent '{parent_id}' cannot be used: {why}. Nothing was sent. Use a new --parent-id.",
+        details={"parent_id": parent_id, "reason": "content_mismatch"},
+    )
+
+
+# ---------------------------------------------------------------------- one process for each run
+
+
+@contextlib.contextmanager
+def held_by_one(home: Path, account: str, parent_id: str) -> Iterator[None]:
+    """Only one process works a run. The lock goes with the process, also when it is killed."""
+    connector, _, name = account.partition(":")
+    path = account_file(Path(home) / "connectors", connector, name, f".exec-{parent_id}.lock")
+    lock = FileLock(path)
+    # A lock on a file that another process has just taken away holds nobody back: take it again.
+    while lock.try_acquire():
+        try:
+            if os.stat(path).st_ino == os.fstat(cast(int, lock._fd)).st_ino:
+                break
+        except FileNotFoundError:
+            pass
+        lock.release()
+    if not lock.held:
+        raise _conflict(parent_id, "another vth process works this run now")
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        lock.release()
+
+
+# ---------------------------------------------------------------------- the rows of a run
+
+
+class RunJournal:
+    """The rows of one attempt of one run."""
+
+    def __init__(self, journal: ExecJournal, parent_id: str) -> None:
+        self.journal, self.parent_id = journal, parent_id
+        self.rows = [row for row in journal.read(parent_id) if row.get("parent_id") == parent_id]
+        self.attempt = 1 + sum(row.get("row") == "profile_started" for row in self.rows)
+
+    def write(self, row: str, at: datetime, **fields: Any) -> dict[str, Any]:
+        """Append one row; it is on the disk when this returns."""
+        written = {
+            "schema": JOURNAL_SCHEMA,
+            "row": row,
+            "at": iso_z(at),
+            "parent_id": self.parent_id,
+            "attempt": self.attempt,
+            **fields,
+        }
+        self.journal.append(written)
+        self.rows.append(written)
+        return written
+
+    def order(self, one: OwnOrder, tif: str) -> dict[str, Any]:
+        """The row of an order, before it is handed over."""
+        return self.write(
+            "profile_order",
+            one.sent_at,
+            index=one.index,
+            client_order_id=one.client_order_id,
+            sent_at=one.sent_at.isoformat(),
+            qty=str(one.qty),
+            price=str(one.price),
+            value_price=_text(one.value_price),
+            cross=one.cross,
+            last=one.last,
+            tif=tif,
+        )
+
+    def orders(self) -> list[OwnOrder]:
+        """The orders of the earlier attempts: each as its last row leaves it. What no row says to
+        be over may still be at the venue."""
+        found: dict[str, OwnOrder] = {}
+        try:
+            for row in self.rows:
+                _replay(found, row)
+        except (ArithmeticError, KeyError, TypeError, ValueError) as error:
+            why = f"a journal row of it cannot be read ({type(error).__name__})"
+            raise _conflict(self.parent_id, why) from None
+        return list(found.values())
+
+
+def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
+    kind = str(row["row"])
+    if kind == "profile_order":
+        sent_at = datetime.fromisoformat(row["sent_at"])
+        found[row["client_order_id"]] = OwnOrder(
+            index=int(row["index"]),
+            client_order_id=str(row["client_order_id"]),
+            qty=Decimal(row["qty"]),
+            price=Decimal(row["price"]),
+            value_price=_money(row["value_price"]),
+            cross=row["cross"] is True,
+            last=row["last"] is True,
+            sent_at=sent_at,
+            earlier=sent_at,
+        )
+        return
+    one = found.get(str(row.get("client_order_id")))
+    if one is None:
+        return
+    one.earlier = datetime.fromisoformat(str(row["at"]))
+    if kind == "profile_sent":
+        one.known = True
+        one.value_price = _money(row["value_price"])
+    elif kind == "profile_taken_back":
+        one.over = True
+    elif kind == "profile_not_sent":
+        one.last = one.handed = False
+        one.settle()
+    elif kind == "profile_settled":
+        one.ended_as = row["order_status"]
+        one.settle(Decimal(row["filled_qty"]))

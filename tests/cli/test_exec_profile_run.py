@@ -124,7 +124,7 @@ def test_a_live_run_ends_with_its_profile_in_the_report(pbt: Pbt, home: Path) ->
     add_account(pbt)
     stored = save(home)
     data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
-    assert (data["state"], data["filled_qty"], data["unfilled_qty"]) == ("DONE", "0.100", "0")
+    assert (data["state"], data["filled_qty"], data["unfilled_qty"]) == ("DONE", "0.1", "0")
     told = data["execution_profile"]
     assert (told["id"], told["version"], told["sha256"], told["from"]) == (
         "local/try", "1.0.0", stored.sha256, "order",

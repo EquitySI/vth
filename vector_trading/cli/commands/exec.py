@@ -22,7 +22,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render
-from vector_trading.cli.commands import exec_profiles
+from vector_trading.cli.commands import exec_orders, exec_profiles
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -41,6 +41,12 @@ _TOUCH_SOURCES = (
     "account's environment to declare capabilities.supports_quote; 'vth connectors show <id> "
     "--json' reports it under capabilities. A SANDBOX or LIVE half without the flag refuses with "
     "EXEC_NO_QUOTE and submits nothing."
+)
+
+#: Spec 44 section 12. With one in force the flags of the plan are refused.
+_PROFILE_HELP = (
+    "Follow an execution profile (vth exec profiles list), or none. Without it the one picked for "
+    "the account counts (vth exec profiles use). It sets the algorithm and the times itself."
 )
 
 _PARENT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -196,6 +202,11 @@ def _derive_parent_id(
     return "x-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
+def _check_parent_id(parent_id: str | None) -> None:
+    if parent_id is not None and not _PARENT_ID.fullmatch(parent_id):
+        raise ConfigError(f"--parent-id '{parent_id}' must match [a-z0-9-]{{1,32}}.")
+
+
 def _market_source(service: Any, settings: Any, max_quote_age_seconds: int) -> Any:
     """The production market source; a test replaces it with a scripted one."""
     from vector_trading.services.execution import CoreSource
@@ -289,6 +300,7 @@ def _text(data: dict[str, Any]) -> str:
             ("attempt", data["attempt"]),
             ("state", data["state"]),
             ("algo", f"{data['algo']} ({data['profile']})"),
+            *exec_orders.head_rows(data),
             ("account", f"{data['connector']}:{data['account']}"),
             ("symbol", data["symbol"]),
             ("side", data["side"]),
@@ -322,7 +334,7 @@ def _text(data: dict[str, Any]) -> str:
         data["errors"],
         [("code", "Code", "l"), ("message", "Error", "l")],
     )
-    blocks = [head, "Slices\n" + slices, "Totals\n" + totals]
+    blocks = [head, "Slices\n" + slices, "Totals\n" + totals, *exec_orders.blocks(data)]
     if data["errors"]:
         blocks.append("Errors\n" + errors)
     if data["dry_run"]:
@@ -336,6 +348,7 @@ def add(app: typer.Typer) -> None:
         "run",
         "vt.exec.run.v1",
         group="exec",
+        stream=True,
         help=(
             "Slice one parent order and send it through the connector service. --dry-run is "
             "the default; --live is the only switch that sends. " + _TOUCH_SOURCES
@@ -351,20 +364,27 @@ def add(app: typer.Typer) -> None:
         side: Annotated[str, typer.Option("--side", help="buy or sell.")],
         qty: Annotated[str, typer.Option("--qty", help="The parent quantity, as a decimal.")],
         algo: Annotated[
-            str,
+            str | None,
             typer.Option(
                 "--algo",
                 help=(
+                    "Needed unless an execution profile is in force: "
                     "market or limit, or an algorithm an installed package adds (entry point "
                     "group vector_trading.execution): twap, vwap and best-bid-ask are in the "
                     "plugins equitysi/twap, equitysi/vwap and equitysi/best-bid-ask."
                 ),
             ),
-        ],
+        ] = None,
         window: Annotated[
-            str,
-            typer.Option("--window", help="START/END as ISO-8601 UTC instants."),
-        ],
+            str | None,
+            typer.Option(
+                "--window",
+                help=(
+                    "START/END as ISO-8601 UTC instants; needed unless an execution profile is in "
+                    "force."
+                ),
+            ),
+        ] = None,
         interval: Annotated[
             str | None,
             typer.Option("--interval", help="Slice interval: 30m, 90s, 1h or seconds."),
@@ -380,13 +400,13 @@ def add(app: typer.Typer) -> None:
             ),
         ] = None,
         max_quote_age_seconds: Annotated[
-            int,
+            int | None,
             typer.Option(
                 "--max-quote-age-seconds",
                 "--max-quote-age",
                 help="A touch older than this many seconds is stale (default: 5).",
             ),
-        ] = 5,
+        ] = None,
         touch: Annotated[
             str | None,
             typer.Option(
@@ -438,6 +458,10 @@ def add(app: typer.Typer) -> None:
                 ),
             ),
         ] = None,
+        execution_profile: Annotated[
+            str | None,
+            typer.Option("--execution-profile", metavar="ID|none", help=_PROFILE_HELP),
+        ] = None,
         dry_run: Annotated[
             bool,
             typer.Option("--dry-run/--live", help="Dry run (default); --live sends the orders."),
@@ -452,6 +476,19 @@ def add(app: typer.Typer) -> None:
             side_value = Side(side.strip().upper())
         except ValueError:
             raise ConfigError(f"--side '{side}' must be buy or sell.") from None
+        limit_value = None if limit_price is None else _decimal(limit_price, "--limit-price")
+        flags = {
+            "--algo": algo, "--window": window, "--interval": interval, "--param": param or None,
+            "--touch": touch, "--lookback-days": lookback_days, "--fallback": fallback,
+            "--max-quote-age-seconds": max_quote_age_seconds,
+        }  # fmt: skip
+        pick = exec_orders.in_force(env, account, execution_profile, flags)
+        if pick is not None:
+            order = (account, symbol, side_value, _decimal(qty, "--qty"), limit_value)
+            _check_parent_id(parent_id)
+            return exec_orders.run(env, pick, order, parent_id, dry_run=dry_run)
+        algo, window = exec_orders.needed("--algo", algo), exec_orders.needed("--window", window)
+        max_quote_age_seconds = 5 if max_quote_age_seconds is None else max_quote_age_seconds
         # ``get_algo`` refuses a typo with EXEC_PARAM and names every valid algorithm.
         resolved = get_algo(algo)
         algo_name = resolved.name
@@ -459,7 +496,6 @@ def add(app: typer.Typer) -> None:
             raise ConfigError("--max-quote-age-seconds must be greater than zero.")
         start, end = _window(window)
         interval_value = None if interval is None else _interval(interval)
-        limit_value = None if limit_price is None else _decimal(limit_price, "--limit-price")
         qty_value = _decimal(qty, "--qty")
         options: dict[str, Any] = {}
         if touch is not None:
@@ -469,13 +505,11 @@ def add(app: typer.Typer) -> None:
         if fallback is not None:
             options["fallback"] = fallback
         options.update(param_options(resolved, param, options))
-        chosen = parent_id if parent_id is not None else None
-        if chosen is not None and not _PARENT_ID.fullmatch(chosen):
-            raise ConfigError(f"--parent-id '{parent_id}' must match [a-z0-9-]{{1,32}}.")
+        _check_parent_id(parent_id)
         try:
             window_value = Window(start=start, end=end, interval=interval_value)
             parent = ParentOrder(
-                parent_id=chosen
+                parent_id=parent_id
                 or _derive_parent_id(
                     account=account,
                     symbol=symbol,
