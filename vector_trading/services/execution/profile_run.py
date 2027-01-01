@@ -121,6 +121,7 @@ class ProfileRun:
         algo: SteppingAlgo | None,
         constraints: Constraints,
         notify: Callable[[Mapping[str, Any]], None] = lambda row: None,
+        stopped: Callable[[], bool] = lambda: False,
     ) -> None:
         self.started, self.plan, self.attempt = started, plan, journal.attempt
         self.account, self.qty = started.asked.account, started.asked.qty
@@ -133,7 +134,7 @@ class ProfileRun:
         self.errors: list[dict[str, Any]] = []
         self._service, self._source, self._clock = service, source, clock
         self._algo, self._constraints = algo, constraints
-        self._stopped = False
+        self._asked_to_stop, self._stop = stopped, False
         #: Why the run takes its orders back and stops.
         self._leaving: VectorTradingError | None = None
         #: Since when it tries to end.
@@ -145,8 +146,13 @@ class ProfileRun:
     # ------------------------------------------------------------------ what a caller does
 
     def stop(self) -> None:
-        """A person stops the run: from the next look on it takes its open orders back."""
-        self._stopped = True
+        """A person stops the run: nothing new goes out, and the next look takes its open orders
+        back. ``stopped`` of the constructor says the same, and is read right before each send."""
+        self._stop = True
+
+    def _stopped(self) -> bool:
+        self._stop = self._stop or self._asked_to_stop()
+        return self._stop
 
     def leave(self, error: VectorTradingError) -> None:
         """Take the open orders back, wait for their results, and stop with ``error``. The first
@@ -175,7 +181,7 @@ class ProfileRun:
         if self._is_halted():
             await self._halt(at)
             return None
-        if self._stopped:
+        if self._stopped():
             self.leave(RunStopped("the run was stopped by a person."))
         if self._ending is None and (self._leaving is not None or at >= self.plan.end):
             self._ending = at
@@ -193,9 +199,11 @@ class ProfileRun:
         if not self.own.outstanding and (leaving or self._is_over(at)):
             self._finish(at)
             return None
-        if readable and not leaving and not self.own.unknown:
+        # In the last second the quote is not read first: it takes time that is not left.
+        back = leaving or (bool(self.own.outstanding) and self._must_take_back(self._clock()))
+        if readable and not back and not self.own.unknown:
             return await self._next_step(at)
-        taken = (leaving or self._must_take_back(at)) and await self._take_back_all()
+        taken = back and await self._take_back_all()
         again = self.state is not None or (taken and readable)
         return None if again else self._after(at, at + self._gap)
 
@@ -377,7 +385,8 @@ class ProfileRun:
         now = self._clock()
         if error is None:
             self._waits = None
-            return self._after(at, now + self._gap)
+            # The rest of an order that crossed in the last second may not rest either.
+            return None if self._must_take_back(now) else self._after(at, now + self._gap)
         guard = str(error.details.get(REFUSED_BY) or "")
         if isinstance(error, AccountHalted):
             await self._halt(now)
@@ -385,7 +394,7 @@ class ProfileRun:
         if one.state != "settled":
             self._wait_for(now, UnknownOrderState.code, "result")
         elif isinstance(error, CallerGone):
-            if self._stopped:
+            if self._stopped():
                 return None
         elif guard in _ACCOUNT_CAPS:
             self._not_before = self.plan.interval(work.at)[1]
@@ -403,7 +412,7 @@ class ProfileRun:
         """Read right before the order goes out: the time has passed on since the step."""
         now = self._clock()
         return (
-            self._stopped
+            self._stopped()
             or self._is_halted()
             or self.plan.closed(now) is not None
             or (not step.cross and self._must_take_back(now))

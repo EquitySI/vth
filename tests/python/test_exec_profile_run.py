@@ -1,0 +1,553 @@
+"""One order worked by an execution profile (Spec 44 section 13): what a run does in each case, its
+three ends, a rerun after a crash at each step, its journal, and the dry run.
+
+The venue is the scripted one of ``logic.profile_world``; nothing waits for a real clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from exec_algos import EvenSteps
+from logic.profile_world import ACCOUNT, START, SYMBOL, World, profile_text, quick
+
+from vector_trading.connectors.models import Side
+from vector_trading.services.execution import profile_report
+from vector_trading.services.execution.errors import (
+    ExecutionParentConflict,
+    ExecutionProfileAlgo,
+    ExecutionProfileInvalid,
+    ExecutionProfileMissing,
+    ExecutionRuleData,
+    ExecutionRuleSlice,
+    ExecutionRuleTime,
+    ExecutionRuleVolume,
+)
+from vector_trading.services.execution.profile_choice import Pick
+from vector_trading.services.execution.profile_journal import Asked
+from vector_trading.services.execution.profile_run import look_gap
+from vector_trading.services.execution.profiles import store
+
+#: 09:00-11:30 and 13:00-14:30 in a zone seven hours ahead: 02:00-04:30 and 06:00-07:30 UTC.
+HOURS = '{timezone: Asia/Ho_Chi_Minh, days: [mon, tue, wed, thu, fri], sessions: ["09:00-11:30", "13:00-14:30"]}'
+SHORT = {
+    "window": "30s",
+    "pace": "10s",
+    "after": "60s",
+    "last_order_before": "10s",
+    "share": "0.4",
+    "rest_for": "5s",
+}
+SECOND = timedelta(seconds=1)
+
+
+@contextmanager
+def world_of(**story: Any) -> Iterator[World]:
+    world = World(**story)
+    try:
+        yield world
+    finally:
+        world.close()
+
+
+def kinds(world: World) -> list[str]:
+    return [str(row["row"]).removeprefix("profile_") for row in world.journal()]
+
+
+def waits(world: World) -> list[tuple[str, str]]:
+    return [(r["code"], r["rule"]) for r in world.journal() if r["row"] == "profile_waits"]
+
+
+def ended(world: World, state: str, code: str | None) -> Any:
+    run = world.run()
+    assert run is not None
+    found = run.errors[-1]["code"] if run.errors else None
+    assert (run.state, found) == (state, code), run.errors
+    return run
+
+
+# ---------------------------------------------------------------------- the look
+
+
+@pytest.mark.parametrize(
+    ("pace", "gap"), [("5s", 2), ("20s", 2), ("1m", 6), ("2m", 12), ("150s", 15), ("6h", 15)]
+)
+def test_a_look_is_a_tenth_of_the_pace_from_2_to_15_seconds(pace: str, gap: int) -> None:
+    unit = {"s": 1, "m": 60, "h": 3600}[pace[-1]]
+    assert look_gap(timedelta(seconds=int(pace[:-1]) * unit)) == gap * SECOND
+
+
+@pytest.mark.parametrize(
+    ("at_end", "before", "named"), [("last-order", "67s", 664.0), ("cancel", "none", 730.0)]
+)
+def test_a_run_looks_at_each_second_that_the_rules_name_whatever_that_distance_is(
+    at_end: str, before: str, named: float
+) -> None:
+    """The time of the last order, or the second before the end where everything is taken back."""
+    changes = {
+        "window": "10m",
+        "pace": "5m",
+        "after": "731s",
+        "at_end": at_end,
+        "last_order_before": before,
+        "share": "0.5",
+        "cross_when_behind": "none",
+    }
+    with world_of(changes=changes, resting="none") as world:
+        world.run()
+    looked = {(at - world.start).total_seconds() for at in world.looks}
+    assert named in looked
+    gaps = [b - a for a, b in zip(world.looks, world.looks[1:], strict=False)]
+    assert max(gaps) <= 15 * SECOND
+
+
+# ---------------------------------------------------------------------- what happens while it runs
+
+
+def test_a_rule_that_allows_nothing_makes_it_wait_with_one_row() -> None:
+    with world_of(no_quote=((60, 180),)) as world:
+        run = ended(world, "DONE", None)
+    assert run.own.filled == 10
+    # The quote is gone, then the run is behind and the largest slice of the minute is out.
+    assert waits(world) == [
+        ("EXEC_RULE_DATA", "data.max_quote_age"), ("EXEC_RULE_SLICE", "size.largest_slice"),
+    ]  # fmt: skip
+
+
+def test_no_volume_is_one_row_with_its_code() -> None:
+    changes = {**SHORT, "volume_share": "{share: 0.1, over: 5m}", "first": "cross",
+               "rest_for": "none", "cross_when_behind": "none"}  # fmt: skip
+    with world_of(changes=changes, minute_volume=Decimal(4)) as world:
+        run = ended(world, "EXPIRED", "EXEC_UNFILLED")
+    assert run.own.filled == 2  # a tenth of 5 x 4
+    assert ("EXEC_RULE_VOLUME", "size.volume_share") in waits(world)
+    assert len(waits(world)) == len(set(waits(world)))
+
+
+@pytest.mark.parametrize(
+    ("fate", "code"), [("cap", "order_value"), ("orders cap", "max_orders_per_day")]
+)
+def test_a_cap_of_the_account_waits_for_the_next_slice(fate: str, code: str) -> None:
+    with world_of(plan={("submit", 2): fate}) as world:
+        run = ended(world, "DONE", None)
+    refused = next(row for row in world.journal() if row["row"] == "profile_not_sent")
+    after = next(send for send in world.sends if send.id > refused["client_order_id"])
+    since = datetime.fromisoformat(refused["at"])
+    minute = START + (since - START) // timedelta(minutes=1) * timedelta(minutes=1)
+    assert after.at >= minute + timedelta(minutes=1)
+    assert waits(world) == [("ORDER_CONSTRAINT", code)]
+    assert run.own.filled == 10
+
+
+def test_a_rejected_order_stops_the_run_with_the_code_of_the_venue() -> None:
+    with world_of(plan={("submit", 2): "rejected"}) as world:
+        run = ended(world, "STOPPED", "ORDER_REJECTED")
+    assert len(world.sends) == 2 and run.own.rest == 0
+    assert run.own.orders[-1].status == "REJECTED"
+
+
+@pytest.mark.parametrize("finds", [False, True])
+def test_a_send_whose_answer_is_late_is_waited_for(finds: bool) -> None:
+    with world_of(plan={("submit", 2): "late"}, finds=finds, resting="all") as world:
+        run = ended(world, "DONE", None)
+    between = world.sends[2].at - world.sends[1].at
+    assert between >= 20 * SECOND and run.own.filled == 10
+
+
+def test_a_send_without_an_answer_is_read_for_90_seconds_and_shown_as_unknown() -> None:
+    with world_of(plan={("submit", 2): "lost"}) as world:
+        run = ended(world, "STOPPED", "ORDER_UNKNOWN")
+    lost = world.sends[1]
+    assert len(world.sends) == 2
+    assert 90 * SECOND <= world.now - lost.at <= 92 * SECOND
+    assert run.own.rest == lost.qty
+    assert run.own.orders[-1].status == "UNKNOWN"
+
+
+def test_a_cancel_without_an_answer_is_not_sent_again() -> None:
+    with world_of(plan={("cancel", 1): "lost"}, resting="none") as world:
+        run = ended(world, "STOPPED", "ORDER_UNKNOWN")
+    assert [one for _, one in world.cancels] == [world.sends[0].id]
+    assert len(world.sends) == 1 and run.own.rest == world.sends[0].qty
+
+
+def test_a_fill_that_is_read_twenty_seconds_after_the_cancel_is_no_reason_for_a_last_order() -> (
+    None
+):
+    """The example of EXP-R10: the cancel has no answer, then the order fills."""
+    changes = {**SHORT, "share": "1", "window": "10s"}
+    with world_of(changes=changes, resting="none", plan={("cancel", 1): "late"}) as world:
+        fill = world.start + 24 * SECOND  # 19 s after the cancel
+
+        def coming(place: Any = world.place) -> Any:
+            def placed(*args: Any) -> Any:
+                order = place(*args)
+                order.coming = [(fill, order.qty)]
+                return order
+
+            return placed
+
+        world.place = coming()  # type: ignore[method-assign]
+        run = ended(world, "DONE", None)
+    assert run.own.filled == 10 and len(world.sends) == 1
+
+
+def test_a_halt_writes_nothing_any_more_and_shows_what_is_open() -> None:
+    with world_of(halt_after=5, resting="none") as world:
+        run = ended(world, "STOPPED", "CONNECTOR_HALTED")
+    assert run.halted and len(world.sends) == 1 and world.cancels == []
+    assert run.own.rest == 1
+
+
+def test_a_stop_takes_the_open_order_back_and_waits_for_its_result() -> None:
+    with world_of(stop_after=5, resting="none", plan={("cancel", 1): "late"}, finds=True) as world:
+        run = ended(world, "STOPPED", "CANCELLED")
+    assert len(world.cancels) == 1 and run.own.rest == 0
+    assert world.now >= world.cancels[0][0] + 20 * SECOND
+    assert run.errors[-1]["exit_code"] == 4
+
+
+def test_a_venue_that_cannot_be_read_ends_the_run_in_time() -> None:
+    """Nothing promises an endless wait, and nothing is said to be settled."""
+    plan = {("read", n): "down" for n in range(3, 200)}
+    with world_of(changes=SHORT, resting="none", plan=plan) as world:
+        run = ended(world, "STOPPED", "ORDER_UNKNOWN")
+    assert world.now <= world.start + 170 * SECOND
+    assert run.own.rest > 0
+
+
+# ---------------------------------------------------------------------- the three ends
+
+
+def test_last_order_crosses_the_rest_once_when_the_open_order_is_settled() -> None:
+    with world_of(resting="none", changes={"cross_when_behind": "none", "share": "1"}) as world:
+        run = ended(world, "DONE", None)
+    last = world.sends[-1]
+    assert last.at == world.start + timedelta(minutes=13) and last.qty == 10
+    assert run.own.filled == 10 and not any(one.open for one in world.orders.values())
+
+
+def test_last_order_leaves_a_rest_that_the_largest_slice_does_not_let_out() -> None:
+    with world_of(resting="none", changes={"cross_when_behind": "none"}) as world:
+        run = ended(world, "EXPIRED", "EXEC_UNFILLED")
+    assert run.own.filled == 2 and run.rest == 8
+
+
+@pytest.mark.parametrize(
+    ("at_end", "state", "code"), [("cancel", "EXPIRED", "EXEC_UNFILLED"), ("leave", "DONE", None)]
+)
+def test_cancel_and_leave_take_the_order_back_and_send_no_other(
+    at_end: str, state: str, code: str | None
+) -> None:
+    changes = {"at_end": at_end, "last_order_before": "none", "cross_when_behind": "none"}
+    with world_of(resting="none", changes=changes) as world:
+        run = ended(world, state, code)
+        report = profile_report.of_run(world.ground(), run)
+    assert not any(one.open for one in world.orders.values())
+    assert all(send.at < world.start + timedelta(minutes=14) for send in world.sends)
+    assert report["execution_profile"]["rest_qty"] == "10" and report["state"] == state
+
+
+@pytest.mark.parametrize("at_end", ["last-order", "cancel", "leave"])
+def test_every_order_is_back_a_second_before_a_break_and_the_end(at_end: str) -> None:
+    """Decided at 11:26 by the clock of the market, over the break from 11:30 to 13:00."""
+    changes = {
+        "hours": HOURS, "before_close": "5m", "at_end": at_end,
+        "last_order_before": "1m" if at_end == "last-order" else "none",
+        "cross_when_behind": "none", "rest_for": "1m",
+    }  # fmt: skip
+    start = datetime(2026, 1, 5, 4, 26, tzinfo=UTC)
+    with world_of(resting="none", changes=changes, start=start) as world:
+        world.run()
+    breaks = datetime(2026, 1, 5, 4, 30, tzinfo=UTC), datetime(2026, 1, 5, 6, 0, tzinfo=UTC)
+    end = datetime(2026, 1, 5, 6, 10, tzinfo=UTC)
+    back = dict((one, at) for at, one in world.cancels)
+    for send in world.sends:
+        assert not breaks[0] <= send.at < breaks[1] and send.at < end
+        closes = breaks[0] if send.at < breaks[0] else end
+        if send.id in back:
+            assert back[send.id] <= closes - SECOND
+    assert breaks[0] - SECOND in back.values()
+    assert ("EXEC_RULE_TIME", "timing.hours") in waits(world)
+
+
+# ---------------------------------------------------------------------- checked before anything
+
+
+def refused(world: World, error: type[Exception], code: str) -> Exception:
+    with pytest.raises(error) as caught:
+        world.run()
+    assert caught.value.code == code  # type: ignore[attr-defined]
+    assert world.journal() == [] and world.sends == [] and world.cancels == []
+    return caught.value
+
+
+def test_each_code_refuses_before_a_row_or_an_order() -> None:
+    with world_of() as world:
+        store.discard(world.settings, store.LOCAL, "try", None)
+        refused(world, ExecutionProfileMissing, "EXEC_PROFILE_MISSING")
+    with world_of() as world:
+        folder = world.home / "execution-profiles"
+        for path in (folder if folder.exists() else world.home).rglob("*.yaml"):
+            path.chmod(0o600)
+            path.write_text(profile_text(share="0.5"))
+        refused(world, ExecutionProfileInvalid, "EXEC_PROFILE_INVALID")
+    with world_of(start=datetime(2026, 1, 5, 7, 40, tzinfo=UTC), changes={"hours": HOURS}) as world:
+        refused(world, ExecutionRuleTime, "EXEC_RULE_TIME")
+    with world_of(qty=Decimal(4)) as world:
+        refused(world, ExecutionRuleSlice, "EXEC_RULE_SLICE")
+    with world_of(changes={"volume_share": "{share: 0.1, over: 5m}"}, minute_volume=None) as world:
+        error = refused(world, ExecutionRuleVolume, "EXEC_RULE_VOLUME")
+        assert "vth data follow" in str(error)
+    for seed in (0, 1):  # an old quote, and none
+        with world_of(no_quote=((0, 60),), seed=seed) as world:
+            refused(world, ExecutionRuleData, "EXEC_RULE_DATA")
+
+
+class OtherMajor(EvenSteps):
+    version = "2.0.0"
+
+
+class NoSteps(EvenSteps):
+    contract_revision = 1
+
+
+@pytest.mark.parametrize("algo", [OtherMajor, NoSteps])
+def test_an_algorithm_that_does_not_fit_is_exec_profile_algo(
+    algo: type[EvenSteps], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("logic.profile_world.EvenSteps", algo)
+    with world_of() as world:
+        refused(world, ExecutionProfileAlgo, "EXEC_PROFILE_ALGO")
+
+
+# ---------------------------------------------------------------------- the journal and a rerun
+
+
+def test_the_first_row_holds_all_that_the_run_started_with() -> None:
+    with world_of(changes=SHORT) as world:
+        stored = store.stored(world.settings, store.LOCAL, "try", "1.0.0")
+        world.run()
+        first = world.journal()[0]
+    told = first["execution_profile"]
+    assert stored is not None and first["row"] == "profile_plan"
+    assert (told["id"], told["version"], told["sha256"], told["from"]) == (
+        "local/try", "1.0.0", stored.sha256, "order",
+    )  # fmt: skip
+    assert told["values"]["timing"]["pace"] == "10s" and len(told["values"]) >= 4
+    assert first["algorithm"] == {"name": "even-steps", "version": "1.0.0"}
+    assert first["decision"]["at"] == "2026-01-05T09:00:00Z" and Decimal(first["decision"]["price"])
+    assert first["price_unit"] == "USDT"
+
+
+STEPS = [
+    (port, number, how)
+    for port, hows in (
+        ("row", ("dies", "dies after")),
+        ("submit", ("dies", "dies after line", "dies after")),
+        ("cancel", ("dies", "dies after")),
+        ("read", ("dies",)),
+        ("fills", ("dies",)),
+        ("quote", ("dies",)),
+    )
+    for how in hows
+    for number in range(1, {"row": 9, "cancel": 4}.get(port, 5))
+]
+
+
+@pytest.mark.parametrize("step", STEPS, ids=lambda step: "-".join(map(str, step)).replace(" ", "-"))
+def test_a_rerun_after_a_crash_at_each_step_sends_the_rest_once(step: tuple[str, int, str]) -> None:
+    port, number, how = step
+    with world_of(changes=SHORT, plan={(port, number): how}, resting="drawn", seed=3) as world:
+        run = world.to_the_end()
+        rows = world.journal()
+    assert world.attempts == 2
+    assert sum((one.filled for one in world.orders.values()), Decimal(0)) == run.own.filled <= 10
+    for send in world.sends:
+        assert sum(filled + rest for _, filled, rest, _ in send.before) + send.qty <= 10
+    first = [row for row in rows if row["row"] == "profile_plan"]
+    assert len(first) == 1 and first[0]["price_unit"] == "USDT"
+    assert run.state in ("DONE", "EXPIRED") and run.own.rest == 0
+
+
+def crashed(world: World) -> None:
+    """The process died while its second order was open."""
+    assert world.run() is None and len(world.sends) == 2
+    world.plan = {}
+
+
+MID = {"plan": {("submit", 2): "dies after"}}
+
+
+def test_a_rerun_follows_the_version_of_its_first_row() -> None:
+    with world_of(**MID) as world:
+        crashed(world)
+        world.install(version="1.1.0", pace="5m", share="0.5")
+        run = ended(world, "DONE", None)
+    assert run.started.chosen.version == "1.0.0" and run.plan.pace == timedelta(minutes=1)
+    assert run.attempt == 2 and max(send.qty for send in world.sends) <= 2
+
+
+def test_another_profile_or_another_order_under_the_same_parent_id_is_a_conflict() -> None:
+    with world_of(**MID) as world:
+        crashed(world)
+        world.install(version="1.1.0")
+        before = len(world.journal()), len(world.cancels)
+        for pick in (
+            Pick("local/try", "1.1.0", None, "order"),
+            Pick("local/b", None, None, "order"),
+        ):
+            with pytest.raises(ExecutionParentConflict):
+                world.run(pick=pick)
+        world.qty = Decimal(11)
+        with pytest.raises(ExecutionParentConflict):
+            world.run()
+        assert (len(world.journal()), len(world.cancels)) == before and len(world.sends) == 2
+
+
+def test_without_a_parent_id_the_same_command_goes_on_with_the_run_that_died() -> None:
+    with world_of(**MID) as world:
+        assert world.run(parent_id=None) is None
+        world.plan = {}
+        run = world.run(parent_id=None)
+        assert run is not None and run.attempt == 2
+        again = world.run(parent_id=None)  # that one has ended: this is a new order
+        assert again is not None and again.attempt == 1
+        assert again.started.parent_id != run.started.parent_id
+
+
+def test_a_version_stored_again_with_other_content_is_refused_in_a_rerun() -> None:
+    with world_of(**MID) as world:
+        crashed(world)
+        store.discard(world.settings, store.LOCAL, "try", "1.0.0")
+        with pytest.raises(ExecutionProfileMissing):
+            world.run()
+        world.install(share="0.5")
+        before = len(world.journal()), len(world.cancels)
+        with pytest.raises(ExecutionProfileInvalid):
+            world.run()
+        assert (len(world.journal()), len(world.cancels)) == before and len(world.sends) == 2
+        store.discard(world.settings, store.LOCAL, "try", "1.0.0")
+        world.install()  # the same content: it is what the run started with
+        ended(world, "DONE", None)
+
+
+def test_a_rerun_without_its_algorithm_settles_what_is_open_and_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Newer(EvenSteps):
+        version = "1.1.0"
+
+    with world_of(**MID, resting="none") as world:
+        crashed(world)
+        monkeypatch.setattr("logic.profile_world.EvenSteps", Newer)
+        run = ended(world, "STOPPED", "EXEC_PROFILE_ALGO")
+    assert len(world.sends) == 2 and len(world.cancels) == 2 and run.own.rest == 0
+
+
+def test_two_processes_never_work_one_run() -> None:
+    from vector_trading.services.execution.profile_journal import held_by_one
+
+    with world_of() as world:
+        (world.home / "connectors").mkdir(exist_ok=True)
+        with held_by_one(world.home, ACCOUNT, "p1"), pytest.raises(ExecutionParentConflict):
+            world.run()
+        assert world.sends == []
+
+
+# ---------------------------------------------------------------------- the dry run
+
+
+TEN = {"window": "10m", "pace": "1m", "share": "0.2"}
+
+
+def dry(world: World, *, sent: int = 0, value: str = "0", **caps: Any) -> dict[str, Any]:
+    """The report of a dry run on an account with these caps and these sends today."""
+    ground = world.ground()
+    service: Any = ground.service
+    service.get_account = lambda target: {
+        "max_orders_per_day": None, "max_notional_per_day": None, "caps_currency": "USDT", **caps,
+    }  # fmt: skip
+    service.sent_today = lambda target: (sent, Decimal(value))
+
+    async def submit(target: str, order: Any, **more: Any) -> dict[str, Any]:
+        assert more["dry_run"] is True
+        return {"would_submit": True, "risk": {"checks": []}}
+
+    service.submit = submit
+    asked = Asked(ACCOUNT, SYMBOL, world.side, world.qty, world.limit)
+    with quick(world):
+        data = asyncio.run(profile_report.dry_run(ground, asked, world.pick, None))
+    assert world.journal() == [] and world.sends == [] and world.looks == []
+    return data
+
+
+def test_a_dry_run_shows_the_schedule_and_writes_nothing() -> None:
+    with world_of(changes=TEN) as world:
+        data = dry(world)
+    assert [row["qty"] for row in data["slices"]] == ["1"] * 10
+    assert [row["due_at"][11:16] for row in data["slices"]] == [f"09:0{n}" for n in range(10)]
+    told = data["execution_profile"]
+    assert told["latest_end"] == "2026-01-05T09:14:00Z" and len(told["rules"]) == 14
+    assert told["orders_per_day"] is None and told["value_per_day"] is None
+    assert data["errors"] == [] and data["slices"][0]["would_submit"] is True
+
+
+@pytest.mark.parametrize(("cap", "fits"), [(12, False), (14, True)])
+def test_the_orders_of_the_day(cap: int, fits: bool) -> None:
+    with world_of(changes=TEN) as world:
+        data = dry(world, sent=4, max_orders_per_day=cap)
+    row = {"day": "2026-01-05", "planned": 10, "sent": 4, "cap": cap, "fits": fits}
+    assert data["execution_profile"]["orders_per_day"] == [row]
+    said = profile_report.day_sentences(data)
+    assert len(said) == (0 if fits else 1)
+    assert fits or all(text in said[0] for text in ("10 orders", "4 were sent", "12", "a rest"))
+
+
+def test_a_schedule_over_midnight_has_two_days_and_the_second_begins_with_0() -> None:
+    start = datetime(2026, 1, 5, 23, 57, tzinfo=UTC)
+    with world_of(changes=TEN, start=start) as world:
+        data = dry(world, sent=4, max_orders_per_day=7, value="400", max_notional_per_day="700.05")
+    told = data["execution_profile"]
+    assert [(r["day"], r["planned"], r["sent"], r["fits"]) for r in told["orders_per_day"]] == [
+        ("2026-01-05", 3, 4, True), ("2026-01-06", 7, 0, True),
+    ]  # fmt: skip
+    price = Decimal(data["reference_price"])
+    rows = told["value_per_day"]
+    assert [Decimal(row["planned"]) for row in rows] == [3 * price, 7 * price]
+    assert [Decimal(row["sent"]) for row in rows] == [400, 0]
+    assert [row["fits"] for row in rows] == [400 + 3 * price <= Decimal("700.05"), 7 * price <= 700]
+    assert {row["currency"] for row in rows} == {"USDT"}
+
+
+def test_a_value_that_does_not_fit_is_said_and_refuses_nothing() -> None:
+    with world_of(changes=TEN) as world:
+        data = dry(world, value="100", max_notional_per_day="1000")
+    (row,) = data["execution_profile"]["value_per_day"]
+    assert row["fits"] is False and data["errors"] == []
+    (said,) = profile_report.day_sentences(data)
+    assert row["planned"] in said and "100 " in said and "1000" in said
+
+
+def test_a_dry_run_names_every_rule_that_would_refuse_now() -> None:
+    with world_of(qty=Decimal(4), no_quote=((0, 60),), minute_volume=None,
+                  changes={"volume_share": "{share: 0.1, over: 5m}"}) as world:  # fmt: skip
+        data = dry(world)
+    codes = [error["code"] for error in data["errors"]]
+    assert codes == ["EXEC_RULE_SLICE", "EXEC_RULE_VOLUME", "EXEC_RULE_DATA"]
+    with world_of(changes={"hours": HOURS}, start=datetime(2026, 1, 5, 7, 40, tzinfo=UTC)) as world:
+        data = dry(world)
+    assert [error["code"] for error in data["errors"]] == ["EXEC_RULE_TIME"] and data[
+        "slices"
+    ] == []
+
+
+def test_a_sell_is_worked_the_same_way() -> None:
+    with world_of(side=Side.SELL, changes=SHORT) as world:
+        assert ended(world, "DONE", None).own.filled == 10

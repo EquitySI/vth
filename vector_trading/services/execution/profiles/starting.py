@@ -130,7 +130,13 @@ def _middle(quote: Quote, constraints: Constraints) -> Decimal:
 
 
 async def _begin(
-    ground: Ground, asked: Asked, pick: Pick, parent_id: str, journal: ExecJournal, notify: Notify
+    ground: Ground,
+    asked: Asked,
+    pick: Pick,
+    parent_id: str,
+    journal: ExecJournal,
+    notify: Notify,
+    stopped: Callable[[], bool],
 ) -> ProfileRun:
     """A new run: nothing is written before every check has passed."""
     ready = await prepare(ground, asked, pick, parent_id)
@@ -149,12 +155,16 @@ async def _begin(
     notify(rows.write("profile_started", ground.clock()))
     return ProfileRun(
         ground.service, ground.source, ground.clock, rows, started, ready.plan, ready.algo,
-        ready.work.constraints, notify,
+        ready.work.constraints, notify, stopped,
     )  # fmt: skip
 
 
 async def _again(
-    ground: Ground, started: Started, journal: ExecJournal, notify: Notify
+    ground: Ground,
+    started: Started,
+    journal: ExecJournal,
+    notify: Notify,
+    stopped: Callable[[], bool],
 ) -> ProfileRun:
     """A run that had begun: with what it started with, whatever is installed by now."""
     chosen, asked = started.chosen, started.asked
@@ -168,8 +178,9 @@ async def _again(
     rows.orders()  # a row that cannot be read refuses before anything is written
     notify(rows.write("profile_started", ground.clock()))
     run = ProfileRun(
-        ground.service, ground.source, ground.clock, rows, started, plan, algo, constraints, notify
-    )
+        ground.service, ground.source, ground.clock, rows, started, plan, algo, constraints,
+        notify, stopped,
+    )  # fmt: skip
     run.desk.resume()
     if gone is not None:
         run.leave(gone)
@@ -205,8 +216,8 @@ async def work_to_the_end(
     notify: Notify = lambda row: None,
 ) -> ProfileRun:
     """Start the order, or go on with the run that this command began before, and work it to its
-    end. ``sleep_until`` may come back early: ``stopped`` is asked before
-    every look."""
+    end. ``sleep_until`` may come back early: ``stopped`` is asked at
+    every look and right before each send."""
     journal = ground.journal(asked.account)
     known = find_started(journal, asked, pick, parent_id)
     now = ground.clock().replace(microsecond=0)
@@ -214,12 +225,10 @@ async def work_to_the_end(
     with held_by_one(Path(ground.settings.home), asked.account, name):
         known = find_started(journal, asked, pick, name)
         if known is None:
-            run = await _begin(ground, asked, pick, name, journal, notify)
+            run = await _begin(ground, asked, pick, name, journal, notify, stopped)
         else:
-            run = await _again(ground, known, journal, notify)
+            run = await _again(ground, known, journal, notify, stopped)
         while True:
-            if stopped():
-                run.stop()
             due = await run.look()
             if due is None:
                 return run
