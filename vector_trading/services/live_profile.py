@@ -19,7 +19,7 @@ from typing import Any, Final, Protocol, cast
 
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
-from vector_trading.services import live, live_choice, live_orders
+from vector_trading.services import live, live_choice, live_orders, profiles
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.execution import profile_choice
 from vector_trading.services.execution.errors import ExecutionError, ExecutionSuperseded
@@ -53,7 +53,16 @@ from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies.choice import Choice
 
-__all__ = ["Execution", "Foreseen", "followed", "follows", "foresee", "live_run", "shown"]
+__all__ = [
+    "Execution",
+    "Foreseen",
+    "followed",
+    "follows",
+    "foresee",
+    "live_run",
+    "require_bars",
+    "shown",
+]
 
 #: The connector service of ``live run``, on its one event loop.
 _SERVICE: Final[contextvars.ContextVar[ConnectorService | None]] = contextvars.ContextVar(
@@ -69,6 +78,9 @@ class Execution(Protocol):
 
     pick: Pick
 
+    def check_bars(self, run: Any, market: str | None, interval: str, now: datetime) -> None:
+        """Refuse a run whose bars never close while trading time of the profile is left."""
+
     async def work(
         self, service: ConnectorService, accepted: Accepted, holdings: Holdings, *, dry_run: bool
     ) -> tuple[list[Row], list[Row], list[Row]]:
@@ -78,6 +90,21 @@ class Execution(Protocol):
 def follows(settings: Settings, key: str, at: datetime) -> Pick | None:
     """The execution profile that counts for the orders of the account at ``at``."""
     return profile_choice.for_bars(settings, key, strategy_db.in_force(settings, key, at))
+
+
+def require_bars(
+    settings: Settings, pick: Pick, run: Any, market: str | None, interval: str, now: datetime
+) -> None:
+    """``EXEC_PROFILE_BAR`` when no bar of ``interval`` closes while trading time of the profile
+    is left, by the market profile of the version ``run``, else ``market`` (Spec 44 section 15)."""
+    chosen = profile_choice.take(settings, pick)
+    if run is not None:
+        found = run.profile.to_dict()
+    else:
+        kinds = ("spot", "future")
+        found = profiles.get_profile(settings, market or "binance_spot", kinds=kinds).to_dict()
+    if (problem := profile_choice.bar_problem(chosen, found, interval, now)) is not None:
+        raise problem
 
 
 def shown(pick: Pick) -> Row:
@@ -151,6 +178,9 @@ class Foreseen:
     ) -> None:
         self.settings, self.account, self.pick, self.clock = settings, account, pick, clock
 
+    def check_bars(self, run: Any, market: str | None, interval: str, now: datetime) -> None:
+        require_bars(self.settings, self.pick, run, market, interval, now)
+
     async def work(
         self, service: ConnectorService, accepted: Accepted, holdings: Holdings, *, dry_run: bool
     ) -> tuple[list[Row], list[Row], list[Row]]:
@@ -195,6 +225,9 @@ class _Foreground:
             self._marks.discard,
             self._cancel_lock,
         )
+
+    def check_bars(self, run: Any, market: str | None, interval: str, now: datetime) -> None:
+        require_bars(self.settings, self.pick, run, market, interval, now)
 
     def run(self) -> Row:
         take_lock(self.lock, self.ref.key)

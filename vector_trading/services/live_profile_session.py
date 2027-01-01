@@ -107,6 +107,9 @@ class _Decision:
         self.wants: list[Wanted] = []
         self.foreseen: list[Row] | None = None
 
+    def check_bars(self, run: Any, market: str | None, interval: str, now: datetime) -> None:
+        """A session checked this at its start (``live_choice.check_profile``)."""
+
     async def work(
         self, service: ConnectorService, accepted: Accepted, holdings: Holdings, *, dry_run: bool
     ) -> tuple[list[Row], list[Row], list[Row]]:

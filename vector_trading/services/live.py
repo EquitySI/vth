@@ -361,6 +361,8 @@ async def run_live(
             f"2 x {signal.interval}; a live run acts only on a current bar. Refresh the dataset."
         )
     followed = live_profile.followed(settings, reference.key, signal.bar_end, execution)
+    if followed and execution is not None:
+        execution.check_bars(plan.run, profile, signal.interval, now)
     if at_close:
         symbols = [str(intent["symbol"]) for intent in signal.intents]
         listed = await live_orders.instruments_of(service, reference.key, symbols)

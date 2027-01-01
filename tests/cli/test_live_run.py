@@ -11,11 +11,14 @@ from typing import Any
 
 import polars as pl
 import pytest
+from exec_algos import EvenSteps, installed
 
 from vector_trading.connectors import fake
 from vector_trading.services import data as data_service
 from vector_trading.services import live as live_service
 from vector_trading.services import paper
+from vector_trading.services.execution import profile_choice
+from vector_trading.services.execution.profiles import store
 from vector_trading.services.settings import load_settings
 
 ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
@@ -126,6 +129,46 @@ def audit_rows(home: Path, connector: str = "fake", account: str = "main") -> li
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+#: Trading ends at 06:00 in Vietnam, before the daily bar of a market that never closes, 00:00 UTC.
+EARLY = """\
+schema: vt.exec.profile.v1
+id: early
+version: 1.0.0
+title: Early
+summary: Hours that no daily bar fits.
+algorithm: {name: even-steps, version: "1", options: {}}
+timing:
+  hours: {timezone: Asia/Ho_Chi_Minh, days: [mon, tue, wed, thu, fri], sessions: ["01:00-06:00"]}
+  window: 10m
+  pace: 1m
+  latest_end: {after: 30m, before_close: 10m}
+  pauses: none
+  at_end: cancel
+  last_order_before: none
+price: {first: passive, rest_for: 1m, cross_when_behind: none}
+size: {largest_slice: {share_of_order: 1, value: none}, volume_share: none}
+data: {max_quote_age: 5s}
+"""
+
+
+def test_a_run_by_a_profile_whose_hours_no_bar_fits_is_refused(ready: Pbt, home: Path) -> None:
+    """Spec 44 section 15: refused again when a ``live run`` starts."""
+    assert ready("data", "sample", "--symbols", "2", "--bars", "20", "--interval", "1d").code == 0
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    store.publish(settings, store.LOCAL, EARLY.encode(), source={"kind": "file"})
+    with installed(EvenSteps()):
+        profile_choice.pick(settings, "fake:main", "local/early", NOW)
+        error = failed(live(ready, "--max-order-value", "1000"), "EXEC_PROFILE_BAR")
+    assert error["details"]["bar"] == {
+        "interval": "1d",
+        "closes": "07:00",
+        "trading_ends": "05:50",
+        "timezone": "Asia/Ho_Chi_Minh",
+    }
+    assert fake_orders(home)["orders"] == {} and audit_rows(home) == []
 
 
 # -- the dry run ----------------------------------------------------------------------------------
