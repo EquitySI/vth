@@ -858,4 +858,145 @@ theorem cap_r6_reached : CAP_R6.Reached :=
     100000, 1, some ⟨true, 1001, 1002, 0⟩⟩, rfl, by decide, by decide, by decide, 1001,
     .inr (.inr (.inr ⟨by simp [NoData], rfl, rfl, _, rfl, by simp [Larger]⟩)), by decide⟩
 
+/-! ## An order of a run by an execution profile -/
+
+/-- What needs the touch is what the rule names. -/
+theorem asks_from {c : Case} (h : ¬(c.type = .limit ∧ (c.side = .buy ∨ NoData c))) (gap : ¬NoData c) : asks c = true := by
+  refine asks_of.mpr ⟨?_, gap⟩
+  cases ty : c.type with
+  | market => simp [needsTouch, ty]
+  | limit => cases sd : c.side with
+    | sell => simp [needsTouch, sd]
+    | buy => exact absurd ⟨ty, .inl sd⟩ h
+
+theorem not_old {t : TightCase} (usable : Usable t.order) : tooOld t = false ↔ Fresh t := by
+  obtain ⟨q, e, _, _, _, _, a, b⟩ := usable
+  unfold tooOld Fresh maxAge
+  cases age : t.age with
+  | none => simp only [true_iff]; exact ⟨⟨q, e, by assumption, by assumption, by assumption, by assumption, a, b⟩, by simp⟩
+  | some own =>
+    simp only [e, decide_eq_false_iff_not, Int.not_lt]
+    constructor
+    · intro small
+      refine ⟨⟨q, e, by assumption, by assumption, by assumption, by assumption, a, b⟩, ?_⟩
+      intro x y ex ey; cases ex; cases ey; omega
+    · rintro ⟨_, all⟩
+      have := all own q rfl rfl; omega
+
+/-- A larger cap refuses nothing that a smaller one let through, unless the difference has too many digits. -/
+theorem larger_cap {c : Case} {own most value : Int} (less : own ≤ most)
+    (h : checkCaps { c with maxOrder := own } value = none) :
+    checkCaps { c with maxOrder := most } value = none ∨ checkCaps { c with maxOrder := most } value = some .inexact := by
+  have low : value ≤ own := (caps_none h).1
+  have small : fits (value - own) = true := by
+    cases e : fits (value - own) with
+    | true => rfl
+    | false =>
+      unfold checkCaps at h
+      dsimp only at h
+      rw [ite_eq_left (by simp [e])] at h
+      cases h
+  by_cases fit : fits (value - most) = true
+  · left
+    unfold checkCaps at h ⊢
+    dsimp only at h ⊢
+    have first : ¬¬value ≤ own := fun no => no low
+    have second : ¬¬value ≤ most := fun no => no (Int.le_trans low less)
+    rw [ite_eq_right (by simp [small]), ite_eq_right first] at h
+    rw [ite_eq_right (by simp [fit]), ite_eq_right second]
+    exact h
+  · right
+    unfold checkCaps
+    dsimp only
+    rw [ite_eq_left fit]
+
+theorem sent_alone {c : Case} {own v : Int} (h : tryOnce c own = .ended (.sent v)) :
+    submit c = .sent v ∨ submit c = .refused .inexact := by
+  unfold tryOnce at h
+  split at h
+  · rename_i less
+    have first : submit { c with maxOrder := own } = .sent v := by
+      split at h
+      · split at h
+        · cases h
+        · split at h <;> cases h
+      · injection h
+    rcases any_cap c with ⟨w, _, all⟩ | ⟨p, _, all⟩
+    · rw [all] at first; cases first
+    · rw [all] at first
+      have same : submit c = _ := all c.maxOrder
+      cases caps : checkCaps { c with maxOrder := own } (c.qty * p) with
+      | some w => rw [caps] at first; cases first
+      | none =>
+        rw [caps] at first
+        rcases larger_cap less caps with e | e
+        · left; rw [same, e]; exact first
+        · right; rw [same, e]
+  · injection h with e; exact .inl e
+
+theorem capped_sent {c : Case} {own : Option Int} {v : Int} (h : capped c own = .ended (.sent v)) :
+    v ≤ c.maxOrder ∧ (∀ x, own = some x → v ≤ x) ∧ (∃ p, Priced c p) ∧
+      (submit c = .sent v ∨ submit c = .refused .inexact) := by
+  cases own with
+  | none =>
+    injection h with e
+    obtain ⟨p, ok, rfl, _, caps⟩ := sent_from e
+    exact ⟨(caps_none caps).1, by simp, ⟨p, ok⟩, .inl e⟩
+  | some x =>
+    obtain ⟨a, b, _⟩ := ended_sent h
+    refine ⟨b, by intro y e; cases e; exact a, ?_, sent_alone h⟩
+    change tryOnce c x = _ at h
+    unfold tryOnce at h
+    split at h
+    · split at h
+      · split at h
+        · cases h
+        · split at h <;> cases h
+      · injection h with e
+        obtain ⟨p, ok, _⟩ := sent_from e
+        exact ⟨p, ok.any_cap⟩
+    · injection h with e
+      obtain ⟨p, ok, _⟩ := sent_from e
+      exact ⟨p, ok⟩
+
+theorem exp_r12 : EXP_R12.Always := by
+  rintro t -
+  refine ⟨fun v sent => ?_, fun p total n inside own fresh => ?_, fun own age => ?_⟩
+  · unfold submitWith at sent
+    split at sent
+    · cases sent
+    · rename_i young
+      obtain ⟨a, b, ⟨p, ok⟩, d⟩ := capped_sent sent
+      refine ⟨a, b, fun need => ?_, d⟩
+      have gap : ¬NoData t.order := by
+        intro gap
+        cases ty : t.order.type with
+        | market => exact ok.some' ⟨gap, ty⟩
+        | limit => exact need ⟨ty, .inr gap⟩
+      have touched := ok.touched (asks_from need gap)
+      refine (not_old (usable_of.mp touched)).mp ?_
+      cases old : tooOld t with
+      | false => rfl
+      | true => exact absurd ⟨ok.priced, asks_from need gap, touched, old⟩ young
+  · have young : ¬(¬(t.order.type = .limit ∧ t.order.limit = none) ∧ asks t.order = true ∧
+        touchProblem t.order.touch t.order.now = none ∧ tooOld t = true) := by
+      rintro ⟨_, need, _, old⟩
+      have need' : ¬(t.order.type = .limit ∧ (t.order.side = .buy ∨ NoData t.order)) := by
+        obtain ⟨touch, gap⟩ := asks_of.mp need
+        rintro ⟨ty, sd | gap'⟩
+        · simp [needsTouch, ty, sd] at touch
+        · exact gap gap'
+      have f := fresh need'
+      rw [(not_old f.1).mpr f] at old
+      cases old
+    unfold submitWith
+    rw [ite_eq_right young]
+    cases is : t.own with
+    | none => unfold capped; dsimp only; rw [inside_sent inside]
+    | some x => exact try_inside inside (own x is)
+  · unfold submitWith
+    rw [ite_eq_right (by simp [tooOld, age]), own]; rfl
+theorem exp_r12_reached : EXP_R12.Reached :=
+  ⟨⟨⟨.buy, .limit, 1, some 1, none, none, 0, 1, none, none, [], false, false, false⟩, none, none⟩, trivial⟩
+
 end Caps

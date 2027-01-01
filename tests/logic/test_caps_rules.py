@@ -39,6 +39,7 @@ from logic.caps_cases import (
 from logic.every import AT_ONCE, CASES, PHASES, Drawn, drawn, every
 from logic.exec_cases import Case, often
 from vector_trading.cli.main import app
+from vector_trading.connectors.caller_limits import CallerLimits
 from vector_trading.connectors.errors import ConnectorError, OrderRejected, UnknownOrderState
 from vector_trading.connectors.models import Quote
 from vector_trading.connectors.send_journal import SendJournal
@@ -103,8 +104,9 @@ def without_data(case: Case) -> bool:
     return bool(case["gap"]) and not case["live"]
 
 
-def touch_word(case: Case) -> str | None:
-    """Why the order has no trusted price: the reason of ``valuation``, or ``None``."""
+def touch_word(case: Case, oldest: int = 5_000) -> str | None:
+    """Why the order has no trusted price: the reason of ``valuation``, or ``None``. ``oldest`` is the
+    age in milliseconds at which a touch still counts."""
     if without_data(case):
         return "touch no_market_data" if case["type"] == "MARKET" else None
     if case["type"] == "LIMIT" and case["side"] == "BUY":
@@ -116,7 +118,7 @@ def touch_word(case: Case) -> str | None:
         return "touch symbol"
     if not 0 < bid < ask:
         return "touch inverted"
-    return None if -5_000 <= case["now"] - at <= 5_000 else "touch stale"
+    return None if -oldest <= case["now"] - at <= oldest else "touch stale"
 
 
 def trusted(case: Case) -> int:
@@ -249,6 +251,92 @@ def test_val_r1_a_live_account_needs_the_touch_whatever_the_connector_says(
     seen = RUN(desk.service.submit(LIVE_TARGET, order | {"type": "MARKET"}, dry_run=True))
     assert "price_band" not in {row["name"] for row in seen["risk"]["checks"]}
     assert desk.venue.asked == 0
+
+
+# -- EXP-R12 -----------------------------------------------------------------------------------------
+
+
+@every(drawn(caps_cases.draw_tight, 160))
+def test_exp_r12_a_profile_only_tightens(case: Case) -> None:
+    case = alone(case)
+    if case["type"] == "LIMIT" and case["limit"] is None:
+        return
+    got = ANSWER(case)
+    own, age, account = case["own"], case["age"], case["max_order"]
+    word = touch_word(case, 5_000 if age is None else min(5_000, age))
+    if word is not None:
+        assert got["outcome"] == word, f"EXP-R12 {case} got {got}"
+        return
+    value, mine = case["qty"] * trusted(case), own is not None and own <= account
+    cap = own if mine else account
+    if abs(value) >= 10**60 or (well_formed(case) and abs(value - cap) >= 10**60):
+        expected: dict[str, Any] = {"outcome": "inexact"}
+    elif not well_formed(case):
+        expected = {"outcome": "constraints"}
+    elif value <= cap:
+        expected = {"outcome": "sent", "value": value}
+    else:
+        expected = {"outcome": "above the cap of the caller" if mine else "max_order_value"}
+    assert got == expected, f"EXP-R12 {case} expected {expected}, got {got}"
+    bare = ANSWER(case | {"own": None, "age": None})
+    if got["outcome"] == "sent":
+        assert bare in (got, {"outcome": "inexact"}), f"EXP-R12 {case} without the profile {bare}"
+
+
+def with_limits(desk: Desk, qty: str, limits: CallerLimits | None, **more: Any) -> str:
+    """Submit a SELL MARKET order of a run: ``sent <value>``, or who refused it."""
+    desk.number += 1
+    order = {"client_order_id": f"tight-{desk.number}", "symbol": SYMBOL, "qty": qty}
+    order |= {"side": "SELL", "type": "MARKET"} | more
+    before = desk.writes(TARGET)
+    try:
+        seen = RUN(desk.service.submit(TARGET, order, dry_run=False, limits=limits))
+    except ConnectorError as error:
+        assert desk.writes(TARGET) == before, "refused, and sent"
+        problems = error.details.get("problems") or [{}]
+        return f"{refusal(error)} {problems[0].get('of', '')}".strip()
+    assert desk.writes(TARGET) == before + 1
+    return f"sent {seen['risk']['order_value']}"
+
+
+def test_exp_r12_the_smaller_cap_counts(desk: Desk) -> None:
+    """Account cap 100: with 20 of the profile the cap is 20; its 500 let no order of 101 out."""
+    desk.caps(max_order_value=Decimal(100))
+    desk.venue.touch = touch("1.00", "1.01", desk.now)
+    small, large = CallerLimits(Decimal(20)), CallerLimits(Decimal(500))
+    assert with_limits(desk, "20", small) == "sent 20.00"
+    assert with_limits(desk, "21", small) == "max_order_value run"
+    assert with_limits(desk, "100", large) == "sent 100.00"
+    assert with_limits(desk, "101", large) == "max_order_value account"
+    assert with_limits(desk, "101", None) == "max_order_value account"
+
+
+def test_exp_r12_the_shorter_age_counts(desk: Desk) -> None:
+    """The service takes a touch of 5 s. A profile of 2 s takes 2 s, one of 60 s still 5 s, and a
+    BUY LIMIT needs no touch whatever the profile says."""
+    desk.caps(max_order_value=Decimal(100))
+    nine = desk.now = moment(9 * 3_600_000)
+    desk.venue.touch = touch("1.00", "1.01", nine)
+    short, long = (CallerLimits(None, timedelta(seconds=number)) for number in (2, 60))
+    for late, limits, word in (
+        (2_000, short, "sent 1.00"),
+        (2_001, short, "touch stale"),
+        (-2_001, short, "touch stale"),
+        (5_000, long, "sent 1.00"),
+        (5_001, long, "touch stale"),
+        (5_000, None, "sent 1.00"),
+    ):
+        desk.now = nine + timedelta(milliseconds=late)
+        assert with_limits(desk, "1", limits) == word, (late, limits)
+    buy = {"side": "BUY", "type": "LIMIT", "limit_price": "1.00"}
+    desk.now = nine + timedelta(seconds=30)
+    assert with_limits(desk, "1", short, **buy) == "sent 1.00"
+
+
+@pytest.mark.parametrize("wrong", [timedelta(0), timedelta(seconds=-1), 2])
+def test_exp_r12_an_age_that_is_no_time_is_refused(wrong: Any) -> None:
+    with pytest.raises(ConnectorError):
+        CallerLimits(None, wrong)
 
 
 # -- CAP-R4 ------------------------------------------------------------------------------------------

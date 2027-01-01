@@ -2,6 +2,7 @@
 
     python3 -m logic.caps_cases <count> <seed>        draws the cases     (in the folder tests)
     python3 -m logic.caps_cases run <count> <seed>    draws those of a run with its own cap
+    python3 -m logic.caps_cases tight <count> <seed>  draws those of a run by an execution profile
     python3 -m logic.caps_cases                       answers them with the real code
 
 One case is one real ``ConnectorService.submit`` over the core's fake venue: the order, the touch the
@@ -12,6 +13,9 @@ the start of ``DAY``, so the model needs whole numbers only.
 A case of the kind ``run_cap`` is one real ``live_orders.hand_over`` on the same account: it has the cap
 of the run (``own``), the ``step`` of the instrument and the touch that the venue shows ``next``, at a
 second try.
+
+A case of the kind ``tight`` is one real submit with both limits of an execution profile, each of them or
+none: its cap (``own``) and the oldest touch it allows (``age``, in milliseconds).
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ import httpx
 
 import vector_trading
 from logic.exec_cases import Case, Draws, often
-from vector_trading.connectors.caller_limits import CallerLimits
+from vector_trading.connectors.caller_limits import REFUSED_BY, RUN_CAP, CallerLimits
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.fake import FakeConnector
@@ -189,6 +193,20 @@ def draw_run(rng: Draws) -> Case:
         near = 1 if later is None else max(1, later[1] + rng.choice((0, 1, -1, later[1] // 50)))
         later = _touch(rng, near, case["now"])
     return case | {"kind": "run_cap", "max_order": account, "own": own, "step": step, "next": later}
+
+
+def draw_tight(rng: Draws) -> Case:
+    """One order with the two limits of a profile, each at the order, beside it, or not there."""
+    case, own, age = draw(rng), None, None
+    if often(rng, 75):
+        value = abs(case["qty"] * trusted(case))
+        own = max(1, _near(rng, rng.choice((value, value, case["max_order"], 2 * value + 1))))
+    if often(rng, 75):
+        age = rng.choice((1, 1_000, 1_000, 4_999, 5_000, 5_001, 60_000))
+        if case["touch"] is not None and often(rng, 60):
+            gone = age + rng.choice((0, 0, 1, 1, -1))
+            case["touch"][3] = case["now"] - rng.choice((1, -1)) * gone
+    return case | {"kind": "tight", "own": own, "age": age}
 
 
 # -- the real code ---------------------------------------------------------------------------------
@@ -413,10 +431,19 @@ def submit(desk: Desk, case: Case) -> Answer:
     """The answer of the real submit to one case, and what reached the venue."""
     target, order_id, journal = prepare(desk, case)
     places, before = case["q"] + case["p"], desk.writes(target)
+    more: dict[str, Any] = {}
+    if case["kind"] == "tight":
+        own, age = case["own"], case["age"]
+        more["limits"] = CallerLimits(
+            None if own is None else exact(own, places),
+            None if age is None else timedelta(milliseconds=age),
+        )
     try:
-        RUN(desk.service.submit(target, order_of(case, order_id), dry_run=False))
+        RUN(desk.service.submit(target, order_of(case, order_id), dry_run=False, **more))
     except ConnectorError as error:
         outcome = refusal(error)
+        if error.details.get(REFUSED_BY) == RUN_CAP:
+            outcome = "above the cap of the caller"
         return {"outcome": outcome if desk.writes(target) == before else f"{outcome}, and sent"}
     if desk.writes(target) != before + 1:
         return {"outcome": f"{desk.writes(target) - before} sends"}
@@ -479,7 +506,8 @@ def answers() -> Iterator[Any]:
 def main(words: list[str]) -> None:
     logging.disable(logging.WARNING)
     if words:
-        one, words = (draw_run, words[1:]) if words[0] == "run" else (draw, words)
+        other = {"run": draw_run, "tight": draw_tight}.get(words[0])
+        one, words = (draw, words) if other is None else (other, words[1:])
         rng = random.Random(int(words[1]))  # noqa: S311 - cases, not secrets
         for _ in range(int(words[0])):
             sys.stdout.write(json.dumps(one(rng), separators=(",", ":")) + "\n")
