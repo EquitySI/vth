@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from followed_profile import follow_a_profile
 from python.order_double import no_sockets, order_double
 
 from vector_trading.connectors.errors import (
@@ -206,6 +207,22 @@ def test_dry_run_is_the_default_and_sends_nothing(
     assert listed["key"] == "fake:a" and listed["open_orders"] == []
     assert [row["action"] for row in listed["history"]] == ["submit"]
     assert listed["history"][0]["dry_run"] is True
+
+
+def test_the_dry_run_of_a_ticket_says_that_it_follows_no_execution_profile(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Spec 44 section 12: an order with a typed price follows no profile, and the ticket says so."""
+    add(client, max_order_value="100000")
+    authed(client)
+    body = {"order": ORDER, "reference_price": "31000"}
+    before = client.post(f"{acct()}/orders", json=body).json()["risk"]["checks"]
+    follow_a_profile(tmp_path, "fake:a")
+    after = client.post(f"{acct()}/orders", json=body).json()["risk"]["checks"]
+    assert after[:-1] == before and after[-1]["name"] == "execution_profile"
+    assert after[-1]["ok"] is True and "fake:a follows local/try@" in after[-1]["detail"]
+    sent = client.post(f"{acct()}/orders", json={**body, "dry_run": False})
+    assert sent.status_code == 200 and "execution_profile" not in sent.text
 
 
 def test_real_send_list_cancel_and_fills(client: TestClient, service: ConnectorService) -> None:

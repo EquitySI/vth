@@ -1549,6 +1549,10 @@ def add(app: typer.Typer) -> None:
             env,
             lambda s: s.submit(target, request, dry_run=not live, reference_price=reference_price),
         )
+        if not live:
+            from vector_trading.services.execution.profile_choice import single_order_checks
+
+            outcome["risk"]["checks"] += single_order_checks(env.settings, outcome["key"])
         ack = outcome.get("ack")
         data = {**outcome, "ack": ack, "duplicate": bool(ack and ack.get("duplicate"))}
         return Result("vt.connectors.order.v1", data, lambda: _order_text(data))

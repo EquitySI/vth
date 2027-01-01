@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from followed_profile import follow_a_profile
 
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
@@ -301,6 +302,19 @@ def test_typing_the_code_with_json_prints_one_document(granted: ActStore, home: 
     assert data["dry_run"]["would_submit"] is True
     for form in forms:
         assert form not in run.stdout + run.stderr
+
+
+def test_the_dry_run_says_that_the_order_follows_no_execution_profile(
+    granted: ActStore, home: Path
+) -> None:
+    """Spec 44 section 12: an order of an agent is a single order, whatever the account follows."""
+    follow_a_profile(home, "fake:main")
+    run = run_in_pty(home, *PATH.split(), propose(granted), "--json", answer=type_code)
+    assert run.code == 0, run
+    last = json.loads(run.stdout)["data"]["dry_run"]["checks"][-1]
+    assert (last["name"], last["ok"]) == ("execution_profile", True)
+    assert "fake:main follows local/try@" in last["detail"]
+    assert "fake:main follows local/try@1.0.0" in " ".join(run.screen.split())
 
 
 def test_a_wrong_or_empty_answer_sends_nothing(granted: ActStore, home: Path) -> None:

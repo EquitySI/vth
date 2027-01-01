@@ -471,7 +471,9 @@ def add(app: typer.Typer) -> None:
         The session runs in a process of its own and goes on when this command, the chat or the
         terminal ends. It runs the account's strategy version, or --alpha with the settings of its
         paper session. The dataset is kept current by `vth data follow`."""
+        from vector_trading.connectors.service import AccountRef
         from vector_trading.services import live_process, live_session
+        from vector_trading.services.execution.profile_choice import refuse_an_account_with_one
 
         if foreground and env.actor.startswith("bot:"):  # it would end with the bot's turn
             from vector_trading.services.bots.scopes import bot_forbidden
@@ -479,6 +481,7 @@ def add(app: typer.Typer) -> None:
             raise bot_forbidden(env.actor[4:], "live start", "option", option="--foreground")
         if foreground and os.environ.get(live_process.MARK):  # the process, in the packaged app
             raise typer.Exit(live_process.main([target]))
+        refuse_an_account_with_one(env.settings, AccountRef.parse(target).key)
         options = live_session.Options(
             target=target,
             max_order_value=max_order_value,

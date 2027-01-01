@@ -47,6 +47,7 @@ __all__ = [
     "pick",
     "picked",
     "refuse_an_account_with_one",
+    "single_order_checks",
     "take",
     "wanted",
 ]
@@ -313,6 +314,23 @@ def _newer(settings: Settings, choice: Choice) -> str | None:
     if highest is None or version_key(highest) <= version_key(choice.version):
         return None
     return highest
+
+
+def single_order_checks(settings: Settings, account: str) -> list[dict[str, Any]]:
+    """What the dry run of one order with a typed price says more about an account that follows an
+    execution profile: such an order follows none. Nothing for an account without one."""
+    try:
+        choice = picked(settings, account)
+    except StoreError as error:
+        detail = f"this order follows no execution profile; {error}"
+    else:
+        if choice is None:
+            return []
+        detail = (
+            f"{account} follows {choice.id}@{choice.version}, but this is a single order with the "
+            "price you typed: it does not follow it. vth exec run does"
+        )
+    return [{"name": "execution_profile", "ok": True, "detail": detail}]
 
 
 def refuse_an_account_with_one(settings: Settings, account: str) -> None:
