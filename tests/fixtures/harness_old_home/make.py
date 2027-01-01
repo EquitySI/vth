@@ -166,6 +166,25 @@ def make(vth: str, root: Path) -> None:
     file.write_text(json.dumps(settings, indent=2), encoding="utf-8")
 
 
+def _statements(conn: sqlite3.Connection) -> list[str]:
+    """What makes the database again. A search index is its own statement and its rows: sqlite makes
+    the tables behind it."""
+    made = {
+        name: sql
+        for name, sql in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
+        if sql.startswith("CREATE VIRTUAL TABLE")
+    }
+    found = []
+    for line in conn.iterdump():
+        if line.startswith("INSERT INTO sqlite_master"):
+            found += [f"{sql};" for name, sql in made.items() if f"'{name}'" in line]
+        elif not line.startswith("PRAGMA writable_schema") and not any(
+            line.startswith((f"CREATE TABLE '{name}_", f'INSERT INTO "{name}_')) for name in made
+        ):
+            found.append(line)
+    return found
+
+
 def pack(home: Path) -> dict[str, Any]:
     """The home as text: a file as its text, or in base64, and a database as its statements."""
     files: dict[str, Any] = {}
@@ -175,7 +194,7 @@ def pack(home: Path) -> dict[str, Any]:
         if path.suffix == ".sqlite3" or path.suffix == ".sqlite":
             with closing(sqlite3.connect(path)) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
-                files[name] = {"mode": mode, "version": version, "sql": list(conn.iterdump())}
+                files[name] = {"mode": mode, "version": version, "sql": _statements(conn)}
             continue
         if path.name.endswith(("-wal", "-shm")):
             continue
