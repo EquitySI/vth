@@ -47,6 +47,7 @@ Rules:
 |---|---|---|
 | Framework | Next.js (App Router), React, TypeScript strict | Versions pinned exactly in `package.json` |
 | Styling | Tailwind CSS | Dark and light themes from design tokens in one CSS file |
+| Font | Inter (variable), `@fontsource-variable/inter` at one pinned version | Part of the build, served by the app (section 16) |
 | Charts | TradingView Lightweight Charts | Pin one major version. The series-creation API differs between major versions; code samples must match the pinned one. |
 | Data fetching | TanStack Query | Caching and invalidation |
 | Forms | Generated from alpha parameter specs | No per-alpha form code |
@@ -292,6 +293,8 @@ a larger layout (section 15). "PC" below means desktop and web together.
 
 The welcome page and the PC's Settings, with the harnesses and the setup of the examples, need a window of 1024 px or
 more. Below that the web has Chat, Agents and a Settings of its own (section 15, [D-155](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+From that width the welcome page (`/welcome`) stands alone in the browser and the desktop app, as `/setup` does in the
+desktop app: no sidebar, top bar or Bot Dock. Its ways out and the browser's Back work as on every page (FINAL-77).
 
 ### 12.2 Feature table
 
@@ -411,7 +414,7 @@ menu or outside the shell, and keeps its address wherever it sits (13.2).
 | Bots | All bots (S-21) with the bot page (S-22); Chat (S-24); then each bot with its chats and schedules |
 | Schedules | Schedules (S-23) with the runs board (S-47): an entry of its own above the system menu |
 | System menu | Settings (S-31; its data address opens the Storage panel of Datasets, S-38), Devices (S-29), Connections (S-28), Plugins (S-27), Tutorial (S-33), Command palette (S-34), Theme (Auto, Light, Dark), Language (English, Tiếng Việt), Update (shown when one is available; it opens Settings) |
-| Outside the shell | Setup (S-32, `/setup`, the first run on the PC), Pair (S-30, the phone and the tablet) |
+| Outside the shell | Setup (S-32, `/setup`, the first run on the PC), the welcome page (`/welcome`, from 1024 px), Pair (S-30, the phone and the tablet) |
 
 - **A section header only opens and closes**; it opens no view. Bots is open by default; Research and
   Live trading are open while the address is in them; a section the person opened or closed stays so,
@@ -933,6 +936,15 @@ replaced by `/chat` in the history. Nothing of it changes a window of 1024 px or
   pair is checked before it is used.
 - Every screen is designed and reviewed in both themes, and the end-to-end screenshots run once per
   theme.
+
+**Type** (FINAL-77). The web and the desktop app draw their text in Inter, the font of the design: the package
+`@fontsource-variable/inter` at one pinned version. Its files are part of the build, so no request goes to another host
+and the font is there offline. The body and every control take their family from `--font-family-sans`; code and numbers
+keep `--font-family-mono`, and no other rule of `web/src` names a family. The body's size and line height are
+`--font-size-md` and `--line-height-normal`. Before it draws, the page waits at most one second for the latin, latin-ext
+and vietnamese subsets; a font that is not there by then never holds the page back, and until it arrives the next family
+of the token is shown. The text of the font's licence (SIL OFL 1.1) is part of the built app, which the page names with
+`<link rel="license">`. The phone app is not covered here.
 
 ## 17. Screen states and the data contract
 
@@ -2969,6 +2981,12 @@ stands and what a click does. Under the id stands what matters of its kind, only
 
 No answer reports whether a profile is of spot, stock or future either, so its row does not say it. A page that does not load has
 no line.
+
+**Picture** (FINAL-77). An entry with a picture shows it. An entry without one shows a tile: its catalog `icon` on one of
+the six tones of the design (the chart colours), in the list, on its card in the Marketplace and on the detail page. The tone
+is worked out from the id (the sum of its character codes, modulo 6), so an entry has the same tone on every screen and
+after a restart. An icon that the app does not know is drawn as `puzzle`. In a list that holds a picture, a tile stands in
+the width of a picture, so the titles stay in one line.
 
 **Create a plugin** (New plugin, `?create=1`) asks "What will you create?" with the five kinds in two groups, No Python code
 (Profile, Page) and Python code (Connector, Dataset, Execution), each with what its template holds, and gives two commands to
