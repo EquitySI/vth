@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import type { ErrorView } from "../../design/contract/common";
-import { Button, Card, Disclosure, Grid, Icon, Notice, Screen, Skeleton, Stack, Text } from "../../design/primitives";
+import { Button, Card, Disclosure, Grid, Icon, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { ExampleUnread } from "../settings/ExamplesTab";
 import { isRunning, itemsThatNeedYou, itemsThere } from "./fund";
 import { AccountNeeds, ExampleCounts, ExampleItemChip, ExamplesProgress, ExampleStepList } from "./FundParts";
 import { useExampleFund, type ExampleFundActions, type ExampleFundOptions, type FundData, type FundUi } from "./useExampleFund";
 import { needsTitle, partialTitle, welcomeFacts, welcomeShape } from "./welcome";
+import { WelcomeFrame } from "./WelcomeFrame";
 
 // The first-run welcome (`/welcome`, PC): the offer of the full example fund, then its progress on the same page, then
 // what was made. There is no question before it: the page itself says what the press does. The job is the server's, so a
@@ -199,26 +200,20 @@ export function Welcome({ onFirstRunOver, ...options }: WelcomeProps) {
     options.onOpen(address);
   };
   return (
-    <Screen
-      title="Welcome to Vector Trading"
-      large
-      subtitle="Look around with a full example, or start with an empty home. You can add or remove the example any time in Settings."
-    >
-      <Stack gap={4}>
-        {ui.refused ? <Refused error={ui.refused} onDismiss={actions.onDismiss} /> : null}
-        {state.status === "loading" ? (
-          <Skeleton label="Reading the example fund" shape="rows" rows={3} slow={state.slow} />
-        ) : state.data ? (
-          <Part data={state.data} ui={ui} actions={actions} leave={leave} />
-        ) : (
-          <>
-            <ExampleUnread error={state.error} onRetry={actions.onRetry} />
-            <Stack direction="row">
-              <Button label="Open Home" variant="secondary" icon="home" onPress={() => leave("/")} />
-            </Stack>
-          </>
-        )}
-      </Stack>
-    </Screen>
+    <WelcomeFrame title="Welcome to Vector Trading" lead="Look around with a full example, or start with an empty home. You can add or remove the example any time in Settings.">
+      {ui.refused ? <Refused error={ui.refused} onDismiss={actions.onDismiss} /> : null}
+      {state.status === "loading" ? (
+        <Skeleton label="Reading the example fund" shape="rows" rows={3} slow={state.slow} />
+      ) : state.data ? (
+        <Part data={state.data} ui={ui} actions={actions} leave={leave} />
+      ) : (
+        <>
+          <ExampleUnread error={state.error} onRetry={actions.onRetry} />
+          <Stack direction="row">
+            <Button label="Open Home" variant="secondary" icon="home" onPress={() => leave("/")} />
+          </Stack>
+        </>
+      )}
+    </WelcomeFrame>
   );
 }

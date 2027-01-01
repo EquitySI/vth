@@ -73,6 +73,23 @@ test.describe("Runs and Datasets scroll with the page", () => {
   }
 });
 
+test.describe("the first-run page stands alone", () => {
+  for (const size of [NARROWEST_PC, { width: 1440, height: 900 }]) {
+    test(`at ${size.width} px /welcome is one centred column with no bar around it and no box that scrolls`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.goto("/welcome");
+      await expect(page.getByRole("button", { name: "Start empty" })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+      const column = await page.locator("main main > div").boundingBox();
+      expect(column?.width).toBeLessThanOrEqual(720);
+      expect(column).not.toBeNull();
+      if (column) expect(Math.abs(column.x - (size.width - column.x - column.width))).toBeLessThanOrEqual(1);
+      expect(await sideways(page)).toEqual([]);
+      expect(await innerScrolls(page)).toEqual([]);
+    });
+  }
+});
+
 test.describe("the top bar and the dock edge", () => {
   test("every control at the top bar's end is one 28 px chip (SH-03)", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });

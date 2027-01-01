@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { matchPath, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { keys as connectorKeys } from "../api/connectors";
 import { cancelJob } from "../api/jobs";
 import { announceHalted, onHaltedAnswer } from "../api/trading";
@@ -319,13 +319,15 @@ function AppWorkspace() {
   );
 }
 
-/** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. From the
- * desktop width (1 024 px) up the PC workspace; below it the app. */
+/** From the desktop width (1 024 px) up the PC workspace; below it the app. Two pages stand alone, with no sidebar, bar or
+ * dock around them: Setup, the desktop app's first page, which runs before the CLI is ready; and the first-run welcome,
+ * from the desktop width up (FINAL-77). */
 export function Layout() {
   const location = useLocation();
   const clock = useMinuteClock();
   const app = useViewportWidth() < breakpoint.desktop;
-  if (location.pathname === "/setup" && isDesktop()) {
+  const alone = (location.pathname === "/setup" && isDesktop()) || (!app && matchPath("/welcome", location.pathname) !== null);
+  if (alone) {
     return (
       <main className="h-full overflow-auto">
         <Outlet />
