@@ -5,7 +5,9 @@ fixtures."""
 from __future__ import annotations
 
 import json
+import math
 import random
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -16,7 +18,7 @@ from unittest import mock
 import pytest
 
 import vector_trading
-from logic.every import drawn, every
+from logic.every import AT_ONCE, CASES, drawn, every, examples_of
 from logic.exec_adapter import answer
 from logic.exec_cases import Draws, judge_decision_case, judge_plan_case
 from logic.test_exec_profile_rules import SHAPE, EvenPace, Look, look
@@ -247,21 +249,23 @@ def test_pkg_exe_r4_the_judge_of_a_step(case: Answered) -> None:
     assert not legal or got == case.answer, f"{said}, got {got}"
 
 
-class Walked(NamedTuple):
-    seed: int
-    smooth: bool
+#: One run is walked for so many of the cases that the gate asks for: it is a view, an answer and a
+#: judgement at every look, 22 of them on average where anything may happen.
+CASES_OF_A_RUN = 5
 
 
-def walked(rng: Draws) -> Walked:
-    return Walked(rng.randint(0, 2**40), bool(rng.randint(0, 1)))
+def every_run(test: Callable[[int], None]) -> Callable[[], None]:
+    """The test on drawn runs, each by the seed that makes it again."""
+    count = math.ceil(CASES / AT_ONCE / CASES_OF_A_RUN)
+    return examples_of(test, drawn(lambda rng: rng.randint(0, 2**40)), (), count)
 
 
-def broken_by(algo: Any, case: Walked, *, known: bool = False) -> dict[str, str]:
+def broken_by(algo: Any, seed: int, *, smooth: bool, known: bool = False) -> dict[str, str]:
     """What the walk of one run finds, over the wire as a package answers."""
-    rng, found = random.Random(case.seed), {}  # noqa: S311 - cases, no secret
-    run = known_run(SHAPE, smooth=case.smooth)
+    rng, found = random.Random(seed), {}  # noqa: S311 - cases, no secret
+    run = known_run(SHAPE, smooth=smooth)
     if not known:
-        run = run_case(rng, SHAPE, 1, smooth=case.smooth)
+        run = run_case(rng, SHAPE, 1, smooth=smooth)
 
     def question(view: StepView) -> dict[str, Any]:
         crossed = step_wire.read_view(json.loads(json.dumps(step_wire.write_view(view))))
@@ -272,10 +276,16 @@ def broken_by(algo: Any, case: Walked, *, known: bool = False) -> dict[str, str]
     return found
 
 
-@every(drawn(walked), parts=2)
-def test_pkg_exe_r4_and_r5_an_even_pace_keeps_them_in_every_run(case: Walked) -> None:
-    found = broken_by(EvenPace(), case)
-    assert not found, f"{' and '.join(found)}: {case}: {found}"
+@every_run
+def test_pkg_exe_r4_an_even_pace_steps_legally_in_every_run(seed: int) -> None:
+    found = broken_by(EvenPace(), seed, smooth=False)
+    assert not found, f"PKG-EXE-R4: seed {seed}: {found}"
+
+
+@every_run
+def test_pkg_exe_r5_an_even_pace_places_the_whole_order_in_every_run(seed: int) -> None:
+    found = broken_by(EvenPace(), seed, smooth=True)
+    assert not found, f"PKG-EXE-R5: seed {seed}: {found}"
 
 
 class Forgets(EvenPace):
@@ -290,12 +300,12 @@ def _places(step: Step) -> bool:
     return isinstance(step, Place)
 
 
-@every(drawn(walked))
-def test_pkg_exe_r5_a_run_that_never_places_the_last_slice_is_found(case: Walked) -> None:
-    found = broken_by(Forgets(), Walked(case.seed, smooth=True))
-    assert set(found) == {"PKG-EXE-R5"}, f"PKG-EXE-R5: {case}, expected it broken, got {found}"
+@every_run
+def test_pkg_exe_r5_a_run_that_never_places_the_last_slice_is_found(seed: int) -> None:
+    found = broken_by(Forgets(), seed, smooth=True)
+    assert set(found) == {"PKG-EXE-R5"}, f"PKG-EXE-R5: seed {seed}, expected it broken: {found}"
 
 
 def test_pkg_exe_r4_the_example_of_the_rule() -> None:
     """2 is missing and 1 may go out: placing 1 is the step."""
-    assert broken_by(EvenPace(), Walked(1, smooth=False), known=True) == {}
+    assert broken_by(EvenPace(), 1, smooth=False, known=True) == {}

@@ -984,6 +984,8 @@ refusal for it. A refusal with an `EXEC_*` code is always allowed for a parent o
 - An algorithm of revision 2 is also walked through runs by an execution profile, the examples of the two rules first:
   100 in which anything may happen to an order and to the quote (PKG-EXE-R4), and 100 in which every order fills at once and
   nothing but the pace holds the order back (PKG-EXE-R5). With more cases it is a tenth of them for each kind.
+  The property tests walk an even pace through runs of both kinds. One run asks about 22 views, or 7 when every order fills
+  at once, so it is counted as five cases: 20,000 runs of each kind in the gate.
 
 ### 5.3 How it runs
 

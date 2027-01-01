@@ -569,6 +569,11 @@ def look(rng: Draws) -> Look:
     return Look(run, at, tuple(orders), qty)
 
 
+def _can_fill(order: WorkOrder) -> bool:
+    """An open order, or one without a known result that is not wholly filled."""
+    return order.state == "open" or (order.state == "unknown" and order.filled < order.qty)
+
+
 @every(drawn(look, size=128), parts=2)
 def test_exp_r8_the_order_is_what_is_missing_and_never_more_than_the_largest_slice(
     case: Look,
@@ -592,7 +597,7 @@ def test_exp_r8_the_order_is_what_is_missing_and_never_more_than_the_largest_sli
     slice_ = min(plan.slices, worked // plan.pace + 1)
     due = whole if slice_ == plan.slices else whole * slice_ // plan.slices
     filled = sum((order.filled for order in case.orders), Decimal(0))
-    assert all(order.state == "settled" for order in case.orders), f"{said}: one can still fill"
+    assert not any(_can_fill(order) for order in case.orders), f"{said}: one can still fill"
     assert step.qty + filled <= size * due, f"{said}: {size * due} is due"
     assert step.qty <= run.profile.size.share_of_order * case.qty, said
 
