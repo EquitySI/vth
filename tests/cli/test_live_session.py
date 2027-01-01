@@ -78,6 +78,7 @@ from vector_trading.services import (
 from vector_trading.services import data as data_service
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.execution import profile_choice
+from vector_trading.services.execution.journal import ExecJournal, journal_path
 from vector_trading.services.execution.profiles import store
 from vector_trading.services.live_journal import Journal
 from vector_trading.services.live_want import Want
@@ -3261,3 +3262,206 @@ def test_a_dry_run_by_a_profile_shows_the_schedule_and_sends_nothing(
     assert world.mock.writes == []
     said = sliced.run(text=True).stdout
     assert "local/sliced@1.0.0 (of the account)" in said and "Schedule" in said
+
+
+# -- a session by an execution profile, through the command line (Spec 44 section 15) ------------
+
+#: A third of the order in each of three minutes, resting.
+THREE = """\
+schema: vt.exec.profile.v1
+id: three
+version: 1.0.0
+title: Three slices
+summary: A third of the order in each of three minutes, resting.
+algorithm: {name: even-steps, version: "1", options: {}}
+timing:
+  hours: always
+  window: 3m
+  pace: 1m
+  latest_end: {after: 5m, before_close: none}
+  pauses: none
+  at_end: cancel
+  last_order_before: none
+price: {first: passive, rest_for: 1m, cross_when_behind: none}
+size: {largest_slice: {share_of_order: 0.34, value: none}, volume_share: none}
+data: {max_quote_age: 5s}
+"""
+
+
+class Slices(Minutes):
+    """Bars of one minute that are in the dataset a second before their close; the account follows
+    ``local/three``, is worth 3,000,000, and so wants 10 BTC. An order fills 5 s after it is sent
+    while ``fills``. ``steps`` holds what happens at a second, in the thread of the session."""
+
+    late = timedelta(seconds=-1)
+
+    def __init__(self, root: Path, patch: pytest.MonkeyPatch) -> None:
+        super().__init__(root)
+        store.publish(self.settings, store.LOCAL, THREE.encode(), source={"kind": "file"})
+        profile_choice.pick(self.settings, KEY, "local/three", self.clock())
+        self.mock.cash, self.mock.settles = Decimal("3000000"), True
+        self.fills = True
+        self.steps: dict[datetime, Callable[[], None]] = {}
+        self.pbt = the_command_line(self, patch)
+        patch.setitem(live_session.start.__kwdefaults__, "sleep", self.sleep)
+        patch.setitem(live_session.start.__kwdefaults__, "monotonic", self.monotonic)
+
+    def second(self) -> None:
+        super().second()
+        now = self.clock()
+        for due in sorted(due for due in self.steps if due <= now):
+            self.steps.pop(due)()
+        for row in list(self.mock.orders.values()) if self.fills else []:
+            rested = now - datetime.fromisoformat(row["created"])
+            if row["status"] == "NEW" and rested >= timedelta(seconds=5):
+                self.mock.fill(row["id"])
+
+    def live(self, end: str) -> Any:
+        """``vth live start --foreground`` until ``end``, when a stop is asked for."""
+        self.steps[at(end)] = lambda: self.files.stop.write_bytes(b"stop\n")
+        return self.pbt("live", "start", KEY, "-a", "steady", "-d", "feed", "--max-order-value",
+                        "1000000", "--poll", "1", "--foreground", "--json")  # fmt: skip
+
+    def sent_at(self) -> list[tuple[int, str, str]]:
+        """The minute of the bar, the quantity and the state of every order, in the order sent."""
+        rows = self.mock.orders.values()
+        return [(m, row["qty"], row["status"]) for m, row in zip(self.minutes(), rows, strict=True)]
+
+    def names(self) -> list[str]:
+        """The ids of the orders, as the send journal keeps them."""
+        return list(self.service(lambda: True).send_journal(KEY).read())
+
+    def journal_of_runs(self) -> list[dict[str, Any]]:
+        return ExecJournal(journal_path(self.home, "binance-demo", "main")).read()
+
+
+def name_of(minute: int, index: int) -> str:
+    """The id of the order ``index`` of a run, sent at the bar of ``minute``."""
+    return f"binance-demo-main-{int((T0 + MINUTE * minute).timestamp())}-BTCUSDT-1-{index:04d}"
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_session_works_one_run_through_three_bars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+
+    done = world.live("00:03")
+
+    assert done.exit_code == 0, done.output
+    data = answer_of(done)["data"]
+    assert data["stop"]["code"] == "LIVE_SESSION_STOPPED"
+    assert data["execution_profile"]["id"] == "local/three"
+    assert data["counts"] == {"decided": 3, "skipped": 0, "failed": 0, "orders": 3, "errors": 0}
+    assert data["runs"] == []
+    assert world.sent_at() == [
+        (0, "3.33333", "FILLED"), (1, "3.33333", "FILLED"), (2, "3.33334", "FILLED")
+    ]  # fmt: skip
+    assert world.names() == [name_of(n, n) for n in (0, 1, 2)]
+    assert world.mock.held == {"BTCUSDT": 10}
+    plans = [row for row in world.journal_of_runs() if row["row"] == "profile_plan"]
+    assert [(row["parent_id"], row["by"]) for row in plans] == [(name_of(0, 0)[:-5], "session")]
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_live_status_says_what_a_run_does_while_it_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    reached, resume = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        reached.set()
+        assert resume.wait(30)
+
+    world.steps[at("00:01") + timedelta(seconds=30)] = hold
+    done: list[Any] = []
+    session = threading.Thread(target=lambda: done.append(world.live("00:03")), daemon=True)
+    session.start()
+    assert reached.wait(30), done
+
+    shown = answer_of(world.pbt("live", "status", KEY, "--json"))["data"]
+    words = world.pbt("live", "status", KEY).stdout
+    resume.set()
+    session.join(30)
+
+    assert shown["state"] == "running" and shown["counts"]["orders"] == 2
+    assert shown["runs"] == [
+        {"symbol": "BTCUSDT", "side": "BUY", "qty": "10", "filled_qty": "6.66666",
+         "latest_end": "2026-01-01T00:05:00Z", "waits": None, "waited_seconds": 0}
+    ]  # fmt: skip
+    for said in ("local/three", "Runs", "BTCUSDT", "6.66666", "2026-01-01T00:05:00Z"):
+        assert said in words, words
+    assert done[0].exit_code == 0, done[0].output
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process dies with the second order open, and 3 of it fill while it is gone. The next
+    session takes the rest back with one cancel before it decides, ends the old run, and works what
+    is still wanted in a run of its own, which counts what filled in the last minute."""
+    world = Slices(tmp_path / "home", monkeypatch)
+    real_finish = live_session._Runner._finish
+    dead: list[bool] = []
+
+    def finish(runner: Any, ended: Any) -> None:
+        if not dead:  # a dead process writes nothing more
+            real_finish(runner, ended)
+
+    def die() -> None:
+        dead.append(True)
+        raise Died
+
+    monkeypatch.setattr(live_session._Runner, "_finish", finish)
+    world.steps[at("00:00") + timedelta(seconds=30)] = lambda: setattr(world, "fills", False)
+    world.steps[at("00:01") + timedelta(seconds=30)] = die
+    with pytest.raises(Died):
+        world.live("00:09")
+    assert world.sent_at() == [(0, "3.33333", "FILLED"), (1, "3.33333", "NEW")]
+    world.mock.fill("1002", "3")
+    dead.clear()
+    world.fills = True
+
+    done = world.live("00:07")
+
+    assert done.exit_code == 0, done.output
+    writes = [(seen.method, seen.body["client_order_id"]) for seen in world.mock.writes]
+    assert [method for method, _ in writes] == ["POST", "POST", "DELETE"] + ["POST"] * 3
+    assert writes[2][1] == writes[1][1]  # the one cancel is of the order that was open
+    # 10 - 6.33333 is wanted at 00:02, in three slices of a new run.
+    assert world.sent_at()[1:] == [
+        (1, "3.33333", "CANCELED"), (2, "1.22222", "FILLED"), (3, "1.22222", "FILLED"),
+        (4, "1.22223", "FILLED")
+    ]  # fmt: skip
+    # The 3 filled at 00:01:30 use the slice of the minute after it, so the new run waits.
+    assert list(world.mock.orders.values())[2]["created"][11:19] > "00:02:30"
+    assert world.mock.held == {"BTCUSDT": 10}
+    assert len(set(world.names())) == len(world.names()) == 5
+    rows = world.journal_of_runs()
+    assert [row["parent_id"] for row in rows if row["row"] == "profile_plan"] == [
+        name_of(0, 0)[:-5], name_of(2, 0)[:-5]
+    ]  # fmt: skip
+    ends = {row["parent_id"]: row.get("code") for row in rows if row["row"] == "profile_stopped"}
+    assert ends[name_of(0, 0)[:-5]] == "EXEC_SUPERSEDED"
+
+
+@pytest.mark.usefixtures("even_steps")
+def test_a_halt_in_a_run_ends_the_session_and_writes_nothing_to_the_venue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = Slices(tmp_path / "home", monkeypatch)
+    world.fills = False
+    world.steps[at("00:00") + timedelta(seconds=30)] = lambda: world.service(lambda: False).halt(
+        KEY
+    )
+
+    done = world.live("00:05")
+
+    assert done.exit_code == 1, done.output
+    data = answer_of(done)["data"]
+    assert (data["state"], data["stop"]["code"]) == ("stopped", "LIVE_SESSION_HALTED")
+    assert [seen.method for seen in world.mock.writes] == ["POST"]  # no cancel after a Halt
+    assert world.sent_at() == [(0, "3.33333", "NEW")]
+    assert "may still rest at the venue: " + name_of(0, 0) in data["stop"]["message"]

@@ -356,22 +356,29 @@ class SessionRuns:
 
     def before_bar(self) -> bool:
         """Before a bar is decided: nothing of a run is open any more (``LIV-R22``); ``False`` when
-        that cannot be told."""
+        that cannot be told. Runs take back their own orders. :func:`~live_orders.clear` then takes
+        back what an earlier run or process left, and after a restart the runs of that process are
+        read and ended."""
         if self.paper:
             return True
         runner = self.runner
+        if self.runs.open_ids() and not self._stand_down():
+            return False
+        if not live_orders.clear(runner):
+            return False
         if not self._recovered:
             runner.ready(account=False)
             if not self._act(functools.partial(self.runs.recover, runner.journal.settled())):
                 return False
             self._recovered = True
-        if self.runs.open_ids():
-            runner.ready(account=False)  # what has no answer is settled first (LIV-R10)
-            if not self._act(functools.partial(self.runs.stand_down, runner.journal.settled())):
-                return False
-            if self.runs.open_ids():
-                return False
-        return live_orders.clear(runner)
+        elif self.runs.open_ids() and not self._stand_down():
+            return False
+        return not self.runs.open_ids()
+
+    def _stand_down(self) -> bool:
+        runner = self.runner
+        runner.ready(account=False)  # what has no answer is settled first (LIV-R10)
+        return self._act(functools.partial(self.runs.stand_down, runner.journal.settled()))
 
     def after_bar(self, bar: datetime) -> None:
         """The bar is decided: the runs follow it."""
