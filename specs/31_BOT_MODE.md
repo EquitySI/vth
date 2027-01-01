@@ -182,7 +182,7 @@ Descriptions: 0 to 500 characters, no `Cc` character except `\n`.
 | `description` | string | 2.2 |
 | `kind` | string | `"father"` for the directory `father`, `"bot"` for every other one |
 | `enabled` | bool | always `true` for the Father |
-| `harness.name` | string or null | a key of `KNOWN_DRIVERS` (Spec 29) or `null` (the chat default if it is ready, else the first ready harness: [Spec 29](29_CHAT_HARNESSES.md) section 3.2) |
+| `harness.name` | string or null | the name of an installed harness or of one in the list of the core ([Spec 29](29_CHAT_HARNESSES.md) section 2.1), or `null` (the harness of a turn that names none: section 3.2 there) |
 | `harness.model` | string or null | 1 to 200 characters, must not start with `-` |
 | `harness.reasoning` | string or null | 1 to 32 characters, must not start with `-` |
 | `harness.extra_args` | list of strings | at most 16 elements of at most 256 characters each; appended after the harness's own `extra_args` from `harnesses.json`; refused when an element looks like a secret (section 12.2) |
@@ -732,7 +732,8 @@ The user's text is passed **unchanged** to the harness (Spec 29 section 6): no p
 template, no system prompt. Instead, before each turn, the platform writes the harness's
 instruction file into the bot directory, and the harness reads it by its own rules.
 
-`Driver.instruction_file: str` (class attribute, default `"AGENTS.md"`):
+`instruction_file` of a harness class ([Spec 29](29_CHAT_HARNESSES.md) section 10.1), `AGENTS.md` when the class
+says nothing. The plugin declares it; the core has no list of these files. For the harnesses of its list:
 
 | Harness | File | Verified |
 |---|---|---|
@@ -806,11 +807,11 @@ instruction file name.
 1. New session (`--new` or `new`) with `--bot B`: `ensure_father`; load `B` (`BOT_NOT_FOUND`);
    `B` disabled: `BOT_FORBIDDEN` reason `disabled`, message `bot '<B>' is disabled; enable it with: vth bots enable <B>`.
    Harness = `--harness`, else `bot.harness.name`, else the harness of a turn that names none
-   ([Spec 29](29_CHAT_HARNESSES.md) section 3.2): the saved chat default, then the known drivers in
-   order, the first that is ready. One that is named and not ready fails; nothing replaces it. Model =
+   ([Spec 29](29_CHAT_HARNESSES.md) section 3.2): the saved chat default, else the first installed one
+   that is ready. One that is named and not ready fails; nothing replaces it. Model =
    `--model`, else `bot.harness.model` when the harness is the bot's harness, else today's default
    rule. Beside `--harness H`, a bot with no harness counts as one whose harness is the chat default
-   (the saved one, else `agy`), ready or not. Reasoning:
+   (the saved one, else the first installed one), ready or not. Reasoning:
    `--reasoning`, else `bot.harness.reasoning` under the same condition, else `None`. The session is
    created with `bot_id=B`.
 2. Existing session: its `bot_id` decides. `--bot` given and different from it (including a plain
@@ -827,7 +828,7 @@ instruction file name.
    env: Mapping[str, str] | None = None    # Popen(env={**os.environ, **env}) when set
    ```
 
-   The Devin driver uses `request.cwd` instead of its neutral directory when it is set.
+   A harness that declares a neutral folder (`folder`) runs in `request.cwd` instead when it is set.
 6. With a bot: `cwd = bot_dir`; `env = {"VT_HOME": str(home.resolve()), "VT_BOT_ID": B,
    "VT_BOT_DIR": str(bot_dir.resolve()), "VT_BOT_ORIGIN": origin}` where `origin` is
    `env.shared.extra.get("origin", "local")` when the command runs in the gateway and `"local"`
@@ -965,8 +966,8 @@ Command rules:
   bots lock; with neither, `BOT_INVALID` reason `name` (message `give the bot a name or an id`). The
   made id then follows the rules below.
 - `create`: id rule with `creating=True`; an existing bot directory: `BOT_EXISTS` (a copy in `.trash` does not count); more than 100 bots besides the Father: `BOT_LIMIT`; `--department` must exist
-  (`DEPARTMENT_NOT_FOUND`) and the bot is appended to its members; `--harness` must be a known
-  driver (`BOT_INVALID` reason `harness`). Creation is all or nothing: the directory is built as
+  (`DEPARTMENT_NOT_FOUND`) and the bot is appended to its members; `--harness` must be an installed
+  harness or one of the core's list (`BOT_INVALID` reason `harness`). Creation is all or nothing: the directory is built as
   `.<id>.creating.<pid>` and renamed into place.
 - `edit`: at least one option (`BOT_INVALID` reason `nothing`); the Father refuses
   `--platform-access` and `--arg`/`--clear-args` from anyone (`BOT_FORBIDDEN` reason `father`); a

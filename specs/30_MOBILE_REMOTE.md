@@ -1898,7 +1898,9 @@ row, a Copy button and a screen reader's name goes through one function (`cleane
 "a file on the PC" in place of command lines and file paths. It works by patterns, so it cannot promise to find each one.
 
 Real output (`vt.chat.harnesses.v1`, one item; status values are `ready`, `not_detected`,
-`disabled`, `planned`; `login_hint` and `last_turn` are Spec 29 §4.1, `null` until set):
+`disabled`; `login_hint` and `last_turn` are Spec 29 §4.1, `null` until set). Beside `items`, `default_harness`
+is the harness of a turn that names none, or `null`, and `default_hint` is then the sentence that says what to
+install, else `null` (Spec 29 §3.2):
 
 ```json
 {"name":"claude","display_name":"Claude Code","status":"ready","detected":true,"path":"/home/user/bin/claude",
