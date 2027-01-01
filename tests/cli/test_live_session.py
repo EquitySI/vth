@@ -3609,3 +3609,5 @@ def test_a_halt_in_a_run_ends_the_session_and_writes_nothing_to_the_venue(
     assert [seen.method for seen in world.mock.writes] == ["POST"]  # no cancel after a Halt
     assert world.sent_at() == [(0, "3.33333", "NEW")]
     assert "may still rest at the venue: " + name_of(0, 0) in data["stop"]["message"]
+    rows = [row["row"] for row in world.journal_of_runs()]
+    assert rows.count("profile_stopped") == 1, rows  # the end of the session ends it once

@@ -228,7 +228,8 @@ class ProfileRun:
         if not self.own.outstanding:
             return True
         if self._is_halted():
-            await self._halt(self._clock())
+            if self.state is None:  # an ended run has its last row
+                await self._halt(self._clock())
             return False
         if not await self._read(self._clock()):
             return False
