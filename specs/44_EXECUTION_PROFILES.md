@@ -439,8 +439,11 @@ connector gives it. A rerun goes by that row, also when something newer was inst
   named from the order and the id of the profile, not its version, and holds it to its end; the operating system frees the
   lock of a process that died. While it is held, the same command is `EXEC_PARENT_CONFLICT` and sends nothing. Such a command
   never goes on with a run that has ended (EXP-R19): under the lock of the run it reads the rows again, and an ended run is
-  `EXEC_PARENT_CONFLICT`. Neither lock holds back another order (EXP-R20). A run with a `--parent-id` takes only the lock of its
-  run.
+  `EXEC_PARENT_CONFLICT`.
+* A command with a `--parent-id` takes no lock of the order. Before it looks for its run it takes a lock of its start, named
+  from the order, the profile and its id, and lets go of it when the run has its first row. A command without an id sends
+  nothing while a start lock of its order is held, because it could not find that run yet (EXP-R21). Commands with ids do
+  not turn each other away, and no lock holds back another order (EXP-R20).
 * When the profile is missing or was changed, or the algorithm is missing or has another version, a rerun takes its open
   orders back, reads their results, sends nothing new and is `STOPPED` with `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID` or
   `EXEC_PROFILE_ALGO`. The first row has all that this needs.

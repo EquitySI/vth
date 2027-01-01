@@ -927,6 +927,7 @@ own tests cover.
 | `EXP-R18` | Of commands without `--parent-id` for the same order and execution profile, its version named or not, that overlap in time, each from its first look or lock to its end, at most one makes an order; every other sends nothing. |
 | `EXP-R19` | A command without `--parent-id` never goes on with a run that has ended. |
 | `EXP-R20` | A lock of an execution run holds back only another command for the same order and profile or with the same parent id, and only while its command lives. |
+| `EXP-R21` | A command without `--parent-id` that is given while one with it starts, for the same order and execution profile, sends nothing. A command starts from its first look or lock until its run has its first row. A command with `--parent-id` is turned away only by a command that works the run of that id, never because another one starts. |
 
 The code is `profile_choice.py`, `profile_run.py`, `profile_journal.py` and, in `profiles/`, `starting.py`, `order_desk.py` and
 `own_orders.py` ([Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13), and `caller_limits.py` of the connector service for
@@ -946,18 +947,19 @@ wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked
 * **EXP-R15** counts the writes at the venue after the moment of the halt or the stop.
 * **EXP-R16** kills the process at every step, installs another version and starts the command again, also with another
   profile. A second test takes the profile away or stores other content: the rerun takes its orders back and sends nothing new.
-* **EXP-R18 to EXP-R20** run two or three commands at once in one world, each in a thread of its own. A command waits before
-  every call of a port, every wait, every look for its run and every lock, and the test draws which one goes on, which one is
-  killed or stopped, and how much time passes.
+* **EXP-R18 to EXP-R21** run two or three commands at once in one world, each in a thread of its own, with and without an id. A
+  command waits before every call of a port, every wait, every look for its run and every lock it takes, and the test draws
+  which one goes on, which one is killed or stopped, and how much time passes.
 
 **The model** `proofs/tla/ExecProfile.tla` has one action for each journal row and each call, so a process can die between any two of
 them. Its algorithm may ask for anything, and a run may end or give up at any moment. It counts no time, and quantities are
 whole units. The recorded runs of `profile_world.py` are 99 stories of the real code, with a death at every step.
 
-`StartSpec` of the same file is the start of several commands at once: a command takes the lock of its order, looks for a run,
-takes the lock of the run, reads again and sends, while runs end, processes die and the second changes. Two commands and three
-keep EXP-R18 and EXP-R19; without the lock of the order, or without the check under the lock of the run, one of the two rules
-breaks. Ten stories of real commands are recorded for it.
+`StartSpec` of the same file is the start of several commands at once: a command takes the lock of its order, or is starting
+because it has an id, looks for a run, takes the lock of the run, reads again and sends, while runs end, processes die and
+the second changes. Two commands and three keep EXP-R18, EXP-R19 and EXP-R21; without the lock of the order, without the check
+under the lock of the run, or without the look at the starts, one of the three rules breaks. Thirteen stories of real commands
+are recorded for it.
 
 What the rules mean here:
 
@@ -976,7 +978,6 @@ Not covered:
 * A person who sends, changes or cancels an order of the run at the venue.
 * A command that has taken no lock and looked for no run before another of its order ended: it counts as given after it, and
   sends the order once more.
-* A command with a `--parent-id` of its own that has written no first row yet: the same order without one does not see it.
 
 ## 4. The gate
 
