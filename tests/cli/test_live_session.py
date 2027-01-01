@@ -3217,6 +3217,35 @@ def test_a_second_live_run_and_a_session_are_refused_while_a_live_run_works(
 
 
 @pytest.mark.usefixtures("even_steps")
+def test_live_stop_ends_a_live_run_that_takes_its_order_back_once_and_sends_nothing_more(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+    sliced.fills = False  # its first order rests
+    answered: list[dict[str, Any]] = []
+    stopper = threading.Thread(
+        target=lambda: answered.append(live_process.stop(world.settings, KEY, clock=world.clock)),
+        daemon=True,
+    )
+
+    def meanwhile() -> None:
+        stopper.start()
+        until = time.monotonic() + 5
+        while not world.files.stop_asked() and time.monotonic() < until:
+            time.sleep(0.01)
+
+    sliced.meanwhile = meanwhile
+
+    done = sliced.run("--live")
+    stopper.join(30)
+
+    assert done.exit_code == 4, done.stdout
+    assert [one["code"] for one in answer_of(done)["data"]["errors"]] == ["CANCELLED"]
+    assert [seen.method for seen in world.mock.writes] == ["POST", "DELETE"]
+    assert len(answered) == 1 and world.mock.held.get("BTCUSDT", 0) == 0
+
+
+@pytest.mark.usefixtures("even_steps")
 def test_a_live_run_waits_for_a_person_while_an_order_of_a_dead_one_rests(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
