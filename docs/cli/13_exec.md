@@ -491,9 +491,13 @@ as for every order, and the profile can only make them tighter.
 | a cap of the account refuses | it waits for the next slice |
 | the venue rejects an order | it takes its open orders back and is `STOPPED` with the code of the venue |
 | a send or a cancel has no answer | it only reads until the answer is known, at most 90 s; then it is `STOPPED` and `unknown_qty` says how much may still fill |
+| the venue answers an order as filled | all of it counts as filled, also while the venue's list of fills does not show it yet |
 | `vth connectors halt` | it writes nothing any more, no cancel either, and is `STOPPED`. Its open order stays at the venue |
 | Ctrl-C, or a terminate signal | it takes its open orders back, waits for their results and is `STOPPED`, exit code `4` |
 | the process dies | see 12.5 |
+
+The run takes it that the venue lists a fill before the order leaves the open orders. A venue that does not can make it count a
+canceled or expired order with less than it filled, and send that part again.
 
 ### 12.4 The three ends
 

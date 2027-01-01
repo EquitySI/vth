@@ -401,11 +401,22 @@ halt and a stop are read once more.
 service wrote down before it sent, never the error. While a result is missing nothing new goes out. A result is:
 
 * the whole order is filled;
+* its send was answered as filled: all of it is filled, whatever the list of fills shows by then. Until that list shows a
+  fill, it counts with the time at which the run learnt of the answer. The same holds after a crash: the order audit has
+  the answer, and the row `profile_sent` has it too;
 * the connector looks the order up and finds a final state. One that cannot go by the client id is asked about an order
   without an answer only after 90 s, because it could show an equal order of somebody else;
 * where the connector cannot look one up: the cancel was confirmed and the open orders no longer list it. That an order
   without an answer is not listed says nothing. Only for an order of an earlier attempt that the venue had acknowledged
   it is the result, once nothing was sent about it for 90 s.
+
+**What is taken of the venue's list of fills.** A fill is in that list before its order leaves the list of open orders. This
+is assumed, and nothing here can check it of a venue. It matters where an order cannot be looked up and no answer said
+filled: an order whose cancel was confirmed, one that was answered as canceled or expired, and one of an earlier attempt that
+is no longer listed. When the assumption does not hold, such an order can be counted with less than it filled, and the run can
+send the missing part again: for each such order at most what it filled and the run had not read when it counted it, so at
+most its quantity, and these amounts add up over the orders of a run. Neither the answer to a send nor a cancel says how much
+was filled.
 
 | What happens | What the run does |
 |---|---|

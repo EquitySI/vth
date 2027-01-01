@@ -941,7 +941,8 @@ wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked
 * **EXP-R2** draws every combination of the three choices, with profiles that are missing, changed or without an algorithm.
 * **EXP-R3** compares the saved runs and answers of before, byte for byte.
 * **EXP-R10** ends each run and adds up what the venue filled and what it can still fill. The last order is looked at by itself: it
-  goes out only when no other result is missing.
+  goes out only when no other result is missing. In half of the drawn runs the list of fills is behind that of the open orders.
+  Every order that crosses then fills whole and is answered as filled, and nothing of it goes out again, also after a restart.
 * **EXP-R12** is proved in Lean (`proofs/lean/Caps/`) for every price, cap, age and order. The shared cases `tight` ask the model and
   a real submit with the limits of a profile the same question.
 * **EXP-R15** counts the writes at the venue after the moment of the halt or the stop.
@@ -953,7 +954,9 @@ wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked
 
 **The model** `proofs/tla/ExecProfile.tla` has one action for each journal row and each call, so a process can die between any two of
 them. Its algorithm may ask for anything, and a run may end or give up at any moment. It counts no time, and quantities are
-whole units. The recorded runs of `profile_world.py` are 99 stories of the real code, with a death at every step.
+whole units. It takes it that the list of fills is complete for an order that is not open, except for one that was answered
+as filled: of that one the list may be behind at any read. The recorded runs of `profile_world.py` are 101 stories of the real
+code, with a death at every step.
 
 `StartSpec` of the same file is the start of several commands at once: a command takes the lock of its order, or is starting
 because it has an id, looks for a run, takes the lock of the run, reads again and sends, while runs end, processes die and
@@ -975,6 +978,8 @@ Not covered:
 * A halt that is set between the last look at the venue and the end of a run that had nothing to write any more: the run then ends
   by its own reason, and nothing is written after it.
 * A venue that shows an order as final and fills it later.
+* A venue whose list of fills does not yet have a fill of an order that has left the list of open orders, but for an order
+  that was answered as filled. What can go out too much then is in [Spec 44](44_EXECUTION_PROFILES.md) section 13.
 * A person who sends, changes or cancels an order of the run at the venue.
 * A command that has taken no lock and looked for no run before another of its order ended: it counts as given after it, and
   sends the order once more.
