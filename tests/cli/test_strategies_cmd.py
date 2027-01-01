@@ -14,6 +14,7 @@ from typing import Any
 
 import polars as pl
 import pytest
+from exec_algos import EvenSteps, installed
 from typer.testing import CliRunner
 
 from vector_trading import _core, ta
@@ -23,6 +24,7 @@ from vector_trading.host import registry
 from vector_trading.services import check as check_service
 from vector_trading.services import live as live_service
 from vector_trading.services import paper, strategy_run
+from vector_trading.services.execution.profiles import store
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import db as strategy_db
 from vector_trading.services.strategies import decide
@@ -680,6 +682,75 @@ def test_the_choice_of_a_command_goes_into_its_preview_and_its_next_command(
     assert json.loads(wrong.stdout)["error"]["code"] == "STRATEGY_INVALID"
     back = pbt("strategies", "assign", "fake:main", "--rollback", "--mode", "paper", "--json")
     assert "do not go with --rollback" in json.loads(back.stdout)["error"]["message"]
+
+
+# ---- the execution profile of an assignment (Spec 40 section 10.7) --------------------------------
+
+
+def _profile(name: str, hours: str) -> bytes:
+    before = "none" if hours == "always" else "10m"
+    return f"""\
+schema: vt.exec.profile.v1
+id: {name}
+version: 1.0.0
+title: {name}
+summary: A profile of a test.
+algorithm: {{name: even-steps, version: "1", options: {{}}}}
+timing:
+  hours: {hours}
+  window: 10m
+  pace: 1m
+  latest_end: {{after: 30m, before_close: {before}}}
+  pauses: none
+  at_end: cancel
+  last_order_before: none
+price: {{first: passive, rest_for: 1m, cross_when_behind: none}}
+size: {{largest_slice: {{share_of_order: 1, value: none}}, volume_share: none}}
+data: {{max_quote_age: 5s}}
+""".encode()
+
+
+def test_a_profile_is_chosen_with_an_assignment_and_said_before_the_confirm(
+    account: Callable[..., Any], home: Path
+) -> None:
+    pbt = account
+    settings = load_settings({"VT_HOME": str(home)})
+    #: Trading ends at 06:00 in Vietnam, before the daily bar of this market, 00:00 UTC.
+    early = "{timezone: Asia/Ho_Chi_Minh, days: [mon, tue, wed, thu, fri], sessions: [01:00-06:00]}"
+    for name, hours in (("early", early), ("around", "always")):
+        store.publish(settings, store.LOCAL, _profile(name, hours), source={"kind": "file"})
+    assign = ("strategies", "assign", "fake:main", "core@1", "--execution-profile")
+
+    with installed(EvenSteps()):
+        bad = ok(pbt, *assign, "local/early")
+        block = bad["execution_profile"]
+        assert bad["ok"] is False and all(gates_of(bad).values())
+        assert (block["id"], block["from"]) == ("local/early", "strategy")
+        assert block["bar"] == {
+            "interval": "1d",
+            "closes": "07:00",
+            "trading_ends": "05:50",
+            "timezone": "Asia/Ho_Chi_Minh",
+        }
+        said = pbt(*assign, "local/early")
+        assert said.code == 0, said.stdout
+        for part in ("07:00", "05:50", "problem", "EXEC_PROFILE_BAR",
+                     "Nothing changed. The execution profile cannot be used"):  # fmt: skip
+            assert part in said.stdout
+        error = refused(pbt, *assign, "local/early", "--confirm", bad["preview_id"])
+        assert (error["code"], error["details"]["bar"]) == ("EXEC_PROFILE_BAR", block["bar"])
+        assert ok(pbt, "strategies", "history", "fake:main")["items"] == []
+
+        text = pbt(*assign, "local/around").stdout
+        assert "execution profile  local/around@1.0.0 (of the strategy)" in text
+        assert "core@1 --execution-profile local/around --confirm ap_" in text
+        shown = ok(pbt, *assign, "local/around")
+        assert ok(pbt, *assign, "local/around", "--confirm", shown["preview_id"])["confirmed"]
+
+    (item,) = ok(pbt, "strategies", "history", "fake:main")["items"]
+    assert item["execution_profile"]["id"] == "local/around"
+    table = pbt("strategies", "history", "fake:main").stdout
+    assert "Execution profile" in table and "local/around@1.0.0" in table
 
 
 # ---- UX11-05: strategies list --since --until and method templates -------------------------------

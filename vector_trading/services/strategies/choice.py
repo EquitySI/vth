@@ -12,10 +12,19 @@ import ast
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, Protocol
 
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.services.execution import profile_choice
+from vector_trading.services.execution.errors import (
+    ExecutionError,
+    ExecutionProfileAlgo,
+    ExecutionProfileBar,
+    ExecutionProfileInvalid,
+    ExecutionProfileMissing,
+)
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db
 from vector_trading.services.strategies.errors import invalid
@@ -176,6 +185,70 @@ async def require_symbols(
             if exc.code in _ASK_AGAIN:
                 raise
             raise invalid([("--symbol", f"{key} cannot trade '{symbol}': {exc}")]) from exc
+
+
+# -- the execution profile -------------------------------------------------------------------------
+
+_PROBLEMS: Final = {
+    error.code: error
+    for error in (
+        ExecutionProfileAlgo,
+        ExecutionProfileBar,
+        ExecutionProfileInvalid,
+        ExecutionProfileMissing,
+    )
+}
+
+
+def profile_block(
+    settings: Settings,
+    key: str,
+    to: Mapping[str, Any],
+    pins: Mapping[str, Any],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """``execution_profile`` of a preview (Spec 40 section 10.7): the profile that would count for
+    the orders of the assignment ``to``, that of the strategy, else that of the account, and what
+    is wrong with it. ``None`` when none counts. ``pins`` are those of its version."""
+    pick = profile_choice.for_bars(settings, key, to)
+    if pick is None:
+        return None
+    block: dict[str, Any] = {"id": pick.id, "version": pick.version, "hash": pick.sha256}
+    block |= {"from": pick.origin, "problem": None, "bar": None}
+    try:
+        chosen = profile_choice.take(settings, pick)
+        block |= {"version": chosen.version, "hash": chosen.sha256}
+        profile_choice.algo_of(chosen)
+        market, interval = pins["profile"]["content"], str(pins["data"]["interval"])
+        if (unfit := profile_choice.bar_problem(chosen, market, interval, now)) is not None:
+            raise unfit
+    except ExecutionError as error:
+        if isinstance(error, ExecutionProfileMissing):
+            block["hash"] = None
+        command = _command(error, block)
+        block["problem"] = {"code": error.code, "message": str(error), "command": command}
+        block["bar"] = error.details.get("bar")
+    return block
+
+
+def _command(error: ExecutionError, block: Mapping[str, Any]) -> str | None:
+    """The command that helps with the problem of a profile, or ``None``."""
+    version = block["version"]
+    if isinstance(error, ExecutionProfileMissing):
+        if plugin := error.details.get("plugin"):
+            at = f" --version {version}" if version else ""
+            return f"vth plugins install {plugin}{at}"
+        return "vth exec profiles save FILE" if block["id"].startswith("local/") else None
+    if isinstance(error, ExecutionProfileInvalid):
+        return f"vth exec profiles show {block['id']}" + (f"@{version}" if version else "")
+    return None
+
+
+def refusal(block: Mapping[str, Any]) -> ExecutionError:
+    """The refusal of a confirm whose profile cannot be used: the code of the problem, and the
+    block as its details."""
+    problem = block["problem"]
+    return _PROBLEMS[problem["code"]](problem["message"], details=dict(block))
 
 
 # -- the mode --------------------------------------------------------------------------------------

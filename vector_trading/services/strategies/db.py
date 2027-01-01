@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
+from vector_trading.errors import StoreError
 from vector_trading.services import alpha_sources
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies.errors import StrategyNotFound
@@ -206,6 +207,34 @@ def in_force(settings: Settings, account: str, at: datetime) -> dict[str, Any] |
             return None
         found: dict[str, Any] | None = assigned(conn, account, stamp(at))["active"]
         return found
+
+
+def chosen_profiles(settings: Settings, at: datetime) -> list[dict[str, Any]]:
+    """``account``, ``strategy``, ``version`` and ``execution_profile`` of each assignment that may
+    still decide an order and names a profile: the row in force at ``at`` and the one that waits for
+    its bar. It only reads. ``StoreError`` when that cannot be read: never an empty answer."""
+    if not settings.db_path.exists():
+        return []
+    try:
+        uri = f"{settings.db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+            if conn.execute(table, ("account_assignments",)).fetchone() is None:
+                return []
+            listed = conn.execute("SELECT DISTINCT account FROM account_assignments ORDER BY 1")
+            found = []
+            for (account,) in listed.fetchall():
+                state = assigned(conn, account, stamp(at))
+                for row in (state["active"], state["pending"]):
+                    if row is not None and row["execution_profile"] is not None:
+                        kept = {name: row[name] for name in ("strategy", "version")}
+                        kept["execution_profile"] = row["execution_profile"]
+                        found.append({"account": account, **kept})
+            return found
+    except sqlite3.Error as error:
+        said = f"the assignments of the strategies cannot be read ({error}). Check the database."
+        raise StoreError(said) from None
 
 
 def add_assignment(

@@ -15,7 +15,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, TypeVar, cast
 from zoneinfo import ZoneInfo
@@ -49,6 +49,7 @@ __all__ = [
     "document",
     "for_bars",
     "narrowest",
+    "of_text",
     "options_of",
     "pick",
     "picked",
@@ -140,6 +141,20 @@ def for_bars(settings: Settings, account: str, row: Mapping[str, Any] | None) ->
     of_account = None if held is None else Pick(held.id, held.version, held.sha256, "account")
     found, _ = narrowest(None, of_strategy, of_account)
     return found if isinstance(found, Pick) else None
+
+
+def of_text(settings: Settings, text: str) -> dict[str, str | None]:
+    """``--execution-profile`` as an assignment keeps it (Spec 40 section 10.7): the id ``none``,
+    else the id with the version and the SHA-256 that the profile has now. One that is not here, or
+    cannot be read, keeps what the text names, with no hash; ``take`` says what is wrong."""
+    if text == NONE:
+        return {"id": NONE}
+    found = replace(_named(settings, text), origin="strategy")
+    try:
+        chosen = take(settings, found)
+    except (ExecutionProfileInvalid, ExecutionProfileMissing):
+        return {"id": found.id, "version": found.version, "sha256": None}
+    return {"id": chosen.id, "version": chosen.version, "sha256": chosen.sha256}
 
 
 def _named(settings: Settings, text: str) -> Pick:

@@ -29,6 +29,7 @@ from vector_trading import _core
 from vector_trading.connectors.models import Side
 from vector_trading.errors import ConfigError
 from vector_trading.services import strategy_run
+from vector_trading.services.execution import profile_choice
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import choice, db, decide, evidence, versions
 from vector_trading.services.strategies.errors import StrategyGate, invalid
@@ -54,13 +55,15 @@ class Service(Protocol):
 
 @dataclass(frozen=True)
 class Target:
-    """What a person asks for: ``assign`` a ``NAME@V``, ``rollback`` or ``unassign``. ``run_mode``
-    and ``symbols`` are chosen with an ``assign`` only."""
+    """What a person asks for: ``assign`` a ``NAME@V``, ``rollback`` or ``unassign``. ``run_mode``,
+    ``symbols`` and ``execution_profile``, ``<id>[@<version>]`` or ``none``, are chosen with an
+    ``assign`` only."""
 
     action: str
     ref: str | None = None
     run_mode: str | None = None
     symbols: tuple[str, ...] | None = None
+    execution_profile: str | None = None
 
 
 def next_bar(now: datetime, interval: str) -> datetime:
@@ -73,6 +76,8 @@ def _ref(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if row is None or row["strategy"] is None:
         return None
     chosen = choice.Choice.of(row).document()
+    if (profile := row.get("execution_profile")) is not None:
+        chosen["execution_profile"] = profile
     return {"strategy": row["strategy"], "version": row["version"], **chosen}
 
 
@@ -81,8 +86,11 @@ def _name(ref: Mapping[str, Any]) -> str:
 
 
 def same(one: Mapping[str, Any], other: Mapping[str, Any] | None) -> bool:
-    """Whether two assignments run alike: the version, the mode and the symbols."""
+    """Whether two assignments run alike: the version, the mode, the symbols and the execution
+    profile."""
     if other is None or (one["strategy"], one["version"]) != (other["strategy"], other["version"]):
+        return False
+    if one.get("execution_profile") != other.get("execution_profile"):
         return False
     return choice.Choice.of(one).same(choice.Choice.of(other))
 
@@ -205,9 +213,9 @@ async def _switch(
 
 def _preview_id(parts: Mapping[str, Any]) -> str:
     """``ap_`` and 16 hex of what makes a preview hold: the account, the two versions with their
-    modes and symbols, the positions and the decision bar. Prices are left out, so a tick never
-    stales a preview. A version without a mode and symbols is hashed as before there were any
-    (LIV-R28)."""
+    modes, symbols and execution profiles, the positions and the decision bar. Prices are left
+    out, so a tick never stales a preview. A version without a mode, symbols and a profile is
+    hashed as before there were any (LIV-R28)."""
     parts = {**parts, "from": _hashed(parts["from"]), "to": _hashed(parts["to"])}
     text = json.dumps(parts, sort_keys=True, separators=(",", ":"))
     return "ap_" + hashlib.sha256(text.encode()).hexdigest()[:16]
@@ -216,6 +224,8 @@ def _preview_id(parts: Mapping[str, Any]) -> str:
 def _hashed(ref: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if ref is None:
         return None
+    if ref.get("execution_profile") is not None:
+        return dict(ref)
     if ref["run_mode"] is None and ref["symbols"] is None:
         return {"strategy": ref["strategy"], "version": ref["version"]}
     return dict(ref)
@@ -238,6 +248,9 @@ async def _build(
     chosen = choice.asked(target.run_mode, target.symbols)
     if target.action != ASSIGN and chosen != choice.Choice():
         raise invalid([("--mode", f"--mode and --symbol do not go with --{target.action}.")])
+    if target.action != ASSIGN and target.execution_profile is not None:
+        said = f"--execution-profile does not go with --{target.action}."
+        raise invalid([("--execution-profile", said)])
     at = db.stamp(now)
     with db.connect(settings) as conn:
         state = db.assigned(conn, key, at)
@@ -247,6 +260,8 @@ async def _build(
             name, number = versions.parse_ref(str(target.ref))
             db.version(conn, name, number)  # an unknown version is STRATEGY_NOT_FOUND
             to = {"strategy": name, "version": number, **chosen.document()}
+            if (text := target.execution_profile) is not None:
+                to["execution_profile"] = profile_choice.of_text(settings, text)
         elif target.action == ROLLBACK:
             to = _ref(state["previous"])
             if state["current"] is None or to is None:
@@ -264,6 +279,9 @@ async def _build(
             settings, now, service.accounts(), lambda k: service.fill_journal(k).read()[0]
         )
         refit = row is not None and row["refit_of"] is not None
+        profile = None
+        if row is not None and to is not None:
+            profile = choice.profile_block(settings, key, to, row["pins"], now)
         gates: list[dict[str, Any]] = []
         results = None if row is None else _results(row)
         switch: dict[str, Any] | None = None
@@ -351,12 +369,13 @@ async def _build(
         "to": to,
         "effective_from": effective,
         "gates": gates,
+        "execution_profile": profile,
         "results": results,
         "trades": switch["trades"],
         "est_cost": _plain(cost.quantize(Decimal("0.01"))),
         "currency": switch["currency"],
         "confirmed": None,
-        "ok": all(g["ok"] for g in gates),
+        "ok": all(g["ok"] for g in gates) and (profile is None or profile["problem"] is None),
     }
 
 
@@ -417,17 +436,22 @@ async def confirm(
     *,
     clock: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
-    """Record the change when every gate passes and the preview still holds. The gates and the
-    account are read again: a refused confirm changes nothing and asks for a new preview."""
+    """Record the change when every gate passes, its execution profile can be used and the preview
+    still holds. The gates, the profile and the account are read again: a refused confirm changes
+    nothing and asks for a new preview."""
     clock = clock or db.now
     now = clock()
     found = await _build(settings, service, account, target, now)
     if found["preview_id"] != preview_id:
         raise StrategyGate(
             f"{found['account']} has changed since the preview "
-            "(the versions, the mode, the symbols, the positions or the decision bar). "
+            "(the versions, the mode, the symbols, the execution profile, the positions or the "
+            "decision bar). "
             "Preview again."
         )
+    profile = found["execution_profile"]
+    if profile is not None and profile["problem"] is not None:
+        raise choice.refusal(profile)
     failed = [g for g in found["gates"] if not g["ok"]]
     if failed:
         raise StrategyGate(
@@ -460,6 +484,7 @@ async def confirm(
             db.stamp(now),
             run_mode=None if to is None else to["run_mode"],
             symbols=None if to is None else to["symbols"],
+            execution_profile=None if to is None else to.get("execution_profile"),
         )
     found["confirmed"] = {"by": by, "at": db.stamp(now)}
     return found

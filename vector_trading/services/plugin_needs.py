@@ -99,16 +99,23 @@ def _execution_profile(profile_id: str) -> str:
 
 
 def _followed_profiles(settings: Settings, skip: _Skip) -> Iterator[_Use]:
-    """The execution profile that each account follows, and the algorithm of it."""
+    """The execution profile that each account follows, its own choice or that of its strategy,
+    and the algorithm of it."""
     from vector_trading.services.execution import profile_choice
     from vector_trading.services.execution.profiles import store
+    from vector_trading.services.strategies import db as strategy_db
 
-    for choice in profile_choice.choices(settings):
-        place = f"account {choice.account}"
-        yield "execution-profile", _execution_profile(choice.id), place
-        owner, name, _ = store.split(choice.id)
+    chosen = [(one.account, one.id, one.version) for one in profile_choice.choices(settings)]
+    for row in strategy_db.chosen_profiles(settings, strategy_db.now()):
+        told = row["execution_profile"]
+        if told["id"] != profile_choice.NONE:
+            chosen.append((row["account"], told["id"], told["version"]))
+    for account, profile_id, version in chosen:
+        place = f"account {account}"
+        yield "execution-profile", _execution_profile(profile_id), place
+        owner, name, _ = store.split(profile_id)
         try:
-            _, profile = store.load(settings, str(owner), name, choice.version)
+            _, profile = store.load(settings, str(owner), name, version)
         except ConfigError:
             continue  # the account says what is wrong: ``exec profiles use``
         yield "execution", profile.algorithm.name, place

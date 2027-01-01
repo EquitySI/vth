@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
+from exec_algos import EvenSteps, installed
 from test_strategy_fit import alone, make_home, small_request
 
 import vector_trading
@@ -30,8 +32,17 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.models import Environment
 from vector_trading.host import registry
-from vector_trading.services import check, paper, strategy_run
+from vector_trading.services import check, paper, plugin_needs, strategy_run
 from vector_trading.services import data as data_service
+from vector_trading.services.execution import profile_choice
+from vector_trading.services.execution.errors import (
+    ExecutionProfileAlgo,
+    ExecutionProfileBar,
+    ExecutionProfileInvalid,
+    ExecutionProfileMissing,
+)
+from vector_trading.services.execution.profiles import store
+from vector_trading.services.plugin_sources.removal import uses_of_removal
 from vector_trading.services.settings import load_settings
 from vector_trading.services.strategies import (
     assign,
@@ -1263,3 +1274,285 @@ def test_assign_refuses_a_returns_view_as_research_only(home: Any, environment: 
     with pytest.raises(StrategyInvalid, match="Returns view"):
         strategy_run.load(home, view)  # the path of paper start and live run --strategy
     assert rows(home) == []
+
+
+# -- the execution profile with an assignment (section 10.7) ---------------------------------------
+
+#: The hours of the market open all day and all night.
+ALWAYS = "  hours: always\n"
+#: The hours of ``equitysi/thin-market``: trading ends at 14:20.
+THIN = """\
+  hours:
+    timezone: Asia/Ho_Chi_Minh
+    days: [mon, tue, wed, thu, fri]
+    sessions: ["09:00-11:30", "13:00-14:30"]
+"""
+#: Hours that end before the daily bar of a market that never closes, 00:00 UTC (07:00 there).
+EARLY = """\
+  hours:
+    timezone: Asia/Ho_Chi_Minh
+    days: [mon, tue, wed, thu, fri]
+    sessions: ["01:00-06:00"]
+"""
+VN = yaml.safe_load(
+    (
+        Path(__file__).resolve().parents[1] / "fixtures" / "profiles" / "vn_stock_hose.yaml"
+    ).read_text(encoding="utf-8")
+)
+
+
+def profile_file(name: str, hours: str = ALWAYS, algo: str = "even-steps") -> bytes:
+    before = "none" if hours == ALWAYS else "10m"
+    return f"""\
+schema: vt.exec.profile.v1
+id: {name}
+version: 1.0.0
+title: {name}
+summary: A profile of a test.
+algorithm: {{name: {algo}, version: "1", options: {{}}}}
+timing:
+{hours}  window: 10m
+  pace: 1m
+  latest_end: {{after: 30m, before_close: {before}}}
+  pauses: none
+  at_end: cancel
+  last_order_before: none
+price: {{first: passive, rest_for: 1m, cross_when_behind: none}}
+size: {{largest_slice: {{share_of_order: 1, value: none}}, volume_share: none}}
+data: {{max_quote_age: 5s}}
+""".encode()
+
+
+def publish(settings: Any, name: str, hours: str = ALWAYS, algo: str = "even-steps") -> None:
+    data = profile_file(name, hours, algo)
+    store.publish(settings, store.LOCAL, data, source={"kind": "file"})
+
+
+@pytest.fixture
+def profiles(home: Any) -> Iterator[Any]:
+    """``local/around``, ``local/early`` and ``local/thin`` are stored, and their algorithm is
+    installed."""
+    with installed(EvenSteps()):
+        publish(home, "around")
+        publish(home, "early", EARLY)
+        publish(home, "thin", THIN)
+        yield home
+
+
+def by(ref: str, profile: str | None, action: str = assign.ASSIGN) -> assign.Target:
+    return assign.Target(action, ref, execution_profile=profile)
+
+
+def stored_as(settings: Any, name: str) -> dict[str, str]:
+    found = store.stored(settings, store.LOCAL, name, "1.0.0")
+    assert found is not None
+    return {"id": f"local/{name}", "version": "1.0.0", "sha256": found.sha256}
+
+
+def shown_as(settings: Any, name: str, origin: str) -> dict[str, Any]:
+    kept = stored_as(settings, name)
+    named = {"id": kept["id"], "version": "1.0.0", "hash": kept["sha256"], "from": origin}
+    return named | {"problem": None, "bar": None}
+
+
+def test_the_preview_names_the_profile_that_would_count(profiles: Any) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+
+    plain = preview(home, service, to("blend@1"))
+    assert plain["execution_profile"] is None and plain["ok"]
+    assert "execution_profile" not in plain["to"]
+
+    profile_choice.pick(home, service.key, "local/around", NOW)
+    of_account = preview(home, service, to("blend@1"))
+    assert of_account["execution_profile"] == shown_as(home, "around", "account")
+    # The choice of the account is not a part of the assignment: the same preview holds.
+    assert (of_account["to"], of_account["preview_id"]) == (plain["to"], plain["preview_id"])
+
+    of_strategy = preview(home, service, by("blend@1", "local/early"))
+    assert of_strategy["to"]["execution_profile"] == stored_as(home, "early")
+    assert of_strategy["execution_profile"]["from"] == "strategy"
+    assert of_strategy["preview_id"] != plain["preview_id"]
+
+    none = preview(home, service, by("blend@1", "none"))
+    assert none["to"]["execution_profile"] == {"id": "none"}
+    assert none["execution_profile"] is None and none["ok"]
+    assert none["preview_id"] not in (plain["preview_id"], of_strategy["preview_id"])
+
+
+def test_a_confirm_keeps_the_profile_and_a_roll_back_gives_it_back(profiles: Any) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+    target = by("blend@1", "local/around")
+    shown = preview(home, service, target)
+    assert confirm(home, service, target, shown["preview_id"])["confirmed"]
+    with sqlite3.connect(paper.default_db(home)) as conn:
+        conn.execute("UPDATE sessions SET strategy = 'other', version = 1, alpha = 'other@1'")
+        conn.execute("DELETE FROM decisions")
+        conn.execute("DELETE FROM member_targets")
+    paper_session_rows(home, "other@1")
+    later = NOW + timedelta(days=2)
+    shown = preview(home, service, to("other@1"), now=later)
+    confirm(home, service, to("other@1"), shown["preview_id"], now=later)
+    later += timedelta(days=2)
+
+    back = preview(home, service, assign.Target(assign.ROLLBACK), now=later)
+
+    assert back["to"]["execution_profile"] == stored_as(home, "around")
+    assert back["execution_profile"] == shown_as(home, "around", "strategy")
+    rollback = assign.Target(assign.ROLLBACK)
+    assert confirm(home, service, rollback, back["preview_id"], now=later)["confirmed"]
+    history = versions.history(home, service.key, 50)["items"]
+    assert [item["execution_profile"] for item in history] == [
+        stored_as(home, "around"), None, stored_as(home, "around")
+    ]  # fmt: skip
+    gone = preview(home, service, assign.Target(assign.UNASSIGN), now=later + timedelta(days=2))
+    assert gone["execution_profile"] is None
+
+
+def test_the_same_version_with_another_profile_is_a_change(profiles: Any) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+    shown = preview(home, service, to("blend@1"))
+    confirm(home, service, to("blend@1"), shown["preview_id"])
+
+    with pytest.raises(StrategyInvalid, match="already runs blend@1"):
+        preview(home, service, to("blend@1"))
+    other = preview(home, service, by("blend@1", "local/around"), now=NOW + timedelta(days=2))
+    assert other["from"] == BLEND and "execution_profile" in other["to"]
+
+
+def vietnam(settings: Any, ref: str) -> None:
+    """The version pins the market profile of a stock exchange in Vietnam instead."""
+    name, number = versions.parse_ref(ref)
+    with db.connect(settings) as conn:
+        pins = db.version(conn, name, number)["pins"]
+        pins["profile"] = {"id": VN["market_id"], "content": VN}
+        # A version never changes; this copy of one is the test's own.
+        (trigger,) = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'strategy_versions_no_update'"
+        ).fetchone()
+        conn.execute("DROP TRIGGER strategy_versions_no_update")
+        conn.execute(
+            "UPDATE strategy_versions SET pins_json = ? WHERE strategy = ? AND version = ?",
+            (json.dumps(pins), name, number),
+        )
+        conn.execute(trigger)
+
+
+def test_the_daily_bar_of_vietnam_closes_after_the_hours_of_a_thin_market(profiles: Any) -> None:
+    home = profiles
+    vietnam(home, "blend@1")
+    service = fake(home)
+
+    shown = preview(home, service, by("blend@1", "local/thin"))
+
+    block = shown["execution_profile"]
+    assert shown["ok"] is False
+    assert (block["id"], block["from"]) == ("local/thin", "strategy")
+    assert block["problem"]["code"] == "EXEC_PROFILE_BAR" and block["problem"]["command"] is None
+    assert "14:45" in block["problem"]["message"] and "14:20" in block["problem"]["message"]
+    assert block["bar"] == {
+        "interval": "1d",
+        "closes": "14:45",
+        "trading_ends": "14:20",
+        "timezone": "Asia/Ho_Chi_Minh",
+    }
+    with pytest.raises(ExecutionProfileBar) as refused:
+        confirm(home, service, by("blend@1", "local/thin"), shown["preview_id"])
+    assert refused.value.details == block and rows(home) == []
+
+
+def test_a_roll_back_to_a_version_whose_bars_do_not_fit_is_refused(profiles: Any) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+    since = db.stamp(NOW - timedelta(days=5))
+    with db.connect(home) as conn:
+        db.add_assignment(conn, service.key, "assign", ("blend", 1), since, "ap_1", [],
+                          "terminal:t", since, execution_profile=stored_as(home, "early"))  # fmt: skip
+        after = db.stamp(NOW - timedelta(days=1))
+        db.add_assignment(conn, service.key, "assign", ("other", 1), after, "ap_2", [],
+                          "terminal:t", after)  # fmt: skip
+    target = assign.Target(assign.ROLLBACK)
+
+    back = preview(home, service, target)
+
+    assert back["ok"] is False and all(g["ok"] for g in back["gates"]), back["gates"]
+    assert back["execution_profile"]["problem"]["code"] == "EXEC_PROFILE_BAR"
+    assert back["execution_profile"]["bar"]["closes"] == "07:00"
+    with pytest.raises(ExecutionProfileBar):
+        confirm(home, service, target, back["preview_id"])
+    assert len(rows(home)) == 2
+
+
+def changed(settings: Any) -> str:
+    found = store.stored(settings, store.LOCAL, "around", "1.0.0")
+    assert found is not None
+    found.path.write_bytes(found.path.read_bytes() + b"# more\n")
+    return "local/around"
+
+
+def without_its_algorithm(settings: Any) -> str:
+    publish(settings, "alone", algo="no-such-algo")
+    return "local/alone"
+
+
+@pytest.mark.parametrize(
+    ("make", "error", "command"),
+    [
+        (lambda s: "local/nope", ExecutionProfileMissing, "vth exec profiles save FILE"),
+        (lambda s: "somebody/nope@2.0.0", ExecutionProfileMissing,
+         "vth plugins install somebody/nope --version 2.0.0"),
+        (changed, ExecutionProfileInvalid, "vth exec profiles show local/around"),
+        (without_its_algorithm, ExecutionProfileAlgo, None),
+    ],
+    ids=["missing", "missing plugin", "changed", "no algorithm"],
+)  # fmt: skip
+def test_a_profile_that_cannot_be_used_is_said_and_refused(
+    profiles: Any, make: Any, error: type[Exception], command: str | None
+) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+    target = by("blend@1", make(home))
+
+    shown = preview(home, service, target)
+
+    block = shown["execution_profile"]
+    assert shown["ok"] is False and all(g["ok"] for g in shown["gates"]), shown["gates"]
+    assert block["problem"]["code"] == error.code  # type: ignore[attr-defined]
+    assert block["problem"]["command"] == command and block["bar"] is None
+    assert (block["hash"] is None) == (error is not ExecutionProfileAlgo)  # no file to vouch for
+    with pytest.raises(error):
+        confirm(home, service, target, shown["preview_id"])
+    assert rows(home) == []
+
+
+def test_a_profile_that_a_strategy_uses_is_named_before_its_removal(profiles: Any) -> None:
+    home = profiles
+    paper_session(home, "blend@1", 20)
+    service = fake(home)
+    assert uses_of_removal(home, "execution-profile", "local/around") == []
+    target = by("blend@1", "local/around")
+    shown = preview(home, service, target)
+    confirm(home, service, target, shown["preview_id"])
+
+    assert uses_of_removal(home, "execution-profile", "local/around") == [
+        {"kind": "strategy", "name": "blend@1 on fake:main (uses 1.0.0)"}
+    ]
+    assert uses_of_removal(home, "execution-profile", "local/early") == []
+    assert plugin_needs.uses(home, {"execution": ["even-steps"]}) == (
+        (("account", "fake:main"),), (),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("action", [assign.ROLLBACK, assign.UNASSIGN])
+def test_a_profile_is_chosen_with_an_assign_only(home: Any, action: str) -> None:
+    target = assign.Target(action, execution_profile="local/around")
+
+    with pytest.raises(StrategyInvalid, match=f"--execution-profile does not go with --{action}"):
+        preview(home, fake(home), target)

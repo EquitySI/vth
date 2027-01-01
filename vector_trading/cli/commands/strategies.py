@@ -181,6 +181,27 @@ def _version_text(document: Mapping[str, Any]) -> str:
     )
 
 
+def _followed(choice: Mapping[str, Any] | None) -> str:
+    """The execution profile of an assignment as its text shows it; nothing without one."""
+    if choice is None:
+        return ""
+    version = choice.get("version")
+    return choice["id"] + (f"@{version}" if version else "")
+
+
+def _profile_text(block: Mapping[str, Any] | None) -> list[tuple[str, str]]:
+    """The profile that would count after the change, and what is wrong with it."""
+    if block is None:
+        return []
+    origin = f"of the {block['from']}"
+    found = [("execution profile", f"{_followed(block)} ({origin})")]
+    if problem := block["problem"]:
+        found.append(("problem", f"{problem['code']}: {problem['message']}"))
+        if problem["command"]:
+            found.append(("run", problem["command"]))
+    return found
+
+
 def _assign_text(document: Mapping[str, Any], again: str) -> str:
     """A preview or a confirmed change as text: the change, the gates, the orders and what to
     do next. ``again`` is the command that confirms it."""
@@ -190,6 +211,8 @@ def _assign_text(document: Mapping[str, Any], again: str) -> str:
             return "no version"
         mode = "" if ref["run_mode"] is None else f" {ref['run_mode']}"
         picked = "" if ref["symbols"] is None else f" with {', '.join(ref['symbols'])}"
+        if profile := _followed(ref.get("execution_profile")):
+            picked += f", execution profile {profile}"
         return f"{ref['strategy']}@{ref['version']}{mode}{picked}"
 
     head = render.record(
@@ -198,6 +221,7 @@ def _assign_text(document: Mapping[str, Any], again: str) -> str:
             ("change", f"{document['action']}: {name(document['from'])} -> {name(document['to'])}"),
             ("effective from", document["effective_from"]),
             ("preview_id", document["preview_id"]),
+            *_profile_text(document["execution_profile"]),
         ]
     )
     gates = render.table(
@@ -229,6 +253,8 @@ def _assign_text(document: Mapping[str, Any], again: str) -> str:
             "Nothing changed. Every gate passed. "
             f"To record it: {again} --confirm {document['preview_id']}"
         )
+    elif all(g["ok"] for g in document["gates"]):
+        done = "Nothing changed. The execution profile cannot be used, so it cannot be confirmed."
     else:
         done = "Nothing changed. A gate fails, so it cannot be confirmed."
     return render.join(
@@ -447,8 +473,16 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.strategies import versions
 
         document = versions.history(env.settings, account, limit)
+        shown = [
+            {
+                **row,
+                "symbols": ", ".join(row["symbols"] or ()),
+                "execution_profile": _followed(row["execution_profile"]),
+            }
+            for row in document["items"]
+        ]
         text = render.table(
-            [{**row, "symbols": ", ".join(row["symbols"] or ())} for row in document["items"]],
+            shown,
             [
                 ("at", "At", "l"),
                 ("action", "Action", "l"),
@@ -456,6 +490,7 @@ def add(app: typer.Typer) -> None:
                 ("version", "Version", "r"),
                 ("run_mode", "Mode", "l"),
                 ("symbols", "Symbols", "l"),
+                ("execution_profile", "Execution profile", "l"),
                 ("effective_from", "From", "l"),
                 ("by", "By", "l"),
             ],
@@ -498,6 +533,14 @@ def add(app: typer.Typer) -> None:
                 help="Trade only this symbol (repeatable), for a version that leaves it open.",
             ),
         ] = None,
+        execution_profile: Annotated[
+            str | None,
+            typer.Option(
+                "--execution-profile",
+                help="Work the orders of this version by an execution profile, <id>[@<version>] "
+                "or none. Without it the one of the account counts.",
+            ),
+        ] = None,
         confirm: Annotated[
             str | None,
             typer.Option("--confirm", help="Record the change a preview showed (its preview_id)."),
@@ -505,18 +548,20 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Preview giving an account a strategy version; with --confirm, record the change.
 
-        --mode and --symbol are part of the preview: give --confirm the same ones."""
+        --mode, --symbol and --execution-profile are part of the preview: give --confirm the
+        same ones."""
         from vector_trading.services.strategies.assign import ASSIGN, ROLLBACK, Target
         from vector_trading.services.strategies.errors import invalid
 
         if (version is None) == (not rollback):
             raise invalid([("version", "give one of NAME@V or --rollback.")])
         action, symbols = ROLLBACK if rollback else ASSIGN, tuple(symbol) if symbol else None
-        target = Target(action, version, mode, symbols)
+        target = Target(action, version, mode, symbols, execution_profile)
         document = _change(env, account, target, confirm)
         words = [account, "--rollback" if rollback else str(version)]
         words += ["--mode", mode] if mode else []
         words += [word for name in symbols or () for word in ("--symbol", name)]
+        words += ["--execution-profile", execution_profile] if execution_profile else []
         again = f"vth strategies assign {shlex.join(words)}"
         return Result("vt.strategies.assign.v1", document, _assign_text(document, again))
 
