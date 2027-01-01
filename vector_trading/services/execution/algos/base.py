@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from vector_trading.connectors.models import Constraints
 from vector_trading.services.execution.models import (
@@ -15,16 +15,26 @@ from vector_trading.services.execution.models import (
     Snapshot,
 )
 
+if TYPE_CHECKING:
+    from vector_trading.services.execution.step_check import Step, StepView
+
 __all__ = [
     "EXEC_CONTRACT_REVISION",
+    "EXEC_MAX_CONTRACT_REVISION",
     "ExecutionAlgo",
     "HistoryPlanner",
+    "SteppingAlgo",
     "history_planner",
+    "methods_of",
     "needs_touch",
 ]
 
-#: The execution algorithm contract this core implements (Spec 35 section 12).
+#: The execution algorithm contract of a class that has no ``next_step`` (Spec 35 section 12). A
+#: class takes its revision from this name, so the number stays.
 EXEC_CONTRACT_REVISION = 1
+#: The highest contract that this core takes: it adds ``next_step``. Such a class writes the
+#: number 2.
+EXEC_MAX_CONTRACT_REVISION = 2
 
 #: The optional planner for algorithms whose slices depend on the volume of prior sessions.
 HistoryPlanner = Callable[[ParentOrder, Constraints, History], tuple[Slice, ...]]
@@ -53,6 +63,22 @@ class ExecutionAlgo(Protocol):
 
     def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
         """Return exactly one ``Send``, ``Wait``, ``Finish`` or ``Refuse``."""
+
+
+class SteppingAlgo(ExecutionAlgo, Protocol):
+    """An algorithm of contract revision 2: it can work an order by an execution profile too. All
+    of revision 1 stays, and without a profile it runs by those methods as before."""
+
+    def next_step(self, view: StepView) -> Step:
+        """Return exactly one ``Place``, ``TakeBack``, ``Wait`` or ``Finish``; pure, like the rest.
+
+        ``algos.pace.follow`` gives the whole answer for an even pace or for a curve."""
+
+
+def methods_of(revision: int) -> tuple[str, ...]:
+    """The methods that a class of this contract revision must have."""
+    first = ("validate", "plan", "decide")
+    return first if revision == EXEC_CONTRACT_REVISION else (*first, "next_step")
 
 
 def history_planner(algo: ExecutionAlgo) -> HistoryPlanner | None:

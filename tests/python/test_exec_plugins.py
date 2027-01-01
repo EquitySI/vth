@@ -8,6 +8,7 @@ through the fake connector in a temporary home; nothing here touches a network.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import sys
 from collections.abc import Iterator
@@ -26,7 +27,10 @@ from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Constraints, Side
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.extensions.testing import ExtensionCheckError, check_algo
 from vector_trading.services.execution import (
+    EXEC_CONTRACT_REVISION,
+    EXEC_MAX_CONTRACT_REVISION,
     ExecutionParam,
     ExecutionPluginError,
     ExecutionRuntime,
@@ -39,6 +43,7 @@ from vector_trading.services.execution import (
     Snapshot,
     Wait,
     Window,
+    builtin_algos,
     discover_algos,
     get_algo,
     lint_algo,
@@ -280,6 +285,43 @@ def test_the_good_algorithm_runs_against_the_fake_through_run_algo(
     assert run_algo(algo, parent(), snapshots) == first
 
 
+def test_an_algorithm_of_revision_2_runs_without_a_profile_as_one_of_revision_1(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    said = []
+    for value in ("xp_good:HalvesAlgo", "xp_steps:StepsAlgo"):
+        use(monkeypatch, value)
+        home = tmp_path / value.partition(":")[0]
+        report, service = execute(home, parent(), dry_run=False)
+        assert report["state"] == "DONE" and writes(service) == 2
+        journal = journal_path(home, "fake", "main").read_text(encoding="utf-8")
+        said.append(json.dumps(report) + journal)
+    assert discover_algos()["xp-halves"].contract_revision == 2
+    assert said[1].replace("xp_steps", "xp_good") == said[0]
+
+
+def test_the_revision_of_a_class_without_next_step_stays_1() -> None:
+    """The released algorithms take theirs from this name, and their manifests say 1."""
+    assert (EXEC_CONTRACT_REVISION, EXEC_MAX_CONTRACT_REVISION) == (1, 2)
+    assert {algo.contract_revision for algo in builtin_algos().values()} == {1}
+    assert importlib.import_module("xp_good").HalvesAlgo.contract_revision == 1
+
+
+def test_the_file_of_next_step_is_read_by_the_lint_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    step = "import random\n\n\ndef next_step(self, view):\n    return random.choice([1, 2])\n"
+    module = importlib.import_module(hostile(tmp_path, monkeypatch, "elsewhere", step))
+    steps = importlib.import_module("xp_steps").StepsAlgo
+    body = {"next_step": module.next_step, "__module__": steps.__module__}
+    borrowed: Any = type("Borrowed", (steps,), body)
+    with pytest.raises(ExtensionCheckError, match="imports random"):
+        check_algo(borrowed)
+    check_algo(steps)
+    borrowed.contract_revision = 1  # nothing calls it, so it is not read
+    check_algo(borrowed)
+
+
 def test_an_algorithm_receives_no_service_connector_clock_or_sleeper() -> None:
     """A direct-submit attempt has nothing to submit with: only (snapshot, state) arrive."""
     allowed = {"at", "constraints", "quote", "history", "reference_price"}
@@ -301,7 +343,9 @@ def test_an_algorithm_receives_no_service_connector_clock_or_sleeper() -> None:
     ("value", "reason", "algo", "words"),
     [
         ("xp_bad_revision:NextRevision", "contract_revision", "xp-next",
-         ("xp_bad_revision", "contract_revision 2", "implements 1")),
+         ("xp_bad_revision", "contract_revision 3", "implements 1 to 2")),
+        ("xp_bad_revision:NoNextStep", "method", "xp-no-next-step",
+         ("xp_bad_revision", "no callable next_step")),
         ("xp_bad_builtin:FakeTwap", "reserved", "twap", ("xp_bad_builtin", "'twap'")),
         ("xp_bad_httpx:Fetching", "lint", None, ("xp_bad_httpx", "imports httpx")),
         ("xp_bad_submit:Submitting", "lint", None,

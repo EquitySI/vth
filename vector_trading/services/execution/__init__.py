@@ -14,8 +14,10 @@ if TYPE_CHECKING:
     from vector_trading.services.execution.algos import (
         BUILTIN_ALGOS,
         EXEC_CONTRACT_REVISION,
+        EXEC_MAX_CONTRACT_REVISION,
         ExecutionAlgo,
         HistoryPlanner,
+        SteppingAlgo,
         builtin_algos,
         get_algo,
         history_planner,
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
         uniform_weights,
         vwap_slices,
     )
+    from vector_trading.services.execution.algos.pace import follow
     from vector_trading.services.execution.discovery import algo_problems, discover_algos
     from vector_trading.services.execution.errors import (
         ExecutionError,
@@ -72,6 +75,13 @@ if TYPE_CHECKING:
     from vector_trading.services.execution.plugins import lint_algo
     from vector_trading.services.execution.runtime import ExecutionRuntime
     from vector_trading.services.execution.source import CoreSource, MarketSource
+    from vector_trading.services.execution.step_check import (
+        OpenOrder,
+        Place,
+        Step,
+        StepView,
+        TakeBack,
+    )
     from vector_trading.services.execution.testing import FakeClock, ScriptedSource, run_algo
 
 #: Public name -> the module under ``vector_trading`` that defines it. A name is imported on its
@@ -86,6 +96,7 @@ _LAZY: dict[str, str] = {
     "CoreSource": "services.execution.source",
     "Decision": "services.execution.models",
     "EXEC_CONTRACT_REVISION": "services.execution.algos",
+    "EXEC_MAX_CONTRACT_REVISION": "services.execution.algos",
     "ExecJournal": "services.execution.journal",
     "ExecutionAlgo": "services.execution.algos",
     "ExecutionError": "services.execution.errors",
@@ -102,9 +113,11 @@ _LAZY: dict[str, str] = {
     "History": "services.execution.models",
     "HistoryPlanner": "services.execution.algos",
     "MarketSource": "services.execution.source",
+    "OpenOrder": "services.execution.step_check",
     "OrderType": "connectors.models",
     "ParentOrder": "services.execution.models",
     "ParentState": "services.execution.models",
+    "Place": "services.execution.step_check",
     "PriceRule": "services.execution.models",
     "Refuse": "services.execution.models",
     "ScriptedSource": "services.execution.testing",
@@ -112,6 +125,10 @@ _LAZY: dict[str, str] = {
     "Side": "services.execution.models",
     "Slice": "services.execution.models",
     "Snapshot": "services.execution.models",
+    "Step": "services.execution.step_check",
+    "StepView": "services.execution.step_check",
+    "SteppingAlgo": "services.execution.algos",
+    "TakeBack": "services.execution.step_check",
     "TimeInForce": "connectors.models",
     "Wait": "services.execution.models",
     "Window": "services.execution.models",
@@ -122,6 +139,7 @@ _LAZY: dict[str, str] = {
     "content_hash": "services.execution.plan",
     "discover_algos": "services.execution.discovery",
     "floor_to_step": "services.execution.plan",
+    "follow": "services.execution.algos.pace",
     "get_algo": "services.execution.algos",
     "grid": "services.execution.algos.common",
     "history_planner": "services.execution.algos",
@@ -156,6 +174,7 @@ def __dir__() -> list[str]:
 __all__ = [
     "BUILTIN_ALGOS",
     "EXEC_CONTRACT_REVISION",
+    "EXEC_MAX_CONTRACT_REVISION",
     "Bar",
     "Child",
     "ChildState",
@@ -178,9 +197,11 @@ __all__ = [
     "History",
     "HistoryPlanner",
     "MarketSource",
+    "OpenOrder",
     "OrderType",
     "ParentOrder",
     "ParentState",
+    "Place",
     "PriceRule",
     "Refuse",
     "ScriptedSource",
@@ -188,6 +209,10 @@ __all__ = [
     "Side",
     "Slice",
     "Snapshot",
+    "Step",
+    "StepView",
+    "SteppingAlgo",
+    "TakeBack",
     "TimeInForce",
     "Wait",
     "Window",
@@ -198,6 +223,7 @@ __all__ = [
     "content_hash",
     "discover_algos",
     "floor_to_step",
+    "follow",
     "get_algo",
     "grid",
     "history_planner",

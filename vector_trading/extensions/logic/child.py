@@ -4,8 +4,9 @@ JSON line per request. It judges nothing; the check does.
     python -m vector_trading.extensions.logic.child <src folder> <name> <module:attribute>
 
 The first line it writes describes the algorithms. A request is ``{"algo", "call", ...}`` with the
-call ``validate``, ``plan`` or ``decide``. The two pipes are moved away from the standard streams
-first, so a package that prints writes into nothing, and one that reads finds nothing.
+call ``validate``, ``plan``, ``decide`` or, for contract revision 2 only, ``next_step``. The two
+pipes are moved away from the standard streams first, so a package that prints writes into nothing,
+and one that reads finds nothing.
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from vector_trading.extensions.logic import wire
+from vector_trading.extensions.logic import step_wire, wire
 from vector_trading.services.execution import plugins
 from vector_trading.services.execution.algos import history_planner
+from vector_trading.services.execution.algos.base import methods_of
 from vector_trading.services.execution.errors import ExecutionError
 
 __all__ = ["main"]
@@ -36,13 +38,14 @@ def _where(algo: Any, name: str) -> list[Any]:
 
 
 def _describe(algo: Any) -> dict[str, Any]:
-    schema = algo.options_schema
+    schema, revision = algo.options_schema, int(getattr(algo, "contract_revision", 1))
     return {
         "name": str(algo.name),
         "version": str(algo.version),
         "options": {str(key): str(schema[key]) for key in schema},
         "history": history_planner(algo) is not None,
-        "where": {name: _where(algo, name) for name in ("validate", "plan", "decide")},
+        "revision": revision,
+        "where": {name: _where(algo, name) for name in methods_of(revision)},
     }
 
 
@@ -58,6 +61,8 @@ def _answer(algo: Any, request: dict[str, Any]) -> dict[str, Any]:
         snapshot = wire.read_snapshot(request["snapshot"])
         state = wire.read_state(request["state"])
         return {"decision": wire.write_decision(algo.decide(snapshot, state))}
+    if call == "next_step":
+        return {"step": step_wire.write_step(algo.next_step(step_wire.read_view(request["view"])))}
     parent = wire.read_parent(request["parent"])
     constraints = wire.read_constraints(request["constraints"])
     if call == "validate":

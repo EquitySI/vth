@@ -260,8 +260,8 @@ JS_LIST_ITEM_FIELDS: Final = (
     "connect", "sends", "status", "error", "display_name", "tier",
 )  # fmt: skip
 
-#: The execution contract this core implements (Spec 35 section 12); a package declares exactly it.
-#: Read from the execution engine on first use (``_LAZY``).
+#: The execution contract of an algorithm without ``next_step`` (Spec 35 section 12); a package
+#: declares one of ``supported_revisions``. Read from the execution engine on first use (``_LAZY``).
 if TYPE_CHECKING:
     EXECUTION_CONTRACT_REVISION: Final = EXEC_CONTRACT_REVISION
 
@@ -275,8 +275,9 @@ def supported_revisions(kind: str) -> tuple[int, int]:
 
         return sources_base.SOURCE_MIN_CONTRACT_REVISION, sources_base.SOURCE_CONTRACT_REVISION
     if kind == "execution":
-        revision: int = __getattr__("EXEC_CONTRACT_REVISION")
-        return revision, revision
+        from vector_trading.services.execution.algos import base as algos_base
+
+        return algos_base.EXEC_CONTRACT_REVISION, algos_base.EXEC_MAX_CONTRACT_REVISION
     if kind == "harness":
         return HARNESS_CONTRACT_REVISION, HARNESS_CONTRACT_REVISION
     from vector_trading.connectors import base as connectors_base

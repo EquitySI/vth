@@ -202,6 +202,9 @@ section 4). Without it a plan with a touch price is refused. It is no member of 
 revision stays 1. An algorithm imports the models and the slicing helpers from
 `vector_trading.services.execution` and nothing private of the core (CCR-35-4).
 
+Revision 2 adds the pure method `next_step(view)` for a run by an execution profile ([Spec 44](44_EXECUTION_PROFILES.md)
+section 11, CCR-35-8). The other methods stay, and a package of revision 1 loads and runs as before.
+
 ### 2.4 Broker call
 
 `Connector` as it is ([Spec 33](33_LIVE_CONNECTORS.md)), every method `async`:
@@ -227,7 +230,7 @@ Every extension declares `contract_revision`; core refuses a package outside the
 | Kind | Declared in | Supported |
 |---|---|---|
 | `source` | `Source.contract_revision` (default 1) and `[tool.vth]` | 1 (`SOURCE_CONTRACT_REVISION`) |
-| `execution` | `ExecutionAlgo.contract_revision` and `[tool.vth]` | exactly `EXEC_CONTRACT_REVISION` (1) |
+| `execution` | `ExecutionAlgo.contract_revision` and `[tool.vth]` | `EXEC_CONTRACT_REVISION` to `EXEC_MAX_CONTRACT_REVISION` (1 to 2) |
 | `connector` | `Connector.contract_revision` (default 1) and `[tool.vth]` | `MIN_CONTRACT_REVISION` to `CONTRACT_REVISION` (1 to 2) |
 | `harness` | `ChatHarness.contract_revision` (default 1) and `[tool.vth]` | exactly `harness_contract.CONTRACT_REVISION` (1) |
 
@@ -1433,6 +1436,7 @@ pointer when its owner next edits it.
 | CCR-41-37 | Sections 1.1, 3 to 7, 15.7, 16.1, 17.1 and 17.5 and the new 2.5 and 5.4 (FINAL-7602, FINAL-7603): **a chat harness is a plugin.** The sixth kind `harness`, the group `vector_trading.harnesses`, the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10 at revision 1, the table `[tool.vth.harness]`, `check_harness` and the rule `CON-HARNESS`. The catalog version 4: a line of a kind this vth does not know is left out and counted (`left_out` of `catalogListing`), and a fault in a known kind refuses the catalog as before. `stops` of a removal gains `harness`, `agent`, `chat` and `default`. `execution-profile` is a reserved name. The document schema gains only values, the optional `left_out` and the closed table `harness` of a package manifest. Additive: the other five kinds install, list and check as before, a version 1, 2 or 3 catalog reads as before, and nothing more is sent. A person says yes to every install, also after an update of vth | 2026-12-31 |
 | CCR-41-38 | Sections 2.5, 3, 5.4 and 6 (FINAL-7621): **a harness plugin lists models and runs turns as the drivers of the core do.** New optional fields of the contract of [Spec 29](29_CHAT_HARNESSES.md) section 10: `Settings.models`, `Answer.conversation`, `Model.is_default`, `models_limit`, `models_file`, `lists_efforts` and `no_models`; `Model.efforts` may be `None`, its new default, with the meaning that an empty tuple had. An empty tuple now says that a model takes none. The table `[tool.vth.harness]` gains the optional `models_file`, which the review shows as a second `reads:` line. A chat's own provider reaches a plugin and its program only in a turn on a model of that provider (`HAR-R3`). `check_harness` also plays saved `lists` and compares `opened` of every turn. The revision stays 1: a field that is optional, and whose default keeps the meaning of a class without it, does not raise one. The plugins and manifests of before load, check and run unchanged | 2026-12-31 |
 | CCR-41-39 | Sections 1.1, 8.2.1, 15.6, 15.7, 16.1, 17.1, 17.3, 17.5 and 17.8 (FINAL-7610): **an execution profile is a plugin.** The seventh kind `execution-profile` takes the reserved name: one file, `src/execution-profile.yaml` ([Spec 44](44_EXECUTION_PROFILES.md)), no code, no host and no credential. Its versions are stored side by side and never change; an update adds one and changes no choice; a pin holds one. A line of it is in a catalog of version 4 only. `vt.plugins.entry.v1` gains the key `execution_profile` (`{file, rules}`, or null), always there; `stops` of a removal names the accounts and strategies that follow it, with the kinds of CCR-41-36; the document schema gains only values and that key. Additive: the other six kinds install, list and check as before, every catalog reads as before, and one file of the same host is read as for a market profile | 2026-12-31 |
+| CCR-41-40 | Sections 2.3 and 3 (FINAL-7611): **an execution algorithm may be of contract revision 2,** which adds the pure method `next_step` (CCR-35-8). `supported_revisions("execution")` is 1 to 2. The packages and manifests of revision 1 load, check and run unchanged, and the check of a package asks them what it asked before | 2027-01-01 |
 | CCR-37-26 | [Spec 37](37_PLUGIN_PACKAGES.md) section 12 (FINAL-6702): the read of `releases.json`, one more GET of the raw host with each read of the catalog, named by issue #1316 | 2026-12-30 |
 | CCR-27-3 | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 3 and the new 3.1 and 3.2 (FINAL-5511): the official plugin of `binance`, `dnse`, `yahoo` or `tradingview` takes its source id over; `Source.download_hosts`, `StreamError` and `open_socket`; `needs_login` in `vt.sources.list.v1` | 2026-12-27 |
 | CCR-07-1 | [Spec 07](07_MARKET_PROFILES.md) (FINAL-5511): an official catalog profile may take the id of a built-in when its name says it; a file vth did not install is never written over | 2026-12-27 |

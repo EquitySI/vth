@@ -22,6 +22,10 @@ BAD = {
     "short-plan": "PKG-EXE-R2",
     "wait-past": "PKG-EXE-R3",
     "send-other-slice": "PKG-EXE-R3",
+    "steps-too-much": "PKG-EXE-R4",
+    "steps-wait-past": "PKG-EXE-R4",
+    "steps-not-pure": "PKG-EXE-R4",
+    "steps-short": "PKG-EXE-R5",
 }
 ALGO = """
 from vector_trading.services.execution import *
@@ -119,18 +123,21 @@ def ask(capsys: pytest.CaptureFixture[str], entry: Path, *more: str) -> tuple[in
 
 
 def test_every_fixture_is_listed_here() -> None:
-    assert {item.name for item in FIXTURES.iterdir()} == {"good", *BAD}
+    assert {item.name for item in FIXTURES.iterdir()} == {"good", "steps", *BAD}
 
 
-def test_the_command_passes_the_good_package() -> None:
-    """The real command in its own process, with the default 1,000 cases and a fresh seed."""
-    entry = str((FIXTURES / "good").relative_to(ROOT))
+@pytest.mark.parametrize(("name", "last"), [("good", 3), ("steps", 5)])
+def test_the_command_passes_the_good_package(name: str, last: int) -> None:
+    """The real command in its own process, with the default 1,000 cases and a fresh seed. One of
+    contract revision 2 is asked about its steps too."""
+    entry = str((FIXTURES / name).relative_to(ROOT))
     command = [sys.executable, "-m", "vector_trading.extensions.logic", "--type", "execution"]
     done = subprocess.run(
         [*command, "--entry", entry], cwd=ROOT, capture_output=True, text=True, check=False
     )
     assert (done.returncode, done.stderr) == (0, "")
-    assert done.stdout.startswith("holds: PKG-EXE-R1, PKG-EXE-R2, PKG-EXE-R3; broken: none; ")
+    held = ", ".join(f"PKG-EXE-R{number}" for number in range(1, last + 1))
+    assert done.stdout.startswith(f"holds: {held}; broken: none; ")
     assert "(1000 cases, seed " in done.stdout
 
 

@@ -179,7 +179,7 @@ def test_the_revisions_are_the_ones_core_enforces() -> None:
     from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION
 
     assert contracts.supported_revisions("connector") == (MIN_CONTRACT_REVISION, CONTRACT_REVISION)
-    assert contracts.supported_revisions("execution") == (EXEC_CONTRACT_REVISION,) * 2
+    assert contracts.supported_revisions("execution") == (EXEC_CONTRACT_REVISION, 2)
     assert contracts.supported_revisions("source") == (1, 1)
     assert Source.contract_revision == 1
 
@@ -1881,7 +1881,7 @@ def test_the_dataset_schema_is_built_once_with_its_types() -> None:
         "close": pl.Float64,
         "volume": pl.Float64,
     }
-    assert contracts.supported_revisions("execution") == (1, 1)
+    assert contracts.supported_revisions("execution") == (1, 2)
     with pytest.raises(AttributeError):
         contracts.NO_SUCH_NAME  # noqa: B018 - the lookup is the test
 

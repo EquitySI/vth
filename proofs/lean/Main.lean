@@ -1,9 +1,10 @@
 import Caps.Model
 import Exec.Model
 import Limit.Model
+import Profile.Model
 import Lean.Data.Json
-/-! Answers shared cases with the models, in the form of `tests/logic/exec_adapter.py`, `caps_cases.py` and
-`limit_cases.py`: one JSON object per line. -/
+/-! Answers shared cases with the models, in the form of `tests/logic/exec_adapter.py`, `caps_cases.py`,
+`limit_cases.py` and `profile_cases.py`: one JSON object per line. -/
 open Lean Exec
 
 abbrev Read := Except String
@@ -141,6 +142,40 @@ def limitText : Limit.Why → String
   | .limitPrice => "limit_price"
   | .maxOrderValue => "max_order_value"
 
+def readPair (j : Json) : Read (Int × Int) := do
+  match (← j.getArr?).toList with
+  | [first, second] => return (← first.getInt?, ← second.getInt?)
+  | _ => throw "a pair has two values"
+
+def readOrder (j : Json) : Read Profile.Order := do
+  match (← j.getArr?).toList with
+  | [qty, filled, fills, state, price] =>
+    let settled := (← state.getStr?) == "settled"
+    return ⟨← qty.getInt?, ← filled.getInt?, ← (← fills.getArr?).toList.mapM readPair, settled, ← maybe price⟩
+  | _ => throw "an order has five values"
+
+def readVolume (j : Json) : Read (Option Profile.Volume) := do
+  if j.isNull then return none
+  match (← j.getArr?).toList with
+  | [share, over, bars] => return some ⟨← share.getInt?, ← over.getInt?, ← (← bars.getArr?).toList.mapM readPair⟩
+  | _ => throw "a volume has three values"
+
+def readProfile (j : Json) : Read Profile.Case := do
+  let limit ← int j "limit"
+  let price ← match ← readSide j with
+    | .buy => pure limit
+    | .sell => pure (max limit (← int j "bid"))
+  let most ← int j "most"
+  return ⟨← int j "now", ← int j "start", ← int j "pace", ← int j "qty", ← int j "step", price, ← int j "scale",
+    ← int j "share", ← maybe (← j.getObjVal? "value"), ← readVolume (← j.getObjVal? "volume"), ← int j "least",
+    if most = 0 then none else some most, ← (← list j "orders").mapM readOrder⟩
+
+def profileText : Profile.Why → String
+  | .order => "order"
+  | .slice => "slice"
+  | .volume => "volume"
+  | .venue => "venue"
+
 def answer (j : Json) : Read Json := do
   match ← text j "kind" with
   | "child" => return match checkChild (← readDesk j) (← readChild (← j.getObjVal? "child")) with
@@ -185,6 +220,16 @@ def answer (j : Json) : Read Json := do
   | "limit" => return match Limit.atTheClose (← readLimit j) with
     | .sent price => said "at the close" [("price", toJson price)]
     | .rejected why => said (limitText why)
+  | "profile_rules" =>
+    let got := Profile.largest (← readProfile j)
+    let some_ := if got.1 = 0 then "none" else "some"
+    return said s!"{some_} by {profileText got.2}" [("qty", toJson got.1)]
+  | "profile_due" =>
+    let r : Profile.Run := ⟨← (← list j "pieces").mapM readPair, ← int j "pace", ← int j "slices", ← int j "qty", ← int j "step"⟩
+    let now ← int j "now"
+    let k := Profile.sliceAt r now
+    return said (if k = r.slices then "due whole" else "due in part")
+      [("elapsed", toJson (Profile.elapsed r now)), ("slice", toJson k), ("due", toJson (Profile.due r now))]
   | other => throw s!"no kind {other}"
 
 partial def answerAll (input output : IO.FS.Stream) : IO Unit := do

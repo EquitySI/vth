@@ -130,6 +130,21 @@ An algorithm needs nothing private of the core. `vector_trading.services.executi
 `Constraints` and `Side`, and the helpers of the built-ins and of the three official plugins (section 8): `parse_options`, `check_parent`, `grid`,
 `standard_slices`, `uniform_weights`, `vwap_slices`, `slice_too_small` and `resolve_standard`.
 
+**Contract revision 2** adds one pure method for a run by an execution profile ([Spec 44](44_EXECUTION_PROFILES.md) section 11)
+and keeps the three of revision 1:
+
+```python
+class SteppingAlgo(ExecutionAlgo, Protocol):
+    def next_step(self, view: StepView) -> Step: ...      # Place | TakeBack | Wait | Finish
+```
+
+- `EXEC_CONTRACT_REVISION` stays 1 and `EXEC_MAX_CONTRACT_REVISION` is 2. A class that takes its revision from the
+  first name goes on being one of revision 1; a class with `next_step` writes the number 2.
+- `next_step` gives exactly one step for every view and never raises. `follow(view)` is the whole answer for an even
+  pace; `StepView`, `OpenOrder`, `Place`, `TakeBack`, `Step` and `follow` are exported with the other models.
+- Without an execution profile an algorithm of revision 2 is planned and decided as one of revision 1: nothing calls
+  `next_step` yet, and the plan, the decisions, the journal and the report are the same.
+
 ## 5. Runtime
 
 ```python
@@ -491,8 +506,9 @@ guard and `order_status: null`. It exits 0 even when a slice is `skipped`.
   entry point and loads no package.
 - Every algorithm is checked: `name` (`[a-z0-9-]+`, and the package may have it), a non-empty `version`,
   `options_schema` keys `[a-z0-9_]+` with values in `{int, decimal, str, enum}`, `needs_touch` `True` or
-  `False` when it is there, and `contract_revision` equal to `EXEC_CONTRACT_REVISION = 1`. A revision above
-  or below is `EXEC_PLUGIN` naming the package and both numbers.
+  `False` when it is there, and `contract_revision` from `EXEC_CONTRACT_REVISION = 1` to
+  `EXEC_MAX_CONTRACT_REVISION = 2`. A revision above or below is `EXEC_PLUGIN` naming the package and the numbers, and
+  so is revision 2 without a callable `next_step`, naming the method.
 - **Each package is judged alone** (`discovery.py`). A package is one installed distribution. One that
   fails to import, to pass `lint_algo` or to pass a check is broken: `ExecutionPluginError`, code
   `EXEC_PLUGIN`, naming the package and its exception class or the offending line; never a bare
@@ -594,6 +610,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-5 | Sections 3, 4, 7, 8, 12, 13 and 14 (FINAL-5517). `twap`, `vwap` and `best-bid-ask` leave the core for their official plugins; the core has `market` and `limit`. A moved name without its plugin is `EXEC_PARAM` with the command that installs it, also beside a broken package that has nothing to do with it, and sends nothing. The helpers, the plan hash and `EXEC_CONTRACT_REVISION` (1) are unchanged, so an open run goes on with the plugin. | This spec, [Spec 43](43_LOGIC_PROOF.md) section 3.2.2, [docs/cli/13_exec.md](../docs/cli/13_exec.md) |
 | CCR-35-6 | Sections 5, 8 and 9 (FINAL-7301). `vth exec run` works on a venue that takes `LIMIT` day orders only and has no list of its instruments and no market data: one instrument is read at a time, a reported gap of a sandbox is no touch, `DAY` stands in for a `GTC` or `IOC` that the venue lacks and is cancelled before the next slice, and a plan with a `MARKET` slice is refused before the plan row. `market` with a price runs as `limit` there. A venue with the time in force and `MARKET` gets what it got before. The plan row, the journal, the report and `EXEC_CONTRACT_REVISION` (1) are unchanged. | This spec, [Spec 33](33_LIVE_CONNECTORS.md) section 5.8, [Spec 43](43_LOGIC_PROOF.md) section 3.2.3, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.3 |
 | CCR-35-7 | Section 1 (FINAL-7610). The field `profile` of the plan row and the report is named beside the new **execution profile** of [Spec 44](44_EXECUTION_PROFILES.md), so that nobody takes one for the other. Words only: no order, no plan and no report changes. | [Spec 44](44_EXECUTION_PROFILES.md) section 1 |
+| CCR-35-8 | Sections 4 and 12 (FINAL-7611). **Contract revision 2** of an algorithm: the pure method `next_step(view)` for a run by an execution profile, beside the methods of revision 1. The core takes 1 and 2; `EXEC_CONTRACT_REVISION` stays 1 and `EXEC_MAX_CONTRACT_REVISION` is new. No run calls `next_step` yet, and every algorithm of before loads, plans, decides and reports as it did. | This spec, [Spec 41](41_EXTENSION_INTERFACES.md) section 3, [Spec 43](43_LOGIC_PROOF.md) sections 3.22 and 5, [Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
@@ -609,7 +626,8 @@ is a data statement, not a connector limitation.
 | `tests/python/test_exec_moved_algos.py` | EXE-R16 to EXE-R19 ([Spec 43](43_LOGIC_PROOF.md) section 3.2.2): the same plan, orders and journal from the core and from the plugin; a moved name without its plugin plans and sends nothing; the plugin finishes a run that the core began; `market` and `limit` send one child. |
 | `tests/python/test_execution_algos.py` | Table-driven plans of `market`, `limit` and the algorithms of the tests on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
-| `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
+| `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. Revision 2 loads with `next_step` and is refused without it, 3 is refused, and one of revision 2 runs without a profile as one of revision 1. |
+| `tests/python/test_trading_clock.py`, `tests/python/test_exec_pace.py` | [Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11: the trading time at every edge, the hard rules, the step, its check and the even pace. |
 | `tests/python/test_exec_discovery.py` | Each package is judged alone: a broken one of any kind stops only the names it claims, two packages with one name are refused in both orders, and the names of the core belong to the core and to the official packages; a touch price needs `needs_touch`; a copy of each built-in passes `check_algo`. |
 | `tests/cli/test_exec.py` | `market` and `limit` open and close a position with no plugin and while other packages are broken. A moved name without its plugin stops with no order. `--touch`, `--lookback-days` and `--fallback` reach an installed algorithm that declares the option. A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |

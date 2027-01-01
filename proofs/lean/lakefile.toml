@@ -4,7 +4,7 @@ defaultTargets = ["Exec", "execmodel"]
 [[lean_lib]]
 name = "Exec"
 roots = ["Logic.Rule", "Exec.Model", "Exec.Spec", "Exec.Proofs", "Caps.Model", "Caps.Spec", "Caps.Proofs",
-  "Limit.Model", "Limit.Spec", "Limit.Proofs"]
+  "Limit.Model", "Limit.Spec", "Limit.Proofs", "Profile.Model", "Profile.Spec", "Profile.Proofs"]
 
 [[lean_exe]]
 name = "execmodel"

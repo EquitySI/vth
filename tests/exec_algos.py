@@ -1,7 +1,8 @@
-"""Three execution algorithms for the tests: the core ships ``market`` and ``limit`` only.
+"""Four execution algorithms for the tests: the core ships ``market`` and ``limit`` only.
 
 ``EvenSlices`` slices with ``standard_slices``, ``WeightedSlices`` with ``vwap_slices`` and the
-volume of the prior sessions, ``FollowTouch`` prices each child from the quote (``needs_touch``).
+volume of the prior sessions, ``FollowTouch`` prices each child from the quote (``needs_touch``),
+and ``EvenSteps`` is ``EvenSlices`` that can work an order by an execution profile too.
 They are no copy of a rule: the amounts, the grid and the checks are those of
 ``services/execution/algos/common.py``. Each has a name of its own, and takes another one where
 something that was saved holds the name.
@@ -40,8 +41,11 @@ from vector_trading.services.execution import (
     Side,
     Slice,
     Snapshot,
+    Step,
+    StepView,
     TimeInForce,
     Wait,
+    follow,
     plugins,
 )
 from vector_trading.services.execution.algos import BUILTIN_ALGOS
@@ -120,6 +124,18 @@ class EvenSlices:
         qty = _even(parent, snapshot.constraints, index, count)
         row = Slice(index, due, qty, _rule(parent), parent.limit_price)
         return resolve_standard(parent, row, snapshot, planned_count=count)
+
+
+class EvenSteps(EvenSlices):
+    """The same algorithm of contract revision 2: an even pace by an execution profile."""
+
+    contract_revision = 2
+
+    def __init__(self, name: str = "even-steps") -> None:
+        super().__init__(name)
+
+    def next_step(self, view: StepView) -> Step:
+        return follow(view)
 
 
 class WeightedSlices:

@@ -1,4 +1,5 @@
-"""The rules of an execution package (Spec 43 section 5): PKG-EXE-R1, PKG-EXE-R2 and PKG-EXE-R3.
+"""The rules of an execution package (Spec 43 section 5): PKG-EXE-R1, PKG-EXE-R2 and PKG-EXE-R3, and
+for an algorithm of contract revision 2 also PKG-EXE-R4 and PKG-EXE-R5 (``steps``).
 
 The package's code runs in a child process and only answers. This side draws the parents, walks each
 plan with the core's own ``run_algo`` and judges every answer with the core's own ``check_parent``,
@@ -16,11 +17,12 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, cast
 
 from vector_trading.connectors.models import Constraints, OrderStatus
-from vector_trading.extensions.logic import process, wire
+from vector_trading.extensions.logic import process, step_wire, steps, wire
 from vector_trading.extensions.logic.cases import Case, Shape, cases, off_step
 from vector_trading.extensions.logic.process import Ended, Process, Silent, Source
 from vector_trading.extensions.logic.report import BROKEN, NOT_PROVED, Finding, Report, clean
@@ -40,6 +42,7 @@ from vector_trading.services.execution.models import (
 )
 from vector_trading.services.execution.plan import validate_plan
 from vector_trading.services.execution.runtime import ExecutionRuntime
+from vector_trading.services.execution.step_check import StepView
 from vector_trading.services.execution.testing import run_algo
 
 __all__ = ["RULES", "Reply", "check", "judge_decision", "judge_plan"]
@@ -51,6 +54,10 @@ RULES: Final = (PURE, PLANS, DECIDES)
 
 #: At least one parent in this many must be accepted, or the plans and decisions show nothing.
 ACCEPTED_SHARE = 20
+#: One run by a profile of each kind for this many parents: a run asks many questions.
+STEP_SHARE = 10
+#: The rule that a call breaks when it ends the process; any other call is of a plan.
+_RULE_OF: Final = {"decide": DECIDES, "next_step": steps.STEP}
 
 _BAD_VALUE = (ArithmeticError, KeyError, TypeError, ValueError)
 
@@ -182,6 +189,7 @@ class _Algorithm:
         self.shape = Shape(self.name, self.options_schema, bool(about["history"]))
         self.plan_with_history = None
         self.findings: dict[str, Finding] = {}
+        self.rules = RULES + (steps.STEP_RULES if about["revision"] == 2 else ())
         self.accepted = 0
         self._number = number
         self._where: Mapping[str, Any] = about["where"]
@@ -196,7 +204,7 @@ class _Algorithm:
 
     def _ask(self, call: str, about: str, **values: Any) -> Document:
         request = wire.dumps({"algo": self._number, "call": call} | values)
-        rule = DECIDES if call == "decide" else PLANS
+        rule = _RULE_OF.get(call, PLANS)
         try:
             answer = self._process.ask(request)
         except Ended:
@@ -353,20 +361,57 @@ class _Algorithm:
     def again(self, second: Process) -> None:
         """Every question once more in a second fresh process, the last one first: a pure package
         gives the same answers. An error's text is not compared, it may hold an address."""
+        different: set[str] = set()
         for request, answer, call in reversed(self._asked):
             try:
                 repeated = second.ask(request)
             except Ended:
                 repeated = {"error": "the process ended"}
-            if _same(answer) != _same(repeated):
+            rule = steps.STEP if call == "next_step" else PURE
+            if rule not in different and _same(answer) != _same(repeated):
                 about = f"{call} gave {wire.dumps(answer)} and then {wire.dumps(repeated)}"
-                self._found(PURE, call, f"in two fresh processes {about} for {request}")
+                self._found(rule, call, f"in two fresh processes {about} for {request}")
+                different.add(rule)
+            if different.issuperset({PURE, steps.STEP}.intersection(self.rules)):
                 return
 
     def unproved(self, message: str) -> None:
         """No verdict: what was not shown is never a pass."""
-        for rule in RULES:
+        for rule in self.rules:
             self._found(rule, "validate", message, state=NOT_PROVED)
+
+    # ------------------------------------------------------------------ contract revision 2
+
+    def runs(self, rng: random.Random, count: int) -> None:
+        """Walk runs by an execution profile, half of them with every order filled at once. The
+        profile's options are asked about first, as the core does before a run."""
+        walked = {True: 0, False: 0}
+        runs = max(20, count // STEP_SHARE)
+        for number in range(2 * runs):
+            smooth = bool(number % 2)
+            run = (
+                steps.known_run(self.shape, smooth=smooth)
+                if number < 2
+                else steps.run_case(rng, self.shape, number, smooth=smooth)
+            )
+            sent = {
+                "parent": wire.write_parent(run.parent),
+                "constraints": wire.write_constraints(run.work.constraints),
+            }
+            if Reply.of(self._ask("validate", run.about(), **sent)) != Reply():
+                continue
+            walked[smooth] += 1
+            steps.walk(rng, run, partial(self._step, run.about()), self._found_step)
+        for smooth, rule in ((False, steps.STEP), (True, steps.ENDS)):
+            if walked[smooth] * ACCEPTED_SHARE < runs:
+                few = f"accepted only {walked[smooth]} of {runs} runs, too few to judge it"
+                self._found(rule, "next_step", few, NOT_PROVED)
+
+    def _step(self, about: str, view: StepView) -> Document:
+        return self._ask("next_step", about, view=step_wire.write_view(view))
+
+    def _found_step(self, rule: str, message: str, state: str) -> None:
+        self._found(rule, "next_step", message, state)
 
 
 def _same(answer: Document) -> str:
@@ -376,14 +421,15 @@ def _same(answer: Document) -> str:
 # ---------------------------------------------------------------------- the entry
 
 
-def _judge(source: Source, count: int, seed: int) -> list[Finding]:
-    """The findings of one entry point: every algorithm in one process, then in a second one."""
+def _judge(source: Source, count: int, seed: int) -> tuple[list[Finding], set[str]]:
+    """The findings of one entry point: every algorithm in one process, then in a second one. With
+    the rules that were asked."""
     rng = random.Random(f"{seed} {source.name}")  # noqa: S311 - a repeatable test, no secret
     first_seed = rng.randint(1, 2**31)
     file = str(source.folder / "pyproject.toml")
 
-    def unproved(message: str) -> list[Finding]:
-        return [Finding(rule, file, 0, message, NOT_PROVED) for rule in RULES]
+    def unproved(message: str) -> tuple[list[Finding], set[str]]:
+        return [Finding(rule, file, 0, message, NOT_PROVED) for rule in RULES], set(RULES)
 
     with Process(source, first_seed) as first, Process(source, first_seed + 1) as second:
         try:
@@ -399,6 +445,7 @@ def _judge(source: Source, count: int, seed: int) -> list[Finding]:
         if not about["algos"]:
             return unproved(f"'{source.value}' has no algorithm")
         found: list[Finding] = []
+        rules = set(RULES)
         for number, described in enumerate(about["algos"]):
             algorithm = _Algorithm(number, described, first, source.folder)
             known = plugins._packages.get(algorithm.name)
@@ -411,7 +458,8 @@ def _judge(source: Source, count: int, seed: int) -> list[Finding]:
                 else:
                     plugins._packages[algorithm.name] = known
             found.extend(algorithm.findings.values())
-        return found
+            rules.update(algorithm.rules)
+        return found, rules
 
 
 def _run(algorithm: _Algorithm, second: Process, rng: random.Random, count: int) -> None:
@@ -419,6 +467,8 @@ def _run(algorithm: _Algorithm, second: Process, rng: random.Random, count: int)
         for case in cases(rng, algorithm.shape, count):
             if algorithm.run(case):
                 algorithm.run(off_step(rng, case))
+        if steps.STEP in algorithm.rules:
+            algorithm.runs(rng, count)
         algorithm.again(second)
     except Silent:
         algorithm.unproved(f"gave no answer within {process.ANSWER_LIMIT:g} s")
@@ -446,5 +496,9 @@ def check(entry: Path, *, count: int, seed: int, static: bool = False) -> Report
     except (OSError, ValueError, AttributeError) as error:
         return unproved(str(error))
     for source in sources:
-        report.findings.extend(_judge(source, count, seed))
+        found, rules = _judge(source, count, seed)
+        report.findings.extend(found)
+        report.rules = [
+            rule for rule in RULES + steps.STEP_RULES if rule in rules.union(report.rules)
+        ]
     return report
