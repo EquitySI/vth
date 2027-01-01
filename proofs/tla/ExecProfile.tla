@@ -557,30 +557,30 @@ EXP_R19_NO_ENDED ==
 (* short, so a run that sells makes a position smaller. One action is a decision, a row, a call  *)
 (* through a port or a step of the world. A run has at most one order without a result, as       *)
 (* EXP-R10 keeps it inside a run, and it may end at any moment that no result is missing.        *)
-Side(want, has) == IF want > has THEN "buy" ELSE IF want < has THEN "sell" ELSE "none"
-Gap(want, has) == IF want > has THEN want - has ELSE has - want
+Side(ask, has) == IF ask > has THEN "buy" ELSE IF ask < has THEN "sell" ELSE "none"
+Gap(ask, has) == IF ask > has THEN ask - has ELSE has - ask
 BarBad == bBad < MaxBad /\ bBad' = bBad + 1
 
 (* SessionRuns.before_bar, the decision and Runs.follow. *)
-Decide(want) ==
+Decide(asks) ==
   /\ bUp /\ ~bStop /\ bNo < Bars
   /\ StandDown => \A s \in Syms : ~bOrders[s].row
-  /\ LET turn(s) == Side(want[s], bHas[s])
+  /\ LET turn(s) == Side(asks[s], bHas[s])
          goes(s) == bRuns[s].side # "none" /\ (EndTurned => bRuns[s].side = turn(s))
          goal(s) == IF goes(s) THEN bRuns[s].side ELSE turn(s)
          sales == {o \in Syms : goal(o) = "sell"}
          kept(s) ==
            [side |-> bRuns[s].side,
-            qty |-> IF Resize THEN bRuns[s].did + Gap(want[s], bHas[s]) ELSE bRuns[s].qty,
+            qty |-> IF Resize THEN bRuns[s].did + Gap(asks[s], bHas[s]) ELSE bRuns[s].qty,
             did |-> bRuns[s].did,
             began |-> IF KeepClock THEN bRuns[s].began ELSE 0,
             waits |-> IF goal(s) = "buy" THEN {o \in bRuns[s].waits : goes(o)} ELSE {}]
          fresh(s) ==
-           [side |-> turn(s), qty |-> Gap(want[s], bHas[s]), did |-> 0, began |-> 0,
+           [side |-> turn(s), qty |-> Gap(asks[s], bHas[s]), did |-> 0, began |-> 0,
             waits |-> IF turn(s) = "buy" THEN sales ELSE {}]
      IN bRuns' = [s \in Syms |->
           IF goes(s) THEN kept(s) ELSE IF turn(s) = "none" THEN NoRunOf ELSE fresh(s)]
-  /\ bNo' = bNo + 1 /\ bWant' = want
+  /\ bNo' = bNo + 1 /\ bWant' = asks
   /\ UNCHANGED <<bHas, bOrders, bUp, bHalt, bStop, bBad>>
 
 (* Runs._start: the first rows of a run, once nothing it waits for goes on. *)
@@ -659,7 +659,7 @@ BarStop ==
   /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bOrders, bUp, bHalt>>
 
 BarNext ==
-  \/ \E want \in [Syms -> 0..Q] : Decide(want)
+  \/ \E asks \in [Syms -> 0..Q] : Decide(asks)
   \/ \E s \in Syms :
        \/ BarStart(s)
        \/ \E q \in 1..Q, says \in {"sent", "rejected", "unknown"}, placed \in BOOLEAN : BarSend(s, q, says, placed)
