@@ -377,7 +377,10 @@
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
               "planned": {
-                "type": "string",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "pattern": "^-?\\d+(\\.\\d+)?$"
               },
               "sent": {
@@ -392,7 +395,10 @@
                 "pattern": "^-?\\d+(\\.\\d+)?$"
               },
               "fits": {
-                "type": "boolean"
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "currency": {
                 "type": [
