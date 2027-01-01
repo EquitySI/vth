@@ -15,8 +15,10 @@ from typing import Any
 
 import pytest
 from exec_algos import EvenSteps
+from logic import caps_cases
 from logic.profile_world import ACCOUNT, START, SYMBOL, World, profile_text, quick
 
+from vector_trading.connectors.errors import CallerGone
 from vector_trading.connectors.models import Side
 from vector_trading.services.execution import profile_report
 from vector_trading.services.execution.errors import (
@@ -320,10 +322,9 @@ class NoSteps(EvenSteps):
 
 @pytest.mark.parametrize("algo", [OtherMajor, NoSteps])
 def test_an_algorithm_that_does_not_fit_is_exec_profile_algo(
-    algo: type[EvenSteps], monkeypatch: pytest.MonkeyPatch
+    algo: type[EvenSteps],
 ) -> None:
-    monkeypatch.setattr("logic.profile_world.EvenSteps", algo)
-    with world_of() as world:
+    with world_of(algo=algo) as world:
         refused(world, ExecutionProfileAlgo, "EXEC_PROFILE_ALGO")
 
 
@@ -373,7 +374,11 @@ def test_a_rerun_after_a_crash_at_each_step_sends_the_rest_once(step: tuple[str,
         assert sum(filled + rest for _, filled, rest, _ in send.before) + send.qty <= 10
     first = [row for row in rows if row["row"] == "profile_plan"]
     assert len(first) == 1 and first[0]["price_unit"] == "USDT"
-    assert run.state in ("DONE", "EXPIRED") and run.own.rest == 0
+    if how == "dies after line":  # nobody knows whether it was sent, and nothing else goes out
+        assert run.state == "STOPPED" and run.own.rest == world.sends[-1].qty
+        assert run.errors[-1]["code"] == "ORDER_UNKNOWN" and len(world.sends) == number
+    else:
+        assert run.state in ("DONE", "EXPIRED") and run.own.rest == 0
 
 
 def crashed(world: World) -> None:
@@ -438,15 +443,13 @@ def test_a_version_stored_again_with_other_content_is_refused_in_a_rerun() -> No
         ended(world, "DONE", None)
 
 
-def test_a_rerun_without_its_algorithm_settles_what_is_open_and_stops(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_rerun_without_its_algorithm_settles_what_is_open_and_stops() -> None:
     class Newer(EvenSteps):
         version = "1.1.0"
 
     with world_of(**MID, resting="none") as world:
         crashed(world)
-        monkeypatch.setattr("logic.profile_world.EvenSteps", Newer)
+        world.algo = Newer
         run = ended(world, "STOPPED", "EXEC_PROFILE_ALGO")
     assert len(world.sends) == 2 and len(world.cancels) == 2 and run.own.rest == 0
 
@@ -551,3 +554,69 @@ def test_a_dry_run_names_every_rule_that_would_refuse_now() -> None:
 def test_a_sell_is_worked_the_same_way() -> None:
     with world_of(side=Side.SELL, changes=SHORT) as world:
         assert ended(world, "DONE", None).own.filled == 10
+
+
+# -- what the connector service has for a run --------------------------------------------------------
+
+
+@pytest.fixture
+def desk() -> Iterator[caps_cases.Desk]:
+    made = caps_cases.Desk()
+    made.caps(max_order_value=Decimal(1_000_000))
+    yield made
+    made.close()
+
+
+def hand(desk: caps_cases.Desk, order_id: str, qty: str = "1") -> None:
+    order = {"client_order_id": order_id, "symbol": caps_cases.SYMBOL, "qty": qty, "side": "BUY"}
+    order |= {"type": "LIMIT", "limit_price": "10.00"}
+    caps_cases.RUN(desk.service.submit(caps_cases.TARGET, order, dry_run=False))
+
+
+def test_a_cancel_that_its_caller_gave_up_is_not_sent(desk: caps_cases.Desk) -> None:
+    hand(desk, "run-0001")
+    sent = desk.writes()
+    with pytest.raises(CallerGone, match="was not sent") as refused:
+        caps_cases.RUN(desk.service.cancel(caps_cases.TARGET, "run-0001", abandoned=lambda: True))
+    assert refused.value.code == "CANCELLED" and desk.writes() == sent
+    caps_cases.RUN(desk.service.cancel(caps_cases.TARGET, "run-0001", abandoned=lambda: False))
+    assert desk.writes() == sent + 1
+
+
+def test_a_cancel_without_a_predicate_asks_nobody(desk: caps_cases.Desk) -> None:
+    """Also when the service has one of its own: an order left open is the risky side."""
+    hand(desk, "run-0001")
+    desk.service._abandoned = lambda: True
+    sent = desk.writes()
+    caps_cases.RUN(desk.service.cancel(caps_cases.TARGET, "run-0001"))
+    assert desk.writes() == sent + 1
+
+
+def test_the_orders_of_today_and_their_value(desk: caps_cases.Desk) -> None:
+    assert desk.service.sent_today(caps_cases.TARGET) == (0, 0)
+    hand(desk, "run-0001")
+    hand(desk, "run-0002", "2.5")
+    assert desk.service.sent_today(caps_cases.TARGET) == (2, Decimal(35))
+    desk.now += timedelta(days=1)
+    assert desk.service.sent_today(caps_cases.TARGET) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("finds", "named", "answers"),
+    [(False, False, (False, False)), (True, False, (True, False)), (True, True, (True, True))],
+)
+def test_which_orders_a_connector_can_look_up(
+    finds: bool, named: bool, answers: tuple[bool, bool]
+) -> None:
+    async def find_order(self: Any, client_order_id: str, **known: Any) -> None:
+        raise AssertionError("no venue call")
+
+    extra: dict[str, Any] = {"find_order": find_order} if finds else {}
+    venue = type("Finds", (caps_cases.Venue,), extra | {"names_by_client_id": named})
+    made = caps_cases.Desk(venue)
+    try:
+        for unanswered, answer in zip((False, True), answers, strict=True):
+            got = made.service.finds_orders(caps_cases.TARGET, unanswered=unanswered)
+            assert got is answer, (finds, named, unanswered)
+    finally:
+        made.close()
