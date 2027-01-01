@@ -6,6 +6,9 @@ with its text and its hash, the version of the algorithm, the time and the price
 where the choice came from and the unit of a price. A rerun goes by that row and by nothing newer
 (``EXP-R16``). An order has its row before it is handed over, so after a crash it is known that it
 may have been sent. A row that cannot be read is ``EXEC_PARENT_CONFLICT``, and nothing is sent.
+
+The run of a live session or of ``live run`` says so in its first row (``by``): no command goes on
+with it, and its orders count for the limits of the runs after it (Spec 44 section 15).
 """
 
 from __future__ import annotations
@@ -14,10 +17,11 @@ import contextlib
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, cast
@@ -32,19 +36,27 @@ from vector_trading.services.execution.profile_choice import Chosen, From, Pick
 from vector_trading.services.execution.profiles.model import ExecutionProfile
 from vector_trading.services.execution.profiles.own_orders import OwnOrder
 from vector_trading.services.execution.profiles.read import read_profile
+from vector_trading.services.execution.trading_clock import as_decimal
 
 __all__ = [
+    "BY_BARS",
     "Asked",
+    "Past",
     "RunJournal",
     "Started",
+    "close_past",
     "derived_id",
     "find_started",
     "held_by_one",
     "held_order",
     "held_start",
+    "past_runs",
     "refuse_an_ended_run",
+    "replayed",
 ]
 
+#: What a run of a live session and one of ``live run`` say in their first row (``by``).
+BY_BARS: Final = ("session", "live_run")
 _PLAN: Final = "profile_plan"
 _ENDS: Final = frozenset({"profile_done", "profile_expired", "profile_stopped"})
 #: The names of the lock of one start. A command takes the first that nobody holds.
@@ -191,7 +203,8 @@ def find_started(
 
     With a parent id it is the run of that id, and another order, another profile or a run without
     one under that id is ``EXEC_PARENT_CONFLICT``. Without one it is the newest run of the same
-    order and profile that has not ended: a process that died leaves one.
+    order and profile that has not ended: a process that died leaves one. The run of a session or
+    of ``live run`` is never one of these.
     """
     rows = journal.read(parent_id or "")
     if parent_id is not None:
@@ -210,7 +223,7 @@ def find_started(
         return started
     ended = {row.get("parent_id") for row in rows if row.get("row") in _ENDS}
     for row in reversed(rows):
-        if row.get("row") != _PLAN or row.get("parent_id") in ended:
+        if row.get("row") != _PLAN or row.get("parent_id") in ended or row.get("by"):
             continue
         if row.get("account") != asked.account or row.get("symbol") != asked.symbol:
             continue
@@ -410,16 +423,21 @@ class RunJournal:
         )
 
     def orders(self) -> list[OwnOrder]:
-        """The orders of the earlier attempts: each as its last row leaves it. What no row says to
-        be over may still be at the venue."""
-        found: dict[str, OwnOrder] = {}
-        try:
-            for row in self.rows:
-                _replay(found, row)
-        except (ArithmeticError, KeyError, TypeError, ValueError) as error:
-            why = f"a journal row of it cannot be read ({type(error).__name__})"
-            raise _conflict(self.parent_id, why) from None
-        return list(found.values())
+        """The orders of the earlier attempts (:func:`replayed`)."""
+        return replayed(self.rows, self.parent_id)
+
+
+def replayed(rows: Iterable[Mapping[str, Any]], parent_id: str) -> list[OwnOrder]:
+    """The orders of the rows of a run: each as its last row leaves it. What no row says to be over
+    may still be at the venue."""
+    found: dict[str, OwnOrder] = {}
+    try:
+        for row in rows:
+            _replay(found, row)
+    except (ArithmeticError, KeyError, TypeError, ValueError) as error:
+        why = f"a journal row of it cannot be read ({type(error).__name__})"
+        raise _conflict(parent_id, why) from None
+    return list(found.values())
 
 
 def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
@@ -459,3 +477,56 @@ def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
         one.had_filled(Decimal(row["filled_qty"]), by)
         one.ended_as = row["order_status"]
         one.settle()
+
+
+# -- the runs of earlier processes ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Past:
+    """A run of a live session or of ``live run`` as the execution journal holds it."""
+
+    parent_id: str
+    symbol: str
+    side: Side
+    qty: Decimal
+    orders: tuple[OwnOrder, ...]
+    ended: bool
+
+
+def past_runs(journal: ExecJournal) -> list[Past]:
+    """The runs that a live session or ``live run`` began. No process goes on with them, and their
+    orders count for the limits of the runs after them (Spec 44 section 15)."""
+    written: dict[str, list[Mapping[str, Any]]] = {}
+    plans: dict[str, Mapping[str, Any]] = {}
+    for row in journal.read():
+        parent = str(row.get("parent_id"))
+        if row.get("row") == _PLAN and row.get("by") in BY_BARS:
+            plans[parent] = row
+        written.setdefault(parent, []).append(row)
+    found = []
+    for parent, plan in plans.items():
+        rows = written[parent]
+        try:
+            symbol, side = str(plan["symbol"]), Side(plan["side"])
+            qty = Decimal(str(plan["qty"]))
+        except (ArithmeticError, KeyError, ValueError) as error:
+            why = f"its first row cannot be read ({type(error).__name__})"
+            raise _conflict(parent, why) from None
+        ended = any(row.get("row") in _ENDS for row in rows)
+        found.append(Past(parent, symbol, side, qty, tuple(replayed(rows, parent)), ended))
+    return found
+
+
+def close_past(journal: ExecJournal, past: Past, at: datetime, code: str) -> None:
+    """Write that a run of an earlier process is over, with what is known of its orders."""
+    filled = sum((Fraction(one.filled) for one in past.orders), Fraction(0))
+    unknown = sum((Fraction(one.rest) for one in past.orders), Fraction(0))
+    RunJournal(journal, past.parent_id).write(
+        "profile_stopped",
+        at,
+        filled_qty=str(as_decimal(filled)),
+        rest_qty=str(as_decimal(max(Fraction(0), Fraction(past.qty) - filled))),
+        unknown_qty=str(as_decimal(unknown)),
+        code=code,
+    )

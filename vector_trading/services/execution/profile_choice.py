@@ -13,12 +13,14 @@ the store read only: it makes no file, upgrades nothing and waits for no writer.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, TypeVar, cast
+from zoneinfo import ZoneInfo
 
+from vector_trading import _core
 from vector_trading.errors import ConfigError, StoreError
 from vector_trading.extensions.catalog import version_key
 from vector_trading.services.execution.algos import EXEC_CONTRACT_REVISION, SteppingAlgo, get_algo
@@ -26,11 +28,13 @@ from vector_trading.services.execution.algos.common import parse_options
 from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionProfileAlgo,
+    ExecutionProfileBar,
     ExecutionProfileInvalid,
     ExecutionProfileMissing,
 )
 from vector_trading.services.execution.profiles import store
 from vector_trading.services.execution.profiles.model import ExecutionProfile
+from vector_trading.services.execution.trading_clock import schedule
 from vector_trading.services.settings import Settings
 
 __all__ = [
@@ -40,8 +44,10 @@ __all__ = [
     "From",
     "Pick",
     "algo_of",
+    "bar_problem",
     "choices",
     "document",
+    "for_bars",
     "narrowest",
     "options_of",
     "pick",
@@ -117,6 +123,22 @@ def wanted(settings: Settings, account: str, option: str | None) -> Pick | None:
     held = None if order is not None else picked(settings, account)
     of_account = None if held is None else Pick(held.id, held.version, held.sha256, "account")
     found, _ = narrowest(order, None, of_account)
+    return found if isinstance(found, Pick) else None
+
+
+def for_bars(settings: Settings, account: str, row: Mapping[str, Any] | None) -> Pick | None:
+    """The choice that counts for the orders of the bars of ``account`` (``EXP-R2``): that of the
+    strategy, which ``row``, the assignment in force, holds, else that of the account. An order of a
+    bar has no choice of its own. ``None`` when none is chosen."""
+    told = None if row is None or row.get("strategy") is None else row.get("execution_profile")
+    of_strategy: Pick | str | None = None
+    if told is not None:
+        of_strategy = NONE
+        if told["id"] != NONE:
+            of_strategy = Pick(told["id"], told["version"], told["sha256"], "strategy")
+    held = None if of_strategy is not None else picked(settings, account)
+    of_account = None if held is None else Pick(held.id, held.version, held.sha256, "account")
+    found, _ = narrowest(None, of_strategy, of_account)
     return found if isinstance(found, Pick) else None
 
 
@@ -212,6 +234,67 @@ def _algo(chosen: Chosen, why: str, **details: Any) -> ExecutionProfileAlgo:
         f"the execution profile {chosen} cannot be followed: {why.rstrip('.')}.",
         details={**details, "execution_profile": chosen.id, "version": chosen.version},
     )
+
+
+# ---------------------------------------------------------------------- the bars of a strategy
+
+#: The days from now on in which a day is looked for that the market and the hours share.
+_LOOK_AHEAD: Final = timedelta(days=21)
+
+
+def bar_problem(
+    chosen: Chosen, market: Mapping[str, Any], interval: str, now: datetime
+) -> ExecutionProfileBar | None:
+    """``EXEC_PROFILE_BAR`` when no bar of ``interval`` by the calendar of the market profile
+    ``market`` closes while trading time of the profile is left, so no order of a bar would ever go
+    out (Spec 44 section 15). With ``always`` trading time never ends."""
+    timing = chosen.profile.timing
+    if timing.hours is None:
+        return None
+    calendar, zone = _core.TradingCalendar(dict(market)), ZoneInfo(timing.hours.timezone)
+    first: datetime | None = None
+    days = calendar.trading_days(now.date().isoformat(), (now + _LOOK_AHEAD).date().isoformat())
+    for day in days:
+        for end in _bar_ends(calendar, day, interval):
+            if end.astimezone(zone).weekday() not in timing.hours.days:
+                continue
+            first = first or end
+            if schedule(timing, end) is not None:
+                return None
+    details: dict[str, Any] = {"execution_profile": chosen.id, "version": chosen.version}
+    if first is None:
+        return ExecutionProfileBar(
+            f"the market of the strategy and {chosen} have no trading day in common, so no order "
+            "of a bar would ever go out. Choose another execution profile.",
+            details={**details, "bar": None},
+        )
+    before = timing.latest_end.before_close or timedelta(0)
+    last = max(span.end for span in timing.hours.sessions) - int(before.total_seconds() // 60)
+    bar = {
+        "interval": interval,
+        "closes": first.astimezone(zone).strftime("%H:%M"),
+        "trading_ends": f"{last // 60:02d}:{last % 60:02d}",
+        "timezone": timing.hours.timezone,
+    }
+    return ExecutionProfileBar(
+        f"the first bar of {interval} of a trading day closes at {bar['closes']} "
+        f"({bar['timezone']}), and trading of {chosen} ends at {bar['trading_ends']}, so no order "
+        "of a bar would ever go out. Choose another execution profile.",
+        details={**details, "bar": bar},
+    )
+
+
+def _bar_ends(calendar: Any, day: str, interval: str) -> Iterator[datetime]:
+    """The ends of the bars of ``interval`` of one trading day: every length of it from the open,
+    and the close. A bar of a day or more ends at the close."""
+    step = timedelta(seconds=float(_core.panel_seconds(interval)))
+    close = datetime.fromisoformat(calendar.session_close(day))
+    end = close if step >= timedelta(days=1) else datetime.fromisoformat(calendar.session_open(day))
+    while end < close:
+        end = min(end + step, close)
+        yield end
+    if step >= timedelta(days=1):
+        yield close
 
 
 # ---------------------------------------------------------------------- the choice of an account

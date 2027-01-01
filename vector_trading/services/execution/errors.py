@@ -18,6 +18,7 @@ __all__ = [
     "ExecutionParentConflict",
     "ExecutionPluginError",
     "ExecutionProfileAlgo",
+    "ExecutionProfileBar",
     "ExecutionProfileInvalid",
     "ExecutionProfileMissing",
     "ExecutionRuleData",
@@ -25,6 +26,7 @@ __all__ = [
     "ExecutionRuleTime",
     "ExecutionRuleVolume",
     "ExecutionSliceTooSmall",
+    "ExecutionSuperseded",
     "ExecutionUnfilled",
 ]
 
@@ -107,6 +109,13 @@ class ExecutionProfileAlgo(ExecutionError):
     code = "EXEC_PROFILE_ALGO"
 
 
+class ExecutionProfileBar(ExecutionError):
+    """No bar of the strategy closes while trading time of the execution profile is left, so no
+    order of a bar would ever go out (Spec 44 section 15)."""
+
+    code = "EXEC_PROFILE_BAR"
+
+
 class ExecutionRuleTime(ExecutionError):
     """No trading time of the execution profile is left on this trading day."""
 
@@ -129,6 +138,13 @@ class ExecutionRuleData(ExecutionError):
     """The venue gives no quote for the symbol, or none that the execution profile takes."""
 
     code = "EXEC_RULE_DATA"
+
+
+class ExecutionSuperseded(ExecutionError):
+    """The run of a live session is over: the newest bar wants something else, or the session
+    ended. Nothing of it is sent any more."""
+
+    code = "EXEC_SUPERSEDED"
 
 
 class ExecutionUnfilled(ExecutionError):

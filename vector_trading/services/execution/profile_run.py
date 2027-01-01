@@ -9,6 +9,11 @@ reached the venue counts as sent until its result is read, and while a result is
 new goes out (``EXP-R10``). After a halt nothing is written any more, cancels included, and a stop
 by a person sends at most one cancel for each open order (``EXP-R15``). The end of the profile
 (``timing.at_end``) is done here and not by the algorithm.
+
+A live session keeps a run over many bars (Spec 44 section 15, ``services.live_profile``): it takes
+back what is open before a bar is decided (:meth:`ProfileRun.stand_down`), gives the run the
+quantity of the newest decision (:meth:`ProfileRun.resize`) and sets the :class:`Bounds` that its
+other orders leave.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 
 from vector_trading.connectors.caller_limits import (
     REFUSED_BY,
@@ -33,7 +38,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     UnknownOrderState,
 )
-from vector_trading.connectors.models import Constraints, Quote
+from vector_trading.connectors.models import Constraints, Quote, Side
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import VectorTradingError
 from vector_trading.services.execution.algos import SteppingAlgo
@@ -44,13 +49,20 @@ from vector_trading.services.execution.errors import (
 )
 from vector_trading.services.execution.models import Finish, History, Wait
 from vector_trading.services.execution.profile_journal import RunJournal, Started
-from vector_trading.services.execution.profiles.order_desk import OrderDesk, rejected
+from vector_trading.services.execution.profiles.model import ExecutionProfile
+from vector_trading.services.execution.profiles.order_desk import Gone, OrderDesk, rejected
 from vector_trading.services.execution.profiles.own_orders import (
     RETRY,
     UNKNOWN_AT_MOST,
     OwnOrder,
 )
-from vector_trading.services.execution.rules import Work, largest, smallest_order, usable_quote
+from vector_trading.services.execution.rules import (
+    Work,
+    WorkOrder,
+    largest,
+    smallest_order,
+    usable_quote,
+)
 from vector_trading.services.execution.source import ProfileSource
 from vector_trading.services.execution.step_check import (
     Place,
@@ -69,7 +81,7 @@ from vector_trading.services.execution.trading_clock import (
     times,
 )
 
-__all__ = ["ProfileRun", "RunStopped", "error_entry", "look_gap"]
+__all__ = ["Bounds", "ProfileRun", "RunStopped", "error_entry", "look_gap"]
 
 State = Literal["DONE", "EXPIRED", "STOPPED"]
 _SHORTEST: Final = timedelta(seconds=2)
@@ -107,6 +119,35 @@ def look_gap(pace: timedelta) -> timedelta:
     return max(_SHORTEST, min(_LONGEST, pace / 10))
 
 
+class Bounds(Protocol):
+    """What a run over bars may not pass because of what else was sent (Spec 44 section 15)."""
+
+    def earlier(self, side: Side) -> tuple[WorkOrder, ...]:
+        """The orders of its earlier runs on ``side``, which count for the slice and the volume."""
+
+    def fit(
+        self, profile: ExecutionProfile, plan: Schedule, work: Work, step: Place
+    ) -> Place | tuple[str, str]:
+        """``step``, cut when these leave less; else the code and the rule that leave nothing."""
+
+    def limits(self, limits: CallerLimits) -> CallerLimits:
+        """``limits`` of one order, with the cap of the run."""
+
+
+class _Desk(OrderDesk):
+    """An order of a session is named by the id of the bar it goes out in (``prefix``), not by the
+    one of the run, so the session finds its own orders and fills as before."""
+
+    prefix: str | None = None
+
+    async def place(
+        self, step: Place, quote: Quote | None, limits: CallerLimits, gone: Gone, *, last: bool
+    ) -> tuple[OwnOrder, ConnectorError | None]:
+        if self.prefix is not None:
+            self._started = replace(self._started, parent_id=self.prefix)
+        return await super().place(step, quote, limits, gone, last=last)
+
+
 class ProfileRun:
     """One run, from its first journal row to its end."""
 
@@ -122,11 +163,12 @@ class ProfileRun:
         constraints: Constraints,
         notify: Callable[[Mapping[str, Any]], None] = lambda row: None,
         stopped: Callable[[], bool] = lambda: False,
+        bounds: Bounds | None = None,
     ) -> None:
         self.started, self.plan, self.attempt = started, plan, journal.attempt
         self.account, self.qty = started.asked.account, started.asked.qty
-        self.profile = started.chosen.profile
-        self.desk = OrderDesk(service, clock, journal, started, notify)
+        self.profile, self._bounds = started.chosen.profile, bounds
+        self.desk = _Desk(service, clock, journal, started, notify)
         self.own = self.desk.own
         #: ``None`` while the run goes on.
         self.state: State | None = None
@@ -158,6 +200,45 @@ class ProfileRun:
         """Take the open orders back, wait for their results, and stop with ``error``. The first
         reason counts."""
         self._leaving = self._leaving or error
+
+    def end(self, error: VectorTradingError) -> None:
+        """Leave with ``error``, and end now when no order of the run is open any more."""
+        self.leave(error)
+        if self.state is None and not self.own.outstanding:
+            self._finish(self._clock())
+
+    def resize(self, qty: Decimal) -> None:
+        """The order of the run is ``qty`` from now on: what it filled and what is still wanted. Its
+        start, its slices and its latest end stay (``EXP-R13``)."""
+        self.qty = qty
+
+    def name_by(self, prefix: str) -> None:
+        """The next orders are named by ``prefix``, the id of the bar they go out in."""
+        self.desk.prefix = prefix
+
+    @property
+    def waits(self) -> str | None:
+        """The rule or reason that holds the next order back, when one does."""
+        return None if self._waits is None else self._waits[1]
+
+    async def stand_down(self) -> bool:
+        """Take back what is open and read it, as before a bar is decided (``LIV-R22``): whether
+        every order of the run is final. A result that cannot be read leaves the order as it is,
+        and nothing is written after a halt."""
+        if not self.own.outstanding:
+            return True
+        if self._is_halted():
+            await self._halt(self._clock())
+            return False
+        if not await self._read(self._clock()):
+            return False
+        for one in [one for one in self.own.orders if one.state == "open"]:
+            await self._take_back(one)
+            if self.halted:
+                return False
+        if self.own.outstanding:
+            await self._read(self._clock())
+        return not self.own.outstanding
 
     async def look(self) -> datetime | None:
         """Do what is due now; when to look again, or ``None`` once the run has ended."""
@@ -326,6 +407,7 @@ class ProfileRun:
             constraints=self._constraints,
             quote=quote,
             orders=tuple(one.work() for one in self.own.orders),
+            earlier=() if self._bounds is None else self._bounds.earlier(asked.side),
             bars=bars,
             bars_since=since,
         )
@@ -389,6 +471,12 @@ class ProfileRun:
     async def _place(self, at: datetime, step: Place, work: Work, *, last: bool) -> datetime | None:
         """Hand one order to the service, and what its error means for the run."""
         limits = CallerLimits(self._value_left(work), self.profile.max_quote_age)
+        if self._bounds is not None:
+            fitted = self._bounds.fit(self.profile, self.plan, work, step)
+            if isinstance(fitted, tuple):  # not even the smallest order fits
+                self._wait_for(self._clock(), *fitted)
+                return self._after(at, at + self._gap)
+            step, limits = fitted, self._bounds.limits(limits)
         one, error = await self.desk.place(
             step, work.quote, limits, lambda: self._too_late(work, step), last=last
         )
