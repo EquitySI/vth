@@ -16,6 +16,7 @@ from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.errors import ConfigError
 from vector_trading.host import registry
 from vector_trading.server import origin_guard
@@ -25,6 +26,8 @@ from vector_trading.server.remote import RemoteConfig
 from vector_trading.services.origins import CallerRules
 from vector_trading.services.settings import load_settings
 from vector_trading.ta import clear_custom
+
+__all__ = ["made_harnesses"]
 
 REPO = Path(__file__).resolve().parents[2]
 REBOUND = "rebind.example:8000"
@@ -104,6 +107,7 @@ def test_every_route_refuses_a_rebound_host_and_a_foreign_origin(ui: TestClient)
             )
 
 
+@pytest.mark.usefixtures("made_harnesses")
 @pytest.mark.parametrize("route", ["/api/v1/cli", "/api/v1/cli/stream"])
 def test_a_rebound_host_cannot_write(ui: TestClient, home: Path, route: str) -> None:
     harnesses = home / "chat" / "harnesses.json"
