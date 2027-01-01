@@ -16,14 +16,14 @@ import json
 import os
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, cast
 
 from vector_trading.connectors.account_files import account_file
-from vector_trading.connectors.models import Side
+from vector_trading.connectors.models import OrderStatus, Side
 from vector_trading.services.bots._lock import FileLock, is_locked
 from vector_trading.services.execution.errors import ExecutionParentConflict
 from vector_trading.services.execution.journal import JOURNAL_SCHEMA, ExecJournal
@@ -445,6 +445,9 @@ def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
     if kind == "profile_sent":
         one.known = True
         one.value_price = _money(row["value_price"])
+        # The order audit keeps the answer too, but it is not synced, and a bad line is skipped.
+        if row["order_status"] == OrderStatus.FILLED.value:
+            one.filled_by = one.earlier + timedelta(seconds=1)  # a row's time is cut to the second
     elif kind == "profile_taken_back":
         one.over = True
     elif kind == "profile_not_sent":

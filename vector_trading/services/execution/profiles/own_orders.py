@@ -2,15 +2,17 @@
 section 13).
 
 What may have reached the venue counts as sent, with its whole rest, until its result is read. A
-result is known when the whole order is filled, when the connector looks the order up and finds a
-final state, or, where it cannot look one up, when the order can trade no more (its cancel was
-confirmed) and the venue no longer lists it. That an order without an answer is not listed says
-nothing: it can still be on its way. Only for an order of an earlier attempt that the venue had
-acknowledged it is the result once nothing was sent about it for ``UNKNOWN_AT_MOST``. Nothing here
-sends, repeats or cancels an order.
+result is known when the whole order is filled, when its send was answered as filled, when the
+connector looks the order up and finds a final state, or, where it cannot look one up, when the
+order can trade no more (its cancel was confirmed) and the venue no longer lists it. That an order
+without an answer is not listed says nothing: it can still be on its way. Only for an order of an
+earlier attempt that the venue had acknowledged it is the result once nothing was sent about it for
+``UNKNOWN_AT_MOST``. Nothing here sends, repeats or cancels an order.
 
 Each look reads the open orders first and the fills after them, so an order that has left the list
-has all its fills in what was read. A fill counts once, by its id.
+has all its fills in what was read. This takes it that a fill is in the venue's list of fills
+before its order leaves the list of open orders. An order that was answered as filled does not
+depend on that: all of it counts. A fill counts once, by its id.
 """
 
 from __future__ import annotations
@@ -77,6 +79,9 @@ class OwnOrder:
     known: bool = False
     #: The order can trade no more: its cancel was confirmed, or its answer was a final state.
     over: bool = False
+    #: Its send was answered as filled: all of it was filled by this time, which is when vth learnt
+    #: it or later, whatever the list of fills shows.
+    filled_by: datetime | None = None
     #: A cancel of this attempt may have reached the venue, so no other one goes out.
     cancelled: bool = False
     #: It is from an earlier attempt, and nothing was sent about it since then.
@@ -122,6 +127,13 @@ class OwnOrder:
 
     def work(self) -> WorkOrder:
         """The order as the hard rules take it."""
+        fills = tuple(self.fills.values())
+        if self.filled_by is not None:
+            # What the list does not show yet gets a time too. Without one it would count in every
+            # later interval, and the list of an order that is settled may not be read again.
+            listed = sum((Fraction(fill.qty) for fill in fills), Fraction(0))
+            if (rest := Fraction(self.qty) - listed) > 0:
+                fills += (Fill(self.filled_by, as_decimal(rest)),)
         return WorkOrder(
             client_order_id=self.client_order_id,
             sent_at=self.sent_at,
@@ -130,7 +142,7 @@ class OwnOrder:
             value_price=self.value_price,
             state=self.state,
             filled=self.told,
-            fills=tuple(self.fills.values()),
+            fills=fills,
             cross=self.cross,
         )
 
@@ -183,8 +195,11 @@ class OwnOrders:
         ]
 
     async def read(self, at: datetime) -> None:
-        """Read what became of the orders without a result; a read that fails is raised and
-        changes nothing that was known."""
+        """Read what became of the orders without a result. One that was answered as filled has
+        its result; else a read that fails is raised and changes nothing that was known."""
+        for one in self.outstanding:
+            if one.filled_by is not None:
+                one.settle(one.qty)
         rows = {
             str(row.get("client_order_id")): row
             for row in await self._service.open_orders(self._account)

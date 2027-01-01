@@ -71,8 +71,11 @@ class OrderDesk:
                 self._told[one.client_order_id] = (one.filled, True)
             elif one.client_order_id not in sent:
                 self._not_sent(one, at, None, "the process ended before the order was sent")
-            elif stored_ack(rows, one.client_order_id):
+            elif ack := stored_ack(rows, one.client_order_id):
                 one.known = True
+                # The process can have died before the row that keeps the answer.
+                if status_of(ack.get("status")) is OrderStatus.FILLED:
+                    one.filled_by = one.filled_by or at
                 one.lose(at)
             elif one.client_order_id in results:
                 one.ended_as = OrderStatus.REJECTED.value
@@ -141,6 +144,8 @@ class OrderDesk:
             one.settle()
         elif status in _FINAL_ACKS:
             one.over = True
+            if status is OrderStatus.FILLED:
+                one.filled_by = at
             one.lose(at)
         elif one.known:
             one.state, one.since = "open", None
