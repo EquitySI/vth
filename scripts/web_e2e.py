@@ -29,8 +29,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import e2e_harness
+
 from vector_trading.services.chat import get_config_path, update_harness_config
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 from vector_trading.services.markets import MARKETS
 
 __all__ = ["main"]
@@ -63,13 +64,10 @@ if "-p" in args:
 def event(payload):
     print(json.dumps(payload), flush=True)
 
-event({"type": "system", "subtype": "init", "session_id": "sess-web-e2e"})
-event({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": "echo: "}}})
-event({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": prompt}}})
-event({"type": "result", "subtype": "success", "is_error": False,
-    "result": "echo: " + prompt, "session_id": "sess-web-e2e"})
+event({"session_id": "sess-web-e2e"})
+event({"text": "echo: "})
+event({"text": prompt})
+event({"result": "echo: " + prompt, "session_id": "sess-web-e2e"})
 '''
 
 #: The source packages of the server: their distribution name, and the source id each serves. Only
@@ -137,7 +135,7 @@ class E2EFailure(RuntimeError):
 
 def _env() -> dict[str, str]:
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = e2e_harness.python_path(ROOT)
     # The run must see only its own home, never the one of the person who starts it.
     for name in ("VT_HOME", "VT_ALPHAS_DIR", "VT_CONNECTORS"):
         env.pop(name, None)
@@ -249,10 +247,11 @@ def _prepare_home(home: Path) -> None:
     fake.write_text(FAKE_HARNESS.replace("@PYTHON@", sys.executable), encoding="utf-8")
     fake.chmod(0o755)
     # Only the fake may run. A harness that is only turned off keeps its real program, which the
-    # server still starts to list its models, so every other harness gets the fake and is turned off.
+    # server still starts to list its models, so the other harness gets the fake and is turned off.
     # Choosing a harness program works only on a person's own terminal (Spec 29), so the script
     # writes the settings through the service, as the tests do.
-    for name in sorted(KNOWN_DRIVERS):
+    e2e_harness.use_harnesses(home / "harnesses")
+    for name in e2e_harness.NAMES:
         if name != "claude":
             update_harness_config(get_config_path(home), name, path=str(fake), enabled=False)
     info = update_harness_config(get_config_path(home), "claude", path=str(fake), enabled=True)

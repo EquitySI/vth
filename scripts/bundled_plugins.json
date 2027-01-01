@@ -68,5 +68,50 @@
     "id": "equitysi/best-bid-ask",
     "version": "1.0.0",
     "commit": "50e627a125821367ec9078e658cae1374cc5322b"
+  },
+  {
+    "id": "equitysi/claude-code",
+    "version": "1.0.0",
+    "commit": "00f431940705bee0971d88c29de8dd2c83bb6a44"
+  },
+  {
+    "id": "equitysi/codex",
+    "version": "1.0.0",
+    "commit": "00f431940705bee0971d88c29de8dd2c83bb6a44"
+  },
+  {
+    "id": "equitysi/antigravity",
+    "version": "1.0.0",
+    "commit": "00f431940705bee0971d88c29de8dd2c83bb6a44"
+  },
+  {
+    "id": "kimnt93/devin",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
+  },
+  {
+    "id": "kimnt93/grok",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
+  },
+  {
+    "id": "kimnt93/oh-my-pi",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
+  },
+  {
+    "id": "kimnt93/opencode",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
+  },
+  {
+    "id": "kimnt93/pi",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
+  },
+  {
+    "id": "kimnt93/qwen-code",
+    "version": "1.0.0",
+    "commit": "a8cb133515efe660abe939e11f2cc3b9d69fbab2"
   }
 ]

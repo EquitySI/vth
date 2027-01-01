@@ -176,9 +176,9 @@ test.describe("Settings", () => {
 });
 
 test.describe("Plugins", () => {
-  // The server has two made-up source packages (`SOURCE_PACKAGES` of scripts/web_e2e.py). These tests are about a PC with
-  // nothing installed, so the real answers of `plugins list` and of the catalog reach the page without the two.
-  const standIns = ["equitysi.binance-market-data", "equitysi.dnse-market-data"];
+  // The server has made-up packages (`SOURCE_PACKAGES` of scripts/web_e2e.py, and scripts/e2e_harness.py). These tests are about a PC with
+  // nothing installed, so the real answers of `plugins list` and of the catalog reach the page without them.
+  const standIns = ["equitysi.binance-market-data", "equitysi.dnse-market-data", "equitysi.claude-code", "equitysi.codex", "kimnt93.devin"];
   test.beforeEach(async ({ page }) => {
     await page.route("**/api/v1/cli", async (route) => {
       const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
