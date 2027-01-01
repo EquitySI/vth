@@ -354,6 +354,7 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
     if (message.role === "user") {
       question = message.id;
       if (message.from_agent) {
+        // From all messages: the failed reply, which `list` leaves out, is what makes the card "failed".
         rows.push(receivedRow(message, message.from_agent, author, bots, receivedState(messages[at + 1])));
       } else {
         const files = filesOf(message, input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files);
