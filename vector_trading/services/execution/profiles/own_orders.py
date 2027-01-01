@@ -146,6 +146,11 @@ class OwnOrder:
             cross=self.cross,
         )
 
+    def answered_filled(self, by: datetime) -> None:
+        """Its send was answered as filled: all of it was filled, at ``by`` at the latest,
+        whatever the list of fills shows."""
+        self.told, self.filled_by = self.qty, by
+
     def settle(self, filled: Decimal | None = None) -> None:
         """Its final state is read, and ``filled`` of it was filled."""
         self.told = max(self.told, filled or Decimal(0))
@@ -195,11 +200,8 @@ class OwnOrders:
         ]
 
     async def read(self, at: datetime) -> None:
-        """Read what became of the orders without a result. One that was answered as filled has
-        its result; else a read that fails is raised and changes nothing that was known."""
-        for one in self.outstanding:
-            if one.filled_by is not None:
-                one.settle(one.qty)
+        """Read what became of the orders without a result; a read that fails is raised and
+        changes nothing that was known."""
         rows = {
             str(row.get("client_order_id")): row
             for row in await self._service.open_orders(self._account)

@@ -447,7 +447,8 @@ def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
         one.value_price = _money(row["value_price"])
         # The order audit keeps the answer too, but it is not synced, and a bad line is skipped.
         if row["order_status"] == OrderStatus.FILLED.value:
-            one.filled_by = one.earlier + timedelta(seconds=1)  # a row's time is cut to the second
+            # A row's time is cut to the second.
+            one.answered_filled(one.earlier + timedelta(seconds=1))
     elif kind == "profile_taken_back":
         one.over = True
     elif kind == "profile_not_sent":

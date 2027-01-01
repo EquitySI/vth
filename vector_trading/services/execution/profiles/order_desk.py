@@ -33,7 +33,7 @@ from vector_trading.services.execution.venue_forms import VenueForms
 
 __all__ = ["OrderDesk", "rejected"]
 
-_FINAL_ACKS: Final = frozenset({OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.EXPIRED})
+_FINAL_ACKS: Final = frozenset({OrderStatus.CANCELED, OrderStatus.EXPIRED})
 Gone = Callable[[], bool]
 
 
@@ -69,14 +69,18 @@ class OrderDesk:
             self.own.orders.append(one)
             if one.state == "settled":
                 self._told[one.client_order_id] = (one.filled, True)
+            elif one.filled_by is not None:
+                one.settle()  # it was answered as filled, and no row has settled it yet
             elif one.client_order_id not in sent:
                 self._not_sent(one, at, None, "the process ended before the order was sent")
             elif ack := stored_ack(rows, one.client_order_id):
                 one.known = True
                 # The process can have died before the row that keeps the answer.
                 if status_of(ack.get("status")) is OrderStatus.FILLED:
-                    one.filled_by = one.filled_by or at
-                one.lose(at)
+                    one.answered_filled(at)
+                    one.settle()
+                else:
+                    one.lose(at)
             elif one.client_order_id in results:
                 one.ended_as = OrderStatus.REJECTED.value
                 one.settle()
@@ -133,7 +137,8 @@ class OrderDesk:
         return one, self._answered(one, result)
 
     def _answered(self, one: OwnOrder, result: Mapping[str, Any]) -> ConnectorError | None:
-        """The answer of the venue. Only a rejection is a result; what was filled is read."""
+        """The answer of the venue. A rejection is a result, and so is an answer that says filled,
+        for the whole quantity. Else what was filled is read."""
         at, status = self._clock(), status_of(result["ack"].get("status"))
         price = result["risk"].get("price")
         if price is not None:
@@ -142,10 +147,11 @@ class OrderDesk:
         if status is OrderStatus.REJECTED:
             one.refused = "; ".join(result["ack"].get("warnings") or ("it gave no reason",))
             one.settle()
+        elif status is OrderStatus.FILLED:
+            one.answered_filled(at)
+            one.settle()
         elif status in _FINAL_ACKS:
             one.over = True
-            if status is OrderStatus.FILLED:
-                one.filled_by = at
             one.lose(at)
         elif one.known:
             one.state, one.since = "open", None
