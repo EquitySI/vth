@@ -10,7 +10,8 @@ the sizes and the age of the data. It is not a market profile (`vth profiles`, `
 the fees, lots and hours of a market.
 
 **These commands send and plan no order.** `vth exec run` follows a profile that you name for one order or pick for the
-account ([13_exec.md](13_exec.md) section 12). A strategy and a live session cannot follow one yet.
+account ([13_exec.md](13_exec.md) section 12). A live session and `vth live run` follow the one of the account or of the
+strategy version on it ([15_live_session.md](15_live_session.md) section 2.1, [12_live.md](12_live.md) section 4a).
 
 ```text
 vth exec profiles list
@@ -87,10 +88,11 @@ local/futures-even  1.0.0    -                     own     cannot be used
 
 ## 4. Remove
 
-`remove <id>@<version>` removes one version, `remove <id>` all of them. Before it does, it names the accounts and
-strategies that use what goes, and asks once: their next order is then refused, never worked in another way. `--yes` shows
-the list and goes on. Without a terminal to ask on and without `--yes` nothing is removed. One that nothing uses goes
-without a question.
+`remove <id>@<version>` removes one version, `remove <id>` all of them. Before it does, it names the accounts that
+picked what goes, and asks once: their next order is then refused, never worked in another way. `--yes` shows
+the list and goes on. Without a terminal to ask on and without `--yes` nothing is removed. One that no account picked goes
+without a question. A strategy version that an assignment gave the profile is not named here; `vth plugins remove`
+names it before it asks.
 
 `vth plugins remove <id>` removes all versions of a plugin in the same way ([14_plugins.md](14_plugins.md) section 3).
 
@@ -112,7 +114,9 @@ picked             2026-07-01T09:00:00Z
 * `none` takes the choice away.
 * Without a profile the command only reads. When the choice cannot be used now, `problem` has the code and the text, and the
   next order is refused with it. All is null when none was picked.
-* While an account follows one, a live session and `vth live run` refuse it with `CONFIG_ERROR`.
+* A live session and `vth live run` of the account follow it too, and so does every strategy version on it that
+  has no profile of its own. With `vth strategies assign ... --execution-profile <id>[@<version>]|none` the version
+  gets one: it counts before that of the account for the orders of that version, never for `vth exec run`.
 
 ## 6. From the catalog
 
@@ -144,6 +148,7 @@ plugins are ([14_plugins.md](14_plugins.md) section 6).
 |---|---|---|
 | `EXEC_PROFILE_INVALID` | the file breaks a rule, a stored version has other content, or a stored file was changed | 1 |
 | `EXEC_PROFILE_MISSING` | the execution profile to pick, or its version, is not on this computer | 1 |
+| `EXEC_PROFILE_BAR` | no bar of the strategy closes while trading time of the profile is left, at `strategies assign`, `live start` and `live run` | 1 |
 | `EXEC_PROFILE_ALGO` | the algorithm of the one to pick is not installed, has another major version or follows no execution profile | 1 |
 | `CONFIG_ERROR` | no such execution profile, a name that two owners have, a path from a caller that may not name one, a change that nobody typed | 1 |
 

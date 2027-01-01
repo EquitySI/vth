@@ -989,6 +989,48 @@ Not covered:
 * A command that has taken no lock and looked for no run before another of its order ended: it counts as given after it, and
   sends the order once more.
 
+### 3.25 The rules of a live session by an execution profile
+
+| ID | Rule |
+|---|---|
+| `EXP-R13` | In a live session a run follows the newest decision. Nothing of it is open while a bar is decided. The same side goes on by the same clock with what is still wanted, any other decision ends the run, and a run that opens or enlarges a position waits for those that make one smaller. |
+| `EXP-R17` | A session never works by a profile that was not in force when it started, and a session without a profile sends what it sends today. One exception: a session and `vth live run` without a profile refuse to start (`LIVE_SESSION_UNSETTLED`) while an order that a profile session left is still resting, or the venue cannot say that it ended, until a person takes it back. Orders of a profile `live run` count as those of a session; those of a `vth exec run` started by hand are not looked at, as today. |
+
+The code is `live_profile.py`, `live_profile_runs.py` and `live_profile_session.py`, and the choice in `profile_choice.py`,
+`live_choice.py` and `strategies/` ([Spec 44](44_EXECUTION_PROFILES.md) section 15,
+[Spec 33](33_LIVE_CONNECTORS.md) section 14.14). The tests are in `tests/logic/test_live_profile_rules.py`, with the cases of
+`tests/python/test_live_profile.py` and `tests/cli/test_live_session.py`.
+
+* **Many bars.** The runs of one account are worked bar by bar on the venue of `profile_world.py`: up to nine bars of one
+  minute, two symbols, quantities that grow, shrink, turn and end, bars that do not come, a venue that fills in part, answers
+  late or not at all, a death of the process and a restart, a halt and a stop. What is due and what may go out is worked out
+  by the test itself from what the venue got. `EXP-R4` to `EXP-R9` are checked again for every order, with the orders of
+  earlier runs counted.
+* **`EXP-R2`** draws the choice of a strategy, of an account and `none`, and roll backs, and looks at which profile a bar
+  takes.
+* **Whole sessions.** A real session on the venue of `venue_double.py`: the choice changes, or `live stop` answers, at a
+  drawn request of the venue, with a run that works. After the end nothing more is sent, and after the answer of `live
+  stop` nothing is cancelled either (`LIV-R18`).
+
+**The model.** `BarSpec` of `proofs/tla/ExecProfile.tla` holds the runs of a session over bars: two symbols, a decision, a
+settle, a fill, a lapse, an end, a crash and a restart, a halt and a stop between any two steps. Eight properties, each of
+which breaks when the protection it is about is switched off. The recorded runs of the real code are nine stories of
+`test_live_profile_rules.py`, with a crash, a halt, a stop, a lost answer to a cancel and a send without an answer.
+
+What the rules mean here:
+
+* "Nothing of it is open while a bar is decided" means no order of a run that still works: each is taken back and its result
+  read first. An order whose result cannot be read keeps the bar from being decided.
+* "Goes on by the same clock" means the start, the slices and the latest end stay; the quantity of the order is what was
+  filled and what is still wanted.
+
+Not covered:
+
+* A person who sends, changes or cancels an order of a run at the venue.
+* A venue that shows an order as final and fills it later. An acknowledgement that says `CANCELED` or `EXPIRED` is believed, as
+  in section 3.24.
+* `vth exec run` orders that a person started on an account with a session.
+
 ## 4. The gate
 
 The gate is the script `logic_gate.py`. It is not part of this repository, so that a change cannot

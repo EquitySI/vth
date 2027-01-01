@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Built: the file, its versions, the plugin kind and `vth exec profiles` (FINAL-7610); the trading time, the hard rules, the step of an algorithm and its check (FINAL-7611); the choice for an order and for an account, and the run of `vth exec run` (FINAL-7612). The choice of a strategy, a live session by an execution profile and the comparison of plan and result come with later packages |
+| **Status** | Ready. Built: the file, its versions, the plugin kind and `vth exec profiles` (FINAL-7610); the trading time, the hard rules, the step of an algorithm and its check (FINAL-7611); the choice for an order and for an account, and the run of `vth exec run` (FINAL-7612); the choice of a strategy and the runs of a live session and of `vth live run` (FINAL-7615, section 15). The comparison of plan and result comes with a later package |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/execution/profiles/` (`document.py`, `read.py`, `model.py`, `words.py`, `store.py`), `vector_trading/services/execution/` (`trading_clock.py`, `rules.py`, `step_check.py`, `algos/pace.py`, `profile_choice.py`, `profile_run.py`, `profile_journal.py`, `profile_report.py`, and in `profiles/` `starting.py`, `start_checks.py`, `order_desk.py`, `own_orders.py`), `vector_trading/extensions/execution_profile_file.py`, `vector_trading/services/plugin_exec_profiles.py`, `vector_trading/cli/commands/exec_profiles.py`, `exec_orders.py` |
-| **Decision** | [D-158, D-159 and D-161](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| **Decision** | [D-158, D-159, D-161 and D-162](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | **Amends** | [Spec 30](30_MOBILE_REMOTE.md) sections 3.9, 4.1 and 4.2 and [Spec 31](31_BOT_MODE.md) sections 5.2 and 5.3: what a paired device and a bot may ask (section 7.1) |
 | **Related** | [35 Execution model](35_EXECUTION_MODEL.md), [37 Plugin packages](37_PLUGIN_PACKAGES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) sections 1.1, 15.6 and 17.3, [43 Logic proof](43_LOGIC_PROOF.md) sections 3.21, 3.22, 3.24 and 5, [docs/cli/13](../docs/cli/13_exec.md), [docs/cli/16](../docs/cli/16_exec_profiles.md), [docs/extending](../docs/extending/execution-profile.md) |
 
@@ -376,9 +376,8 @@ All of them have exit code 1. While a profile is in force, `--algo`, `--window`,
 `EXEC_PARAM` too.
 
 **What follows none.** `vth connectors submit`, the order ticket and the export act are single orders with the price that was
-typed. Their dry run says so, in the passing check `execution_profile`, when the account has one. **A live session and
-`vth live run` cannot follow one yet,** so they refuse such an account with `CONFIG_ERROR` before anything is sent, a dry run
-too, and name `vth exec profiles use <account> none`.
+typed. Their dry run says so, in the passing check `execution_profile`, when the account has one. A live session and
+`vth live run` work the order of each bar by the one in force (section 15).
 
 ## 13. The run
 
@@ -510,4 +509,62 @@ order, count too, so a run can need more than `planned`.
 - [x] A process that dies after each row and each call goes on with what it started with and never sends more than the order.
 - [x] A dry run of 10 slices with 4 orders sent today does not fit a cap of 12 and fits one of 14.
 - [x] A bot and a paired device read the choice of an account and cannot pick.
-- [x] A live session and `vth live run` refuse an account with an execution profile, with 0 requests that write.
+- [x] A live session and `vth live run` work the orders of a bar by the profile in force, and say which one.
+- [x] The example of section 15: ten bars of one minute are one run that ends at 10:14.
+- [x] The choice of a session is the one it started with: a change ends it, and a session without a profile sends what it did.
+
+## 15. A live session and `vth live run`
+
+> Built (FINAL-7615, #1408): `services/live_profile.py`, `live_profile_runs.py` and `live_profile_session.py`. The
+> session is [Spec 33](33_LIVE_CONNECTORS.md) section 14.14, the choice of a strategy [Spec 40](40_STRATEGIES.md)
+> section 10.7, the rules `EXP-R13` and `EXP-R17` [Spec 43](43_LOGIC_PROOF.md) section 3.25.
+
+**Which one counts** is section 12: the choice of the strategy version that the account runs, else that of the
+account. It counts for the bars of the account, and for a session it is the one in force at its start.
+
+**One order, one run.** Each order that a bar decides is one run, with the cap of the run (`--max-order-value`) and the
+limits of the profile. The close of the bar is the price of the decision. The price rule of a venue without MARKET
+orders is not used. For `--max-orders-per-bar` a run counts once; each of its orders counts in the account's
+`max_orders_per_day`. A run is named by the `client_order_id` that the order of the bar has, and each of its orders by
+the id of the bar it goes out in, with `-0000`, `-0001` and so on, so a session finds its orders and fills as before and
+no bar is worked twice.
+
+**A run follows the newest decision** (`EXP-R13`). It works until its end or until the next bar:
+
+| At the next bar | What happens |
+|---|---|
+| before it is decided | every run takes back its open order and reads the result; a passive order so rests for at most one bar |
+| the same side is still wanted | the run goes on. Its start, its slices and its latest end stay; its order is now what it has filled and what is still wanted |
+| the other side is wanted | the run ends, and a new one starts for the other side |
+| no order for the symbol: nothing is wanted, it was refused, or a limit left it out | the run ends |
+| no new bar comes, or the session waits | nothing goes out once the newest decided bar is more than two bars old; the clock of the run goes on |
+
+Example, bars of 1 minute, window 10m, pace 1m, `after` 14m, BUY 10 decided at 10:00. At 10:03 the run has 3 and the
+bar wants 7 more: slice 4 is due, 1 goes out, the end stays 10:14. At 10:04 the bar wants 4 less: the run ends with 4,
+and a sale of 4 starts.
+
+**Smaller first.** A run that makes a position smaller, by its absolute size, starts at once. One that opens or
+enlarges a position starts when those of the first kind that were there when it was first wanted have ended. Its start,
+slices and latest end count from then, and each new bar gives it its quantity again or drops it.
+
+**A new run opens no new room.** The volume share counts every fill of the session on the symbol, and the largest
+slice every order it sent there on the same side in the last pace of trading time, also of runs that are over. A
+changed side, a restart or a run after a run changes nothing in these two limits.
+
+**The hours must fit the bars.** A profile is refused with `EXEC_PROFILE_BAR` when no bar of the strategy closes while
+trading time of the profile is left, at the choice for a strategy and at the start of a session or of `live run`
+([Spec 40](40_STRATEGIES.md) section 10.7). A decision after the close is not kept for the next day: no order leaves
+for a bar that is more than two bars old.
+
+**What a rule refuses** is a `rejected` row with the code, not a failed bar. A rest is reported, and the next bar
+decides from the real position. An error of the venue counts as it does for a bar. Each single step of a run may take at
+most 300 s.
+
+**After a crash** the session takes back what is open and decides its first bar anew. The runs of before are over; their
+orders still count.
+
+**A choice that changes** ends the session as a changed version does: each run takes back its open order with one
+cancel, and nothing more is sent (Spec 33 section 14.14, where the exceptions are).
+
+**On paper** a bar shows the schedule of each order and sends nothing. `vth paper start` has no execution profile: its
+simulator fills at the bar.

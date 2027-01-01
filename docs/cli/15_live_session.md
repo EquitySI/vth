@@ -9,6 +9,10 @@ question in between. It runs on **demo accounts only**: `binance-demo`, `binance
 `LIVE_SESSION_DEMO_ONLY`, at the start and before each order. No option, setting or variable changes
 this.
 
+A session works each order of a bar by the **execution profile** that is chosen for the account or for its
+strategy ([16_exec_profiles.md](16_exec_profiles.md), section 2.1 below). Without one it sends the orders as
+they are.
+
 ```text
 vth live start <connector>:<account> --max-order-value N [--alpha NAME --dataset ID]
                [--max-orders-per-bar N] [--poll S] [--foreground] [--orders-checked]
@@ -70,6 +74,15 @@ needs the paper stage of that version instead. A version that was assigned with 
 only be reproduced (`vth strategies reproduce NAME@V`), and its session sends no order. When the paper database is locked by another program or
 damaged, the start says that the paper stage could not be read. No bars are missing then: try again.
 
+**4. The execution profile, only when you want one.** Choose it for the account, or with the strategy version:
+
+```text
+vth exec profiles use binance-demo:main local/careful
+vth strategies assign binance-demo:main NAME@V --execution-profile local/careful
+```
+
+The second command shows the change and does nothing; `--confirm` with its `preview_id` records it.
+
 ## 2. `vth live start`
 
 ```bash
@@ -106,6 +119,44 @@ follow btc_1h`. The session runs and waits for bars.
 - A bar is decided once. It is skipped when a newer one is there already, when it is older than two
   intervals, or when an order of it was sent before.
 - An order is never sent a second time.
+
+### 2.1 With an execution profile
+
+The profile that counts is that of the strategy's assignment, else that of the account. The session keeps its id,
+version and SHA-256 for as long as it runs, and `live status` shows them in `execution_profile`. A start is refused
+with the code of the profile when it cannot be followed: `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID`,
+`EXEC_PROFILE_ALGO`, or `EXEC_PROFILE_BAR` when no bar of the dataset closes while trading time of the profile
+is left. When the choice becomes another one, the session ends at the next step of a run or the next bar with
+`LIVE_SESSION_ERROR`, as for a changed version: its runs take back their open orders and nothing new is sent.
+Start it again: it then runs the new one.
+
+**One order, one run.** Each order that a bar decides is a **run** of the profile: its slices, its price, its
+times and its sizes come from the file. The close of the bar is the price of the decision. Every order of a run is
+a `LIMIT` order, is held to `--max-order-value` and to the caps of the account, and counts in the account's
+`max_orders_per_day`. For `--max-orders-per-bar` a run counts once. An order of a run is named by the id of the
+order of its bar, with `-0000`, `-0001` and so on.
+
+**At the next bar** every run takes back its open order and reads its result before the bar is decided. So on
+bars of one minute a passive order rests for at most one bar. Then the run follows the new decision:
+
+| The new bar | The run |
+|---|---|
+| wants the same side | goes on: its start, slices and latest end stay. Its order is now what it has filled and what is still wanted |
+| wants the other side | ends, and a new run starts for the other side |
+| wants nothing of the symbol, or a rule refuses it | ends |
+| does not come, or the session waits | nothing of it goes out once the newest decided bar is more than two bars old. Its clock goes on |
+
+* **Smaller first.** A run that makes a position smaller starts at once. One that opens or enlarges a position
+  starts when those of the first kind that were there at the time have ended, and its start and latest end count
+  from then.
+* **No new room.** The volume share counts every fill of the session on the symbol, and the largest slice every
+  order it sent there on the same side in the last pace of trading time, also of runs that are over. A changed side,
+  a restart or a new run changes nothing in these two limits.
+* What a rule refuses is left out, and `bar.reason` names it: `rejected: BTCUSDT EXEC_RULE_SLICE`. A rest that a
+  run leaves is no error; the next bar decides from the position that you have.
+* Each single step of a run may take at most 300 s; how long a run works is not limited by it. An error of a
+  step counts as an error of a bar does (section 7).
+* On paper (`--mode paper`) nothing is sent, and `bar.schedule` shows the slices of each order.
 
 **With `--foreground`** the command is the session: it streams what happens until the session ends, and
 `Ctrl-C` or a closed terminal ends it. Such a session never comes back by itself. Use it to watch a session or
@@ -159,8 +210,15 @@ Nothing more is sent from the moment the stop is on disk, also by a session that
 and recorded. The command waits up to 10 s, prints the status and exits 0. When it still says `stopping`,
 look again with `live status`.
 
-A stop closes no position and cancels no order. To refuse every order of the account, also those of other
-commands, use `vth connectors halt binance-demo:main`. That ends the session too.
+A stop closes no position. A session without an execution profile cancels no order.
+
+**A session with a profile takes back the open orders of its runs** when it ends, for a stop, a signal, a changed
+choice, a long wait or an error: one cancel for each order, and no new order. Each run then ends. No cancel goes
+out after a halt, after a refused demo check, after the sign-in ended, or once `live stop` has answered. When an
+order can still rest after that, `stop.message` names it: look with `vth connectors orders`.
+
+To refuse every order of the account, also those of other commands, use `vth connectors halt binance-demo:main`.
+That ends the session too, and it writes nothing more to the venue, cancels included.
 
 ## 5. The keys of the answer
 
@@ -176,15 +234,21 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `stop` | null, or `{code, message, cause}`; `cause` is the code of the error behind it |
 | `alpha`, `strategy` | what decides; one of the two is null |
 | `dataset`, `profile` | the followed dataset and the market profile |
+| `execution_profile` | null, or `{id, version, sha256, from}`: the execution profile the session works by; `from` is `strategy` or `account` |
+| `runs` | while it works, one item for each run that works or waits to begin: `{symbol, side, qty, filled_qty, latest_end, waits, waited_seconds}`; `[]` otherwise |
 | `max_order_value`, `max_orders_per_bar` | the limits of the start |
 | `evidence` | the paper evidence, in words |
-| `bar` | null, or the last bar `{at, state, reason}`; a failed one also has `message`, why it failed, when vth can say it |
+| `bar` | null, or the last bar `{at, state, reason}`; a failed one also has `message`, why it failed, when vth can say it; with a profile on paper, `schedule`, the slices of each order |
 | `counts` | `{decided, skipped, failed, orders, errors}` of this session |
 | `checked_at` | the last look at the dataset, up to about 30 s old |
 | `wanted` | whether the session is asked to run. `live start` sets it; `live stop` and an end that is not a crash clear it |
 | `wait` | null, or `{reason, since, next_try, message}` while the state is `waiting` |
 | `back` | `{count, last_at}`: how often the session came back after its process was gone, and when it last did |
 | `at` | the time of this answer |
+
+`waits` of a run is null, `smaller_first` (it waits for the orders that make a position smaller), `next_bar`
+(the bar it was decided at is no longer the newest), or the limit of the profile that holds the next order back,
+such as `size.volume_share`, `timing.pauses` or `max_order_value`.
 
 | `bar.state` | Meaning |
 |---|---|
@@ -212,6 +276,8 @@ A session that lost the venue, its sign-in or its process goes on by itself. Mea
   are skipped, and so is a bar that closed without a sign-in.
 - When an order got no answer, the rest of that bar's orders is dropped. The next bar starts from the positions
   that the account really has.
+- With a profile, nothing of a run is sent or cancelled while the session waits: an open order rests at the venue
+  until the session is back, and is taken back before the next bar is decided.
 - A night or a weekend without bars is no wait while the dataset is followed and its source answers.
 - A network that is away is one wait, however often the feed is tried again: one alert after 5 minutes, and one when it
   is back.
@@ -233,6 +299,9 @@ crash. vth adds nothing to the start of your PC: start `vth serve` there yoursel
 bars 2026-12-30T19:10:00Z to 2026-12-30T19:12:00Z skipped 3 bars closed while the process of the session was away
 ```
 
+- With a profile, the first bar after a crash takes back what the runs left open, reads it and decides anew. Those
+  runs are over; their orders still count for the slice and the volume share. An order that is still open after its
+  one cancel leaves the bar out (`an earlier order is still open`): cancel it yourself.
 - `live stop` holds: a session that you stopped, that was halted or that ended for one of the reasons below
   does not come back. Neither does one with `--foreground`.
 - Stopping `vth serve` leaves the sessions running.
@@ -268,6 +337,13 @@ these orders: vth asks no more about them, and names each one. Only a person who
 can use this option. A script, a bot and a chat are refused with `BOT_FORBIDDEN`, and so is every start on
 Windows, where vth cannot tell who types.
 
+**Orders that a run by a profile left.** A session without a profile, and `vth live run` without one, do not start
+while an order of such a run, of a session or of `live run`, may still trade: a MARKET order beside it could buy
+more than you want. The message names the orders. Cancel an open one with `vth connectors cancel`; for one without
+a known result, look at the venue and start with `--orders-checked`. An account with no such order starts as
+always, without one more question to the venue. Orders of a `vth exec run` that you started by hand are not looked
+at.
+
 ```bash
 vth live start binance-demo:main --alpha steady --dataset btc_1h --max-order-value 1000 --orders-checked   # exit 1: BOT_FORBIDDEN
 ```
@@ -294,6 +370,7 @@ The code is in `error.code` when the start was refused and in `stop.code` when a
 DNSE's sandbox takes LIMIT day orders only and has no market data and no list of its instruments. A session on
 `dnse-sandbox` therefore sends **LIMIT orders at the close of the bar** it decided. You set nothing for this, and
 nothing turns it off or on: the connector says which orders the venue takes. `vth live run` does not do it.
+With an execution profile the profile sets the price, and this rule is not used.
 
 - **Price.** A BUY is rounded up to the tick and a SELL down. With a close of 25,040 and a tick of 100 a BUY goes out
   at 25,100 and a SELL at 25,000.

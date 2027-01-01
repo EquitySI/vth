@@ -18,6 +18,8 @@ vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
              [--risk JSON|@file|@file.yaml] [--dry-run|--live] [--json]
 ```
 
+An account with an **execution profile** has each order of the bar worked by it (section 4a).
+
 ## 1. What one run does
 
 1. Reads the account document; it must exist and the session must be authenticated.
@@ -156,6 +158,34 @@ This proves idempotency, not a real venue: the fake's account is fixed, so the s
 the same quantities. A real venue needs the same account state (for example open limit orders) for a
 repeat to be identical; the sandbox run is the follow-up evidence once a venue package and a test
 account exist.
+
+## 4a. With an execution profile
+
+When the account or its strategy has an execution profile at the bar ([16_exec_profiles.md](16_exec_profiles.md)
+section 5), each order of the bar is a run of it: slices, price, times and sizes come from the file, and the close
+of the bar is the price of the decision. The report names it in `execution_profile`.
+
+* **`--dry-run`** (the default), and a slot on paper, show each order with its slices (`orders[].schedule`) and
+  send nothing.
+* **`--live`** decides the bar and works its runs to their end, in the foreground, those that make a position
+  smaller first. It runs on demo accounts only (`LIVE_SESSION_DEMO_ONLY`). The age of the bar is checked once,
+  at the decision; after that the latest end of the profile is the limit. Every order is a `LIMIT` order that is
+  held to `--max-order-value` and the caps of the account.
+* **One lock.** While it works it holds the lock of the session of the account, so a session and a second
+  `live run` answer `LIVE_SESSION_RUNNING`. `vth live status` shows `starting` meanwhile and lists no runs.
+* **To end it**, press `Ctrl-C` or use `vth live stop`: each run takes back its open order with one cancel, no
+  new order goes out, and the command ends with exit code 4 and `CANCELLED`. A halt writes nothing more to the
+  venue, cancels included.
+* **Nothing is decided** while an order of an earlier session or `live run` may still rest or has no known result
+  (`LIVE_SESSION_UNSETTLED`).
+* A start is refused with `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID`, `EXEC_PROFILE_ALGO` or
+  `EXEC_PROFILE_BAR` when the profile cannot be followed.
+* `orders` has one row for each order of a run, named `<id of the bar's order>-0000` and so on, and `accepted`
+  the orders of the decision. An order that a rule of the profile refuses is a `rejected` row with its `code`. A
+  rest that the profile does not accept is `EXEC_UNFILLED` in `errors`, exit 1.
+
+`vth live run --live` **without** a profile does not start while an order that a run by a profile left may still
+trade (`LIVE_SESSION_UNSETTLED`, [15_live_session.md](15_live_session.md) section 7).
 
 ## 5. Refusals and rejections
 

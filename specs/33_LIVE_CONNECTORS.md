@@ -1173,6 +1173,7 @@ output.
 | CCR-33-26 | Section 5.7 (#1330): the state of the fill journal remembers the DNSE day on which a known fill came with other content. It is then `"v": 2` with the field `doubted`, and no read moves `read_through` over that day; the first state of a later day is `"v": 1` without it. A state without the field, the lines, the key of a fill and what an account may claim (`registry.fill_venue`) do not change. An older release reads a `"v": 2` state as empty, claims nothing and leaves it alone. No new request and no contract revision bump. | Spec 33 |
 | CCR-33-27 | D8 and sections 10.1 and 14.9 ([D-156](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1399): the cap of a run holds at the trusted price. `ConnectorService.submit` gets the optional parameter `limits` (`CallerLimits`), which can only tighten; without it nothing changes. A problem of the field `max_order_value` gains `of`, `price` and `value`; with limits a refusal before the journal line has `details.refused_by`, and a dry run `refused_by`. `vt.live.run.v1` gains `orders[].trusted_price`, `orders[].reduced` and, for an order that the run's cap refused, `rejected[].status`. The contract of a connector, the send journal, the trusted price and the age of a touch do not change. | Spec 33 |
 | CCR-33-28 | D8 and sections 5.6 and 10.1 ([D-161](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1407): a run by an execution profile. `CallerLimits` gets `max_quote_age`, which can only shorten the 5 s of D8. `ConnectorService.cancel` gets the optional parameter `abandoned`, read right before the cancel goes out, for a caller that must write nothing after a halt; without it a cancel never asks. `sent_today` and `finds_orders` are new reads of what the service already knows and ask no venue. The dry run of a single order gets the passing check `execution_profile` when the account follows one, and `live run` and a live session refuse such an account with `CONFIG_ERROR`. Without these nothing changes: the caps, the demo check, the halt file, the send journal and the contract of a connector stay. | Spec 33 |
+| CCR-33-29 | Sections 10.1, 14.8, 14.9 and 14.14 ([D-162](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1408): a live session and `live run` work orders by the execution profile in force. The refusal of CCR-33-28 is gone. The state gets `execution_profile` and `runs`, the plan `params["@execution_profile"]`, and there is the lock `.live.cancel.lock`; a file from before reads as without a profile. A session with a profile takes back its open orders when it ends (a narrowing of `LIV-R2`), and a start without a profile is refused while an order that a profile run left may still trade (`LIVE_SESSION_UNSETTLED`). The connector contract, the send journal, the caps, the demo check and the halt file do not change. | Specs 33, 40, 44 |
 
 ## 13. Checklist
 
@@ -1513,7 +1514,7 @@ stop that was asked for and 1 after any other end, and with `--ndjson` it then w
 
 The rules `LIV-R1` to `LIV-R5` (one bar at most once; nothing after a stop; nothing when the check
 refuses; one runner; stop on the unknown) are named in `services/live_session.py`, each with a test in
-`tests/cli/test_live_session.py`.
+`tests/cli/test_live_session.py`. A session with an execution profile narrows the second one (14.14).
 
 ### 14.9 A session that runs around the clock (demo accounts only, CCR-33-12)
 
@@ -1533,7 +1534,8 @@ returns or stops.
 | File | Written by | Holds |
 |---|---|---|
 | `<stem>.live.want.json` | a start, a stop, a final end, the supervisor; under `locks/<stem>.live.want.lock` | the standing request (`services/live_want.py`) |
-| `<stem>.live.json` | the runner | the state of 14.8, with `wait` and `back` |
+| `<stem>.live.json` | the runner | the state of 14.8, with `wait` and `back`, and `execution_profile` and `runs` (14.14) |
+| `locks/<stem>.live.cancel.lock` | a cancel of a run at the end of a session, and `live stop` before it answers | nothing; it is only locked (14.14) |
 | `<stem>.live.jsonl` | the process that holds the runner lock | the session journal (`services/live_journal.py`) |
 | `<stem>.live.comeback.json` | the supervisor | `{rev, crash, process}`: its last start, the crash that start followed, and `[pid, start time]` of the process, or null |
 | `live-supervisor.lock` | nobody; it is only locked | which server supervises this home |
@@ -2055,6 +2057,42 @@ with `run_mode: "paper"`, and its orders are not counted under `orders`.
   comeback, which starts nothing when the account runs something else.
 - **An order that an earlier session left open** is still cancelled once at the next bar (`LIV-R22`), also on
   paper: it is the only write of such a session.
+
+### 14.14 A session by an execution profile (built, CCR-33-29)
+
+> Built (FINAL-7615, #1408): `services/live_profile.py`, `services/live_profile_runs.py` and
+> `services/live_profile_session.py`. Which profile counts and what a run does are in
+> [Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 15, the choice of a strategy in
+> [Spec 40](40_STRATEGIES.md) section 10.7. The rules are `EXP-R13` and `EXP-R17`
+> ([Spec 43](43_LOGIC_PROOF.md) section 3.25).
+
+A session whose account or strategy version has an execution profile works each order of a bar by it, on the demo
+accounts of 14.8. The profile, its version and its SHA-256 are in the plan of the standing request, under
+`params["@execution_profile"]`, and in the state as `execution_profile`. `state.runs` lists the runs that work or
+wait (`vt.live.session.v1`).
+
+- **Writes.** Every order and cancel of a run goes through the connector service, with the checks of 14.8 right
+  before it: the demo check, the stop, the halt file, the sign-in and the profile. A newer bar than the decided
+  one, or a decided bar more than two intervals old, holds the runs: nothing goes out, and their clock goes on. A
+  changed profile, version, mode or symbols ends the session with `LIVE_SESSION_ERROR`.
+- **The orders are `LIMIT` orders** that the profile prices, so the price rule of `LIV-R21` is not used. Before a
+  bar is decided every run takes back its open order and reads its result; then what is left of an earlier process
+  is cancelled as in `LIV-R22`. Each order is cancelled at most once, noted in `cancels` before it leaves.
+- **The end takes back.** When a session with a profile ends while an order of a run is open (a stop, a signal, a
+  changed choice, a time or an error), it takes that order back with one cancel and sends no new order. This
+  narrows `LIV-R2`, which stops every write after a stop, cancels included; only sessions with a profile change.
+  No cancel goes out after a Halt, a refusal of the demo check, an ended sign-in, or once `live stop` has answered
+  (`LIV-R18`): the lock `.live.cancel.lock` puts a cancel that is on its way before that answer. `stop.message`
+  names the orders that may still rest.
+- **No start beside an order that a profile left.** A session without a profile, and `live run` without one, answer
+  `LIVE_SESSION_UNSETTLED` while an order that a run by a profile of the account, of a session or of `live run`,
+  may still trade: it is listed as open, or not found to be over. A venue that cannot say counts as open; a session
+  that comes back waits for it. An account that never had such a run is asked nothing more. Orders of a
+  `vth exec run` that a person started are not looked at, as before. Nothing cancels such an order by itself: a
+  person does, or settles one without a result with `--orders-checked`.
+- **`vth live run`** by a profile decides one bar and works its runs to their end, smaller first, holding the
+  runner lock, so a session or a second `live run` answers `LIVE_SESSION_RUNNING`. It does not start while an
+  order of an earlier session or `live run` may still rest or has no known result.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 

@@ -421,6 +421,7 @@ CREATE TABLE account_assignments (        -- inserts only: the history of each a
     FOREIGN KEY (strategy, version) REFERENCES strategy_versions(strategy, version)
 );
 CREATE INDEX account_assignments_account ON account_assignments(account, seq);
+-- later migrations add run_mode and symbols_json (8, 10.6) and execution_profile_json (10, 10.7)
 
 CREATE TABLE strategy_decisions (         -- each decision of a version on an account
     account      TEXT NOT NULL,
@@ -470,7 +471,7 @@ next decision bar. Otherwise it is refused, and the person previews again.
 - **Change**: assign another version, of the same strategy or of another one.
 - **Roll back**: `--rollback` in place of `NAME@V` assigns the version that was active before the
   current one.
-- **Choose**: `--mode paper|live` and `--symbol S` with an assign (10.6).
+- **Choose**: `--mode paper|live` and `--symbol S` with an assign (10.6), `--execution-profile` (10.7).
 - **Unassign**: `vth strategies unassign ACCOUNT` (a preview, then `--confirm`). The account runs no
   version, and its positions stay as they are; the preview says so.
 - **When**: the change takes effect at the first decision bar that closes after the confirm. At that
@@ -627,6 +628,44 @@ bot reads them as the table says, and the live export, which is not the phone, l
 `runs` topic ([Spec 38](38_LIVE_EXPORT.md) section 3.1). What a harness runs outside these commands
 is not filtered ([Spec 31](31_BOT_MODE.md) section 4.2).
 
+### 10.7 The execution profile of an assignment
+
+> Built (FINAL-7615, #1408): `vector_trading/services/strategies/choice.py`, `assign.py` and `db.py`. The rules
+> `EXP-R2` and `EXP-R17` are in [Spec 43](43_LOGIC_PROOF.md).
+
+**The choice.** `strategies assign ACCOUNT NAME@V --execution-profile <id>[@<version>]|none` chooses how the orders
+of the version are worked ([Spec 44](44_EXECUTION_PROFILES.md)). It is part of the assignment like the mode and the
+symbols: shown in the preview and the history, given back by a roll back, and part of the `preview_id` only when it
+is set, so an assignment without one keeps its id. A `--rollback` or `unassign` refuses the option.
+
+**What is stored.** `account_assignments.execution_profile_json` (migration 10): the id, the version and the
+SHA-256 that the profile had at the choice, or `{"id": "none"}`; null without a choice. A later change of the
+profile changes nothing: a run takes the stored version and hash, or it is refused (Spec 44 section 12).
+
+**Which one counts** (EXP-R2): that of the assignment in force, else that of the account. An account runs one
+version and the targets of its members are netted into one order for each symbol, so a profile never belongs to a
+member.
+
+**Before the confirm.** The preview has `execution_profile`, null when no profile would count after the change and
+for `unassign`:
+
+| Field | What it holds |
+|---|---|
+| `id`, `version`, `hash`, `from` | the profile, and `strategy` or `account`; `hash` is null when it is not on this computer |
+| `problem` | null, or `{code, message, command}`: `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID`, `EXEC_PROFILE_ALGO` or `EXEC_PROFILE_BAR`; `command` helps when one does |
+| `bar` | with `EXEC_PROFILE_BAR`: `{interval, closes, trading_ends, timezone}`; else null, and null too when the market and the hours have no day in common |
+
+`EXEC_PROFILE_BAR`: no bar of the version's dataset closes while trading time of the profile is left, by the
+calendar of the market profile that the version pins. `closes` is the end of the first bar of a trading day (when
+that is too late, every other one is), `trading_ends` the last close of the day less `before_close`, both in the
+time zone of the hours of the execution profile. Example: the daily bar of a stock in Vietnam closes at 14:45 and
+`thin-market` ends at 14:20.
+
+With a problem `ok` is false and the exit code stays 0, so that a page can show both times. It is no gate: the
+gates of 10.3 and their names do not change, and `ok` says that every gate passed and that there is no problem. The
+confirm looks again and refuses with the code of the problem and the same fields in `details`, and records nothing.
+`--rollback` is checked like an assign; `unassign` is never refused for a profile.
+
 ## 11. Commands and schemas
 
 ### 11.1 Commands
@@ -641,9 +680,9 @@ is not filtered ([Spec 31](31_BOT_MODE.md) section 4.2).
 | `strategies show NAME [--version V]` | `vt.strategies.show.v1` | one version (the newest by default), its stages, accounts and paper sessions, and the list of versions |
 | `strategies diff NAME@A NAME@B` | `vt.strategies.diff.v1` | what differs between two versions |
 | `strategies reproduce NAME@V` | `vt.strategies.fit.v1` | a job (8.3), with `reproduced` set |
-| `strategies assign ACCOUNT NAME@V [--mode paper\|live] [--symbol S ...]` or `--rollback`, `[--confirm ID]` | `vt.strategies.assign.v1` | 10.2, 10.6 |
+| `strategies assign ACCOUNT NAME@V [--mode paper\|live] [--symbol S ...] [--execution-profile P]` or `--rollback`, `[--confirm ID]` | `vt.strategies.assign.v1` | 10.2, 10.6, 10.7 |
 | `strategies unassign ACCOUNT [--confirm ID]` | `vt.strategies.assign.v1` | 10.2 |
-| `strategies history ACCOUNT [--limit N]` | `vt.strategies.history.v1` | the account's changes, newest first (50 by default), each with its `run_mode` and `symbols` |
+| `strategies history ACCOUNT [--limit N]` | `vt.strategies.history.v1` | the account's changes, newest first (50 by default), each with its `run_mode`, `symbols` and `execution_profile` |
 | `alphas versions NAME`; `alphas source NAME --hash H` | `vt.alphas.versions.v1`; `vt.alphas.source.v1` as today | 8.2 |
 | `backtest --strategy NAME@V` | `vt.backtest.v1` | a backtest of the version on its dataset, over any `--from` and `--to` |
 | `paper start --strategy NAME@V` | as today | 10.1 |
@@ -955,6 +994,7 @@ interface AssignmentRow {              // an item of vt.strategies.history.v1: a
   strategy: string | null; version: number | null;   // null for an unassign
   effective_from: string; preview_id: string;
   gates: { gate: string; ok: boolean; detail: string }[];   // as at the confirm
+  execution_profile: ChosenProfile | null;   // 10.7; null without a choice
   by: string; at: string;
 }
 ```
@@ -1017,12 +1057,20 @@ interface AssignPreview {              // vt.strategies.assign.v1
   trades: { symbol: string; side: "BUY" | "SELL"; qty: string; value: string; est_cost: string }[];
   est_cost: string; currency: string;  // the sum of est_cost
   confirmed: { by: string; at: string } | null;   // set by --confirm
-  ok: boolean;                         // every gate passed
+  execution_profile: CountingProfile | null;   // 10.7: the profile that would count after the change
+  ok: boolean;                         // every gate passed and the profile has no problem
 }
 interface AssignedVersion {
   strategy: string; version: number;
   run_mode: "paper" | "live" | null;   // null: not chosen, it runs live (10.6)
   symbols: string[] | null;            // null: every symbol of the version
+  execution_profile?: ChosenProfile;   // only when the assignment chose one (10.7)
+}
+interface ChosenProfile { id: string; version?: string; sha256?: string | null }   // id "none": no version, no hash
+interface CountingProfile {
+  id: string; version: string | null; hash: string | null; from: "strategy" | "account";
+  problem: { code: string; message: string; command: string | null } | null;
+  bar: { interval: string; closes: string; trading_ends: string; timezone: string } | null;
 }
 ```
 

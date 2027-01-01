@@ -12,7 +12,8 @@ The rules, each with a property test in ``tests/cli/test_live_session.py``:
 - LIV-R1: one bar is decided at most once, across crashes and restarts. The bar is claimed on
   disk before it is decided, bars that exist at the start are history, and a bar that has a line
   in the send journal is skipped.
-- LIV-R2: nothing is sent after a stop was asked for, the session ended or its time ran out.
+- LIV-R2: nothing is sent after a stop was asked for, the session ended or its time ran out, but
+  one cancel of each open order of a run by an execution profile (Spec 33 section 14.14).
 - LIV-R3: nothing is sent when the demo check refuses, or when it cannot be made.
 - LIV-R4: one runner per account; the operating system frees the lock of a process that dies.
 - LIV-R5: an error the runner cannot classify ends the session. No order is sent again.

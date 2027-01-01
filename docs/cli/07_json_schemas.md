@@ -699,10 +699,12 @@ The live session of one demo account, from `vth live start`, `live status` and `
 Without a session every key but `account`, `state`, `needs_restart`, `wanted`, `back`, `counts` and `at`
 is `null`.
 
-`{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, at: dt}`.
+`{account: str, state: enum(none,starting,running,waiting,stopping,stopped), needs_restart: bool, session: str?, started_at: dt?, started_by: str?, stopped_at: dt?, stop: Stop?, alpha: str?, strategy: str?, dataset: str?, profile: str?, max_order_value: num?, max_orders_per_bar: int?, evidence: str?, bar: Bar?, counts: {decided: int, skipped: int, failed: int, orders: int, errors: int}, checked_at: dt?, wanted: bool, wait: Wait?, back: {count: int, last_at: dt?}, execution_profile: Profile?, runs: list[Run], at: dt}`.
 
 - `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
-- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`; optional `message: str`, why a bar failed, when vth can say it.
+- `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`; optional `message: str`, why a bar failed, when vth can say it; optional `schedule: list[{symbol: str, side: enum(BUY,SELL), schedule: list[{due_at: dt, qty: str}]}]`, on paper with an execution profile.
+- `Profile = {id: str, version: str, sha256: str, from: enum(strategy,account)}`: the execution profile the session works by; `null` without one.
+- `Run = {symbol: str, side: enum(BUY,SELL), qty: str, filled_qty: str, latest_end: dt?, waits: str?, waited_seconds: int}`: a run that works or waits to begin; `runs` is empty when no session works. `latest_end` is `null` before the run begins.
 - `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
 - The NDJSON events `session`, `bar` and `stopped` come only from `live start --foreground`. They hold `account`, `session`, `bar`, `counts` and `stop`.
 
@@ -726,12 +728,20 @@ The whole documents are in Spec 40 §11.5 and §10.6 and in [12_live.md](12_live
 added; a document of an older vth has none of them.
 
 - `vt.strategies.assign.v1`: `from` and `to` are `{strategy: str, version: int, run_mode: enum(paper,live)?, symbols: list[str]?}`
-  or `null`. `run_mode: null` was not chosen and runs live; `symbols: null` runs on every symbol of the version.
-- `vt.strategies.history.v1`: each item has the same `run_mode` and `symbols`.
+  or `null`. `run_mode: null` was not chosen and runs live; `symbols: null` runs on every symbol of the version. An
+  assignment with an execution profile of its own also has `execution_profile: {id: str, version: str?, sha256: str?}`;
+  the id `none` has no version and no hash. The document has `execution_profile: Counts?`
+  ([Spec 40](../../specs/40_STRATEGIES.md) §10.7), the profile that would count after the change, and `ok` is `false`
+  while it has a problem. `Counts = {id: str, version: str?, hash: str?, from: enum(strategy,account),
+  problem: {code: str, message: str, command: str?}?, bar: {interval: str, closes: str, trading_ends: str,
+  timezone: str}?}`.
+- `vt.strategies.history.v1`: each item has the same `run_mode`, `symbols` and `execution_profile` (`null` without
+  one).
 - `vt.live.slot.v1`: `slot.run_mode: enum(paper,live)`, `slot.picked: list[str]?`, `pending.run_mode` and
   `pending.picked` (both `null` when the change takes the version away), `choices[].targets = {mode: enum(pick,fixed),
   symbols: list[str], futures: bool}` and `modes: list[{mode: enum(paper,live), available: bool, reason: str?}]`.
-- `vt.live.run.v1`: `run_mode: enum(paper,live)?`.
+- `vt.live.run.v1`: `run_mode: enum(paper,live)?`. A run of an account with an execution profile also has
+  `execution_profile: Profile` (§4.54), and its `orders` are the orders of the runs ([12_live.md](12_live.md) §4a).
 
 `vt.live.run.v1` also gained the fields of the run's own cap ([12_live.md](12_live.md) §3):
 `orders[].trusted_price: str?`, `orders[].reduced: {code: "ORDER_REDUCED", asked_qty: str, trusted_price: str}?`,
