@@ -846,6 +846,10 @@ The Father may run `vth chat send --bot X --new -- new "<task>"` (5.3 step 4). T
 starts with `VT_BOT_ID=X`, so X cannot send to anyone (the bot scope refuses `chat send`): the depth
 is one. The Father's own turn waits for the nested turn like any other command.
 
+The question stored in the new chat of X keeps the sender and the chat it was sent from, and the sender's chat shows a
+hand-over with its message and the chat it opened ([Spec 29](29_CHAT_HARNESSES.md) sections 5.1 and 5.6; the cards:
+[Spec 16](16_WEB_UI.md) section 18.24). This records who sent what; it changes nothing an agent may do.
+
 ### 6.5 Session privacy for bots
 
 > Amended by Spec 32: a head may read the sessions of its members ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.7).

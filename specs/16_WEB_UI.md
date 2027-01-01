@@ -2817,7 +2817,8 @@ interface ChatView {
               work?: { state: "working" | "waiting" | "failed" | "done"; activity: string | null; since: string;
                        needs: { kind: "confirm"; command: string; at: string } | null } | null }[];  // Spec 29 section 5.4
   active: { session: { id: string; title: string; harness: string; model: string };
-            messages: { id: string; role: "user" | "assistant"; content: string; created_at: string }[] } | null;
+            messages: { id: string; role: "user" | "assistant"; content: string; created_at: string;
+                        from_agent?: { bot_id: string | null; session_id: string | null } | null }[] } | null;  // Spec 29 section 5.1
   turn: { state: "idle" | "sending" | "streaming" | "done" | "failed" | "cancelled";
           text: string; error: string | null } ;
   harness_ready: boolean;
@@ -2881,6 +2882,18 @@ account" leads to 18.19; below 1024 px there is no account page, so the button i
 state, the reason or the start of the wait is another one, also after a reload. The line is not a message: it is not
 stored and never sent. It is read as the card of 18.19 is, from `["connectors", "accounts"]` and `["live", "status",
 KEY]`; an account that does not answer keeps its last line, and a seat that may not ask has none.
+
+**The header** (the web from 1024 px up) has **New session** beside the tabs and a menu: Rename or Renew Home, Copy
+address, Delete and "New chat with another agent...". New chat is a button of its own only on the page without any chat.
+
+**A message between agents** (the web's Chat page and the dock) is a card with both agents, never the person's bubble.
+In the chat that sent it, the card says the message and "Open <agent>'s chat" opens the chat the hand-over started
+(`session_id` of the item, [Spec 29](29_CHAT_HARNESSES.md) section 5.6: `/chat?session=<id>`, without it
+`/chat?bot=<id>`); the card of the reply opens the same chat. In the chat that received it, a question with
+`from_agent` is the incoming card: the sender's name and picture, the message, its files under it, and "Open <agent>'s
+chat" to the chat it was sent from (`/chat?bot=<id>` once that chat is deleted). It says Read until an answer follows,
+then Replied or Failed. A failed reply to it offers no Retry, which would send the words of the agent as the person's.
+A sender that is deleted or not known is "Another agent", with no way to a chat.
 
 **The web below 1024 px** shows the conversation alone, with a composer for text. Its header names the agent and the
 open session; pressing the session opens one sheet with every chat by agent and a search, and New session: Renew Home,
