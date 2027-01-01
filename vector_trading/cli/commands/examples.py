@@ -14,7 +14,7 @@ runner.ERROR_CODES["ExamplesBusy"] = ("EXAMPLES_BUSY", runner.EXIT_USER)
 
 _Yes = Annotated[
     bool,
-    typer.Option("--yes", help="Install the plugins the example accounts need without a question."),
+    typer.Option("--yes", help="Install the plugins the example needs without a question."),
 ]
 _Force = Annotated[
     bool,
@@ -211,12 +211,12 @@ def add(app: typer.Typer) -> None:
     @cmd(examples_app, "setup", "vt.examples.setup.v1", group="examples", stream=True)
     def setup(env: Env, yes: _Yes = False) -> Result:
         """Set up the example fund: alphas, runs, a book, 12 agents, schedules, demo accounts. On
-        your own terminal it first offers the plugins its accounts need."""
+        your own terminal it first offers the plugins its accounts need and the chat harnesses."""
         from vector_trading.cli.commands import plugins_set
         from vector_trading.services import examples_fund
 
         _settings(env)
-        plugins_set.for_accounts(env, yes)
+        plugins_set.for_examples(env, yes)
 
         return _run_fund(env, "setup", examples_fund.setup)
 

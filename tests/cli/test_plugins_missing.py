@@ -344,6 +344,65 @@ def test_an_example_setup_nobody_typed_installs_nothing_and_goes_on(
     assert shelf.pip.calls == [] and shelf.raw.requests == 0
 
 
+def _harness(name: str) -> dict[str, Any]:
+    return {
+        "plugin": f"equitysi/{name}", "kind": "harness", "provides": [f"made-{name}"],
+        "group": "chat", "line": f"The plugin {name}.", "programs": [f"made-{name}-program"],
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("found", "installed", "offered"),
+    [
+        (["made-two-program"], [], ["one", "two"]),
+        (["made-two-program", "made-three-program"], ["made-two"], ["one", "three"]),
+        ([], [], ["one", "two", "three"]),
+        (["made-two-program"], ["made-two"], ["one"]),
+    ],
+)
+def test_an_example_setup_offers_the_chat_harnesses_in_the_same_question(
+    found: list[str],
+    installed: list[str],
+    offered: list[str],
+    example: list[bool],
+    vth: Vth,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Those whose program is on this computer, without the ones that are installed."""
+    from vector_trading.services.chat import harness_find, harness_registry
+
+    rows = [_row("one", "crypto", "connector"), _harness("two"), _harness("three")]
+    (tmp_path / "starter.json").write_text(json.dumps({**LIST, "items": rows}))
+    plugin_starter.rows.cache_clear()
+    monkeypatch.setattr(harness_find, "program_named", lambda names: bool(set(names) & set(found)))
+    monkeypatch.setattr(harness_registry, "installed_names", lambda: tuple(installed))
+    code, _, shown = vth("examples", "setup", input="n\n")
+    assert code == 0 and example == [False]
+    assert shown.count("Install ") == 1, "one question for all"
+    for name in ("one", "two", "three"):
+        assert (f"equitysi/{name}" in shown) is (name in offered), shown
+    chat = len(offered) > 1
+    assert ("The accounts and the chat of the example need" in shown) is chat
+    assert ("goes on without these accounts and a chat." in shown) is chat
+
+
+@pytest.mark.parametrize("updated", [True, False])
+def test_an_update_ends_with_the_line_that_says_who_names_what_is_missing(
+    updated: bool, vth: Vth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It installs no plugin itself. The line is there only when something was installed."""
+    from vector_trading.services import updater
+
+    done = {"updated": updated, "restart_required": updated, "message": "Installed vth 9.9.9."}
+    monkeypatch.setattr(updater, "install_update", lambda *_a, **_k: dict(done))
+    line = "After the restart, vth doctor names the plugins that this home misses."
+    _, shown, _ = vth("update", "install", text=True)
+    assert (shown.splitlines()[-1] == line) is updated
+    _, document, _ = vth("update", "install")
+    assert (document["data"]["message"].splitlines()[-1] == line) is updated
+
+
 # --------------------------------------------------------------------------- the message
 
 
