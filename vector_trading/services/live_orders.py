@@ -78,6 +78,7 @@ __all__ = [
     "bad_rows",
     "cancel_lock",
     "clear",
+    "clear_resting",
     "close_price",
     "hand_over",
     "instruments_of",
@@ -281,6 +282,12 @@ def clear(runner: _Runner) -> bool:
     if not left or not all(_cancel(runner, order_id) for order_id in left):
         return False
     return _look(runner, sent) == Resting([], False)
+
+
+def clear_resting(runner: _Runner) -> bool:
+    """:func:`clear` for a session without an execution profile. Only its price at the close rests
+    an order under a new bar, so one that sends at the market asks the venue nothing here."""
+    return runner.style != "limit_at_close" or clear(runner)
 
 
 def _sent(runner: _Runner) -> dict[str, datetime]:

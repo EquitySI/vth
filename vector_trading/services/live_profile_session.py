@@ -134,7 +134,7 @@ class NoRuns:
 
     def before_bar(self) -> bool:
         self._look_for_left(wait=True)
-        return self.runner.style != "limit_at_close" or live_orders.clear(self.runner)
+        return live_orders.clear_resting(self.runner)
 
     def decision(self) -> None:
         return None
