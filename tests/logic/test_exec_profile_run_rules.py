@@ -573,8 +573,9 @@ def test_exp_r16_the_example_keeps_a_pace_of_1m_and_refuses_another_profile() ->
 
 #: What a command of a schedule changes of the same order.
 CHANGES: tuple[dict[str, Any], ...] = (
-    {}, {}, {}, {"profile": "try"}, {"profile": "local/try@1.0.0"}, {"parent_id": "p1"}, {"qty": 12},
-    {"side": Side.SELL}, {"symbol": "BBB"}, {"limit": "101"}, {"profile": "local/other"},
+    {}, {}, {}, {"profile": "try"}, {"profile": "local/try@1.0.0"}, {"parent_id": "p1"},
+    {"parent_id": "p1"}, {"parent_id": "p2"}, {"qty": 12}, {"side": Side.SELL}, {"symbol": "BBB"},
+    {"limit": "101"}, {"profile": "local/other"},
 )  # fmt: skip
 ENDS = ("profile_done", "profile_expired", "profile_stopped")
 LOCKED = "another vth process"
@@ -593,7 +594,7 @@ def overlapping(*commands: Command) -> Iterator[Together]:
 
 
 def keeps_one_order(schedule: Together, said: str, *, calm: bool) -> None:
-    """``EXP-R18`` to ``EXP-R20`` on a schedule that is over. ``calm``: nobody was killed or stopped."""
+    """``EXP-R18`` to ``EXP-R21`` on a schedule that is over. ``calm``: nobody was killed or stopped."""
     commands = schedule.commands
     failed = [one for one in commands if one.said == "failed"]
     assert not failed, f"{said}: {failed[0]} failed: {failed[0].error!r}"
@@ -603,6 +604,21 @@ def keeps_one_order(schedule: Together, said: str, *, calm: bool) -> None:
         if one.order == other.order and one.began <= other.ended and other.began <= one.ended:
             sent = [[send.id for send in each.sends] for each in (one, other)]
             assert not all(sent), f"EXP-R18: {said}: {one} sent {sent[0]} and {other} {sent[1]}"
+
+    named = [one for one in commands if one.parent_id is not None and one.began is not None]
+    for one, other in itertools.product(named, unnamed):
+        until = one.ended if one.rowed is None else one.rowed
+        if one.order == other.order and one.began < other.began <= until:
+            sent = [send.id for send in other.sends]
+            assert not sent, f"EXP-R21: {said}: {other} sent {sent} while {one} started"
+    for one in named:
+        if one.said == "refused" and LOCKED in str(one.error):
+            there = [
+                other for other in commands
+                if other is not one and other.began is not None and other.began <= one.ended <= other.ended
+                and (other.parent_id == one.parent_id or (other.parent_id is None and other.order == one.order))
+            ]  # fmt: skip
+            assert there, f"EXP-R21: {said}: {one} was refused because of another id: {one.error}"
 
     over: set[str] = set()
     for row, writer in zip(schedule.world.journal(), schedule.writers, strict=True):
@@ -644,7 +660,7 @@ def draw_together(rng: Draws) -> dict[str, Any]:
 
 
 @whole_runs(drawn(draw_together, size=96))
-def test_exp_r18_to_r20_commands_that_overlap(case: dict[str, Any]) -> None:
+def test_exp_r18_to_r21_commands_that_overlap(case: dict[str, Any]) -> None:
     with overlapping(*(Command(**changes) for changes in case["commands"])) as schedule:
         for what, who, burst, later in case["moves"]:
             schedule.world.now += later * SECOND
@@ -712,24 +728,30 @@ def test_exp_r19_a_command_does_not_go_on_with_a_run_that_ended(named: str | Non
         keeps_one_order(schedule, "a run that ended", calm=False)
 
 
-def test_exp_r20_the_lock_of_a_command_holds_back_only_its_own_order() -> None:
-    """The example of the rule: 10 and 12 of one symbol run side by side on one account, and a command
-    that was killed with everything locked holds back nobody."""
-    with overlapping(Command(), Command(qty=12)) as schedule:
+@pytest.mark.parametrize("named", [None, "p1"])
+def test_exp_r20_the_lock_of_a_command_holds_back_only_its_own_order(named: str | None) -> None:
+    """The example of the rule: 10 and 12 of one symbol run side by side on one account, also when
+    the first has an id and is still starting, and a command that was killed with everything locked
+    holds back nobody, also when it had written no row yet."""
+    with overlapping(Command(parent_id=named), Command(qty=12)) as schedule:
         first, second = schedule.commands
         schedule.until(first, "instrument")
         schedule.finish(second)
         schedule.finish(first)
         assert (first.said, second.said) == ("done", "done"), (first.error, second.error)
         keeps_one_order(schedule, "two orders", calm=True)
-    with overlapping(Command(), Command()) as schedule:
-        first, second = schedule.commands
-        schedule.until(first, "submit")
-        schedule.kill(first)
-        schedule.finish(second)
-        assert second.said == "done", f"EXP-R20: a dead command holds the next back: {second.error}"
-        assert second.result is not None and second.result.state == "DONE"
-        keeps_one_order(schedule, "after a death", calm=False)
+    for where in ("instrument", "submit"):
+        with overlapping(Command(parent_id=named), Command()) as schedule:
+            first, second = schedule.commands
+            schedule.until(first, where)
+            schedule.kill(first)
+            schedule.world.now += SECOND
+            schedule.finish(second)
+            assert second.said == "done", (
+                f"EXP-R20: a dead command holds the next back: {second.error}"
+            )
+            assert second.result is not None and second.result.state == "DONE"
+            keeps_one_order(schedule, "after a death", calm=False)
 
 
 def test_exp_r21_a_command_without_an_id_sends_nothing_while_one_with_an_id_starts() -> None:
@@ -744,6 +766,25 @@ def test_exp_r21_a_command_without_an_id_sends_nothing_while_one_with_an_id_star
         assert filled == 10, f"EXP-R21: {filled} filled for one order of 10"
         assert (named.said, plain.said, plain.sends) == ("done", "refused", [])
         keeps_one_order(schedule, "one with an id starts", calm=True)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [({}, {"parent_id": "p1"}), ({"parent_id": "p1"}, {"parent_id": "p2"})]
+)
+def test_exp_r21_a_command_with_an_id_is_not_turned_away_by_one_that_starts(
+    first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    """The other side of the rule: one with an id of its own is given while the same order starts,
+    without an id or with another one. It is not turned away: both send."""
+    with overlapping(Command(**first), Command(**second)) as schedule:
+        one, other = schedule.commands
+        schedule.until(one, "instrument")
+        schedule.world.now += SECOND
+        schedule.finish(other, one)
+        assert (one.said, other.said) == ("done", "done"), (one.error, other.error)
+        filled = sum(order.filled for order in schedule.world.orders.values())
+        assert filled == 20, f"EXP-R21: {filled} filled for two orders of 10 side by side"
+        keeps_one_order(schedule, "beside", calm=True)
 
 
 # ---------------------------------------------------------------------- the runs of the TLA+ model

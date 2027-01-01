@@ -10,7 +10,7 @@ The venue keeps the truth: what reached it, what it filled and when, and what is
 An order without an answer can show up later than it was sent. ``World.sends``, ``cancels`` and
 ``orders`` are what the rules are checked against, never what the run believes.
 
-Several commands can overlap in one world (``together``, for ``EXP-R18`` to ``EXP-R20``): each runs in a
+Several commands can overlap in one world (``together``, for ``EXP-R18`` to ``EXP-R21``): each runs in a
 thread of its own and waits for its turn, so a test decides in which order things happen.
 
 ``PYTHONPATH=tests:. python3 -m logic.profile_world <dir>`` records the runs of ``STORIES`` for the TLA+
@@ -62,6 +62,7 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.execution import profile_journal
 from vector_trading.services.execution.errors import ExecutionError, ExecutionParentConflict
 from vector_trading.services.execution.journal import ExecJournal
 from vector_trading.services.execution.profile_choice import Pick, wanted
@@ -759,6 +760,8 @@ class Command:
         #: that it has seen nothing of the others, so it is like a command given later.
         self.began: int | None = None
         self.ended: int | None = None
+        #: The step in which it wrote its first row.
+        self.rowed: int | None = None
         #: ``done``, ``refused``, ``died`` or ``failed``.
         self.said: str | None = None
         #: The run it worked, when it is ``done``.
@@ -828,8 +831,9 @@ class Command:
 
 class Together:
     """Commands that overlap in one world. Each waits before every call of a port, every wait for a
-    time, every look for its run and every lock, and only one of them moves at a time. ``log`` is
-    what the model of the start (``StartSpec`` of ``ExecProfile.tla``) sees of it."""
+    time, every look for its run and every lock it takes, and only one of them moves at a time. A
+    look at the lock of a start is no wait. ``log`` is what the model of the start (``StartSpec`` of
+    ``ExecProfile.tla``) sees of it."""
 
     def __init__(self, world: World, commands: Sequence[Command]) -> None:
         self.world, self.commands = world, tuple(commands)
@@ -865,6 +869,8 @@ class Together:
     def _wrote(self, command: Command, one: Mapping[str, Any]) -> None:
         if one["event"] == "row":
             self.writers.append(command)
+            if command.rowed is None:
+                command.rowed = self.steps
             if one["row"] in ("done", "expired", "stopped"):
                 command.note("end")
             elif one["row"] == "plan":
@@ -886,10 +892,9 @@ class Together:
                 there = "ended" if over else "open"
             command.note("second", there=there, got=True)
         elif command.parent_id is not None:
-            command.note("start", named=True, got=True)
             command.note("look", run=0)
         elif found is not None:
-            command.note("look", run=self.runs[found.parent_id])
+            command.note("look", run=self.runs.get(found.parent_id, found.parent_id))
 
     def derived(self, command: Command, name: str, decided: datetime) -> None:
         """A command that found no run has derived an id."""
@@ -901,12 +906,22 @@ class Together:
         command.note("look", run=len(self.seconds))
 
     def locked(self, command: Command, file: str, got: bool) -> None:
-        """A command has tried a lock, of its order or of its run."""
+        """A command has tried a lock: of its order, of its start or of its run. One that has an id
+        starts with the lock of its start; one without starts once it has seen that no such lock of
+        the order is held (``checked``), or when the order is locked."""
         if ".exec-order." in file:
-            command.note("start", named=False, got=got)
+            if not got:
+                command.note("start", named=False, got=False)
+        elif ".exec-starting." in file:
+            if got:
+                command.note("start", named=True, got=True)
         else:
             run = file.rpartition(".exec-")[2].removesuffix(".lock")
-            command.note("lock", run=self.runs[run], got=got)
+            command.note("lock", run=self.runs.get(run, run), got=got)
+
+    def checked(self, command: Command, one_starts: bool) -> None:
+        """A command without an id has looked whether one with an id starts its order."""
+        command.note("start", named=False, got=not one_starts)
 
     def until(self, command: Command, *steps: str) -> str | None:
         """Step it until it waits to do one of ``steps``, or is over."""
@@ -931,6 +946,7 @@ class Together:
 def together(world: World, *commands: Command) -> Iterator[Together]:
     """The commands, each before its first step. They are all over when the block is left."""
     look, derive, take = starting.find_started, starting.derived_id, FileLock.try_acquire
+    starts = profile_journal._one_starts
 
     def looked(journal: ExecJournal, *given: Any) -> Any:
         _wait_for_turn("look")
@@ -944,17 +960,24 @@ def together(world: World, *commands: Command) -> Iterator[Together]:
         return name
 
     def taken(lock: FileLock) -> bool:
-        if ".exec-" not in lock.path.name:  # the account comes first in the name
-            return take(lock)
+        name = lock.path.name  # the account comes first in it
+        if ".exec-" not in name or (".exec-starting." in name and _command().parent_id is None):
+            return take(lock)  # a look at the lock of a start is no step of its own
         _wait_for_turn("lock")
         got = take(lock)
-        schedule.locked(_command(), lock.path.name, got)
+        schedule.locked(_command(), name, got)
         return got
+
+    def checked(*given: Any) -> bool:
+        found = starts(*given)
+        schedule.checked(_command(), found)
+        return found
 
     with (
         quick(world),
         mock.patch.object(starting, "find_started", looked),
         mock.patch.object(starting, "derived_id", derived),
+        mock.patch.object(profile_journal, "_one_starts", checked),
         mock.patch.object(FileLock, "try_acquire", taken),
     ):
         schedule = Together(world, commands)
@@ -1136,6 +1159,9 @@ START_STORIES: dict[str, tuple[tuple[dict[str, Any], ...], Callable[[Together], 
     "named_ends_between": ((_NAMED, {}), _ends_between),
     "the_same_second": (({}, {}), _in_the_same_second),
     "named_twice": ((_NAMED, _NAMED), _in_turn),
+    "named_while_it_reads": ((_NAMED, {}), _while_it_reads),
+    "named_while_another_reads": (({}, _NAMED), _while_it_reads),
+    "named_dies_before_its_first_row": ((_NAMED, {}), _dies_before_its_first_row),
 }
 
 

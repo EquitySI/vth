@@ -458,7 +458,8 @@ def test_after_a_crash_a_run_without_its_profile_takes_its_order_back(
 
 
 #: ``vth`` in a process of its own, with the algorithm of the tests and a fake clock that stands at
-#: ``NOW``. With ``WAITS`` it stops at its first wait, for good, and says so in that file.
+#: ``NOW``. With ``WAITS`` it stops at its first wait, for good, and says so in that file; with
+#: ``READS`` it does so where it reads the instrument.
 AS_A_PROCESS = """\
 import os, pathlib, time
 from datetime import datetime
@@ -476,17 +477,31 @@ if "WAITS" in os.environ:
         time.sleep(300)
 
     exec_cmd._sleep_until = stuck
+if "READS" in os.environ:
+    make = exec_cmd._market_source
+
+    def source(*given):
+        market = make(*given)
+
+        async def instrument(account, symbol):
+            pathlib.Path(os.environ["READS"]).write_text("reads")
+            time.sleep(300)
+
+        market.instrument = instrument
+        return market
+
+    exec_cmd._market_source = source
 with installed(EvenSteps()):
     main()
 """
 
 
-def process(home: Path, **env: str) -> subprocess.Popen[str]:
+def process(home: Path, *extra: str, **env: str) -> subprocess.Popen[str]:
     """The live command of ``run`` for 0.1 by ``local/try``, as another process would give it."""
     tests = Path(__file__).parents[1]
     words = (
         "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty",
-        "0.1", "--execution-profile", "local/try", "--live", "--json", "--home", str(home),
+        "0.1", "--execution-profile", "local/try", "--live", "--json", "--home", str(home), *extra,
     )  # fmt: skip
     return subprocess.Popen(
         [sys.executable, "-c", AS_A_PROCESS, *words],
@@ -496,6 +511,14 @@ def process(home: Path, **env: str) -> subprocess.Popen[str]:
         text=True,
         start_new_session=True,
     )
+
+
+def reached(first: subprocess.Popen[str], mark: Path) -> None:
+    """Wait until the process has written ``mark``, where it stops."""
+    deadline = time.monotonic() + 100
+    while not mark.exists():
+        assert first.poll() is None and time.monotonic() < deadline, first.communicate()
+        time.sleep(0.05)
 
 
 def first_rows(home: Path) -> list[str]:
@@ -545,10 +568,7 @@ def test_a_killed_process_leaves_no_lock_and_the_same_command_goes_on_with_its_r
     waits = tmp_path / "waits"
     first = process(home, NOW=NOW.isoformat(), WAITS=str(waits))
     try:
-        deadline = time.monotonic() + 100
-        while not waits.exists():
-            assert first.poll() is None and time.monotonic() < deadline, first.communicate()
-            time.sleep(0.05)
+        reached(first, waits)
     finally:
         first.kill()
         first.communicate(timeout=100)
@@ -561,6 +581,29 @@ def test_a_killed_process_leaves_no_lock_and_the_same_command_goes_on_with_its_r
     assert (data["state"], data["filled_qty"], data["parent_id"]) == ("DONE", "0.1", parent_id)
     assert first_rows(home) == [parent_id]
     assert list((home / "connectors").glob("fake-main.exec-*.lock")) == []
+
+
+def test_an_order_without_an_id_sends_nothing_while_a_process_with_one_starts_it(
+    pbt: Pbt, home: Path, tmp_path: Path, clock: FakeClock
+) -> None:
+    """The first process has a --parent-id and reads the instrument, so no row of it is there. Once it
+    is killed it holds nothing."""
+    add_account(pbt)
+    save(home)
+    reads = tmp_path / "reads"
+    first = process(home, "--parent-id", "mine-1", NOW=NOW.isoformat(), READS=str(reads))
+    try:
+        reached(first, reads)
+        said = run(pbt, "--execution-profile", "local/try", "--live")
+        assert said.code == 1, said.stdout
+        assert json.loads(said.stdout)["error"]["code"] == "EXEC_PARENT_CONFLICT", said.stdout
+        assert venue_orders(home) == [] and first_rows(home) == []
+    finally:
+        first.kill()
+        first.communicate(timeout=100)
+    clock.advance(seconds=5)
+    data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
+    assert (data["state"], data["filled_qty"]) == ("DONE", "0.1")
 
 
 def test_a_dry_run_shows_the_schedule_and_writes_nothing(pbt: Pbt, home: Path, typed: None) -> None:

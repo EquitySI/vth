@@ -8,7 +8,8 @@
 (* may give up waiting, at any moment. Quantities are whole units.            *)
 (* StartSpec at the end is a second, small model: several commands for the    *)
 (* same order and profile at once, up to where each works a run (EXP-R18,     *)
-(* EXP-R19). The two share no variable and each leaves the other's alone.     *)
+(* EXP-R19, EXP-R21). The two share no variable and each leaves the other's   *)
+(* alone.                                                                     *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -28,6 +29,7 @@ CONSTANTS
   C,            \* how many commands for one order and one profile
   Seconds,      \* how many seconds pass: a derived id holds the second
   OneOrder,     \* profile_journal.held_order: one command without a parent id at a time
+  SeeStarting,  \* profile_journal.held_order: none without an id while one with an id starts
   SkipEnded     \* profile_journal.refuse_an_ended_run: without a parent id no ended run
 
 VARIABLES
@@ -397,16 +399,19 @@ EXP_R16_SETTLES == [][size' # size => \A i \in Undone : sure[i]]_vars
 (* All commands are for one order and one profile; another order shares no lock and no run with *)
 (* them. A command is there from its first look or lock until it is over.                       *)
 Alive == {c \in Commands : sStep[c] \in {"looking", "looked", "locked", "checked", "working"}}
+(* held_start: a command with an id is starting until its run has a row. *)
+Starting == \E d \in Commands : sNamed[d] /\ sStep[d] \in {"looking", "looked", "locked", "checked"}
 Over(c, how) ==
   /\ sStep' = [sStep EXCEPT ![c] = how]
   /\ sOrder' = (IF sOrder = c THEN 0 ELSE sOrder)
   /\ sLock' = [r \in Runs |-> IF sLock[r] = c THEN 0 ELSE sLock[r]]
 
-(* held_order: a command without a parent id takes the lock of the order before it looks. *)
+(* held_order: a command without a parent id takes the lock of the order before it looks, and  *)
+(* is turned away while one with an id starts.                                                 *)
 SStart(c, named) ==
   /\ sStep[c] = "new" /\ sNamed' = [sNamed EXCEPT ![c] = named]
   /\ sMet' = sMet \cup {{c, d} : d \in Alive}
-  /\ IF ~named /\ OneOrder /\ sOrder # 0
+  /\ IF ~named /\ ((OneOrder /\ sOrder # 0) \/ (SeeStarting /\ Starting))
        THEN sStep' = [sStep EXCEPT ![c] = "refused"] /\ UNCHANGED sOrder
        ELSE /\ sStep' = [sStep EXCEPT ![c] = "looking"]
             /\ sOrder' = (IF ~named /\ OneOrder THEN c ELSE sOrder)
@@ -492,6 +497,12 @@ StartSpec == Init /\ [][StartNext]_<<vars, starts>>
 EXP_R18_ONE ==
   \A c, d \in Commands :
     c # d /\ {c, d} \in sMet /\ ~sNamed[c] /\ ~sNamed[d] => ~(sSent[c] /\ sSent[d])
+
+(* EXP-R21: a command without a parent id that is given while one with an id is starting is  *)
+(* turned away.                                                                              *)
+EXP_R21_TURNED_AWAY ==
+  [][\A c \in Commands :
+       sStep[c] = "new" /\ sStep'[c] # "new" /\ ~sNamed'[c] /\ Starting => sStep'[c] = "refused"]_starts
 
 (* EXP-R19: a command without a parent id never works a run that has ended. *)
 EXP_R19_NO_ENDED ==

@@ -14,16 +14,17 @@ import contextlib
 import hashlib
 import json
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, cast
 
 from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.models import Side
-from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots._lock import FileLock, is_locked
 from vector_trading.services.execution.errors import ExecutionParentConflict
 from vector_trading.services.execution.journal import JOURNAL_SCHEMA, ExecJournal
 from vector_trading.services.execution.models import iso_z
@@ -40,11 +41,14 @@ __all__ = [
     "find_started",
     "held_by_one",
     "held_order",
+    "held_start",
     "refuse_an_ended_run",
 ]
 
 _PLAN: Final = "profile_plan"
 _ENDS: Final = frozenset({"profile_done", "profile_expired", "profile_stopped"})
+#: The names of the lock of one start. A command takes the first that nobody holds.
+_NAMES: Final = 100
 
 
 @dataclass(frozen=True)
@@ -248,13 +252,14 @@ def _conflict(parent_id: str, why: str) -> ExecutionParentConflict:
 @contextlib.contextmanager
 def held_order(home: Path, asked: Asked, pick: Pick, parent_id: str | None) -> Iterator[None]:
     """Only one command without a parent id works an order by a profile at a time, from before it
-    looks for its run until it ends: one that sees no run yet would start a second one. A command
-    that names its run takes no such lock. The version is left out, because a command that names
-    none goes on with a run of any version."""
+    looks for its run until it ends: one that sees no run yet would start a second one. For the
+    same reason it is turned away while a command with a parent id starts that order
+    (``held_start``). A command that names its run takes no such lock. The version is left out,
+    because a command that names none goes on with a run of any version."""
     if parent_id is not None:
         yield
         return
-    key = _hash({**asked.content(), "execution_profile": pick.id})[:12]
+    key = _order_key(asked, pick)
     busy = ExecutionParentConflict(
         "another vth process works this order by this execution profile now, so nothing was sent. "
         "Wait for it to end and read its result before you give the command again. To send the "
@@ -262,7 +267,43 @@ def held_order(home: Path, asked: Asked, pick: Pick, parent_id: str | None) -> I
         details={"reason": "content_mismatch"},
     )
     with _locked(home, asked.account, f"order.{key}", busy):  # no parent id has a dot
+        if _one_starts(home, asked.account, key):
+            raise busy
         yield
+
+
+@contextlib.contextmanager
+def held_start(
+    home: Path, asked: Asked, pick: Pick, parent_id: str | None
+) -> Iterator[Callable[[], None]]:
+    """A command with a parent id holds this from before it looks for its run until that run has
+    its first row, and says that with what this gives: until then no other command can find the
+    run (``EXP-R21``). Without a parent id it holds nothing."""
+    if parent_id is None:
+        yield lambda: None
+        return
+    name = f"starting.{_order_key(asked, pick)}.{parent_id}"
+    # A name can be held: by a command that looks at it, or by one with the same parent id.
+    for number in range(_NAMES):
+        path = _lock_path(home, asked.account, f"{name}.{number}")
+        if (lock := _take(path)) is not None:
+            break
+    else:
+        raise _conflict(parent_id, "another vth process works this run now")
+    try:
+        yield partial(_drop, lock, path)
+    finally:
+        _drop(lock, path)
+
+
+def _one_starts(home: Path, account: str, key: str) -> bool:
+    """Whether a command with a parent id starts this order now."""
+    names = _lock_path(home, account, f"starting.{key}.*")
+    return any(is_locked(path) for path in names.parent.glob(names.name))
+
+
+def _order_key(asked: Asked, pick: Pick) -> str:
+    return _hash({**asked.content(), "execution_profile": pick.id})[:12]
 
 
 @contextlib.contextmanager
@@ -290,22 +331,38 @@ def refuse_an_ended_run(journal: ExecJournal, parent_id: str) -> None:
 def _locked(home: Path, account: str, what: str, busy: ExecutionParentConflict) -> Iterator[None]:
     """One holder for each ``what`` of the account, else ``busy``. The lock goes with the process,
     also when it is killed."""
+    path = _lock_path(home, account, what)
+    lock = _take(path)
+    if lock is None:
+        raise busy
+    try:
+        yield
+    finally:
+        _drop(lock, path)
+
+
+def _lock_path(home: Path, account: str, what: str) -> Path:
     connector, _, name = account.partition(":")
-    path = account_file(Path(home) / "connectors", connector, name, f".exec-{what}.lock")
+    return account_file(Path(home) / "connectors", connector, name, f".exec-{what}.lock")
+
+
+def _take(path: Path) -> FileLock | None:
+    """The lock of ``path``, or ``None`` when somebody holds it."""
     lock = FileLock(path)
     # A lock on a file that another process has just taken away holds nobody back: take it again.
     while lock.try_acquire():
         try:
             if os.stat(path).st_ino == os.fstat(cast(int, lock._fd)).st_ino:
-                break
+                return lock
         except FileNotFoundError:
             pass
         lock.release()
-    if not lock.held:
-        raise busy
-    try:
-        yield
-    finally:
+    return None
+
+
+def _drop(lock: FileLock, path: Path) -> None:
+    """Take the file away and let go of it; nothing when that was done."""
+    if lock.held:
         with contextlib.suppress(OSError):
             path.unlink()
         lock.release()

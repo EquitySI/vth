@@ -34,6 +34,7 @@ from vector_trading.services.execution.profile_journal import (
     find_started,
     held_by_one,
     held_order,
+    held_start,
     refuse_an_ended_run,
 )
 from vector_trading.services.execution.profile_run import ProfileRun
@@ -139,8 +140,10 @@ async def _begin(
     journal: ExecJournal,
     notify: Notify,
     stopped: Callable[[], bool],
+    written: Callable[[], None],
 ) -> ProfileRun:
-    """A new run: nothing is written before every check has passed."""
+    """A new run: nothing is written before every check has passed. ``written`` is told once the
+    first row is on the disk."""
     ready = await prepare(ground, asked, pick, parent_id)
     if ready.refused or ready.plan is None:
         raise ready.refused[0]
@@ -154,6 +157,7 @@ async def _begin(
     rows = RunJournal(journal, parent_id)
     started = ready.started
     notify(rows.write("profile_plan", started.decided, **started.row()))
+    written()  # from here on a command without an id finds this run
     notify(rows.write("profile_started", ground.clock()))
     return ProfileRun(
         ground.service, ground.source, ground.clock, rows, started, ready.plan, ready.algo,
@@ -224,10 +228,14 @@ async def work_to_the_end(
     """Start the order, or go on with the run that this command began before, and work it to its
     end. ``sleep_until`` may come back early: ``stopped`` is asked at
     every look and right before each send. Without a parent id one command at a time works an
-    order, and it never goes on with a run that has ended."""
+    order, it is turned away while one with an id starts that order, and it never goes on with a run
+    that has ended."""
     journal = ground.journal(asked.account)
     home = Path(ground.settings.home)
-    with held_order(home, asked, pick, parent_id):
+    with (
+        held_order(home, asked, pick, parent_id),
+        held_start(home, asked, pick, parent_id) as written,
+    ):
         known = find_started(journal, asked, pick, parent_id)
         now = ground.clock().replace(microsecond=0)
         name = parent_id or (derived_id(asked, pick, now) if known is None else known.parent_id)
@@ -236,9 +244,10 @@ async def work_to_the_end(
                 refuse_an_ended_run(journal, name)
             known = find_started(journal, asked, pick, name)
             if known is None:
-                run = await _begin(ground, asked, pick, name, journal, notify, stopped)
+                run = await _begin(ground, asked, pick, name, journal, notify, stopped, written)
             else:
                 run = await _again(ground, known, journal, notify, stopped)
+                written()
             while True:
                 due = await run.look()
                 if due is None:
