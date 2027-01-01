@@ -27,6 +27,7 @@ from typer.testing import CliRunner
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
 from tests.cli.test_worker import signal_another_thread, wait_until
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
 from vector_trading.services.bots._lock import FileLock, bots_lock
@@ -41,6 +42,9 @@ from vector_trading.services.bots.paths import (
 from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE = "2026-11-22T16:00:00Z"

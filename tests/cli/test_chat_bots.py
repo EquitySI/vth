@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -24,6 +25,9 @@ from vector_trading.services.bots.instructions import MARKER, TAIL_MARKER
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 
 @pytest.fixture
@@ -85,18 +89,7 @@ record = {{
 pathlib.Path({json.dumps(str(record_file))}).write_text(json.dumps(record), encoding="utf-8")
 
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "conv-claude-1"}}), flush=True)
-print(
-    json.dumps(
-        {{
-            "type": "stream_event",
-            "event": {{
-                "type": "content_block_delta",
-                "delta": {{"type": "text_delta", "text": prompt}},
-            }},
-        }}
-    ),
-    flush=True,
-)
+print(json.dumps({{"type": "text", "text": prompt}}), flush=True)
 print(
     json.dumps(
         {{

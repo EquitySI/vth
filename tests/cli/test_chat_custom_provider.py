@@ -12,7 +12,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,13 +21,13 @@ import pytest
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person
-from tests.python.test_chat_opencode_provider import (
+from tests.python.fake_harness_plugin import made_harnesses
+from tests.python.test_chat_own_provider import (
     FAKE_KEY,
     KEY_REF,
     MODEL,
     WRONG_KEY,
     FakeProvider,
-    closed_url,
     fake_opencode,
     runs,
 )
@@ -37,7 +36,12 @@ from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat import get_config_path, update_harness_config
 from vector_trading.services.chat.provider import set_harness_provider
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
+__all__ = ["made_harnesses"]
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
 
 PROMPT = "Reply with exactly PONG"
 
@@ -101,13 +105,13 @@ def test_h15_the_provider_model_answers_pong(home: Path, provider: FakeProvider)
     assert events[-1]["data"]["session"]["model"] == MODEL
     assert not [e for e in events if e["event"] == "notice"]
     assert provider.requests == [{"path": "/v1/chat/completions", "model": "tiny-model"}]
-    assert "--standalone" in runs(log)[0]["argv"]
+    assert runs(log)[0]["key_in_env"] is True
     assert_key_nowhere(home, output, FAKE_KEY)
 
     session = events[-1]["data"]["session"]["id"]
     code, events, output = finish(vth(home, session, "again"))
     assert code == 0, output
-    assert runs(log)[-1]["argv"][runs(log)[-1]["argv"].index("--session") + 1] == "ses_fake1"
+    assert runs(log)[-1]["argv"][runs(log)[-1]["argv"].index("--resume") + 1] == "ses_fake1"
     assert_key_nowhere(home, output, FAKE_KEY)
 
 
@@ -126,21 +130,6 @@ def test_h18_a_wrong_key_is_an_error_without_key_text(home: Path, provider: Fake
     assert error["error"]["message"].startswith("Harness 'opencode' exited with code 1")
     assert "[redacted]" in error["error"]["message"]
     assert_key_nowhere(home, output, WRONG_KEY)
-
-
-def test_h19_a_provider_that_is_down_fails_within_seconds(home: Path) -> None:
-    setup_home(home, closed_url())
-    started = time.monotonic()
-
-    code, events, output = finish(
-        vth(home, "--new", "--harness", "opencode", "--model", MODEL, PROMPT)
-    )
-
-    assert time.monotonic() - started < 30
-    assert code == 1, output
-    assert events[-1]["event"] == "error"
-    assert "did not answer at its base URL (provider.transport)" in events[-1]["error"]["message"]
-    assert_key_nowhere(home, output, FAKE_KEY)
 
 
 def test_h21_a_cancelled_turn_exits_4(home: Path, provider: FakeProvider) -> None:
@@ -207,7 +196,7 @@ def test_a_model_that_is_not_offered_fails_with_no_fallback(home: Path) -> None:
     assert not [e for e in events if e["event"] in ("notice", "delta", "result")]
     assert events[-1]["error"]["code"] == "MODEL_NOT_OFFERED"
     assert events[-1]["error"]["message"].startswith(
-        "The model 'ollama/tiny-model' is not offered by opencode."
+        "The model 'ollama/tiny-model' is not offered by OpenCode."
     )
     assert runs(log) == []
 

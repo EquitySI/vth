@@ -32,8 +32,7 @@ from vector_trading.services.bots.commands import CommandRegistry
 from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.bots.triggers import TriggerInput
-from vector_trading.services.chat import harness_find
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat import harness_find, harness_registry
 from vector_trading.services.execution.algos import BUILTIN_ALGOS, OFFICIAL_PACKAGES, get_algo
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.plugin_review_facts import distribution_of
@@ -119,7 +118,7 @@ def test_the_group_chat_offers_the_programs_of_this_computer(
     rows = [row for row in plugin_starter.rows() if row.group == "chat"]
     assert [(row.provides[0], row.plugin) for row in rows] == HARNESSES
     assert [row.programs for row in rows] == [row.provides for row in rows]
-    assert {row.provides[0] for row in rows} == set(KNOWN_DRIVERS)
+    assert {row.provides[0] for row in rows} == set(harness_registry.listed_names())
     assert {row.kind for row in rows} == {"harness"}
 
     def offered() -> list[str]:

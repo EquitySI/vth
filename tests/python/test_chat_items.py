@@ -1,4 +1,4 @@
-"""Transcript items of a chat turn: what the drivers read, the cap, redaction, order and stop."""
+"""Transcript items of a chat turn: what a harness says, the cap, redaction, order and stop."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ from typing import Any
 
 import pytest
 
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.services.chat import ChatStore
 from vector_trading.services.chat import items as chat_items
-from vector_trading.services.chat.drivers.agy import AntigravityDriver
 from vector_trading.services.chat.drivers.base import ModelInfo, SendRequest
-from vector_trading.services.chat.drivers.claude import ClaudeDriver
-from vector_trading.services.chat.drivers.codex import CodexDriver
+from vector_trading.services.chat.harness_contract import Turn
+from vector_trading.services.chat.harness_driver import PluginFault, Translation
+from vector_trading.services.chat.harnesses import get_driver
 from vector_trading.services.chat.items import (
     MAX_ITEM_BYTES,
     MAX_ITEMS,
@@ -27,220 +28,40 @@ from vector_trading.services.chat.items import (
 )
 from vector_trading.services.chat.records import activity_of
 
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
 SECRET = "sk-live-4f9a8b7c6d5e4f3a2b1c"  # noqa: S105 (a fake key the tests look for)
 BEARER = "Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"
 HOME = Path("/home/u/vth")
 
-#: A Claude Code ``stream-json`` turn (``--verbose --include-partial-messages``): thinking, a shell
-#: call whose output holds a key, a subagent, a call made inside that subagent, then the reply.
-CLAUDE_STREAM = [
-    {"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-haiku-5-5"},
+#: A turn of a made-up harness: thinking, a shell call whose output holds a key, a message to another
+#: agent with its reply, a notice, then the answer.
+MADE_STREAM = [
+    {"type": "system", "session_id": "c-1"},
+    {"type": "thinking", "text": "I should list the runs."},
     {
-        "type": "stream_event",
-        "event": {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "thinking_delta", "thinking": "I should list"},
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
+        "type": "tool",
+        "key": "t1",
+        "name": "Bash",
+        "input": f"curl -H 'Authorization: {BEARER}' {HOME}/runs",
     },
     {
-        "type": "assistant",
-        "message": {
-            "id": "msg_01",
-            "role": "assistant",
-            "content": [
-                {"type": "thinking", "thinking": "I should list the runs.", "signature": "Eq"}
-            ],
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
+        "type": "tool",
+        "key": "t1",
+        "state": "done",
+        "output": f"r_1 ok\nOPENAI_API_KEY={SECRET}\nr_2 ok",
     },
-    {
-        "type": "assistant",
-        "message": {
-            "id": "msg_01",
-            "role": "assistant",
-            "content": [
-                {
-                    "type": "tool_use",
-                    "id": "toolu_01A",
-                    "name": "Bash",
-                    "input": {
-                        "command": f"curl -H 'Authorization: {BEARER}' {HOME}/runs",
-                        "description": "List runs",
-                    },
-                }
-            ],
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
-    {
-        "type": "user",
-        "message": {
-            "role": "user",
-            "content": [
-                {
-                    "tool_use_id": "toolu_01A",
-                    "type": "tool_result",
-                    "content": f"r_1 ok\nOPENAI_API_KEY={SECRET}\nr_2 ok",
-                    "is_error": False,
-                }
-            ],
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
-    {
-        "type": "assistant",
-        "message": {
-            "id": "msg_02",
-            "role": "assistant",
-            "content": [
-                {
-                    "type": "tool_use",
-                    "id": "toolu_01B",
-                    "name": "Task",
-                    "input": {
-                        "description": "Check the data",
-                        "prompt": "Look at the gaps in VN30.",
-                        "subagent_type": "researcher",
-                    },
-                }
-            ],
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
-    {
-        "type": "assistant",
-        "message": {
-            "id": "msg_03",
-            "role": "assistant",
-            "content": [
-                {"type": "tool_use", "id": "toolu_01C", "name": "Read", "input": {"file_path": "x"}}
-            ],
-        },
-        "parent_tool_use_id": "toolu_01B",
-        "session_id": "c-1",
-    },
-    {
-        "type": "user",
-        "message": {
-            "role": "user",
-            "content": [
-                {
-                    "tool_use_id": "toolu_01B",
-                    "type": "tool_result",
-                    "content": [{"type": "text", "text": "No gaps."}],
-                }
-            ],
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
-    {
-        "type": "stream_event",
-        "event": {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "text_delta", "text": "Done."},
-        },
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
-    {
-        "type": "assistant",
-        "message": {"id": "msg_04", "content": [{"type": "text", "text": "Done."}]},
-        "parent_tool_use_id": None,
-        "session_id": "c-1",
-    },
+    {"type": "agent", "key": "a1", "name": "researcher", "text": "Check the data"},
+    {"type": "agent", "key": "a1", "state": "done", "output": "No gaps."},
+    {"type": "notice", "message": f"Retrying with token={SECRET}."},
+    {"type": "text", "text": "Done."},
     {
         "type": "result",
-        "subtype": "success",
-        "is_error": False,
         "result": "Done.",
         "session_id": "c-1",
         "usage": {"input_tokens": 10, "output_tokens": 5},
     },
-]
-
-#: A ``codex exec --json`` turn: reasoning, a command, a file change, a failed MCP call, a warning
-#: item, a message to another vth agent, then the reply.
-CODEX_STREAM = [
-    {"type": "thread.started", "thread_id": "t-1"},
-    {"type": "turn.started"},
-    {"type": "item.completed", "item": {"id": "item_0", "type": "reasoning", "text": "**Plan**"}},
-    {
-        "type": "item.started",
-        "item": {
-            "id": "item_1",
-            "type": "command_execution",
-            "command": f"bash -lc 'export api_key={SECRET}; vth runs list'",
-            "aggregated_output": "",
-            "exit_code": None,
-            "status": "in_progress",
-        },
-    },
-    {
-        "type": "item.completed",
-        "item": {
-            "id": "item_1",
-            "type": "command_execution",
-            "command": f"bash -lc 'export api_key={SECRET}; vth runs list'",
-            "aggregated_output": f"r_1 ok\ntoken: {SECRET}\n",
-            "exit_code": 0,
-            "status": "completed",
-        },
-    },
-    {
-        "type": "item.completed",
-        "item": {
-            "id": "item_2",
-            "type": "file_change",
-            "changes": [{"path": f"{HOME}/alphas/momo.py", "kind": "update"}],
-            "status": "completed",
-        },
-    },
-    {
-        "type": "item.started",
-        "item": {
-            "id": "item_3",
-            "type": "mcp_tool_call",
-            "server": "docs",
-            "tool": "search",
-            "arguments": {"q": "momentum"},
-            "status": "in_progress",
-        },
-    },
-    {
-        "type": "item.completed",
-        "item": {
-            "id": "item_3",
-            "type": "mcp_tool_call",
-            "server": "docs",
-            "tool": "search",
-            "arguments": {"q": "momentum"},
-            "error": {"message": "server down"},
-            "status": "failed",
-        },
-    },
-    {"type": "item.completed", "item": {"id": "item_4", "type": "error", "message": "Retrying."}},
-    {
-        "type": "item.completed",
-        "item": {
-            "id": "item_5",
-            "type": "command_execution",
-            "command": "bash -lc 'vth chat send --bot researcher --new \"check VN30\"'",
-            "aggregated_output": "VN30 has no gaps.",
-            "exit_code": 0,
-            "status": "completed",
-        },
-    },
-    {"type": "item.completed", "item": {"id": "item_6", "type": "agent_message", "text": "Done."}},
-    {"type": "turn.completed", "usage": {"input_tokens": 20, "output_tokens": 4}},
 ]
 
 
@@ -276,18 +97,20 @@ def _items_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-def test_the_claude_driver_sends_reasoning_tools_and_agents_in_order(tmp_path: Path) -> None:
-    fake = _fake_cli(tmp_path, "claude", CLAUDE_STREAM)
-    events = list(ClaudeDriver().send(str(fake), SendRequest(prompt="hi", session_id="s")))
+def test_a_harness_sends_reasoning_tools_agents_and_notices_in_order(tmp_path: Path) -> None:
+    fake = _fake_cli(tmp_path, "claude", MADE_STREAM)
+    request = SendRequest(prompt="hi", session_id="s")
+    events = list(get_driver("claude").send(str(fake), request))
 
     names = [e["event"] for e in events]
-    assert names == ["reasoning", "tool", "tool", "agent", "agent", "delta", "result"]
+    assert names == ["reasoning", "tool", "tool", "agent", "agent", "notice", "delta", "result"]
     assert events[-1]["response"] == "Done."
     items = _items_of(events)
     assert [(i["kind"], i.get("state")) for i in items] == [
         ("reasoning", None),
         ("tool", "done"),
         ("agent", "replied"),
+        ("notice", None),
     ]
     assert items[0]["text"] == "I should list the runs."
     assert items[1]["name"] == "Bash"
@@ -295,42 +118,16 @@ def test_the_claude_driver_sends_reasoning_tools_and_agents_in_order(tmp_path: P
     assert items[2]["name"] == "researcher"
     assert items[2]["text"] == "Check the data"
     assert items[2]["reply"] == "No gaps."
+    assert SECRET not in json.dumps(items)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-def test_the_codex_driver_sends_reasoning_tools_notices_and_agents(tmp_path: Path) -> None:
-    fake = _fake_cli(tmp_path, "codex", CODEX_STREAM)
-    events = list(CodexDriver().send(str(fake), SendRequest(prompt="hi", session_id="s")))
-
-    assert [e["event"] for e in events] == [
-        "reasoning", "tool", "tool", "tool", "tool", "tool", "notice", "agent", "delta", "result",
-    ]  # fmt: skip
-    items = _items_of(events)
-    assert [(i["kind"], i.get("name"), i.get("state")) for i in items] == [
-        ("reasoning", None, None),
-        ("tool", "shell", "done"),
-        ("tool", "edit", "done"),
-        ("tool", "docs.search", "failed"),
-        ("notice", None, None),
-        ("agent", "researcher", "replied"),
-    ]
-    assert items[2]["input"] == "update momo.py"
-    assert items[3]["output"] == "server down"
-    assert items[4]["text"] == "Retrying."
-    assert items[5]["reply"] == "VN30 has no gaps."
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-def test_other_harnesses_send_text_only(tmp_path: Path) -> None:
-    stream = [
-        {"event": "init", "conversation_id": "c", "init": {"model": "m"}},
-        {"event": "step_update", "step_update": {"conversation_id": "c", "text_delta": "hi"}},
-        {"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS"}},
-    ]
-    fake = _fake_cli(tmp_path, "agy", stream)
+def test_a_harness_that_tells_no_steps_sends_text_only(tmp_path: Path) -> None:
+    stream = [{"type": "text", "text": "hi"}, {"type": "result", "session_id": "c"}]
+    fake = _fake_cli(tmp_path, "grok", stream)
     request = SendRequest(prompt="hi", session_id="s", model="m")
-    events = list(AntigravityDriver().send(str(fake), request))
-    assert not [e for e in events if e["event"] in chat_items.ITEM_EVENTS]
+    events = list(get_driver("grok").send(str(fake), request))
+    assert [e["event"] for e in events] == ["delta", "result"]
 
 
 def test_a_secret_in_a_tool_input_or_output_is_never_kept_or_streamed() -> None:
@@ -512,19 +309,10 @@ def test_items_are_stored_with_the_turn_and_read_back_in_order(tmp_path: Path) -
     assert session_items(db, "missing") == []
 
 
-def test_harness_models_carry_a_context_window(tmp_path: Path) -> None:
-    claude = ClaudeDriver().list_models("claude").items
-    assert all(m.context_window == 200_000 for m in claude)
-    assert claude[0].to_dict()["context_window"] == 200_000
-
-    catalog = [
-        {"slug": "gpt-6.1-sol", "display_name": "GPT-6.1 Sol", "context_window": 500_000},
-        {"slug": "gpt-x", "display_name": "GPT X"},
-    ]
-    parsed = CodexDriver()._parse_codex_models_json(catalog)
-    assert [m.context_window for m in parsed] == [500_000, None]
-    assert parsed[1].to_dict()["context_window"] is None
-
+def test_harness_models_carry_a_context_window() -> None:
+    listed = get_driver("claude").list_models("claude").items
+    assert all(m.context_window == 200_000 for m in listed)
+    assert listed[0].to_dict()["context_window"] == 200_000
     assert ModelInfo("m", "M").to_dict()["context_window"] is None
 
 
@@ -542,30 +330,24 @@ def test_a_long_text_cut_before_redaction_leaves_no_part_of_a_token() -> None:
 
 
 @pytest.mark.parametrize("odd", [None, 1, True, "text", [1, None], {"a": 1}])
-def test_frames_of_an_unexpected_shape_never_fail_the_turn(odd: Any) -> None:
+def test_an_event_of_an_unexpected_shape_never_fails_the_turn(odd: Any) -> None:
     transcript = Transcript(home=None, clock=_clock)
-    fields = ("id", "text", "message", "command", "aggregated_output", "changes", "status",
-              "exit_code", "server", "tool", "arguments", "result", "error", "query")  # fmt: skip
-    kinds = (
-        "reasoning",
-        "error",
-        "command_execution",
-        "file_change",
-        "mcp_tool_call",
-        "web_search",
-    )
-    for kind in kinds:
-        for frame in ("item.started", "item.completed"):
-            for event in chat_items.codex_events(
-                frame, {**dict.fromkeys(fields, odd), "type": kind}
-            ):
-                transcript.add(event)
-    blocks = [{"type": t, "id": odd, "name": odd, "input": odd, "tool_use_id": odd,
-               "content": odd, "thinking": odd} for t in ("tool_use", "tool_result", "thinking")]  # fmt: skip
-    for content in (odd, blocks):
-        for event in chat_items.claude_events({"message": {"content": content}}, set()):
-            transcript.add(event)
+    fields = ("name", "input", "output", "text", "reply", "message", "state")
+    for kind in sorted(chat_items.ITEM_EVENTS):
+        transcript.add({"event": kind, "key": "k", **dict.fromkeys(fields, str(odd))})
     assert len(transcript.items) <= MAX_ITEMS
+    json.dumps(transcript.items)
+
+
+@pytest.mark.parametrize("odd", [7, ["x"], {"a": 1}], ids=["number", "list", "table"])
+@pytest.mark.parametrize("field", ["key", "name", "input", "output"])
+def test_a_plugin_that_gives_no_text_for_a_field_ends_the_turn(field: str, odd: Any) -> None:
+    """So no value of another kind comes as far as a transcript."""
+    given = {"key": "k", field: odd}
+    told = Translation(get_driver("claude").harness, Turn("hi"))  # type: ignore[attr-defined]
+    told.start()
+    with pytest.raises(PluginFault, match="not one of the contract"):
+        list(told.line(json.dumps({"type": "tool", **given}).encode()))
 
 
 @pytest.mark.parametrize(

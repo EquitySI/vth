@@ -120,6 +120,7 @@ def _served(
     """The ids that only ``plugin_id`` serves here, by the kinds of ``plugin_needs.uses``. What the
     core serves itself goes on after the removal, so it is left out."""
     from vector_trading.services import plugin_datasets, plugin_profiles
+    from vector_trading.services.chat import harness_registry
 
     if kind == "profile":
         market = (plugin_profiles.record_of(plugin_id) or {}).get("market_id")
@@ -139,6 +140,8 @@ def _served(
         if entry.group in _SERVES:
             served.setdefault(_SERVES[entry.group], set()).add(entry.name)
     for what, names in served.items():
+        if what == "harness":  # a name of the list is served by its own package only
+            names -= set(harness_registry.listed_names())
         names |= _listed_ids(what, str(dist.name))
         names -= _core(what)
     if "connector" in served:
@@ -186,10 +189,6 @@ def _core(what: str) -> set[str]:
         from vector_trading.services.execution.algos import BUILTIN_ALGOS
 
         return set(BUILTIN_ALGOS)
-    if what == "harness":
-        from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
-
-        return set(KNOWN_DRIVERS)
     return set()
 
 

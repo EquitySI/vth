@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -33,6 +34,8 @@ ENDED: Final = frozenset({"done", "skipped", "needs_secret", "failed"})
 RUNNING: Final[Mapping[str, str]] = {"setup": "running", "undo": "undoing"}
 #: The fields of an item that stay in the record.
 _PRIVATE: Final = frozenset({"mark", "print", "changed"})
+#: How a harness names the file that it reads in place of ``AGENTS.md``.
+_HARNESS_FILE: Final = re.compile(r"[A-Z]+\.md")
 #: What an item is before a setup made it and after an undo removed it.
 GONE: Final[Mapping[str, Any]] = {
     "state": "waiting",
@@ -265,12 +268,25 @@ class Marks:
     @staticmethod
     def _instructions(directory: Path) -> dict[str, str | None]:
         """The instructions of an agent that a person wrote, by file: the text above the marker of
-        ``AGENTS.md``, and a copy for one harness that is not generated (Spec 39 section 2)."""
-        from vector_trading.services.bots.layout import is_generated_copy, split_agents
-        from vector_trading.services.bots.paths import AGENTS_FILE
+        ``AGENTS.md``, and a file for one harness that is not generated (Spec 39 section 2).
+
+        Every harness names its file after itself, in capitals. It counts also while the plugin of
+        that harness is not installed, because a person wrote it."""
+        from vector_trading.services.bots.layout import (
+            LEGACY_AGENT_FILE,
+            is_generated_copy,
+            split_agents,
+        )
+        from vector_trading.services.bots.paths import AGENTS_FILE, MEMORY_INDEX_FILE, SOUL_FILE
 
         found: dict[str, str | None] = {}
-        for file in (AGENTS_FILE, "CLAUDE.md", "QWEN.md"):
+        own = {AGENTS_FILE, SOUL_FILE, MEMORY_INDEX_FILE, LEGACY_AGENT_FILE}
+        others = sorted(
+            path.name
+            for path in directory.glob("*.md")
+            if _HARNESS_FILE.fullmatch(path.name) and path.name not in own
+        )
+        for file in (AGENTS_FILE, *others):
             try:
                 raw = (directory / file).read_bytes()
             except OSError:

@@ -1,7 +1,7 @@
-"""The nine drivers of the core still give their saved answers (``tests/fixtures/harness/``).
+"""The saved answers of the nine harnesses stay as they were recorded (``tests/fixtures/harness/``).
 
-The answers were recorded from the drivers before the harness contract was written. A driver, or a
-plugin that takes its place, that answers another way is wrong; the file is not.
+They were recorded from the drivers that the core had before each harness became a plugin. A plugin
+that answers another way is wrong; the file is not.
 """
 
 from __future__ import annotations
@@ -9,19 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
-from pathlib import Path
-from typing import Any
 
 import pytest
-from harness_answers import ANSWERS, KEY, LISTED, OUTCOME, SCHEMA, answer, listed, names, saved
+from harness_answers import ANSWERS, KEY, LISTED, OUTCOME, SCHEMA, names, saved
 
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.chat.harness_registry import listed_names
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
-
-TURNS = [(name, turn) for name in names() for turn in saved(name)["turns"]]
-LISTS = [(name, case) for name in names() for case in saved(name)["lists"]]
 IN = {"name", "turn", "models", "home", "output", "last_line_end", "errors", "exit_code"}
 IN_LIST = {
     "name", "models", "errors", "exit_code", "home", "harness_home", "efforts_of", "says",
@@ -40,25 +33,14 @@ RECORDED = {
 }
 
 
-@pytest.mark.parametrize(("name", "turn"), TURNS, ids=[f"{n}-{t['name']}" for n, t in TURNS])
-def test_a_driver_gives_its_saved_answer(name: str, turn: dict[str, Any], tmp_path: Path) -> None:
-    assert answer(KNOWN_DRIVERS[name], turn, tmp_path) == {key: turn[key] for key in OUTCOME}
-
-
-@pytest.mark.parametrize(("name", "case"), LISTS, ids=[f"{n}-{c['name']}" for n, c in LISTS])
-def test_a_driver_lists_its_saved_models(name: str, case: dict[str, Any], tmp_path: Path) -> None:
-    got, _ = listed(KNOWN_DRIVERS[name], case, tmp_path)
-    assert got == {key: case[key] for key in LISTED}
-
-
 @pytest.mark.parametrize("name", names())
 def test_no_saved_turn_changed(name: str) -> None:
     turns = json.dumps(saved(name)["turns"], sort_keys=True, ensure_ascii=False)
     assert hashlib.sha256(turns.encode()).hexdigest() == RECORDED[name]
 
 
-def test_every_driver_of_the_core_has_saved_answers() -> None:
-    assert names() == sorted(KNOWN_DRIVERS)
+def test_every_harness_of_the_list_has_saved_answers() -> None:
+    assert names() == sorted(listed_names())
 
 
 @pytest.mark.parametrize("name", names())

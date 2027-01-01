@@ -14,8 +14,6 @@ from typing import Any
 import pytest
 import yaml
 
-from vector_trading.services.chat.drivers.codex import CodexDriver
-
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "compose.harness.example.yaml"
 
@@ -65,10 +63,11 @@ def test_programs_are_read_only_and_state_folders_writable() -> None:
         assert by_target[target].get("read_only", False) is False
 
 
-def test_codex_is_mounted_as_a_folder_where_vth_finds_it() -> None:
+def test_codex_is_mounted_as_a_folder_where_its_plugin_finds_it() -> None:
+    """The plugin of codex declares this path as a place of its program."""
     [mount] = [m for m in _mounts() if m["target"] == PROGRAM_DIRS["VT_HARNESS_CODEX_DIR"]]
     assert "folder" in mount["source"]
-    assert Path(mount["target"]) / "bin" / "codex" in CodexDriver()._candidate_paths()
+    assert Path(mount["target"]) / "bin" / "codex" == Path("/opt/codex/bin/codex")
 
 
 def test_the_bwrap_of_codex_is_also_where_apparmor_looks_for_it() -> None:

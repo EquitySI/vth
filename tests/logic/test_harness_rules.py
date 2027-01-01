@@ -22,7 +22,6 @@ import pytest
 
 import vector_trading
 from logic.every import Drawn, drawn, every
-from vector_trading.connectors import install_proof
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.extensions.logic.harness import RULES, check, not_stated
 from vector_trading.extensions.logic.report import BROKEN, HOLDS
@@ -300,13 +299,13 @@ def test_har_r1_the_key_is_in_one_variable_and_nowhere_else(case: Leak) -> None:
 
 # ------------------------------------------------------------------- HAR-R2: who serves a name
 
-#: The rule's own copy of the table: name -> (the package of its row, whether core has a driver).
-TABLE: dict[str, tuple[str | None, bool]] = {
-    "claude": ("equitysi/claude-code", True),
-    "codex": ("equitysi/codex", True),
-    "pi": (None, True),
-    "acme": ("kimnt93/acme", False),
-    "demo": (None, False),
+#: The rule's own copy of the table: name -> the package of its row. The core has no driver.
+TABLE: dict[str, str | None] = {
+    "claude": "equitysi/claude-code",
+    "codex": "equitysi/codex",
+    "acme": "kimnt93/acme",
+    "demo": None,
+    "other": None,
 }
 PACKAGES = (
     "equitysi.claude-code", "kimnt93.claude-code", "equitysi.codex", "kimnt93.acme",
@@ -319,7 +318,6 @@ class Offer(NamedTuple):
 
     package: str
     name: str
-    proved: bool
     broken: bool = False
 
 
@@ -327,25 +325,23 @@ def _offers(draw: Drawn) -> tuple[Offer, ...]:
     found: dict[tuple[str, str], Offer] = {}
     for _ in range(draw.randint(0, 5)):
         name = draw.choice(tuple(TABLE))
-        row = TABLE[name][0]
+        row = TABLE[name]
         package = draw.choice(PACKAGES)
         if row is not None and draw.randint(0, 1):
             package = row.replace("/", ".")
-        offer = Offer(package, name, draw.randint(0, 1) == 1, draw.randint(0, 4) == 0)
+        offer = Offer(package, name, draw.randint(0, 4) == 0)
         found[(package, name)] = offer
     return tuple(found.values())
 
 
 def _serves(offers: tuple[Offer, ...]) -> dict[str, Offer]:
-    """name -> the offer that serves it; a name the core answers, or nobody, is not in it."""
+    """name -> the offer that serves it; a name that nobody serves is not in it."""
     serves = {}
-    for name, (row, core) in TABLE.items():
+    for name, row in TABLE.items():
         here = [offer for offer in offers if offer.name == name]
         if row is not None:
             here = [offer for offer in here if offer.package == row.replace("/", ".")]
-        elif core:
-            here = []
-        if len(here) == 1 and not here[0].broken and (here[0].proved or not core):
+        if len(here) == 1 and not here[0].broken:
             serves[name] = here[0]
     return serves
 
@@ -374,18 +370,17 @@ def _driver(name: str) -> tuple[Any, str]:
 @every(
     drawn(_offers),
     (),
+    (Offer("equitysi.claude-code", "claude"),),
+    (Offer("kimnt93.claude-code", "claude"),),
+    (Offer("kimnt93.claude-code", "claude"), Offer("equitysi.codex", "codex")),
     (Offer("equitysi.claude-code", "claude", True),),
-    (Offer("equitysi.claude-code", "claude", False),),
-    (Offer("kimnt93.claude-code", "claude", True),),
-    (Offer("equitysi.claude-code", "claude", True, True),),
-    (Offer("kimnt93.demo", "demo", False), Offer("equitysi.acme", "demo", True)),
-    (Offer("kimnt93.acme", "acme", False), Offer("equitysi.acme", "acme", True)),
+    (Offer("kimnt93.demo", "demo"), Offer("equitysi.acme", "demo")),
+    (Offer("kimnt93.acme", "acme"), Offer("equitysi.acme", "acme")),
 )
 def test_har_r2_one_package_serves_a_name_and_no_other_harness_takes_a_turn(
     offers: tuple[Offer, ...],
 ) -> None:
     classes = {(o.package, o.name): _harness(o) for o in offers}
-    proved = {classes[(o.package, o.name)] for o in offers if o.proved}
     loaded: list[str] = []
 
     def load(offer: Offer) -> type[ChatHarness]:
@@ -403,42 +398,34 @@ def test_har_r2_one_package_serves_a_name_and_no_other_harness_takes_a_turn(
     ]
     rows = tuple(
         plugin_starter.Row(row, "harness", (name,), None, "A test row.")
-        for name, (row, _) in TABLE.items()
+        for name, row in TABLE.items()
         if row is not None
     )
-    core = {name: SimpleNamespace(name=name) for name, (_, has) in TABLE.items() if has}
     with (
-        mock.patch.object(harnesses, "KNOWN_DRIVERS", core),
         mock.patch.object(plugin_starter, "rows", return_value=rows),
         mock.patch.object(plugin_starter, "listed", return_value=True),
         mock.patch.object(harness_registry, "entry_points", return_value=entries),
         mock.patch.object(harness_registry, "source_problem", return_value=None),
-        mock.patch.object(install_proof, "record_origin", return_value=None),
-        mock.patch.object(
-            install_proof, "problem", lambda cls, _: None if cls in proved else "no proof"
-        ),
         mock.patch.object(harness_registry.logger, "warning"),
     ):
         harness_registry.forget()
         serves = _serves(offers)
-        for name, (row, has) in TABLE.items():
+        for name, row in TABLE.items():
             loaded.clear()
             told = f"HAR-R2: {name} of {offers}"
             driver, refusal = _driver(name)
             if driver is None:
                 assert name not in serves, f"{told}: {refusal}"
-                assert not has, f"{told}: {refusal}"
                 assert name in refusal, told
-                if row is not None and not any(o.name == name for o in offers):
+                own = None if row is None else row.replace("/", ".")
+                if own is not None and not any(o[:2] == (own, name) for o in offers):
                     assert f"vth plugins install {row}" in refusal, f"{told}: {refusal}"
             else:
                 assert driver.name == name, f"{told}: {driver.name} takes the turn"
-                if name in serves:
-                    want = classes[(serves[name].package, name)]
-                    assert isinstance(driver, PluginDriver), told
-                    assert type(driver.harness) is want, told
-                else:
-                    assert driver is core.get(name), f"{told}: a refused plugin serves it"
+                assert name in serves, f"{told}: a refused plugin serves it"
+                assert isinstance(driver, PluginDriver), told
+                want = classes[(serves[name].package, name)]
+                assert type(driver.harness) is want, told
             assert set(loaded) <= {name}, f"{told}: it also loads {loaded}"
         listed = {(p.package, p.name) for p in harness_registry.problems()}
     good = {(o.package, o.name) for o in serves.values()}

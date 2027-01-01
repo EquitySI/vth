@@ -162,7 +162,6 @@ def set_harness_provider(
     """
     from vector_trading.services.chat import harness_registry
     from vector_trading.services.chat.harnesses import (
-        KNOWN_DRIVERS,
         HarnessConfig,
         get_driver,
         load_config,
@@ -170,9 +169,9 @@ def set_harness_provider(
     )
 
     if not get_driver(harness).accepts_provider:
-        names = {*KNOWN_DRIVERS, *harness_registry.installed_names()}
-        takers = sorted(n for n in names if _takes_provider(n))
-        raise ConfigError(f"harness '{harness}' takes no custom provider; {', '.join(takers)} does")
+        takers = sorted(n for n in harness_registry.installed_names() if _takes_provider(n))
+        others = f"; {', '.join(takers)} does" if takers else ""
+        raise ConfigError(f"harness '{harness}' takes no custom provider{others}")
     cfg = load_config(config_path)
     h_cfg = cfg.harnesses.get(harness, HarnessConfig())
     h_cfg.custom_provider = updated_provider(h_cfg.custom_provider, name, url, key_secret)

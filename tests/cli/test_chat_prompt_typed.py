@@ -18,13 +18,19 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import stand_in_harnesses
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script")
+__all__ = ["made_harnesses"]
 
-_REPLY = {"event": "result", "result": {"conversation_id": "c-1", "response": "ok"}}
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake harness is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
+
+_REPLY = {"type": "result", "result": "ok", "session_id": "c-1"}
 
 
 @pytest.fixture

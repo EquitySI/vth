@@ -2,7 +2,6 @@
 
 from vector_trading.services.chat.drivers import ListResult, SendRequest
 from vector_trading.services.chat.harnesses import (
-    LOGIN_HINTS,
     ChatConfig,
     HarnessConfig,
     HarnessInfo,
@@ -34,7 +33,6 @@ from vector_trading.services.chat.store import ChatStore, Message, Session
 
 __all__ = [
     "DEFAULT_CACHE_TTL",
-    "LOGIN_HINTS",
     "ChatConfig",
     "ChatStore",
     "HarnessConfig",

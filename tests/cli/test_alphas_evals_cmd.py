@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.cli.conftest import Out
+from tests.python.fake_harness_plugin import made_harnesses, python_path
 from vector_trading.cli import runner
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -23,6 +24,9 @@ from vector_trading.services.alpha_eval import store as evals
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat import ChatStore, get_db_path
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -164,7 +168,7 @@ def _bots_home(tmp_path: Path) -> Path:
 
 def _vth(home: Path, bot: str | None, *args: str) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("VT_BOT_", "VT_"))}
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     if bot is not None:
         env["VT_BOT_ID"] = bot

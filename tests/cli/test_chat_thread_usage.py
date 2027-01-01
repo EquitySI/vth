@@ -1,4 +1,7 @@
-"""``vth chat send`` stores the tokens of one codex turn, not of the thread (Spec 29 section 6.2)."""
+"""``vth chat send`` stores the tokens of one turn, not of the conversation (Spec 29 section 6.2).
+
+vth keeps the last total of a conversation and gives it to the plugin, which takes the difference.
+"""
 
 from __future__ import annotations
 
@@ -12,18 +15,23 @@ import pytest
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness
 from tests.python.fake_harness import fake_harness, leave
+from tests.python.fake_harness_plugin import made_harnesses
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a script")
+__all__ = ["made_harnesses"]
 
-START = {"type": "thread.started", "thread_id": "c-1"}
-REPLY = {"type": "item.completed", "item": {"id": "m", "type": "agent_message", "text": "ok"}}
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a script"),
+    pytest.mark.usefixtures("made_harnesses"),
+]
+
+START = {"type": "system", "session_id": "c-1"}
+REPLY = {"type": "text", "text": "ok"}
 
 
 def _done(tokens_in: int, tokens_out: int) -> dict[str, Any]:
-    return {
-        "type": "turn.completed",
-        "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out},
-    }
+    """The program says the tokens of the whole conversation, never those of one turn."""
+    total = {"input_tokens": tokens_in, "output_tokens": tokens_out}
+    return {"type": "result", "thread_usage": total}
 
 
 def test_each_message_has_the_tokens_of_its_own_turn(pbt: Callable[..., Out], home: Path) -> None:

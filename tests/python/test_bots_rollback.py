@@ -163,6 +163,21 @@ def test_a_turn_between_the_migration_and_the_rollback_does_not_change_the_text(
     assert TAIL_MARKER in (bot / ".vt" / "migrated-v2" / "AGENTS.md").read_text(encoding="utf-8")
 
 
+def test_a_copy_is_known_by_its_first_line_not_by_the_harness_that_reads_it(tmp_path: Path) -> None:
+    """No plugin is installed here, so no harness says which file it reads."""
+    root = _v2_home(tmp_path)
+    bot = root / "analyst"
+    (bot / "DEMO.md").write_text(f"{MARKER}\n# copy\n", encoding="utf-8")
+    (bot / "NOTES.md").write_text(f"# mine\n{MARKER}\n", encoding="utf-8")
+    (bot / "files" / "DEMO.md").write_text(f"{MARKER}\n# copy\n", encoding="utf-8")
+
+    report = rollback_home(root)
+
+    assert [s.detail for s in report.bots[0].steps if s.step == "copies"] == ["moved DEMO.md"]
+    assert (bot / ".vt" / "migrated-v2" / "DEMO.md").is_file()
+    assert (bot / "NOTES.md").is_file() and (bot / "files" / "DEMO.md").is_file()
+
+
 def test_a_hand_written_and_a_v1_copy_are_not_moved(tmp_path: Path) -> None:
     root = _v2_home(tmp_path)
     bot = root / "analyst"

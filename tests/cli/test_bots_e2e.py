@@ -24,11 +24,15 @@ import pytest
 from python.venue_double import CLASSES, CREDENTIALS, Exchange, serve, write_site
 
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses, python_path
 from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.instructions import MARKER
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -99,8 +103,7 @@ record = {
 pathlib.Path(RECORD).write_text(json.dumps(record), encoding="utf-8")
 
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "conv-e2e"}), flush=True)
-print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": prompt}}}), flush=True)
+print(json.dumps({"type": "text", "text": prompt}), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
     "result": prompt, "session_id": "conv-e2e"}), flush=True)
 '''
@@ -122,7 +125,7 @@ def _write_fake_claude(directory: Path, record_file: Path) -> Path:
 def _pbt(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run one ``pbt`` command as the user (no bot scope) on ``home``."""
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     env.pop("VT_BOT_ID", None)
     env.pop("VT_BOT_ORIGIN", None)
@@ -274,7 +277,7 @@ class _Desk:
         )
         script = TRADING_CLAUDE
         for name, value in {
-            "PYTHON": sys.executable, "PATHS": repr(self.paths), "ORDER": repr(ORDER),
+            "PYTHON": sys.executable, "PATHS": repr(python_path(self.paths)), "ORDER": repr(ORDER),
             "CALLS": repr(calls), "RECORD": repr(str(self.record)),
         }.items():  # fmt: skip
             script = script.replace(f"@{name}@", value)
@@ -324,7 +327,7 @@ class _Desk:
         """Run ``vth`` as the person, on this home, with the stand-in venue; ``ok=None``: it may
         fail."""
         env = {key: value for key, value in os.environ.items() if not key.startswith("VT_")}
-        env.update(VT_HOME=str(self.home), PYTHONPATH=self.paths)
+        env.update(VT_HOME=str(self.home), PYTHONPATH=python_path(self.paths))
         result = subprocess.run(
             [sys.executable, "-m", "vector_trading.cli.main", *args, "--json"],
             cwd=str(REPO_ROOT),
@@ -580,7 +583,7 @@ def test_a_lock_held_over_one_tick_delays_the_due_turn_and_its_one_order(tmp_pat
     desk = _Desk(tmp_path, "trader", [SUBMIT])
     due_at = desk.vth("bots", "schedules", "show", "trader", "trade")["data"]["next_run_at"]
     env = {key: value for key, value in os.environ.items() if not key.startswith("VT_")}
-    env.update(VT_HOME=str(desk.home), PYTHONPATH=desk.paths)
+    env.update(VT_HOME=str(desk.home), PYTHONPATH=python_path(desk.paths))
     lock = FileLock(desk.home / "bots" / ".lock")
     with subprocess.Popen(
         [sys.executable, "-c", TWO_TICKS, str(desk.home), due_at],

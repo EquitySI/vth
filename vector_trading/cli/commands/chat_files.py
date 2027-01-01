@@ -56,6 +56,17 @@ def _existing_session(env: Env, session_id: str) -> None:
         raise ConfigError(f"Chat session '{session_id}' not found.")
 
 
+def _takers() -> str:
+    """The installed harnesses that take files, as the end of a sentence."""
+    from vector_trading.services.chat import harness_registry
+
+    names = harness_registry.installed_names()
+    takers = [
+        n for n in names if (c := harness_registry.serving(n)) is not None and c.accepts_files
+    ]
+    return f"; use {' or '.join(takers)}" if takers else ""
+
+
 def chat_attachments(
     home: Path, existing: Session | None, names: list[str] | None, harness: str | None
 ) -> list[AttachedFile]:
@@ -77,7 +88,7 @@ def chat_attachments(
     if not get_driver(h_name).accepts_files:
         raise ChatFileError(
             "CHAT_FILES_NOT_SUPPORTED",
-            f"Harness '{h_name}' takes no attached files; use claude or codex.",
+            f"Harness '{h_name}' takes no attached files{_takers()}.",
             harness=h_name,
         )
     return attached_files(home, existing.id, names)

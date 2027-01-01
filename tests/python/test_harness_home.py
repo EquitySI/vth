@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from tests.python.test_exec_plugins_namespace import Site
 from tests.python.test_harness_registry import DEMO, demo_package, site
 from vector_trading.services.chat import (
@@ -24,12 +25,17 @@ from vector_trading.services.chat import (
 )
 from vector_trading.services.chat.harnesses import home_candidates, home_variable_name
 
-__all__ = ["site"]
+__all__ = ["made_harnesses", "site"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
 DEMO_HOME = 'class Demo(ChatHarness):\n    home_variable = "DEMO_HOME"'
 
 
 @pytest.fixture(autouse=True)
-def no_ambient_harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+def no_ambient_harness(
+    made_harnesses: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
     """An empty PATH and home, so no harness of the machine is found by itself."""
     empty = tmp_path / "empty-path"
     empty.mkdir()
@@ -195,9 +201,7 @@ def test_every_row_carries_its_provider_id_state_and_colour(no_ambient_harness: 
 
     home = no_ambient_harness / "vt"
     rows = [h.to_dict() for h in list_harnesses(ChatConfig(), {}, home)]
-    assert [r["provider_id"] for r in rows] == [
-        "agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen",
-    ]  # fmt: skip
+    assert [r["provider_id"] for r in rows] == list(NAMES)
     for row in rows:
         assert row["state"] in STATES and row["color"] == f"harness.{row['name']}"
         assert row["state"] == "not-installed"  # nothing is on PATH here
@@ -218,14 +222,30 @@ def test_a_found_claude_lists_its_fixed_models_and_efforts(no_ambient_harness: P
 
 
 def test_a_turn_that_failed_for_its_sign_in_reads_needs_login() -> None:
-    from vector_trading.services.chat.harness_meta import SIGN_IN_SENTENCES, state_of
+    from vector_trading.services.chat.harness_meta import state_of
 
-    sentence = next(iter(SIGN_IN_SENTENCES))
-    assert state_of("ready", {"ok": False, "message": sentence}) == "needs-login"
-    assert state_of("ready", {"ok": False, "message": "Harness 'devin' failed"}) == "ready"
-    assert state_of("ready", {"ok": True, "message": None}) == "ready"
+    sentence = "Devin is not logged in. Run 'devin auth login' to authenticate."
+    signs = frozenset({sentence})
+    assert state_of("ready", {"ok": False, "message": sentence}, signs) == "needs-login"
+    assert state_of("ready", {"ok": False, "message": sentence}) == "ready"
+    assert state_of("ready", {"ok": False, "message": "Harness 'devin' failed"}, signs) == "ready"
+    assert state_of("ready", {"ok": True, "message": None}, signs) == "ready"
     assert state_of("disabled", None) == "ready"
-    assert state_of("planned", None) == state_of("not_detected", None) == "not-installed"
+    assert state_of("no_plugin", None) == state_of("not_detected", None) == "not-installed"
+
+
+def test_the_sentence_of_a_sign_in_is_the_one_that_the_class_declares(
+    no_ambient_harness: Path,
+) -> None:
+    home = no_ambient_harness / "vt"
+    sentence = "Devin is not logged in. Run 'devin auth login' to authenticate."
+    _program(no_ambient_harness / "h" / "bin", "devin")
+    config = ChatConfig({"devin": HarnessConfig(home=str(no_ambient_harness / "h"))})
+    last = {"ok": False, "at": "2026-12-31T00:00:00Z", "code": "CONFIG_ERROR", "message": sentence}
+    (row,) = [r for r in list_harnesses(config, {"devin": last}, home) if r.name == "devin"]
+    shown = row.to_dict()
+    assert shown["state"] == "needs-login"
+    assert shown["hint"] == "Sign in on this PC: devin auth login"
 
 
 def test_the_default_effort_is_stored_checked_and_removed(no_ambient_harness: Path) -> None:

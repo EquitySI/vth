@@ -11,7 +11,11 @@ import pytest
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.services.bots.ids import id_from_name
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 BOT_INFO_FIELDS = {
     "id",

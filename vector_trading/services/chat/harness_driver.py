@@ -352,6 +352,7 @@ class PluginDriver(Driver):
         self.binary_names = list(cls.programs)
         self.instruction_file = cls.instruction_file
         self.live_default = cls.live_default
+        self.static_models = not cls.models_words
         self.accepts_files = cls.accepts_files
         self.accepts_provider = cls.accepts_provider
         self._lock = threading.Lock()
@@ -405,11 +406,6 @@ class PluginDriver(Driver):
 
     def models_cache_key(self, binary_path: str, version: str | None) -> str:
         return make_cache_key(self.name, binary_path, version, kind=self._kind())
-
-    @property
-    def static_models(self) -> bool:
-        """The models are known without starting the program."""
-        return not self._class.models_words
 
     def list_models(
         self, binary_path: str, refresh: bool = False, cache_dir: Path | None = None

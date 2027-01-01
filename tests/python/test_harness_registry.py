@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from tests.python.test_exec_plugins_namespace import Site
-from vector_trading.connectors import install_proof
 from vector_trading.errors import ConfigError
 from vector_trading.services import plugin_starter
 from vector_trading.services.bots import paths
@@ -27,7 +26,6 @@ from vector_trading.services.chat import harness_registry as registry
 from vector_trading.services.chat import harnesses
 from vector_trading.services.chat.harness_driver import PluginDriver
 from vector_trading.services.chat.harnesses import (
-    KNOWN_DRIVERS,
     ChatConfig,
     HarnessConfig,
     get_config_path,
@@ -127,7 +125,6 @@ def test_a_turn_imports_the_plugin_of_its_own_harness_only(site: Site) -> None:
     demo_package(site)
     demo_package(site, "other-harness", "bob.other")
     assert registry.installed_names() == ("demo-harness", "other-harness")
-    assert get_driver("claude") is KNOWN_DRIVERS["claude"]
     assert imported() == set()
     driver = get_driver("demo-harness")
     assert isinstance(driver, PluginDriver)
@@ -146,40 +143,52 @@ def test_two_packages_with_one_name_serve_it_neither(site: Site) -> None:
     assert "demo-harness" not in registry.installed_names()
 
 
-def test_a_name_of_the_core_is_not_taken_by_a_package_without_a_row(
-    site: Site, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("name", registry.listed_names())
+@pytest.mark.parametrize("owner", ["ann", "equitysi", "kimnt93"])
+def test_a_name_of_the_list_is_never_taken_by_another_package(
+    site: Site, name: str, owner: str
 ) -> None:
-    rows = tuple(found for found in plugin_starter.rows() if "claude" not in found.provides)
-    monkeypatch.setattr(plugin_starter, "rows", lambda: rows)
-    demo_package(site, "claude", "ann.claude")
-    assert get_driver("claude") is KNOWN_DRIVERS["claude"]
+    """Not by another owner with the same slug, nor by another package of the same owner."""
+    real = registry.plugin_of(name)
+    assert real is not None
+    right, slug = real.split("/")
+    demo_package(site, name, f"{owner}.{slug if owner != right else 'another'}")
+    with pytest.raises(ConfigError) as caught:
+        get_driver(name)
+    assert str(caught.value) == (
+        f"The harness '{name}' is in the plugin '{real}'. Run: vth plugins install {real}"
+    )
     (problem,) = registry.problems()
-    assert "the core itself serves this name" in str(problem)
-    assert imported() == set()
+    assert f"the name belongs to the plugin {real}" in str(problem)
+    assert name not in registry.installed_names()
+    assert imported() == set(), "the code of the other package never ran"
 
 
-def test_a_row_gives_the_name_to_its_package_once_the_install_is_proved(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    row(monkeypatch, "equitysi/claude-code", "claude")
-    demo_package(site, "claude", "kimnt93.claude-code")
-    assert get_driver("claude") is KNOWN_DRIVERS["claude"]
-    assert "belongs to the plugin equitysi/claude-code" in str(registry.problems()[0])
-    assert imported() == set()
-
-    demo_package(site, "claude", "equitysi.claude-code")
-    assert get_driver("claude") is KNOWN_DRIVERS["claude"], "a folder of files proves nothing"
-    reasons = {p.package: p.reason for p in registry.problems()}
-    assert "the core goes on to serve the name" in reasons["equitysi.claude-code"]
-
-    registry.forget()
-    monkeypatch.setattr(install_proof, "problem", lambda cls, package: None)
-    driver = get_driver("claude")
+@pytest.mark.parametrize("name", registry.listed_names())
+def test_the_package_of_the_row_serves_the_name_beside_a_foreign_one(site: Site, name: str) -> None:
+    real = str(registry.plugin_of(name))
+    demo_package(site, name, real.replace("/", "."))
+    demo_package(site, name, "ann.taker")
+    driver = get_driver(name)
     assert isinstance(driver, PluginDriver)
     assert driver.display_name == "Demo Agent"
+    assert registry.plugin_of(name) == real
+    assert [problem.package for problem in registry.problems()] == ["ann.taker"]
+    assert registry.installed_names() == (name,)
 
 
-def test_a_row_without_a_driver_of_the_core_needs_no_proof_but_its_own_package(
+def test_the_installed_names_are_in_the_order_of_the_list_then_by_name(site: Site) -> None:
+    assert registry.installed_names() == ()
+    demo_package(site, "zeta", "ann.zeta")
+    demo_package(site, "alpha", "ann.alpha")
+    demo_package(site, "pi", "kimnt93.pi")
+    demo_package(site, "claude", "equitysi.claude-code")
+    demo_package(site, "agy", "equitysi.antigravity")
+    assert registry.listed_names()[:3] == ("claude", "codex", "agy")
+    assert registry.installed_names() == ("claude", "agy", "pi", "alpha", "zeta")
+
+
+def test_a_row_gives_the_name_to_its_own_package_only(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row(monkeypatch, "ann/demo", "demo-harness")
@@ -221,7 +230,7 @@ def test_a_package_that_fails_is_listed_and_breaks_no_other(
     rows = {info.name: info for info in list_harnesses(ChatConfig())}
     assert rows["demo-harness"].status == "no_plugin"
     assert rows["other-harness"].status == "not_detected"
-    assert set(KNOWN_DRIVERS) < set(rows)
+    assert set(rows) == {"demo-harness", "other-harness"}
 
 
 # ------------------------------------------------------------------------------- one that is missing
@@ -232,6 +241,7 @@ def test_a_missing_harness_is_named_and_no_other_takes_the_turn(site: Site) -> N
         get_driver("demo-harness")
     assert "No harness 'demo-harness' is installed" in str(caught.value)
     assert "vth plugins catalog --kind harness" in str(caught.value)
+    assert str(caught.value).endswith("Installed: none.")
 
 
 def test_a_missing_harness_has_a_row_when_a_home_names_it(
@@ -343,6 +353,8 @@ def test_a_stored_harness_that_is_not_installed_is_read_and_kept_and_refused_whe
 def test_an_unknown_name_in_the_saved_turns_is_skipped_and_the_others_stay(
     site: Site, tmp_path: Path
 ) -> None:
+    demo_package(site, "claude", "equitysi.claude-code")
+    demo_package(site, "codex", "equitysi.codex")
     path = get_status_path(tmp_path)
     path.parent.mkdir(parents=True)
     turn = {"ok": True, "at": "2026-12-31T00:00:00Z", "code": None, "message": None}
@@ -378,10 +390,3 @@ def test_the_saved_message_of_a_failed_turn_is_a_sentence_and_never_text_of_the_
     (info,) = [r for r in list_harnesses(ChatConfig(), load_turns(tmp_path), tmp_path)
                if r.name == "demo-harness"]  # fmt: skip
     assert info.to_dict()["last_turn"]["message"] == declared
-
-
-def test_the_instruction_files_come_from_the_declarations(site: Site) -> None:
-    before = registry.instruction_files()
-    demo_package(site)
-    assert set(registry.instruction_files()) == {*before, "DEMO.md"}
-    assert "AGENTS.md" not in before

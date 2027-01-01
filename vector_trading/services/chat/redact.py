@@ -88,7 +88,7 @@ def may_be_key(name: str) -> bool:
     It is when :func:`redact` finds one of its known forms in it. A long run of token characters
     alone is not enough, since a model may have a long name: it counts when it looks random, so
     when the kind of sign changes more than once in five signs. A name is made of words, as in
-    ``accounts/x/models/qwen3-coder-480b-a35b-instruct``.
+    ``accounts/x/models/big3-coder-480b-a35b-instruct``.
     """
     if any(form.search(name) for form in (_COOKIE, _KEY_VALUE, _BEARER, _BASIC, _PREFIXED)):
         return True

@@ -1,7 +1,7 @@
-"""Every chat driver redacts the CLI text its live error shows (Spec 29 section 4.1, NEXT-89).
+"""The core redacts the text of a program that a live error shows (Spec 29 section 4.1, NEXT-89).
 
 Each test starts a fake CLI that prints token-shaped strings on stderr, or in a stdout error
-event, and fails. The error a driver yields, or the note of a failed model list, must show none
+event, and fails. The error of the turn, or the note of a failed model list, must show none
 of the secrets. Every secret below is made up; no real credential is read or printed.
 """
 
@@ -10,25 +10,21 @@ from __future__ import annotations
 import json
 import stat
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.errors import ConfigError
-from vector_trading.services.chat.drivers import (
-    AntigravityDriver,
-    ClaudeDriver,
-    CodexDriver,
-    DevinDriver,
-    Driver,
-    GrokDriver,
-    OmpDriver,
-    OpencodeDriver,
-    PiDriver,
-    QwenDriver,
-    SendRequest,
-)
+from vector_trading.services.chat.drivers import Driver, SendRequest
+from vector_trading.services.chat.harnesses import get_driver
+
+__all__ = ["made_harnesses"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
+
+#: The made-up harnesses that list their models with a command.
+LISTERS = [name for name in NAMES if name not in ("claude", "qwen")]
 
 #: Made-up values; each is distinctive so a piece of one is easy to find.
 FAKE_TOKEN = "sk-ZQ9fakeTOKENvalue0123456789"  # noqa: S105 - made up
@@ -92,46 +88,9 @@ def _event(**fields: object) -> str:
     return json.dumps(fields) + "\n"
 
 
-class Case:
-    """One driver: how to build it and the stdout line that makes it report an error."""
-
-    def __init__(
-        self,
-        name: str,
-        make: Callable[[], Driver],
-        stdout_error: Callable[[str], str] | None = None,
-        stdout_error_code: int = 1,
-        lists_with_cli: bool = True,
-    ) -> None:
-        self.name = name
-        self.make = make
-        self.stdout_error = stdout_error
-        self.stdout_error_code = stdout_error_code
-        self.lists_with_cli = lists_with_cli
-
-
-CASES = [
-    Case(
-        "claude",
-        ClaudeDriver,
-        lambda text: _event(type="result", is_error=True, result=text),
-        lists_with_cli=False,
-    ),
-    Case("codex", CodexDriver, lambda text: _event(type="error", message=text), 0),
-    Case("omp", OmpDriver, lambda text: _event(errorMessage=text), 0),
-    Case("agy", AntigravityDriver),
-    Case("grok", GrokDriver, lambda text: _event(type="error", message=text)),
-    Case("devin", DevinDriver, lambda text: _event(type="error", error=text)),
-    Case("opencode", OpencodeDriver, lambda text: _event(type="error", error=text)),
-    Case(
-        "qwen",
-        QwenDriver,
-        lambda text: _event(type="result", is_error=True, error=text),
-        lists_with_cli=False,
-    ),
-    Case("pi", PiDriver, lists_with_cli=True),
-]
-IDS = [case.name for case in CASES]
+def _said(text: str) -> str:
+    """A failed end on standard output, as one of them prints it."""
+    return _event(type="result", is_error=True, result=text)
 
 
 def _send_error(driver: Driver, binary: str, tmp_path: Path) -> str:
@@ -141,64 +100,64 @@ def _send_error(driver: Driver, binary: str, tmp_path: Path) -> str:
     return str(caught.value)
 
 
-@pytest.mark.parametrize("case", CASES, ids=IDS)
-def test_a_secret_on_stderr_does_not_reach_the_error(case: Case, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", NAMES)
+def test_a_secret_on_stderr_does_not_reach_the_error(name: str, tmp_path: Path) -> None:
     binary = _fake_cli(tmp_path / "bin", stderr=SECRET_LINE)
-    message = _send_error(case.make(), binary, tmp_path)
-    assert f"Harness '{case.name}'" in message or "Devin CLI exited" in message
+    message = _send_error(get_driver(name), binary, tmp_path)
+    assert f"Harness '{name}'" in message
     _assert_no_secret(message)
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.stdout_error], ids=lambda c: c.name)
-def test_a_secret_in_a_stdout_error_does_not_reach_the_error(case: Case, tmp_path: Path) -> None:
-    assert case.stdout_error is not None
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize("name", NAMES)
+def test_a_secret_in_a_stdout_error_does_not_reach_the_error(
+    name: str, code: int, tmp_path: Path
+) -> None:
     binary = _fake_cli(
         tmp_path / "bin",
         stderr="",
-        stdout=case.stdout_error(SECRET_LINE),
-        code=case.stdout_error_code,
+        stdout=_said(SECRET_LINE),
+        code=code,
     )
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     assert "[redacted]" in message
     _assert_no_secret(message)
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.lists_with_cli], ids=lambda c: c.name)
-def test_a_secret_in_a_failed_model_list_does_not_reach_its_note(
-    case: Case, tmp_path: Path
-) -> None:
+@pytest.mark.parametrize("name", LISTERS)
+def test_a_secret_in_a_failed_model_list_does_not_reach_its_note(name: str, tmp_path: Path) -> None:
     binary = _fake_cli(tmp_path / "bin", stderr=SECRET_LINE)
-    result = case.make().list_models(binary, refresh=True, cache_dir=tmp_path / "cache")
+    result = get_driver(name).list_models(binary, refresh=True, cache_dir=tmp_path / "cache")
     assert result.note
     _assert_no_secret(result.note)
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.lists_with_cli], ids=lambda c: c.name)
-def test_a_secret_cut_by_the_note_limit_is_not_left_in_pieces(case: Case, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", LISTERS)
+def test_a_secret_cut_by_the_note_limit_is_not_left_in_pieces(name: str, tmp_path: Path) -> None:
     # The secret starts just before the old 100 character cut of a list note.
     stderr = "e" * 85 + f" api_key={FAKE_KEY} {FAKE_TOKEN}"
     binary = _fake_cli(tmp_path / "bin", stderr=stderr)
-    result = case.make().list_models(binary, refresh=True, cache_dir=tmp_path / "cache")
+    result = get_driver(name).list_models(binary, refresh=True, cache_dir=tmp_path / "cache")
     assert result.note
     _assert_no_secret(result.note)
     assert "ZQ9" not in result.note
 
 
-@pytest.mark.parametrize("case", CASES, ids=IDS)
-def test_the_error_is_cut_after_the_redaction(case: Case, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", NAMES)
+def test_the_error_is_cut_after_the_redaction(name: str, tmp_path: Path) -> None:
     # A secret that starts just before the 300 character cut is replaced whole, not cut.
     stderr = "e" * 285 + f" api_key={FAKE_KEY} {FAKE_TOKEN} " + "tail " * 400
     binary = _fake_cli(tmp_path / "bin", stderr=stderr)
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     _assert_no_secret(message)
     assert "ZQ9" not in message
     assert len(message) < 600
 
 
-@pytest.mark.parametrize("case", CASES, ids=IDS)
-def test_an_ordinary_error_stays_readable(case: Case, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", NAMES)
+def test_an_ordinary_error_stays_readable(name: str, tmp_path: Path) -> None:
     binary = _fake_cli(tmp_path / "bin", stderr="model not found: gpt-9\n")
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     assert "model not found: gpt-9" in message
     assert "[redacted]" not in message
 
@@ -226,29 +185,29 @@ SHAPE_IDS = list(HARDENED_SHAPES)
 
 
 @pytest.mark.parametrize("shape", SHAPE_IDS)
-@pytest.mark.parametrize("case", CASES, ids=IDS)
+@pytest.mark.parametrize("name", NAMES)
 def test_a_hardened_shape_on_stderr_does_not_reach_the_error(
-    case: Case, shape: str, tmp_path: Path
+    name: str, shape: str, tmp_path: Path
 ) -> None:
     binary = _fake_cli(tmp_path / "bin", stderr=HARDENED_SHAPES[shape] + "\n")
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     assert "ZQ9fake" not in message
     assert "[redacted]" in message
 
 
 @pytest.mark.parametrize("shape", SHAPE_IDS)
-@pytest.mark.parametrize("case", [c for c in CASES if c.stdout_error], ids=lambda c: c.name)
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize("name", NAMES)
 def test_a_hardened_shape_in_a_stdout_error_does_not_reach_the_error(
-    case: Case, shape: str, tmp_path: Path
+    name: str, code: int, shape: str, tmp_path: Path
 ) -> None:
-    assert case.stdout_error is not None
     binary = _fake_cli(
         tmp_path / "bin",
         stderr="",
-        stdout=case.stdout_error(HARDENED_SHAPES[shape]),
-        code=case.stdout_error_code,
+        stdout=_said(HARDENED_SHAPES[shape]),
+        code=code,
     )
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     assert "ZQ9fake" not in message
 
 
@@ -266,12 +225,12 @@ ORDINARY_SENTENCES = [
 
 
 @pytest.mark.parametrize("sentence", ORDINARY_SENTENCES)
-@pytest.mark.parametrize("case", CASES, ids=IDS)
+@pytest.mark.parametrize("name", NAMES)
 def test_ordinary_text_with_a_key_word_is_not_over_redacted(
-    case: Case, sentence: str, tmp_path: Path
+    name: str, sentence: str, tmp_path: Path
 ) -> None:
     binary = _fake_cli(tmp_path / "bin", stderr=sentence + "\n")
-    message = _send_error(case.make(), binary, tmp_path)
+    message = _send_error(get_driver(name), binary, tmp_path)
     assert sentence in message
     assert "[redacted]" not in message
 

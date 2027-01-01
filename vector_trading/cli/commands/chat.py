@@ -35,10 +35,13 @@ def _harnesses_list_impl(env: Env) -> Result:
         load_config,
         load_turns,
     )
+    from vector_trading.services.chat.default_harness import reported
 
     home = env.settings.home
     cfg = load_config(get_config_path(home))
-    rows = [h.to_dict() for h in list_harnesses(cfg, load_turns(home), home)]
+    infos = list_harnesses(cfg, load_turns(home), home)
+    rows = [h.to_dict() for h in infos]
+    default, hint = reported(cfg, {h.name for h in infos if h.detected})
     cols = [
         ("name", "Name", "l"),
         ("display_name", "Display Name", "l"),
@@ -49,7 +52,10 @@ def _harnesses_list_impl(env: Env) -> Result:
         ("state", "State", "l"),
         ("enabled", "Enabled", "l"),
     ]
-    return Result("vt.chat.harnesses.v1", {"items": rows}, render.table(rows, cols))
+    data = {"items": rows, "default_harness": default, "default_hint": hint}
+    said = f"Default harness: {default}" if hint is None else hint
+    table = render.table(rows, cols) if rows else ""
+    return Result("vt.chat.harnesses.v1", data, f"{table}\n{said}".lstrip("\n"))
 
 
 def _load_bot_for_new(home: Path, bot_id: str) -> Any:
@@ -320,7 +326,9 @@ def add(app: typer.Typer) -> None:
     @cmd(harnesses_app, "set", "vt.chat.harness_set.v1", group="chat harnesses")
     def harnesses_set(
         env: Env,
-        name: Annotated[str, typer.Argument(help="Harness name (e.g. agy).")],
+        name: Annotated[
+            str, typer.Argument(help="Harness name, as `vth chat harnesses list` shows it.")
+        ],
         path: Annotated[str | None, typer.Option("--path", "-p", help="Binary path.")] = None,
         model: Annotated[
             str | None, typer.Option("--model", "-m", help="Default model ID.")
@@ -423,7 +431,9 @@ def add(app: typer.Typer) -> None:
     @cmd(chat_app, "models", "vt.chat.models.v1", group="chat")
     def chat_models(
         env: Env,
-        harness: Annotated[str, typer.Argument(help="Harness name (e.g. agy).")],
+        harness: Annotated[
+            str, typer.Argument(help="Harness name, as `vth chat harnesses list` shows it.")
+        ],
         refresh: Annotated[
             bool, typer.Option("--refresh", help="Bypass cache and query live models.")
         ] = False,
@@ -480,7 +490,9 @@ def add(app: typer.Typer) -> None:
     @cmd(chat_app, "reasoning", "vt.chat.reasoning.v1", group="chat")
     def chat_reasoning(
         env: Env,
-        harness: Annotated[str, typer.Argument(help="Harness name (e.g. agy).")],
+        harness: Annotated[
+            str, typer.Argument(help="Harness name, as `vth chat harnesses list` shows it.")
+        ],
         model: Annotated[str | None, typer.Option("--model", "-m", help="Model ID.")] = None,
         refresh: Annotated[
             bool, typer.Option("--refresh", help="Bypass cache and query live.")
@@ -860,8 +872,8 @@ def add(app: typer.Typer) -> None:
             list[str] | None,
             typer.Option(
                 "--file",
-                help="A file added with 'chat files add' to hand to the harness (repeat; "
-                "claude and codex only).",
+                help="A file added with 'chat files add' to hand to the harness (repeat; only "
+                "for a harness that takes files).",
             ),
         ] = None,
     ) -> Result:

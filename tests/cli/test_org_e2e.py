@@ -19,7 +19,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses, python_path
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -112,8 +118,7 @@ RECORD_DIR.mkdir(parents=True, exist_ok=True)
 )
 
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "conv-org-e2e"}), flush=True)
-print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": prompt}}}), flush=True)
+print(json.dumps({"type": "text", "text": prompt}), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
     "result": prompt, "session_id": "conv-org-e2e"}), flush=True)
 '''
@@ -141,7 +146,7 @@ def _pbt(
 ) -> subprocess.CompletedProcess[str]:
     """Run one ``pbt`` command with the environment of the user or of a bot."""
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = python_path(REPO_ROOT)
     env["VT_HOME"] = str(home)
     if bot_id is None:
         env.pop("VT_BOT_ID", None)

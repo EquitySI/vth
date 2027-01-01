@@ -92,10 +92,10 @@ MANAGE_DEPARTMENT_SKILL: Final = (
     " file.md`.\n"
     "- Skills, memory, files: `vth bots skills set <bot> <skill> - < SKILL.md`, `vth bots"
     ' memory append <bot> -- "<note>"`, `vth bots files write <bot> <path> - < file`.\n'
-    "- Settings: `vth bots edit <bot> --harness claude --model <model>`; `vth bots disable"
+    "- Settings: `vth bots edit <bot> --harness <harness> --model <model>`; `vth bots disable"
     " <bot>`, `vth bots enable <bot>`.\n"
     "- A new bot in the department: `vth bots create <id> --department {department} --name"
-    ' "<Name>" --harness claude`.\n'
+    ' "<Name>" --harness <harness>`.\n'
     "- Order: `vth bots move <bot> --department {department} --position <n>`; take a bot"
     " out: `vth bots move <bot> --unassigned`.\n"
     "- Delete: only the user can; `vth bots delete <bot>` shows the command to give the"
@@ -124,7 +124,7 @@ MANAGE_BOTS_SKILL: Final = (
     " chat.\n"
     "- List: `vth bots list --json`, `vth departments list --json`, `vth bots schedules"
     " list --json`.\n"
-    '- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness claude`.\n'
+    '- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness <harness>`.\n'
     "- Instructions: write the text to a file, then `vth bots agent set <id> - < file.md`.\n"
     "- Move: `vth bots move <id> --department <dept>`; out of a department: `vth bots move"
     " <id> --unassigned`.\n"

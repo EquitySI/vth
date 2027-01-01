@@ -24,13 +24,16 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.cli.main import app as cli_app
 from vector_trading.cli.runner import dumps
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 from vector_trading.services.remote.calls import DetachedCalls
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 CONFIG = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
 CHAT_TEXT = "detached secret words"
@@ -43,8 +46,7 @@ if "--version" in args:
     raise SystemExit(0)
 prompt = args[args.index("-p") + 1] if "-p" in args else ""
 def say(text):
-    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-        "delta": {"type": "text_delta", "text": text}}}), flush=True)
+    print(json.dumps({"type": "text", "text": text}), flush=True)
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-1"}), flush=True)
 say("first ")
 if "gate" in prompt:
@@ -65,7 +67,7 @@ def home(tmp_path: Path) -> Path:
     fake.write_text(body, encoding="utf-8")
     fake.chmod(0o755)
     runner = CliRunner()
-    for name in sorted(KNOWN_DRIVERS):
+    for name in NAMES:
         if name == "claude":
             seed_harness(tmp_path, name, fake)
             continue

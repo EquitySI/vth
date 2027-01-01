@@ -10,10 +10,14 @@ from typing import Any
 import pytest
 
 from tests.cli.conftest import Out
+from tests.python.fake_harness_plugin import made_harnesses
 from tests.python.test_usage_summary import SECRETS, turn
 from vector_trading.services import usage_summary
 from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.store import ChatStore
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 
 @pytest.fixture

@@ -24,7 +24,6 @@ from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.defaults import CHIEF_SOUL_MD, DEFAULT_SOUL_MD
 from vector_trading.services.bots.ids import SKILL_RE
 from vector_trading.services.bots.layout import (
-    _COPY_FILES,
     _STEP_ORDER,
     LEGACY_AGENT_FILE,
     LEGACY_MEMORY_DIR,
@@ -37,6 +36,7 @@ from vector_trading.services.bots.layout import (
     _first_line,
     _Outcome,
     _process_one,
+    copy_files,
     run_home,
     split_agents,
 )
@@ -259,7 +259,7 @@ def _rollback_skills(ctx: _Context, _plan: _RollbackPlan) -> _Outcome:
 def _rollback_copies(ctx: _Context, _plan: _RollbackPlan) -> _Outcome:
     moved: list[str] = []
     left: list[str] = []
-    for name in _COPY_FILES:
+    for name in copy_files(ctx.bdir):
         path = ctx.bdir / name
         info = lstat_or_none(path)
         if info is None or not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):

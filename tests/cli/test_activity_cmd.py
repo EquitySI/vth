@@ -14,9 +14,13 @@ from tests.cli.conftest import Out
 from tests.cli.test_bots_guard import _run_pbt, _setup_home
 from tests.cli.test_chat import PROMPT, _fake_cli, posix_only
 from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import made_harnesses
 from vector_trading.services import agent_events
 from vector_trading.services.agent_events import AgentEvents
 from vector_trading.services.chat.records import TurnWork, need_confirm
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 
 def _record(home: Path, *args: Any, **fields: Any) -> None:

@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import seed_harness, stand_in_harnesses
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -29,8 +30,10 @@ from vector_trading.services.alpha_eval import turn as hook
 from vector_trading.services.bots.paths import bots_root, schedule_file
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat import get_db_path
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 from vector_trading.services.settings import load_settings
+
+__all__ = ["made_harnesses"]
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROBE = """from vector_trading import DataFrame, Series, register_alpha, ta
@@ -105,7 +108,7 @@ def setup(
         return Out(result.exit_code, result.stdout, result.stderr)
 
     # Only the fake harness may run: every real one on this computer is turned off.
-    for name in sorted(KNOWN_DRIVERS):
+    for name in NAMES:
         if name != "claude":
             assert run("chat", "harnesses", "set", name, "--disable", "--json").code == 0
     seed_harness(home, "claude", script)
@@ -305,9 +308,9 @@ KNOWN_VERSION = """
 import sys
 
 if "vector_trading.cli.main" in sys.orig_argv:
-    from vector_trading.services.chat.drivers.claude import ClaudeDriver
+    from vector_trading.services.chat import harness_find
 
-    ClaudeDriver._probe_version = lambda self, path: "9.9.9 (fake claude)"
+    harness_find._version = lambda harness, path: "9.9.9 (fake claude)"
 """
 
 

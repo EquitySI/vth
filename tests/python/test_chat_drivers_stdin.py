@@ -1,6 +1,6 @@
-"""Every driver starts its CLI with a closed standard input.
+"""Every harness is started with a closed standard input.
 
-Some CLIs (oh-my-pi, Codex) wait for end-of-file on a piped standard input before they run, so a
+Some programs wait for end-of-file on a piped standard input before they run, so a
 child that inherits the parent's stdin hangs under the gateway, the desktop app or a test runner.
 """
 
@@ -14,28 +14,13 @@ from typing import Any
 
 import pytest
 
+from tests.python.fake_harness_plugin import NAMES, made_harnesses
 from vector_trading.services.chat.drivers import base
-from vector_trading.services.chat.drivers.agy import AntigravityDriver
-from vector_trading.services.chat.drivers.claude import ClaudeDriver
-from vector_trading.services.chat.drivers.codex import CodexDriver
-from vector_trading.services.chat.drivers.devin import DevinDriver
-from vector_trading.services.chat.drivers.grok import GrokDriver
-from vector_trading.services.chat.drivers.omp import OmpDriver
-from vector_trading.services.chat.drivers.opencode import OpencodeDriver
-from vector_trading.services.chat.drivers.pi import PiDriver
-from vector_trading.services.chat.drivers.qwen import QwenDriver
+from vector_trading.services.chat.harnesses import get_driver
 
-DRIVERS = [
-    AntigravityDriver,
-    ClaudeDriver,
-    CodexDriver,
-    DevinDriver,
-    GrokDriver,
-    OmpDriver,
-    OpencodeDriver,
-    PiDriver,
-    QwenDriver,
-]
+__all__ = ["made_harnesses"]
+
+pytestmark = pytest.mark.usefixtures("made_harnesses")
 
 
 @pytest.fixture
@@ -47,11 +32,10 @@ def fake_cli(tmp_path: Path) -> str:
     return str(script)
 
 
-@pytest.mark.parametrize("driver_class", DRIVERS)
+@pytest.mark.parametrize("name", NAMES)
 def test_every_subprocess_call_closes_stdin(
-    driver_class: type[base.Driver], fake_cli: str, monkeypatch: pytest.MonkeyPatch
+    name: str, fake_cli: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = __import__(driver_class.__module__, fromlist=["subprocess"])
     calls: list[dict[str, Any]] = []
     real_run, real_popen = subprocess.run, subprocess.Popen
 
@@ -65,10 +49,10 @@ def test_every_subprocess_call_closes_stdin(
             calls.append(kwargs)
             super().__init__(*args, **kwargs)
 
-    monkeypatch.setattr(module.subprocess, "run", run)
-    monkeypatch.setattr(module.subprocess, "Popen", Popen)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", Popen)
 
-    driver = driver_class()
+    driver = get_driver(name)
     # A parent whose stdin is an open pipe that never closes: only DEVNULL lets the child finish.
     read_end, write_end = os.pipe()
     saved = os.dup(0)
@@ -87,5 +71,5 @@ def test_every_subprocess_call_closes_stdin(
         for fd in (read_end, write_end, saved):
             os.close(fd)
 
-    assert calls, "the driver started no process"
+    assert len(calls) >= 2, "the version and the turn are two starts"
     assert all(call.get("stdin") is subprocess.DEVNULL for call in calls), calls
