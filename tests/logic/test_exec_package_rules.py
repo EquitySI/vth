@@ -9,13 +9,14 @@ import math
 import random
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest import mock
 
 import pytest
+from hypothesis import example
 
 import vector_trading
 from logic.every import AT_ONCE, CASES, drawn, every, examples_of
@@ -23,12 +24,13 @@ from logic.exec_adapter import answer
 from logic.exec_cases import Draws, judge_decision_case, judge_plan_case
 from logic.test_exec_profile_rules import SHAPE, EvenPace, Look, look
 from logic.test_exec_rules import CAPPED, HALVES, describes, is_next_slice, text
-from vector_trading.extensions.logic import process, step_wire
+from vector_trading.extensions.logic import process, step_wire, steps
 from vector_trading.extensions.logic.execution import RULES, check
 from vector_trading.extensions.logic.report import BROKEN, HOLDS
 from vector_trading.extensions.logic.steps import STEP_RULES, known_run, run_case, walk
 from vector_trading.services.execution.algos.pace import follow
 from vector_trading.services.execution.models import Finish, Wait
+from vector_trading.services.execution.profiles.model import Hours, LatestEnd, Span, Timing
 from vector_trading.services.execution.rules import Work, largest
 from vector_trading.services.execution.step_check import (
     Place,
@@ -38,6 +40,7 @@ from vector_trading.services.execution.step_check import (
     TakeBack,
     check_step,
 )
+from vector_trading.services.execution.trading_clock import schedule
 
 Case = dict[str, Any]
 FIXTURES = Path(vector_trading.__file__).parent / "extensions/logic/fixtures/execution"
@@ -282,6 +285,7 @@ def test_pkg_exe_r4_an_even_pace_steps_legally_in_every_run(seed: int) -> None:
     assert not found, f"PKG-EXE-R4: seed {seed}: {found}"
 
 
+@example([36877813992])  # a run that broke the rule once: it always runs
 @every_run
 def test_pkg_exe_r5_an_even_pace_places_the_whole_order_in_every_run(seed: int) -> None:
     found = broken_by(EvenPace(), seed, smooth=True)
@@ -304,6 +308,40 @@ def _places(step: Step) -> bool:
 def test_pkg_exe_r5_a_run_that_never_places_the_last_slice_is_found(seed: int) -> None:
     found = broken_by(Forgets(), seed, smooth=True)
     assert set(found) == {"PKG-EXE-R5"}, f"PKG-EXE-R5: seed {seed}, expected it broken: {found}"
+
+
+#: 09:59:55 and 09:59:59 in Vietnam, just before the pause from 10:00 to 10:15.
+BEFORE_PAUSE = datetime(2026, 1, 5, 2, 59, 55, tzinfo=UTC)
+AT_PAUSE = datetime(2026, 1, 5, 2, 59, 59, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("decided", "window", "after", "room"),
+    [
+        # 5 s, the pause, then 1 s in which nothing rests: the run of seed 36877813992.
+        (BEFORE_PAUSE, 6.0, 6, False),
+        (BEFORE_PAUSE, 6.0, 7, True),  # one second more after the pause is enough
+        # 1 s in which nothing rests, the pause, then a minute.
+        (AT_PAUSE, 0.5, 60, False),  # the window is over when the market opens again
+        (AT_PAUSE, 2.0, 60, True),
+    ],
+)
+def test_pkg_exe_r5_a_run_is_drawn_only_when_the_last_slice_can_rest(
+    decided: datetime, window: float, after: int, room: bool
+) -> None:
+    timing = Timing(
+        hours=Hours("Asia/Ho_Chi_Minh", tuple(range(7)), (Span(9 * 60, 11 * 60 + 30),)),
+        window=timedelta(seconds=window),
+        pace=timedelta(seconds=1),
+        latest_end=LatestEnd(timedelta(seconds=after), None),
+        pauses=(Span(10 * 60, 10 * 60 + 15),),
+        at_end="cancel",
+        last_order_before=None,
+    )
+    plan = schedule(timing, decided)
+    assert plan is not None
+    got = steps._has_room(plan)
+    assert got == room, f"PKG-EXE-R5: {plan.pieces}, {plan.slices} slices: room {room}, got {got}"
 
 
 def test_pkg_exe_r4_the_example_of_the_rule() -> None:
