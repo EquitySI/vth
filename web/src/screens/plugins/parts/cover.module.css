@@ -24,6 +24,17 @@
   width: 96px;
 }
 
+/* The place of a row's picture: a tile stands in the width of a picture where the list holds one. */
+.slot {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+}
+
+.slot[data-pictured] {
+  width: 96px;
+}
+
 .cover[data-size="shot"] {
   gap: var(--space-1);
   width: 128px;

@@ -2,7 +2,7 @@ import { pluginKindOf, type CatalogItem } from "../../api/plugins";
 import { EmptyState, Stack, Text, type Chip } from "../../design/primitives";
 import type { ListFilters, TierFilter } from "./address";
 import { displayId, KIND_LABEL } from "./model";
-import { Cover } from "./parts/Pictures";
+import { EntryCover } from "./parts/Pictures";
 
 // The filters of the marketplace (PLG-30, the PLG-29 and UX-06 designs): the kinds, who stands behind it, what is
 // installed, a search. The address is the view: a filter replaces the query, so a copied link brings the same list.
@@ -66,5 +66,5 @@ export function NoMatch({ filters, onClear }: { filters: ListFilters; onClear: (
   );
 }
 
-/** The cover of a row: the item's picture from the asset route, or its kind's icon when it has none. */
-export const rowCover = (item: CatalogItem) => <Cover url={item.cover?.url ?? null} alt={item.cover?.alt || `The cover of ${item.title}`} size="row" />;
+/** The picture of a row: the item's own from the asset route, or the tile of its icon when it has none. */
+export const rowCover = (item: CatalogItem) => <EntryCover item={item} />;

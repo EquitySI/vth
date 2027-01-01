@@ -6,6 +6,7 @@ import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
 import { factsOf, type InstalledItem } from "./installed";
 import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, isWithdrawn, primaryOf, statusOf, UNKNOWN_KIND, versionChoices, type Offer } from "./model";
 import { KindChip, OwnerBadge, PluginId, WithdrawnBadge } from "./parts/Badges";
+import { hasPicture, PictureSlot } from "./parts/Pictures";
 
 // The list of the Plugins page (PLG-15, the PLG-05 and PLG-29 designs; FINAL-7402): one dense table, one row per installed
 // plugin. A row says what it is (title, shown name, the tier badge and the kind chip, the facts of its kind, the
@@ -39,8 +40,9 @@ export interface PluginListProps {
 const SHOW_YANKED = "show-yanked";
 
 export function PluginList(props: PluginListProps) {
+  const pictured = props.items.some(hasPicture);
   const columns: Column<InstalledItem>[] = [
-    { key: "plugin", header: "Plugin", primary: true, cell: (item) => <Entry item={item} broken={props.broken?.has(item.id) ?? false} cover={props.cover} onDetail={props.onDetail} /> },
+    { key: "plugin", header: "Plugin", primary: true, cell: (item) => <Entry item={item} broken={props.broken?.has(item.id) ?? false} cover={props.cover} pictured={pictured} onDetail={props.onDetail} /> },
     {
       key: "installed",
       header: "Installed",
@@ -83,11 +85,11 @@ export function PluginList(props: PluginListProps) {
   return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense onRowPress={props.onDetail ? (item) => (item.elsewhere ? undefined : props.onDetail?.(item)) : undefined} />;
 }
 
-function Entry({ item, broken, cover, onDetail }: { item: InstalledItem; broken: boolean; cover: PluginListProps["cover"]; onDetail: PluginListProps["onDetail"] }) {
+function Entry({ item, broken, cover, pictured, onDetail }: { item: InstalledItem; broken: boolean; cover: PluginListProps["cover"]; pictured: boolean; onDetail: PluginListProps["onDetail"] }) {
   const facts = factsOf(item, broken);
   return (
     <Stack direction="row" gap={3} align="start">
-      {cover ? cover(item) : null}
+      {cover ? <PictureSlot pictured={pictured}>{cover(item)}</PictureSlot> : null}
       <Stack gap={0} align="start">
         {onDetail && !item.elsewhere ? <Button variant="link" label={item.title} onPress={() => onDetail(item)} /> : <Text weight="medium">{item.title}</Text>}
         <Stack direction="row" gap={2} align="center" wrap>
