@@ -345,7 +345,7 @@ def _build(
     is the ``--folder`` of a URL source (CCR-37-2). ``expect_version`` is the version a catalog
     lists for ``commit``: the ``pyproject.toml`` there must hold it (CCR-37-13); ``release`` is the
     id a version 3 catalog names it by. A chat harness that asks for more than the installed one
-    stops before the stage without ``accept_changes`` (CCR-41-40)."""
+    stops before the stage without ``accept_changes`` (CCR-41-41)."""
     progress("resolve", 5.0, "checking git and pip")
     catalog = spec in CATALOG
     if url is not None:

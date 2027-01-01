@@ -1141,7 +1141,7 @@ def test_a_prepare_response_carries_the_review_and_a_confirmation() -> None:
         {**document, "review": {**REVIEW, "source_url": "http://x.example/a/b"}}
     )
     assert not response.is_valid({**document, "review": {**REVIEW, "widened": {"permissions": []}}})
-    # CCR-41-40: what is new of a chat harness; a server without it is still valid (above)
+    # CCR-41-41: what is new of a chat harness; a server without it is still valid (above)
     words = {"old": "Nothing.", "new": "Your words."}
     more = {**REVIEW["widened"], "programs": ["demo"], "environment": ["DEMO_HOME"],
             "reads": ["~/.demo/settings.json: model"], "sends": words}  # fmt: skip

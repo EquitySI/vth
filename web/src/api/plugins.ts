@@ -276,7 +276,7 @@ export interface HarnessFacts {
 
 /** What a version asks for that the installed one does not. The lists after `credentials` and `sends` are of a chat harness:
  *  the programs it starts, the variables it sets, each file with its field (`~/.codex/config.toml: model`), and other words
- *  on what is sent, `old` null when they are not known (CCR-41-40). A list that is missing is one that an older server does
+ *  on what is sent, `old` null when they are not known (CCR-41-41). A list that is missing is one that an older server does
  *  not send, so nothing is known about it; an empty one says that nothing is new. */
 export interface WidenedFacts {
   permissions: string[];

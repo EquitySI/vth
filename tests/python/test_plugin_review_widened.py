@@ -2,7 +2,7 @@
 credentials of the reviewed version that the **installed** version does not have, for every kind.
 When the manifest of the installed version cannot be read, the review lists all of them and says that
 nothing was compared (``compared`` false). Of a chat harness it also names the programs, the
-variables, the fields of the files that are read and other words on what is sent (CCR-41-40).
+variables, the fields of the files that are read and other words on what is sent (CCR-41-41).
 
 The plugins are those of ``test_plugin_release_install``: real git on a local repository, a fake pip,
 a page that is paired. No network.
@@ -339,7 +339,7 @@ def test_a_harness_that_cannot_be_compared_lists_all_that_it_asks_for() -> None:
 
 @pytest.mark.parametrize("kind", ["connector", "dataset", "execution", "js"])
 def test_the_answers_for_every_other_kind_are_those_of_before(kind: str) -> None:
-    """The three lists as they were before CCR-41-40, written down, and nothing in the new ones: other
+    """The three lists as they were before CCR-41-41, written down, and nothing in the new ones: other
     words on what is sent are no question for these kinds."""
     old = {"kind": kind, "hosts": ["a.example"], "credentials": ["KEY"], "sends": "Symbols."}
     new = {

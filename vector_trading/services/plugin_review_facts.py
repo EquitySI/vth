@@ -1,5 +1,5 @@
 """The facts of a Python package that the change review and the catalog show (CCR-41-14), and what
-the terminal says when a chat harness asks for more than the installed one (CCR-41-40).
+the terminal says when a chat harness asks for more than the installed one (CCR-41-41).
 
 ``review_facts`` gives the three fields the review of ``prepare`` gains: ``distribution`` (the pip
 name), ``imports_as`` (the module the package loads as) and ``contract_revision`` (of its
