@@ -427,6 +427,7 @@ async def run_live(
             qty=Decimal(str(abs(delta))),
             note=str(intent.get("reason", "")),
         )
+        problems: list[live_orders.Problem]
         if followed:
             problems = []  # the profile sets the price, and each of its orders is checked
         elif at_close:

@@ -186,7 +186,7 @@ def _followed(choice: Mapping[str, Any] | None) -> str:
     if choice is None:
         return ""
     version = choice.get("version")
-    return choice["id"] + (f"@{version}" if version else "")
+    return f"{choice['id']}@{version}" if version else str(choice["id"])
 
 
 def _profile_text(block: Mapping[str, Any] | None) -> list[tuple[str, str]]:

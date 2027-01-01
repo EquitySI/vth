@@ -179,8 +179,8 @@ def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
     rows = conn.execute(
         "SELECT * FROM account_assignments WHERE account = ? ORDER BY seq", (account,)
     ).fetchall()
-    keep = ("seq", "action", "strategy", "version", "effective_from", "run_mode", "symbols")
-    keep += ("execution_profile",)
+    keep: tuple[str, ...] = ("seq", "action", "strategy", "version", "effective_from", "run_mode")
+    keep += ("symbols", "execution_profile")
     found = [{key: row[key] for key in keep} for row in map(_chosen, rows)]
     active = [row for row in found if row["effective_from"] <= at]
     pending = [row for row in found if row["effective_from"] > at]
