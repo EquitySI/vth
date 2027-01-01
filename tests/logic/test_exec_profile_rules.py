@@ -128,6 +128,13 @@ R4_CASE = RULES | {
 }
 #: The largest slice is 2, 1 is filled and the rest was taken back: one more of 1.
 R5_CASE = RULES | {"share": 2, "orders": [[2, 1, [[660, 1]], "settled", 100]]}
+#: 1 is filled and nobody knows the value of it: nothing may go out below a value.
+NO_VALUE = RULES | {"value": 1000, "orders": [[1, 1, [[660, 1]], "settled", None]]}
+#: Long after the last slice: what was filled some intervals ago takes no room now.
+LATE = RULES | {
+    "now": 727, "start": 195, "pace": 7, "share": 9, "qty": 10,
+    "orders": [[1, 1, [[428, 1]], "settled", 100]],
+}  # fmt: skip
 #: 20,000 in 30 minutes, 0.03 of it, 400 filled there: an order of 200.
 R6_CASE = RULES | {
     "now": 3600, "scale": 100, "share": 100, "qty": 5000, "step": 100, "least": 100,
@@ -139,6 +146,8 @@ R6_CASE = RULES | {
 def test_the_examples_of_the_rules() -> None:
     assert answer(R4_CASE) == {"outcome": "some by order", "qty": 1}, "EXP-R4"
     assert answer(R5_CASE) == {"outcome": "some by slice", "qty": 1}, "EXP-R5"
+    assert answer(NO_VALUE) == {"outcome": "none by slice", "qty": 0}, "EXP-R5"
+    assert answer(LATE) == {"outcome": "some by order", "qty": 9}, "EXP-R5"
     assert answer(R6_CASE) == {"outcome": "some by volume", "qty": 200}, "EXP-R6"
 
 
@@ -147,7 +156,7 @@ def test_exp_r4_all_orders_together_are_never_more_than_the_order(case: Case) ->
     holds("EXP-R4", case)
 
 
-@every(drawn(draw_rules, size=160), R5_CASE)
+@every(drawn(draw_rules, size=160), R5_CASE, NO_VALUE, LATE)
 def test_exp_r5_the_orders_of_an_interval_are_at_most_the_largest_slice(case: Case) -> None:
     holds("EXP-R5", case)
 
