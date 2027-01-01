@@ -625,10 +625,17 @@ def test_the_core_has_no_venue_code() -> None:
 
 
 def test_the_bundle_holds_the_official_plugins_the_core_does_not_have() -> None:
-    """The two sandboxes, the four market-data sources, the five market profiles and the three
-    execution algorithms, each at the version and the commit that the plugin catalog lists for it."""
+    """The two sandboxes, the four market-data sources, the five market profiles, the three
+    execution algorithms and the nine chat harnesses of the group ``chat``, each at the version and
+    the commit that the plugin catalog lists for it."""
     rows = json.loads((REPO / "scripts" / "bundled_plugins.json").read_text(encoding="utf-8"))
     released = "72a84b7dd9a26cf4818cad85af6c44915313a8e6"
+    harnesses = {
+        "equitysi": "00f431940705bee0971d88c29de8dd2c83bb6a44",
+        "kimnt93": "a8cb133515efe660abe939e11f2cc3b9d69fbab2",
+    }
+    chat = [row.plugin for row in plugin_starter.rows() if row.group == "chat"]
+    assert len(chat) == 9
     assert [(row["id"], row["version"], row["commit"]) for row in rows] == [
         ("equitysi/dnse-sandbox", "2.0.5", "7c60a99211414db24aec4474e201cc6dc8892006"),
         ("equitysi/binance-demo", "0.1.0", "effd4b284edb5ffa1bf4111c0af71c97a664c4d0"),
@@ -644,4 +651,5 @@ def test_the_bundle_holds_the_official_plugins_the_core_does_not_have() -> None:
         ("equitysi/twap", "1.0.1", "9402374617fafd30c06d76b78acaa00b9c339bf3"),
         ("equitysi/vwap", "1.0.1", "7d3377e9689b0550c647a39fa67565854dc3ad70"),
         ("equitysi/best-bid-ask", "1.0.0", "50e627a125821367ec9078e658cae1374cc5322b"),
+        *((plugin, "1.0.0", harnesses[plugin.partition("/")[0]]) for plugin in chat),
     ]

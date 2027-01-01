@@ -487,19 +487,19 @@ if "[[steps]]" in prompt:
     import base64, os, pathlib, time
 
     def call(number, command, output):
-        block = {"type": "tool_use", "id": f"t{number}", "name": "Bash", "input": {"command": command}}
-        event({"type": "assistant", "message": {"content": [block]}})
+        key = f"t{number}"
+        event({"tool": {"key": key, "name": "Bash", "state": "running", "input": command}})
         gate, until = pathlib.Path(__file__).with_name(f"step-{number}"), time.monotonic() + 40
         while not gate.exists() and time.monotonic() < until:
             time.sleep(0.05)
-        event({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": output}]}})
+        event({"tool": {"key": key, "state": "done", "output": output}})
 
     call(1, "vth runs list", "3 runs")
     call(2, "vth alphas library", "1 alpha")
     red = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=="
     pathlib.Path(os.environ["VT_CHAT_PICTURES_DIR"], "equity.png").write_bytes(base64.b64decode(red))
     text = "Equity so far:\\n\\n![Equity](img:equity)"
-    event({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": "sess-web-e2e"})
+    event({"result": text, "session_id": "sess-web-e2e"})
     raise SystemExit(0)
 `;
 
@@ -512,7 +512,7 @@ test("a second window sees the rows of a running turn as they come, each once; t
     writeFileSync(`${program}.new`, text, { mode: 0o755 });
     renameSync(`${program}.new`, program);
   };
-  const start = 'event({"type": "system"';
+  const start = 'event({"session_id"';
   expect(before).toContain(start);
   put(before.replace(start, `${STEPS}\n${start}`));
   const other = await browser.newPage();

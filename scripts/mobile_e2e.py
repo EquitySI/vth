@@ -50,9 +50,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import e2e_harness
+
 from vector_trading.services.bots.instructions import MARKER
 from vector_trading.services.chat import get_config_path, update_harness_config
-from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 __all__ = ["main"]
 
@@ -75,7 +76,7 @@ E2E_SECOND_NAME = "mobile-e2e-second-pc"
 E2E_DEVICE_NAME = "Mobile E2E phone"
 
 FAKE_HARNESS = '''#!@PYTHON@
-"""Fake claude CLI for the mobile E2E check (stream-json, Spec 29 section 6.1)."""
+"""Fake claude CLI for the mobile E2E check, in the form of `e2e_harness.py`."""
 
 import json
 import os
@@ -93,42 +94,33 @@ if "-p" in args:
     if index + 1 < len(args):
         prompt = args[index + 1]
 
-print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-mobile-e2e"}), flush=True)
+print(json.dumps({"session_id": "sess-mobile-e2e"}), flush=True)
 if " gate" in prompt or " hold" in prompt or " work" in prompt:
     # Detached chat (Spec 30 section 11): wait for a file the runner writes (gate) or never (hold).
     if " hold" in prompt:
         # Before it waits: a thought and a finished tool call, with a path and a command the phone never shows.
-        print(json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "thinking", "thinking": "I look at /home/e2e/paper.csv, then BTC/USDT."},
-            {"type": "tool_use", "id": "t1", "name": "Bash",
-             "input": {"command": "vth runs list --limit 5"}}]}}), flush=True)
-        print(json.dumps({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "t1",
-             "content": "/home/e2e/runs.csv: 5 rows"}]}}), flush=True)
-    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-        "delta": {"type": "text_delta", "text": "wait "}}}), flush=True)
+        print(json.dumps({"thinking": "I look at /home/e2e/paper.csv, then BTC/USDT."}), flush=True)
+        print(json.dumps({"tool": {"key": "t1", "name": "Bash", "state": "running",
+            "input": "vth runs list --limit 5"}}), flush=True)
+        print(json.dumps({"tool": {"key": "t1", "state": "done",
+            "output": "/home/e2e/runs.csv: 5 rows"}}), flush=True)
+    print(json.dumps({"text": "wait "}), flush=True)
     gate = @GATE@ if " gate" in prompt else @HOLD@ if " hold" in prompt else @WORK@
     deadline = time.time() + 120
     while not os.path.exists(gate) and time.time() < deadline:
         time.sleep(0.05)
-    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-        "delta": {"type": "text_delta", "text": "hello " + prompt}}}), flush=True)
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
-        "result": "wait hello " + prompt, "session_id": "sess-mobile-e2e"}), flush=True)
+    print(json.dumps({"text": "hello " + prompt}), flush=True)
+    print(json.dumps({"result": "wait hello " + prompt, "session_id": "sess-mobile-e2e"}), flush=True)
     raise SystemExit(0)
 if "slow" in prompt:
-    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-        "delta": {"type": "text_delta", "text": "slow "}}}), flush=True)
+    print(json.dumps({"text": "slow "}), flush=True)
     time.sleep(600)
 
-print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": "hello "}}}), flush=True)
-print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
-    "delta": {"type": "text_delta", "text": prompt}}}), flush=True)
+print(json.dumps({"text": "hello "}), flush=True)
+print(json.dumps({"text": prompt}), flush=True)
 # Only this answer tells its use; the ones above end without, as a harness may.
-print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
-    "result": "hello " + prompt, "session_id": "sess-mobile-e2e", "total_cost_usd": 0.0125,
-    "usage": {"input_tokens": 1200, "output_tokens": 340,
+print(json.dumps({"result": "hello " + prompt, "session_id": "sess-mobile-e2e",
+    "usage": {"total_cost_usd": 0.0125, "input_tokens": 1200, "output_tokens": 340,
               "cache_creation_input_tokens": 500, "cache_read_input_tokens": 41000}}), flush=True)
 '''
 
@@ -166,7 +158,7 @@ def _run(
 def _cli(home: Path, *args: str, timeout: float = 180.0) -> dict[str, Any]:
     argv = [sys.executable, "-m", "vector_trading.cli.main", *args, "--home", str(home), "--json"]
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = e2e_harness.python_path(ROOT)
     result = _run(argv, timeout=timeout, env=env)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
@@ -211,8 +203,9 @@ def _prepare_home(home: Path) -> None:
     print("  backtest sample_momentum")
     _cli(home, "backtest", "--alpha", "sample_momentum", "--dataset", "sample_panel")
 
-    # Only the fake harness may run: every real chat CLI on this computer is turned off.
-    for name in sorted(KNOWN_DRIVERS):
+    # Only the fake harness may run: no other one is installed, or it is turned off.
+    e2e_harness.use_harnesses(home / "harnesses")
+    for name in e2e_harness.NAMES:
         if name != "claude":
             _cli(home, "chat", "harnesses", "set", name, "--disable")
     fake = _write_fake_harness(home)
@@ -286,7 +279,7 @@ def _check_work(home: Path) -> None:
     text = "e2e held work"
     argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--harness", "claude"]
     argv += ["--home", str(home), "--new", "--", "new", text]
-    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    env = {**os.environ, "PYTHONPATH": e2e_harness.python_path(ROOT)}
     turn = subprocess.Popen(  # noqa: S603 - argv is built here
         argv, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
@@ -319,7 +312,7 @@ def _ask_for_confirmation(home: Path) -> None:
     argv += ["--alpha", "e2e_private_name", "--feed", "replay:none", "--json"]
     env = {
         **os.environ,
-        "PYTHONPATH": str(ROOT),
+        "PYTHONPATH": e2e_harness.python_path(ROOT),
         "VT_HOME": str(home),
         "VT_BOT_ID": "father",
         "VT_BOT_ORIGIN": "local",
@@ -433,7 +426,7 @@ def _start_server(
     name: str = "mobile-e2e-pc",
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = e2e_harness.python_path(ROOT)
     env["PYTHONUNBUFFERED"] = "1"
     argv = [
         sys.executable,
