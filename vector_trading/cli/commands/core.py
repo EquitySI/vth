@@ -12,6 +12,9 @@ from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.version import __version__
 
 config_app = typer.Typer(help="Show how the application is configured.", no_args_is_help=True)
+#: The last line of an update: it installs no plugin, and a new vth may need one that the old had.
+AFTER_RESTART = "After the restart, vth doctor names the plugins that this home misses."
+
 update_app = typer.Typer(help="Check for and install a newer release.", no_args_is_help=True)
 
 _FORCE_CHECK = Annotated[bool, typer.Option("--force", help="Ignore the 15-minute cache.")]
@@ -142,6 +145,8 @@ def add(app: typer.Typer) -> None:
             progress=env.progress,
             cancel=env.cancel,
         )
+        if data["updated"]:
+            data = {**data, "message": f"{data['message']}\n{AFTER_RESTART}"}
         return Result("vt.update.install.v1", data, data["message"])
 
 

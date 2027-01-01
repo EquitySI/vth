@@ -22,7 +22,7 @@ from vector_trading.cli.runner import EXIT_USER, Env, Result
 from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.services import plugin_starter
 
-__all__ = ["SCHEMA", "alone", "for_accounts", "offer", "run"]
+__all__ = ["SCHEMA", "alone", "for_examples", "offer", "run"]
 
 SCHEMA = "vt.plugins.install.set.v1"
 
@@ -157,31 +157,48 @@ def run(env: Env, group: str | None, *, missing: bool, dry_run: bool, yes: bool)
     )
 
 
-def for_accounts(env: Env, yes: bool) -> None:
-    """Before ``vth examples setup``: name the plugins its accounts need and this machine lacks, ask
-    once and install them. Only a person on their own terminal is asked, and ``yes`` counts only
-    there; for any other caller, after a no, and after a failure the setup goes on, and the step of
-    the account says why it was left out."""
-    import importlib
-
-    from vector_trading.cli.commands import connectors
+def _for_accounts() -> list[plugin_starter.Row]:
+    """The plugins that the accounts of the example need and this machine lacks."""
     from vector_trading.services import examples_manifest
-    from vector_trading.services.plugin_manager import RESTART
 
     venues = [row["venue"] for row in examples_manifest.load()["accounts"]]
     gone = [venue for venue in venues if examples_manifest.missing_plugin(venue) is not None]
-    wanted = {row.plugin: row for v in gone if (row := plugin_starter.serving("connector", v))}
-    if not wanted or not runner._typed_local(("setup",)):
+    return [row for venue in gone if (row := plugin_starter.serving("connector", venue))]
+
+
+def _for_chat() -> list[plugin_starter.Row]:
+    """The plugins of the group ``chat`` for this computer, without those that are installed."""
+    from vector_trading.services.chat import harness_registry
+
+    here = harness_registry.installed_names()
+    offered = plugin_starter.in_group(plugin_starter.CHAT)
+    return [row for row in offered if not any(name in here for name in row.provides)]
+
+
+def for_examples(env: Env, yes: bool) -> None:
+    """Before ``vth examples setup``: name the plugins that its accounts need and the chat harnesses
+    of this computer, as far as they are not installed, ask once and install them. Only a person on
+    their own terminal is asked, and ``yes`` counts only there; for any other caller, after a no,
+    and after a failure the setup goes on, and the step of the account says why it was left out."""
+    import importlib
+
+    from vector_trading.cli.commands import connectors
+    from vector_trading.services.plugin_manager import RESTART
+
+    accounts, chat = _for_accounts(), _for_chat()
+    rows = tuple({row.plugin: row for row in (*accounts, *chat)}.values())
+    if not rows or not runner._typed_local(("setup",)):
         return
     if not yes and not connectors._can_prompt(env):
         return
-    env.notice("The accounts of the example need these plugins:")
+    needs = [text for text, there in (("accounts", accounts), ("chat", chat)) if there]
+    env.notice(f"The {' and the '.join(needs)} of the example need these plugins:")
     try:
-        rows = tuple(wanted.values())
         found = _review(env, rows)
         items = [one.document() for one in found]
         if not offer(env, items, found, yes):
-            env.notice("nothing was installed; the setup goes on without these accounts.")
+            left = " and ".join(f"these {text}" if text != "chat" else "a chat" for text in needs)
+            env.notice(f"nothing was installed; the setup goes on without {left}.")
             return
     except (ConfigError, DataError) as error:
         env.notice(f"the plugins were not installed: {error}")
