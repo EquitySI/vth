@@ -6,7 +6,6 @@ the order, the run with its progress rows, and what the text output adds.
 does: it takes its open orders back and waits for their results.
 """
 
-import asyncio
 import contextlib
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -73,6 +72,8 @@ def run(
     dry_run: bool,
 ) -> Result:
     """Plan the order, or work it to its end; the report is ``vt.exec.run.v1``."""
+    import asyncio  # not at the top: ``--help`` imports this module
+
     from vector_trading.cli.commands import connectors
     from vector_trading.cli.commands import exec as command
     from vector_trading.services.execution import profile_report
@@ -112,6 +113,8 @@ def run(
 
 def _sleeper(stopped: Callable[[], bool]) -> Callable[[datetime], Any]:
     """Sleep until a moment, or until somebody stops the run."""
+    import asyncio
+
     from vector_trading.cli.commands import connectors
     from vector_trading.cli.commands import exec as command
 

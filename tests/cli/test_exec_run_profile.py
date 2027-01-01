@@ -591,3 +591,11 @@ def test_a_dry_run_shows_the_schedule_and_writes_nothing(pbt: Pbt, home: Path, t
     assert "local/try@1.0.0 (of the order)" in shown.stdout
     assert "Dry run: nothing was sent." in shown.stdout
     assert venue_orders(home) == [] and not (home / "execution").exists()
+
+
+def test_the_commands_of_exec_load_no_asyncio_before_one_runs() -> None:
+    """``vth --help`` imports every command module, so an import at the top of one slows each start
+    (``test_bots_guard`` holds the budget). The run by a profile loads ``asyncio`` when it runs."""
+    probe = "import sys, vector_trading.cli.commands.exec as _; print('asyncio' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
