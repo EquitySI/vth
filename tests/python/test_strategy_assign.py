@@ -1380,6 +1380,10 @@ def test_the_preview_names_the_profile_that_would_count(profiles: Any) -> None:
     assert none["execution_profile"] is None and none["ok"]
     assert none["preview_id"] not in (plain["preview_id"], of_strategy["preview_id"])
 
+    confirm(home, service, to("blend@1"), of_account["preview_id"])
+    gone = preview(home, service, assign.Target(assign.UNASSIGN))
+    assert gone["execution_profile"] is None  # also when the account has a choice of its own
+
 
 def test_a_confirm_keeps_the_profile_and_a_roll_back_gives_it_back(profiles: Any) -> None:
     home = profiles
