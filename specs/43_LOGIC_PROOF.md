@@ -515,7 +515,7 @@ PC that sleeps in the middle of a request; and a change of the account file betw
 | `CAP-R6` | A MARKET order that only the run's cap refuses is cut to the largest whole number of steps that fits and goes out at most once. The other orders of the bar go on, and the bar is not a failed one. |
 | `VAL-R1` | Every order but a BUY LIMIT needs a touch: the same symbol, finite positive bid < ask, at most 5 s from the service clock either way. Otherwise it is `CONNECTOR_CONFIG` `valuation` and nothing is sent. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
 
-The limits that an execution profile gives for an order are `EXP-R12`, section 3.23; it is checked with the same model.
+The limits that an execution profile gives for an order are `EXP-R12`, section 3.24; it is checked with the same model.
 
 They are the promises of [Spec 33](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, in `_submit_locked`
 and `_check_caps` of `vector_trading/connectors/service.py` and in `valuation.py`. Each shared case is one real submit
@@ -863,7 +863,7 @@ them.
 
 The code is `trading_clock.py`, `rules.py`, `step_check.py` and `algos/pace.py` in `services/execution/`
 ([Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11), the tests are in `tests/logic/test_exec_profile_rules.py`. They judge
-the functions. Section 3.23 checks the same six rules on whole runs, which hand over their orders, fills and bars.
+the functions. Section 3.24 checks the same six rules on whole runs, which hand over their orders, fills and bars.
 
 **The proofs.** `proofs/lean/Profile/` proves EXP-R4, EXP-R5 and EXP-R6 for every list of orders, fills and bars, and the due
 amounts of EXP-R8 for every order, step and number of slices. The model counts in whole units, a share in units of its own
@@ -882,7 +882,39 @@ answer.
 
 Not covered: the holidays, which the file does not know; whether a venue fills an order.
 
-### 3.23 The rules of a whole run by an execution profile
+### 3.23 What an update asks for in addition, and the second yes
+
+| ID | Rule |
+|---|---|
+| `WID-R1` | All that a new version asks for and the installed one does not is named, as a person reads it: permissions, hosts and credentials, and of a chat harness also programs, variables, each file with its field, and other words on what is sent. |
+| `WID-R2` | Nothing else is named. Less, another order, or only other white space in the words on what is sent is not new. |
+| `WID-R3` | A manifest of the installed version that cannot be read, or is that of another version or commit, is never taken as compared: `compared` is false and all is listed. |
+| `WID-R4` | Over an installed version of a chat harness the terminal builds and installs nothing while there is something to name or nothing to compare with, unless `--accept-changes` is given. A first install, a dry run, less or the same, and every other kind go on. |
+
+The code is `widened` in `services/plugin_change_rules.py`, `needs_of_installed` in `services/plugin_readme_store.py`,
+`refuse_more` in `services/plugin_review_facts.py` and the stop in `services/plugin_manager.py`
+([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1, [Spec 37](37_PLUGIN_PACKAGES.md) section 4.1). The tests are in
+`tests/logic/test_widened_rules.py`.
+
+**WID-R1 and WID-R2** draw the manifests of two versions of a harness, a page or a package, from names that are easily taken for
+each other: a part of another one, another capital letter, the same field in another file. The test makes a set
+of what each version asks for, with a list and a name for each thing, and the answer must hold exactly the difference. One
+draw in four, and every draw of a second test, makes the new version from the old one with things left out, in another
+order, with the two files exchanged or with other white space: nothing may be named.
+
+**WID-R3** writes the manifest of the installed version to a file, whole or in one of nine states that leave nothing to
+compare with (no file, an empty one, cut, no text, without the table, of another kind, version or commit, no copy at
+all), and reads the review that the page gets.
+
+**WID-R4** draws the change itself: an update or an install, over nothing, a harness or another kind, with or without the yes,
+as a dry run, from the same place or another. It runs the real steps of the install with git and pip replaced,
+and looks whether the stage was reached. A refusal must name each new thing, and the command that takes it only when
+that command reads the same place.
+
+Not covered: whether a program does what its manifest says; a change of what a program itself sends; the box on the page, which the page's
+own tests cover.
+
+### 3.24 The rules of a whole run by an execution profile
 
 | ID | Rule |
 |---|---|
@@ -945,38 +977,6 @@ Not covered:
 * A command that has taken no lock and looked for no run before another of its order ended: it counts as given after it, and
   sends the order once more.
 * A command with a `--parent-id` of its own that has written no first row yet: the same order without one does not see it.
-
-### 3.23 What an update asks for in addition, and the second yes
-
-| ID | Rule |
-|---|---|
-| `WID-R1` | All that a new version asks for and the installed one does not is named, as a person reads it: permissions, hosts and credentials, and of a chat harness also programs, variables, each file with its field, and other words on what is sent. |
-| `WID-R2` | Nothing else is named. Less, another order, or only other white space in the words on what is sent is not new. |
-| `WID-R3` | A manifest of the installed version that cannot be read, or is that of another version or commit, is never taken as compared: `compared` is false and all is listed. |
-| `WID-R4` | Over an installed version of a chat harness the terminal builds and installs nothing while there is something to name or nothing to compare with, unless `--accept-changes` is given. A first install, a dry run, less or the same, and every other kind go on. |
-
-The code is `widened` in `services/plugin_change_rules.py`, `needs_of_installed` in `services/plugin_readme_store.py`,
-`refuse_more` in `services/plugin_review_facts.py` and the stop in `services/plugin_manager.py`
-([Spec 41](41_EXTENSION_INTERFACES.md) section 16.1, [Spec 37](37_PLUGIN_PACKAGES.md) section 4.1). The tests are in
-`tests/logic/test_widened_rules.py`.
-
-**WID-R1 and WID-R2** draw the manifests of two versions of a harness, a page or a package, from names that are easily taken for
-each other: a part of another one, another capital letter, the same field in another file. The test makes a set
-of what each version asks for, with a list and a name for each thing, and the answer must hold exactly the difference. One
-draw in four, and every draw of a second test, makes the new version from the old one with things left out, in another
-order, with the two files exchanged or with other white space: nothing may be named.
-
-**WID-R3** writes the manifest of the installed version to a file, whole or in one of nine states that leave nothing to
-compare with (no file, an empty one, cut, no text, without the table, of another kind, version or commit, no copy at
-all), and reads the review that the page gets.
-
-**WID-R4** draws the change itself: an update or an install, over nothing, a harness or another kind, with or without the yes,
-as a dry run, from the same place or another. It runs the real steps of the install with git and pip replaced,
-and looks whether the stage was reached. A refusal must name each new thing, and the command that takes it only when
-that command reads the same place.
-
-Not covered: whether a program does what its manifest says; a change of what a program itself sends; the box on the page, which the page's
-own tests cover.
 
 ## 4. The gate
 

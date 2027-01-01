@@ -1,4 +1,4 @@
-"""The rules of a whole run by an execution profile (Spec 43 section 3.23) on the real code: ``EXP-R2``,
+"""The rules of a whole run by an execution profile (Spec 43 section 3.24) on the real code: ``EXP-R2``,
 ``EXP-R3``, ``EXP-R10``, ``EXP-R15``, ``EXP-R16`` and ``EXP-R18`` to ``EXP-R20``, and ``EXP-R4`` to ``EXP-R9``
 again for every order that reached the venue. A failure starts with the rule.
 

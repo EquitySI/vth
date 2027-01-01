@@ -7,7 +7,7 @@
 | **Code** | `vector_trading/services/execution/profiles/` (`document.py`, `read.py`, `model.py`, `words.py`, `store.py`), `vector_trading/services/execution/` (`trading_clock.py`, `rules.py`, `step_check.py`, `algos/pace.py`, `profile_choice.py`, `profile_run.py`, `profile_journal.py`, `profile_report.py`, and in `profiles/` `starting.py`, `start_checks.py`, `order_desk.py`, `own_orders.py`), `vector_trading/extensions/execution_profile_file.py`, `vector_trading/services/plugin_exec_profiles.py`, `vector_trading/cli/commands/exec_profiles.py`, `exec_orders.py` |
 | **Decision** | [D-158, D-159 and D-161](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | **Amends** | [Spec 30](30_MOBILE_REMOTE.md) sections 3.9, 4.1 and 4.2 and [Spec 31](31_BOT_MODE.md) sections 5.2 and 5.3: what a paired device and a bot may ask (section 7.1) |
-| **Related** | [35 Execution model](35_EXECUTION_MODEL.md), [37 Plugin packages](37_PLUGIN_PACKAGES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) sections 1.1, 15.6 and 17.3, [43 Logic proof](43_LOGIC_PROOF.md) sections 3.21 to 3.23 and 5, [docs/cli/13](../docs/cli/13_exec.md), [docs/cli/16](../docs/cli/16_exec_profiles.md), [docs/extending](../docs/extending/execution-profile.md) |
+| **Related** | [35 Execution model](35_EXECUTION_MODEL.md), [37 Plugin packages](37_PLUGIN_PACKAGES.md), [41 Extension interfaces](41_EXTENSION_INTERFACES.md) sections 1.1, 15.6 and 17.3, [43 Logic proof](43_LOGIC_PROOF.md) sections 3.21, 3.22, 3.24 and 5, [docs/cli/13](../docs/cli/13_exec.md), [docs/cli/16](../docs/cli/16_exec_profiles.md), [docs/extending](../docs/extending/execution-profile.md) |
 
 ---
 
