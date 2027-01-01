@@ -39,7 +39,8 @@
         "slices",
         "totals",
         "errors",
-        "journal"
+        "journal",
+        "execution_profile"
       ],
       "properties": {
         "schema": {
@@ -198,6 +199,16 @@
             }
           },
           "additionalProperties": true
+        },
+        "execution_profile": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/execution_profile"
+            }
+          ]
         }
       },
       "additionalProperties": true
@@ -211,6 +222,191 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "execution_profile": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "sha256",
+        "from",
+        "rules",
+        "decided_at",
+        "price_unit",
+        "latest_end",
+        "last_order_at",
+        "rest_qty",
+        "unknown_qty",
+        "orders_per_day",
+        "value_per_day"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "from": {
+          "enum": [
+            "order",
+            "strategy",
+            "account"
+          ]
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "kind",
+              "text"
+            ],
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "hard",
+                  "aim"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "decided_at": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "price_unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "last_order_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "rest_qty": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^-?\\d+(\\.\\d+)?$"
+        },
+        "unknown_qty": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^-?\\d+(\\.\\d+)?$"
+        },
+        "orders_per_day": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "day",
+              "planned",
+              "sent",
+              "cap",
+              "fits"
+            ],
+            "properties": {
+              "day": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "planned": {
+                "type": "integer"
+              },
+              "sent": {
+                "type": "integer"
+              },
+              "cap": {
+                "type": "integer"
+              },
+              "fits": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "value_per_day": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "day",
+              "planned",
+              "sent",
+              "cap",
+              "fits",
+              "currency"
+            ],
+            "properties": {
+              "day": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "planned": {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "sent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "cap": {
+                "type": "string",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "fits": {
+                "type": "boolean"
+              },
+              "currency": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "slice": {
       "type": "object",
       "required": [

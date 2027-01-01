@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 from exec_algos import EvenSteps, installed
 
+from vector_trading.cli import runner
 from vector_trading.cli.commands import exec as exec_cmd
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.services.execution import FakeClock
@@ -46,6 +49,7 @@ size: {largest_slice: {share_of_order: 0.5, value: none}, volume_share: none}
 data: {max_quote_age: 2s}
 """
 Pbt = Any
+REAL_CLOCK, REAL_SLEEP = exec_cmd._clock, exec_cmd._sleep_until
 
 
 @pytest.fixture(autouse=True)
@@ -134,3 +138,314 @@ def test_a_live_run_ends_with_its_profile_in_the_report(pbt: Pbt, home: Path) ->
     assert [(Decimal(row["qty"]), row["status"]) for row in orders] == [
         (Decimal("0.05"), "FILLED"), (Decimal("0.05"), "FILLED"),
     ]  # fmt: skip
+
+
+def test_a_run_of_15_seconds_by_the_real_clock(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one test that waits. It looks every 2 s, and no order goes out at or after the end."""
+    monkeypatch.setattr(exec_cmd, "_clock", REAL_CLOCK)
+    monkeypatch.setattr(exec_cmd, "_sleep_until", REAL_SLEEP)
+    add_account(pbt)
+    save(home)
+    begun = datetime.now(UTC)
+    data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
+    took = (datetime.now(UTC) - begun).total_seconds()
+    assert data["state"] == "DONE" and data["filled_qty"] == "0.1" and 5 <= took <= 20
+    first, second = (datetime.fromisoformat(row["due_at"]) for row in data["slices"])
+    assert 4 <= (second - first).total_seconds() <= 8  # a row tells whole seconds
+    told = data["execution_profile"]
+    assert second < datetime.fromisoformat(told["latest_end"])
+
+
+# ------------------------------------------------------------------------- the account's choice
+
+
+@pytest.fixture
+def typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A person types on their own terminal."""
+    monkeypatch.setattr(runner, "_typed_local", lambda _forms: True)
+
+
+def use(pbt: Pbt, *words: str) -> Any:
+    return pbt("exec", "profiles", "use", "fake:main", *words, "--json")
+
+
+def test_an_account_follows_the_profile_it_was_given(pbt: Pbt, home: Path, typed: None) -> None:
+    add_account(pbt)
+    none = data_of(use(pbt))
+    assert none["id"] is None and set(none) == {
+        "account", "id", "version", "sha256", "picked_at", "problem", "newer",
+    }  # fmt: skip
+    stored = save(home)
+    picked = data_of(use(pbt, "local/try"))
+    assert (picked["id"], picked["version"], picked["sha256"], picked["picked_at"]) == (
+        "local/try", "1.0.0", stored.sha256, "2026-01-05T09:00:00Z",
+    )  # fmt: skip
+    save(home, TRY.replace("version: 1.0.0", "version: 1.1.0"))
+    assert data_of(use(pbt)) == picked | {"newer": "1.1.0"}
+
+    data = data_of(run(pbt, "--live"))
+    told = data["execution_profile"]
+    assert (told["version"], told["from"], data["state"]) == ("1.0.0", "account", "DONE")
+    assert pbt("exec", "profiles", "use", "fake:main", "none").stdout == (
+        "fake:main follows no execution profile.\n"
+    )
+    plain = ("--algo", "market", "--window", "2026-01-05T09:00:00Z/2026-01-05T09:30:00Z")
+    clock_back = run(pbt, *plain)
+    assert data_of(clock_back)["execution_profile"] is None
+
+
+def test_only_a_person_at_the_terminal_picks_and_everybody_reads(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)
+    save(home)
+    for words in (("local/try",), ("none",)):
+        out = use(pbt, *words)
+        assert out.code == 1 and "their own terminal" in json.loads(out.stdout)["error"]["message"]
+    assert data_of(use(pbt))["id"] is None
+
+
+def test_a_choice_that_cannot_be_used_is_told_and_changes_nothing(
+    pbt: Pbt, home: Path, typed: None
+) -> None:
+    add_account(pbt)
+    save(home)
+    picked = data_of(use(pbt, "local/try"))
+    settings = load_settings({"VT_HOME": str(home)})
+    store.discard(settings, store.LOCAL, "try", "1.0.0")
+    out = use(pbt)
+    told = data_of(out)
+    assert told["problem"]["code"] == "EXEC_PROFILE_MISSING"
+    assert {**told, "problem": None} == picked
+    assert "is refused" in json.loads(out.stdout)["warnings"][0]
+    assert use(pbt, "local/other").code == 1 and data_of(use(pbt)) == told
+    unknown = pbt("exec", "profiles", "use", "fake:other", "local/try", "--json")
+    assert unknown.code != 0 and "fake:other" in unknown.stdout
+
+
+def test_a_single_order_follows_no_profile_and_its_dry_run_says_so(
+    pbt: Pbt, home: Path, typed: None
+) -> None:
+    add_account(pbt)
+    save(home)
+    order = {"client_order_id": "one-1", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT",
+             "qty": "0.01", "limit_price": "31000"}  # fmt: skip
+    words = ("connectors", "submit", "fake:main", "--order", "-", "--json")
+
+    def checks(*extra: str) -> list[dict[str, Any]]:
+        return data_of(pbt(*words, *extra, input=json.dumps(order)))["risk"]["checks"]
+
+    before = checks()
+    data_of(use(pbt, "local/try"))
+    after = checks()
+    assert after[:-1] == before and after[-1]["name"] == "execution_profile"
+    assert after[-1]["ok"] is True and "fake:main follows local/try@1.0.0" in after[-1]["detail"]
+    assert "execution_profile" not in {row["name"] for row in checks("--live")}
+
+
+# ------------------------------------------------------------------------- what is refused
+
+
+SESSIONS = '{timezone: UTC, days: [mon, tue, wed, thu, fri], sessions: ["01:00-08:00"]}'
+
+
+@pytest.mark.parametrize(
+    ("code", "changes", "qty", "said"),
+    [
+        ("EXEC_PROFILE_ALGO", (("name: even-steps", "name: market"),), "0.1", "market"),
+        ("EXEC_RULE_TIME", (("hours: always", f"hours: {SESSIONS}"),), "0.1", "local/try"),
+        ("EXEC_RULE_SLICE", (), "0.001", "largest slice"),
+        (
+            "EXEC_RULE_VOLUME",
+            (("volume_share: none", "volume_share: {share: 0.1, over: 5m}"),),
+            "0.1",
+            "vth data follow",
+        ),
+    ],
+)
+def test_a_rule_that_cannot_be_kept_refuses_before_anything_is_written(
+    pbt: Pbt, home: Path, code: str, changes: tuple[tuple[str, str], ...], qty: str, said: str
+) -> None:
+    add_account(pbt)
+    text = TRY
+    for old, new in changes:
+        assert old in text
+        text = text.replace(old, new)
+    save(home, text)
+    refused(run(pbt, "--execution-profile", "local/try", "--live", qty=qty), code, said, home)
+
+
+def refused(out: Any, code: str, said: str, home: Path, exit_code: int = 1) -> dict[str, Any]:
+    error = json.loads(out.stdout)["error"]
+    assert (error["code"], out.code) == (code, exit_code), out.stdout
+    assert said in error["message"], error
+    assert venue_orders(home) == [] and not (home / "execution").exists()
+    return error
+
+
+def test_a_profile_that_is_gone_or_changed_refuses_and_no_other_takes_its_place(
+    pbt: Pbt, home: Path, typed: None
+) -> None:
+    add_account(pbt)
+    save(home, TRY.replace("id: try", "id: other"))
+    wanted = ("--execution-profile", "local/try", "--live")
+    refused(run(pbt, *wanted), "EXEC_PROFILE_MISSING", "vth exec profiles save", home)
+    save(home)
+    data_of(use(pbt, "local/try"))
+    (path,) = home.glob("execution-profiles/local/try/1.0.0.yaml")
+    path.write_text(TRY.replace("share_of_order: 0.5", "share_of_order: 0.6"), encoding="utf-8")
+    refused(run(pbt, "--live"), "EXEC_PROFILE_INVALID", "changed", home)
+    settings = load_settings({"VT_HOME": str(home)})
+    store.discard(settings, store.LOCAL, "try", "1.0.0")
+    save(home, TRY.replace("share_of_order: 0.5", "share_of_order: 0.6"))
+    refused(run(pbt, "--live"), "EXEC_PROFILE_INVALID", "pick it again", home)
+    store.discard(settings, store.LOCAL, "try", "1.0.0")
+    save(home)
+    assert data_of(run(pbt, "--live"))["state"] == "DONE"
+
+
+def test_without_a_young_quote_nothing_begins(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_account(pbt)
+    save(home)
+    quote = FakeConnector.quote
+
+    async def old(venue: FakeConnector, symbol: str, *, at: datetime | None = None) -> Any:
+        return await quote(venue, symbol, at=NOW - timedelta(seconds=3))
+
+    monkeypatch.setattr(FakeConnector, "quote", old)
+    wanted = ("--execution-profile", "local/try", "--live")
+    refused(run(pbt, *wanted), "EXEC_RULE_DATA", "quote", home)
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        ("--algo", "market"), ("--interval", "30s"), ("--param", "a=1"), ("--touch", "join"),
+        ("--window", "2026-01-05T09:00:00Z/2026-01-05T10:00:00Z"), ("--lookback-days", "20"),
+        ("--fallback", "uniform"), ("--max-quote-age-seconds", "5"),
+    ],
+)  # fmt: skip
+def test_a_flag_that_the_profile_decides_is_refused(
+    pbt: Pbt, home: Path, typed: None, flag: tuple[str, str]
+) -> None:
+    add_account(pbt)
+    save(home)
+    wanted = ("--execution-profile", "local/try", "--live")
+    error = refused(run(pbt, *wanted, *flag), "EXEC_PARAM", flag[0], home)
+    assert "local/try" in error["message"] and "--execution-profile none" in error["message"]
+    data_of(use(pbt, "local/try"))
+    refused(run(pbt, *flag, "--live"), "EXEC_PARAM", "the account fake:main", home)
+
+
+# ------------------------------------------------------------------------- how it runs
+
+
+def rows_of(out: Any) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in out.stdout.splitlines()]
+
+
+def test_ndjson_has_a_row_for_each_change_and_the_report_last(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)
+    save(home)
+    out = run(pbt, "--execution-profile", "local/try", "--live", mode="--ndjson")
+    assert out.code == 0, out.stdout + out.stderr
+    *events, last = rows_of(out)
+    changes = [row["change"] for row in events if row["event"] == "exec"]
+    assert changes == ["started", "sent", "settled", "sent", "settled", "done"]
+    assert last["data"]["schema"] == "vt.exec.run.v1" and last["data"]["state"] == "DONE"
+    sent = [row for row in events if row.get("change") == "sent"]
+    assert [row["client_order_id"] for row in sent] == [
+        row["client_order_id"] for row in last["data"]["slices"]
+    ]
+
+
+def test_the_report_validates_against_its_schema(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)
+    save(home)
+    path = Path(exec_cmd.__file__).parents[1] / "schemas/vt.exec.run.v1.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    for extra in ((), ("--live",)):
+        out = run(pbt, "--execution-profile", "local/try", *extra)
+        jsonschema.validate(json.loads(out.stdout), schema)
+
+
+def test_a_run_waits_over_a_break(pbt: Pbt, home: Path) -> None:
+    hours = '{timezone: UTC, days: [mon], sessions: ["08:00-09:01", "09:03-10:00"]}'
+    text = TRY
+    for old, new in (
+        ("hours: always", f"hours: {hours}"), ("window: 10s", "window: 2m"),
+        ("pace: 5s", "pace: 1m"), ("after: 15s", "after: 3m"),
+    ):  # fmt: skip
+        text = text.replace(old, new)
+    add_account(pbt)
+    save(home, text)
+    data = data_of(run(pbt, "--execution-profile", "local/try", "--live"))
+    assert data["state"] == "DONE"
+    due = [row["due_at"] for row in data["slices"]]
+    assert due == ["2026-01-05T09:00:00Z", "2026-01-05T09:03:00Z"]
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_signal_takes_the_open_order_back_and_stops(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, clock: FakeClock, name: str
+) -> None:
+    """The first order rests. The signal comes while the run waits for its next look: the handler of
+    ``vth`` turns the token of the command."""
+    text = TRY.replace("first: cross, rest_for: none", "first: passive, rest_for: 5s")
+    add_account(pbt)
+    save(home, text)
+    slept = []
+    number = getattr(signal, name)
+
+    async def sleep(at: datetime) -> None:
+        slept.append(at)
+        if len(slept) == 1:
+            signal.raise_signal(number)
+        await clock.sleep_until(at)
+
+    monkeypatch.setattr(exec_cmd, "_sleep_until", sleep)
+    monkeypatch.setattr(runner, "_cancel_requested", False)
+    before = signal.signal(number, lambda *_: runner.cancel_current())
+    try:
+        out = run(pbt, "--execution-profile", "local/try", "--live")
+    finally:
+        signal.signal(number, before)
+    data = json.loads(out.stdout)["data"]
+    assert (data["state"], data["errors"][-1]["code"], out.code) == ("STOPPED", "CANCELLED", 4)
+    (order,) = venue_orders(home)
+    assert order["status"] == "CANCELED" and data["execution_profile"]["unknown_qty"] == "0"
+    audit = (home / "connectors/fake-main.orders.jsonl").read_text(encoding="utf-8")
+    cancels = [row for row in map(json.loads, audit.splitlines()) if row["action"] == "cancel"]
+    assert len(cancels) == 1
+
+
+def test_a_dry_run_shows_the_schedule_and_writes_nothing(pbt: Pbt, home: Path, typed: None) -> None:
+    """Ten slices, and the account may send four orders a day."""
+    add_account(pbt)
+    capped = pbt(
+        "connectors", "enable", "fake:main", "--max-order-value", "1000000", "--caps-currency",
+        "USDT", "--max-orders-per-day", "4", "--json",
+    )  # fmt: skip
+    assert capped.code == 0, capped.stdout
+    text = TRY.replace("window: 10s", "window: 50s").replace("after: 15s", "after: 60s")
+    save(home, text.replace("share_of_order: 0.5", "share_of_order: 0.2"))
+    words = ("--execution-profile", "local/try")
+    data = data_of(run(pbt, *words))
+    told = data["execution_profile"]
+    assert data["state"] == "PLANNED" and len(data["slices"]) == 10
+    assert told["orders_per_day"] == [
+        {"day": "2026-01-05", "planned": 10, "sent": 0, "cap": 4, "fits": False}
+    ]
+    assert told["latest_end"] == "2026-01-05T09:01:00Z" and told["value_per_day"] is None
+    shown = pbt(
+        "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty",
+        "0.1", *words,
+    )  # fmt: skip
+    assert shown.code == 0
+    (line,) = [line for line in shown.stdout.splitlines() if "can end with a rest" in line]
+    assert all(number in line for number in ("10 ", "0 ", "4"))
+    assert "local/try@1.0.0 (of the order)" in shown.stdout
+    assert "Dry run: nothing was sent." in shown.stdout
+    assert venue_orders(home) == [] and not (home / "execution").exists()
