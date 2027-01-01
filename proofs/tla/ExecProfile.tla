@@ -6,6 +6,9 @@
 (* the process can die between any two of them and be started again. The      *)
 (* algorithm may ask for anything. Time is not counted: a run may end, and it *)
 (* may give up waiting, at any moment. Quantities are whole units.            *)
+(* StartSpec at the end is a second, small model: several commands for the    *)
+(* same order and profile at once, up to where each works a run (EXP-R18,     *)
+(* EXP-R19). The two share no variable and each leaves the other's alone.     *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -20,7 +23,12 @@ CONSTANTS
   StopStops,    \* ProfileRun._too_late: a stop is read right before each send
   OneCancel,    \* OrderDesk.take_back: a cancel that may be at the venue is not sent again
   KeepStart,    \* starting._again: a rerun goes by the first row, not by what is installed
-  CheckPick     \* profile_journal.find_started: another profile under the same id is refused
+  CheckPick,    \* profile_journal.find_started: another profile under the same id is refused
+  (* commands that overlap *)
+  C,            \* how many commands for one order and one profile
+  Seconds,      \* how many seconds pass: a derived id holds the second
+  OneOrder,     \* profile_journal.held_order: one command without a parent id at a time
+  SkipEnded     \* profile_journal.refuse_an_ended_run: without a parent id no ended run
 
 VARIABLES
   (* on disk *)
@@ -51,7 +59,17 @@ VARIABLES
   listed,       \* that list is read, and the fills after it are not
   absent,       \* order -> the venue had it before the last whole read, whose list does not show it
   cancels,      \* order -> how many cancels of this attempt reached the venue
-  said          \* the filled and the unknown quantity of the last row of the run
+  said,         \* the filled and the unknown quantity of the last row of the run
+  (* commands that overlap: starting.work_to_the_end, only in StartSpec *)
+  sStep,        \* command -> new, looking, looked, locked, checked, working, done, refused, dead
+  sNamed,       \* command -> it has --parent-id p1
+  sRun,         \* command -> the run that it means: 0 is p1, else the second of its derived id
+  sSent,        \* command -> it made an order
+  sMet,         \* the pairs of commands that were there at the same time
+  sRows,        \* run -> none, open, ended
+  sLock,        \* run -> the command that has its lock, 0 when it is free
+  sOrder,       \* the command that has the lock of the order, 0 when it is free
+  sNow          \* the second
 
 files == <<installed, first, size, done, line>>
 there == <<venue, hidden, filled, landing>>
@@ -59,7 +77,10 @@ world == <<halt, stop, bad>>
 knows == <<sure, acked, closed, final, told, seen, listed, absent, cancels>>
 run == <<state, want, follows, cur, said>>
 vars == <<files, there, world, at, knows, run>>
+starts == <<sStep, sNamed, sRun, sSent, sMet, sRows, sLock, sOrder, sNow>>
 
+Commands == 1..C
+Runs == 0..Seconds
 Orders == 0..(N - 1)
 None == [i \in Orders |-> FALSE]
 Zero == [i \in Orders |-> 0]
@@ -82,7 +103,13 @@ Forgets ==
   /\ sure' = None /\ closed' = None /\ final' = None /\ absent' = None /\ cancels' = Zero
   /\ seen' = {} /\ listed' = FALSE /\ acked' = acked
 
+StartInit ==
+  /\ sStep = [c \in Commands |-> "new"] /\ sNamed = [c \in Commands |-> FALSE]
+  /\ sRun = [c \in Commands |-> 0] /\ sSent = [c \in Commands |-> FALSE] /\ sMet = {}
+  /\ sRows = [r \in Runs |-> "none"] /\ sLock = [r \in Runs |-> 0] /\ sOrder = 0 /\ sNow = 1
+
 Init ==
+  /\ StartInit
   /\ installed = 1 /\ first = 0 /\ size = Zero /\ done = None /\ line = None
   /\ venue = [i \in Orders |-> "none"] /\ hidden = None /\ filled = Zero /\ landing = None
   /\ halt = FALSE /\ stop = FALSE /\ bad = 0
@@ -99,16 +126,19 @@ Start(pick) ==
   /\ IF pick = "other" THEN Bad ELSE bad' = bad
   /\ stop' = FALSE        \* the stop was for the process that is gone
   /\ UNCHANGED <<files, there, halt, knows, state, follows, cur, said>>
+  /\ UNCHANGED starts
 
 (* EXEC_PARENT_CONFLICT. *)
 Conflict ==
   /\ at = "reading" /\ want = "other" /\ CheckPick /\ Forgets
   /\ UNCHANGED <<files, there, world, run>>
+  /\ UNCHANGED starts
 
 (* The row `profile_plan`. *)
 PlanRow ==
   /\ at = "reading" /\ first = 0 /\ first' = installed /\ at' = "planned"
   /\ UNCHANGED <<installed, size, done, line, there, world, knows, run>>
+  /\ UNCHANGED starts
 
 (* The row `profile_started`, and OrderDesk.resume: what an earlier attempt left is not known. *)
 Begin ==
@@ -118,6 +148,7 @@ Begin ==
   /\ follows' = (IF KeepStart THEN first ELSE installed)
   /\ cur' = 0 /\ said' = <<0, 0>>
   /\ UNCHANGED <<files, there, world, knows, want>>
+  /\ UNCHANGED starts
 
 (* ------------------------------------------------ the reads: OwnOrders.read *)
 
@@ -125,6 +156,7 @@ ReadOpen ==
   /\ at = "running" /\ listed' = TRUE
   /\ seen' = {i \in Rowed : venue[i] = "open" /\ ~hidden[i]}
   /\ UNCHANGED <<files, there, world, at, run, sure, acked, closed, final, told, absent, cancels>>
+  /\ UNCHANGED starts
 
 (* The fills are read after the list, so an order that is not in it has all its fills here. *)
 ReadFills ==
@@ -134,6 +166,7 @@ ReadFills ==
   /\ acked' = [i \in Orders |-> acked[i] \/ i \in seen]
   /\ absent' = [i \in Orders |-> i \notin seen /\ (closed[i] \/ acked[i])]
   /\ UNCHANGED <<files, there, world, at, run, closed, final, cancels>>
+  /\ UNCHANGED starts
 
 (* ConnectorService.find_order, after the fills, where the connector can look an order up. *)
 Find(i) ==
@@ -142,6 +175,7 @@ Find(i) ==
   /\ final' = [final EXCEPT ![i] = venue[i] = "over"]
   /\ sure' = [sure EXCEPT ![i] = venue[i] = "open" /\ ~closed[i] /\ cancels[i] = 0]
   /\ UNCHANGED <<files, there, world, at, run, closed, seen, listed, absent, cancels>>
+  /\ UNCHANGED starts
 
 (* The row `profile_settled`: all is filled, the venue said the result, or the venue had the order *)
 (* and its list does not show it any more.                                                         *)
@@ -154,6 +188,7 @@ SettledRow(i) ==
   /\ closed' = [closed EXCEPT ![i] = FALSE] /\ final' = [final EXCEPT ![i] = FALSE]
   /\ absent' = [absent EXCEPT ![i] = FALSE] /\ cancels' = [cancels EXCEPT ![i] = 0]
   /\ UNCHANGED <<installed, first, size, line, there, world, at, run, told, seen, listed>>
+  /\ UNCHANGED starts
 
 (* ------------------------------------------------ an order: OrderDesk.place *)
 
@@ -167,6 +202,7 @@ OrderRow(q, last) ==
   /\ size' = [size EXCEPT ![cur'] = q] /\ at' = "ordered" /\ listed' = FALSE
   /\ UNCHANGED <<installed, first, done, line, there, world, state, want, follows, said>>
   /\ UNCHANGED <<sure, acked, closed, final, told, seen, absent, cancels>>
+  /\ UNCHANGED starts
 
 MaySend == (HaltStops => ~halt) /\ (StopStops => ~stop)
 
@@ -184,17 +220,20 @@ Submit(says, placed, hides) ==
   /\ IF says = "unknown" THEN Bad ELSE bad' = bad
   /\ UNCHANGED <<installed, first, size, done, filled, landing, halt, stop, run,
                  closed, told, seen, listed, absent, cancels>>
+  /\ UNCHANGED starts
 
 (* A guard, a halt or a stop refused it before its line: nothing was sent. *)
 NoSubmit ==
   /\ at = "ordered" /\ at' = "running"
   /\ UNCHANGED <<files, there, world, knows, run>>
+  /\ UNCHANGED starts
 
 (* The row `profile_not_sent`: the send journal does not have it. *)
 NotSentRow(i) ==
   /\ at = "running" /\ i \in Undone /\ ~line[i]
   /\ done' = [done EXCEPT ![i] = TRUE] /\ UNCHANGED <<installed, first, size, line>>
   /\ UNCHANGED <<there, world, at, knows, run>>
+  /\ UNCHANGED starts
 
 (* The row `profile_sent`; `over` when the answer was a final state, as after a whole fill. *)
 SentRow(over) ==
@@ -202,6 +241,7 @@ SentRow(over) ==
   /\ closed' = [closed EXCEPT ![cur] = over] /\ sure' = [sure EXCEPT ![cur] = ~over]
   /\ sure[cur]
   /\ UNCHANGED <<files, there, world, at, run, acked, final, told, seen, listed, absent, cancels>>
+  /\ UNCHANGED starts
 
 (* ------------------------------------------------ a cancel: OrderDesk.take_back *)
 
@@ -211,6 +251,7 @@ TakeBackRow(i) ==
   /\ listed' = FALSE
   /\ UNCHANGED <<files, there, world, state, want, follows, said>>
   /\ UNCHANGED <<sure, acked, closed, final, told, seen, absent, cancels>>
+  /\ UNCHANGED starts
 
 (* ConnectorService.cancel reached the venue, or may have. *)
 Cancel(says, lands) ==
@@ -224,11 +265,13 @@ Cancel(says, lands) ==
   /\ says = "unknown" /\ venue[cur] = "open" => bad < MaxBad
   /\ bad' = bad + (IF says = "unknown" /\ venue[cur] = "open" THEN 1 ELSE 0)
   /\ UNCHANGED <<files, hidden, filled, halt, stop, run, acked, final, told, seen, listed, absent>>
+  /\ UNCHANGED starts
 
 (* Refused before it was sent: a halt, or a venue that is busy. *)
 NoCancel ==
   /\ at = "taking" /\ at' = "running"
   /\ UNCHANGED <<files, there, world, knows, run>>
+  /\ UNCHANGED starts
 
 (* ------------------------------------------------ the last row: ProfileRun._end *)
 
@@ -238,6 +281,7 @@ End(how) ==
   /\ how = "EXPIRED" => Filled < Q
   /\ said' = <<Filled, IF ShowUnknown THEN Rest ELSE 0>>
   /\ UNCHANGED <<files, there, world, want, follows, cur>>
+  /\ UNCHANGED starts
 
 (* ------------------------------------------------ the world *)
 
@@ -245,41 +289,49 @@ End(how) ==
 Crash ==
   /\ at # "off" /\ Bad /\ Forgets
   /\ UNCHANGED <<files, there, halt, stop, run>>
+  /\ UNCHANGED starts
 
 Fill(i, q) ==
   /\ venue[i] = "open" /\ q > 0 /\ filled[i] + q <= size[i]
   /\ filled' = [filled EXCEPT ![i] = @ + q]
   /\ venue' = [venue EXCEPT ![i] = IF filled[i] + q = size[i] THEN "over" ELSE "open"]
   /\ UNCHANGED <<files, hidden, landing, world, at, knows, run>>
+  /\ UNCHANGED starts
 
 (* An order without an answer shows up. *)
 Show(i) ==
   /\ hidden[i] /\ hidden' = [hidden EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<files, venue, filled, landing, world, at, knows, run>>
+  /\ UNCHANGED starts
 
 (* A cancel without an answer arrives. *)
 Land(i) ==
   /\ landing[i] /\ landing' = [landing EXCEPT ![i] = FALSE]
   /\ venue' = [venue EXCEPT ![i] = IF @ = "open" THEN "over" ELSE @]
   /\ UNCHANGED <<files, hidden, filled, world, at, knows, run>>
+  /\ UNCHANGED starts
 
 (* The rest of an order that crossed ends by itself, before its answer is told. *)
 Lapse(i) ==
   /\ venue[i] = "open" /\ i = cur /\ sure[i] /\ venue' = [venue EXCEPT ![i] = "over"]
   /\ UNCHANGED <<files, hidden, filled, landing, world, at, knows, run>>
+  /\ UNCHANGED starts
 
 Halt ==
   /\ ~halt /\ Bad /\ halt' = TRUE
   /\ UNCHANGED <<files, there, stop, at, knows, run>>
+  /\ UNCHANGED starts
 
 Stop ==
   /\ ~stop /\ at # "off" /\ Bad /\ stop' = TRUE
   /\ UNCHANGED <<files, there, halt, at, knows, run>>
+  /\ UNCHANGED starts
 
 (* A plugin brings a newer version. *)
 Update ==
   /\ installed = 1 /\ Bad /\ installed' = 2
   /\ UNCHANGED <<first, size, done, line, there, halt, stop, at, knows, run>>
+  /\ UNCHANGED starts
 
 Process ==
   \/ Conflict \/ PlanRow \/ Begin \/ ReadOpen \/ ReadFills
@@ -301,7 +353,7 @@ Next ==
 
 (* The command is started, and a live process goes on until it ends. *)
 Fair == WF_vars(Start("same")) /\ WF_vars(Process) /\ SF_vars(\E how \in {"DONE", "EXPIRED", "STOPPED"} : End(how))
-Spec == Init /\ [][Next]_vars /\ Fair
+Spec == Init /\ [][Next]_<<vars, starts>> /\ Fair
 
 (* ------------------------------------------------ the promises *)
 
@@ -339,4 +391,109 @@ EXP_R16_FIRST_ROW == [][first > 0 => first' = first]_vars
 EXP_R16_OTHER == [][want = "other" => ~Sends /\ ~Cancels /\ size' = size]_vars
 (* EXP-R16: a rerun first settles what is open, and only then it goes on. *)
 EXP_R16_SETTLES == [][size' # size => \A i \in Undone : sure[i]]_vars
+
+(* ------------------------------------------------ commands that overlap *)
+
+(* All commands are for one order and one profile; another order shares no lock and no run with *)
+(* them. A command is there from its first look or lock until it is over.                       *)
+Alive == {c \in Commands : sStep[c] \in {"looking", "looked", "locked", "checked", "working"}}
+Over(c, how) ==
+  /\ sStep' = [sStep EXCEPT ![c] = how]
+  /\ sOrder' = (IF sOrder = c THEN 0 ELSE sOrder)
+  /\ sLock' = [r \in Runs |-> IF sLock[r] = c THEN 0 ELSE sLock[r]]
+
+(* held_order: a command without a parent id takes the lock of the order before it looks. *)
+SStart(c, named) ==
+  /\ sStep[c] = "new" /\ sNamed' = [sNamed EXCEPT ![c] = named]
+  /\ sMet' = sMet \cup {{c, d} : d \in Alive}
+  /\ IF ~named /\ OneOrder /\ sOrder # 0
+       THEN sStep' = [sStep EXCEPT ![c] = "refused"] /\ UNCHANGED sOrder
+       ELSE /\ sStep' = [sStep EXCEPT ![c] = "looking"]
+            /\ sOrder' = (IF ~named /\ OneOrder THEN c ELSE sOrder)
+  /\ UNCHANGED <<sRun, sSent, sRows, sLock, sNow>>
+  /\ UNCHANGED vars
+
+(* find_started: a named command means p1. Another one goes on with a run that is open (the *)
+(* code takes the newest), and else derives an id from the second.                          *)
+SLook(c) ==
+  /\ sStep[c] = "looking" /\ sStep' = [sStep EXCEPT ![c] = "looked"]
+  /\ \E r \in Runs :
+       /\ IF sNamed[c] THEN r = 0
+          ELSE IF \E o \in Runs : sRows[o] = "open" THEN sRows[r] = "open" ELSE r = sNow
+       /\ sRun' = [sRun EXCEPT ![c] = r]
+  /\ UNCHANGED <<sNamed, sSent, sMet, sRows, sLock, sOrder, sNow>>
+  /\ UNCHANGED vars
+
+(* held_by_one. *)
+SLock(c) ==
+  /\ sStep[c] = "looked"
+  /\ IF sLock[sRun[c]] = 0
+       THEN /\ sStep' = [sStep EXCEPT ![c] = "locked"] /\ sLock' = [sLock EXCEPT ![sRun[c]] = c]
+            /\ UNCHANGED sOrder
+       ELSE Over(c, "refused")
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sRows, sNow>>
+  /\ UNCHANGED vars
+
+(* refuse_an_ended_run and the second look, both under the lock of the run. *)
+SSecond(c) ==
+  /\ sStep[c] = "locked"
+  /\ IF ~sNamed[c] /\ SkipEnded /\ sRows[sRun[c]] = "ended"
+       THEN Over(c, "refused")
+       ELSE sStep' = [sStep EXCEPT ![c] = "checked"] /\ UNCHANGED <<sLock, sOrder>>
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sRows, sNow>>
+  /\ UNCHANGED vars
+
+(* _begin writes the first row after it has read the venue. *)
+SBegin(c) ==
+  /\ sStep[c] = "checked" /\ sRows[sRun[c]] = "none"
+  /\ sRows' = [sRows EXCEPT ![sRun[c]] = "open"] /\ sStep' = [sStep EXCEPT ![c] = "working"]
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sLock, sOrder, sNow>>
+  /\ UNCHANGED vars
+
+(* _again goes on with the rows that are there. *)
+SAgain(c) ==
+  /\ sStep[c] = "checked" /\ sRows[sRun[c]] # "none"
+  /\ sStep' = [sStep EXCEPT ![c] = "working"]
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sRows, sLock, sOrder, sNow>>
+  /\ UNCHANGED vars
+
+SSend(c) ==
+  /\ sStep[c] = "working" /\ ~sSent[c] /\ sSent' = [sSent EXCEPT ![c] = TRUE]
+  /\ UNCHANGED <<sStep, sNamed, sRun, sMet, sRows, sLock, sOrder, sNow>>
+  /\ UNCHANGED vars
+
+SEnd(c) ==
+  /\ sStep[c] = "working" /\ sRows' = [sRows EXCEPT ![sRun[c]] = "ended"] /\ Over(c, "done")
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sNow>>
+  /\ UNCHANGED vars
+
+(* The process dies: the kernel frees its locks, and its rows stay. *)
+SCrash(c) ==
+  /\ c \in Alive /\ Over(c, "dead")
+  /\ UNCHANGED <<sNamed, sRun, sSent, sMet, sRows, sNow>>
+  /\ UNCHANGED vars
+
+STick ==
+  /\ sNow < Seconds /\ sNow' = sNow + 1
+  /\ UNCHANGED <<sStep, sNamed, sRun, sSent, sMet, sRows, sLock, sOrder>>
+  /\ UNCHANGED vars
+
+StartNext ==
+  \/ \E c \in Commands :
+       \/ \E named \in BOOLEAN : SStart(c, named)
+       \/ SLook(c) \/ SLock(c) \/ SSecond(c) \/ SBegin(c) \/ SAgain(c) \/ SSend(c) \/ SEnd(c)
+       \/ SCrash(c)
+  \/ STick
+
+StartSpec == Init /\ [][StartNext]_<<vars, starts>>
+
+(* EXP-R18: of the commands without a parent id that are there at the same time, at most one *)
+(* makes an order.                                                                          *)
+EXP_R18_ONE ==
+  \A c, d \in Commands :
+    c # d /\ {c, d} \in sMet /\ ~sNamed[c] /\ ~sNamed[d] => ~(sSent[c] /\ sSent[d])
+
+(* EXP-R19: a command without a parent id never works a run that has ended. *)
+EXP_R19_NO_ENDED ==
+  \A c \in Commands : ~sNamed[c] /\ sStep[c] = "working" => sRows[sRun[c]] # "ended"
 =============================================================================

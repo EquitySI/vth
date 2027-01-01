@@ -27,15 +27,18 @@ from logic.every import AT_ONCE, CASES, drawn, examples_of
 from logic.exec_cases import Draws, often
 from logic.profile_world import (
     ACCOUNT,
+    FILLS_AT_ONCE,
     PROFILE,
     SHORT,
     START,
+    START_STORIES,
     STORIES,
     Command,
     Together,
     World,
     quick,
     record,
+    record_start,
     together,
 )
 from logic.saved import ADVICE, FOLDER
@@ -568,8 +571,6 @@ def test_exp_r16_the_example_keeps_a_pace_of_1m_and_refuses_another_profile() ->
 
 # ---------------------------------------------------------------------- commands that overlap
 
-#: Every order crosses and fills at once: a run is three orders and a few looks.
-QUICK = {**SHORT, "first": "cross", "rest_for": "none", "cross_when_behind": "none"}
 #: What a command of a schedule changes of the same order.
 CHANGES: tuple[dict[str, Any], ...] = (
     {}, {}, {}, {"profile": "try"}, {"profile": "local/try@1.0.0"}, {"parent_id": "p1"}, {"qty": 12},
@@ -582,9 +583,9 @@ LOCKED = "another vth process"
 @contextmanager
 def overlapping(*commands: Command) -> Iterator[Together]:
     """The commands in one world that has the profiles ``try`` and ``other``."""
-    world = World(changes=QUICK, resting="all")
+    world = World(changes=FILLS_AT_ONCE, resting="all")
     try:
-        world.install(**QUICK, id="other")
+        world.install(**FILLS_AT_ONCE, id="other")
         with together(world, *commands) as schedule:
             yield schedule
     finally:
@@ -661,25 +662,40 @@ def test_exp_r18_to_r20_commands_that_overlap(case: dict[str, Any]) -> None:
         keeps_one_order(schedule, f"{case}", calm=calm)
 
 
-def test_exp_r18_two_commands_at_once_send_one() -> None:
+@pytest.mark.parametrize(
+    ("ends", "profile"),
+    [
+        ("while the first reads", "local/try"),
+        ("after the first ended", "local/try"),
+        ("while the first reads", "local/try@1.0.0"),
+    ],
+)
+def test_exp_r18_two_commands_at_once_send_one(ends: str, profile: str) -> None:
     """The example of the rule: the same command is given again a second later, while the first still
-    reads the instrument. Both would send 10; one does."""
-    with overlapping(Command(), Command()) as schedule:
+    reads the instrument and has no row yet. It goes on then, or only once the first has ended. It
+    may name the version of the profile. Both would send 10; one does."""
+    with overlapping(Command(), Command(profile=profile)) as schedule:
         first, second = schedule.commands
         schedule.until(first, "instrument")
         schedule.world.now += SECOND
-        schedule.finish(second)
-        schedule.finish(first)
+        schedule.step(second)
+        schedule.step(second)  # it has looked, or it was turned away
+        if ends == "while the first reads":
+            schedule.finish(second)
+        schedule.finish(first, second)
         filled = sum(order.filled for order in schedule.world.orders.values())
         assert filled == 10, f"EXP-R18: {filled} filled for one order of 10"
         assert (first.said, second.said, second.sends) == ("done", "refused", [])
         keeps_one_order(schedule, "two at once", calm=True)
 
 
-def test_exp_r19_a_command_does_not_go_on_with_a_run_that_ended() -> None:
-    """The example of the rule: a command finds the run of ``p1``, and before it can lock that run a
-    person stops it with 7 of 10 left. The command without an id sends none of them."""
-    with overlapping(Command(parent_id="p1"), Command()) as schedule:
+@pytest.mark.parametrize("named", ["p1", None])
+def test_exp_r19_a_command_does_not_go_on_with_a_run_that_ended(named: str | None) -> None:
+    """The example of the rule: a command without an id is given while a run of the order is worked,
+    and before it can go on a person stops the run with 7 of 10 left. It sends none of them. It finds
+    a run with an id of its own and then sees that it has ended; for a run without one it is turned
+    away before it looks."""
+    with overlapping(Command(parent_id=named), Command()) as schedule:
         first, second = schedule.commands
         schedule.until(first, "submit")
         schedule.step(first)  # its first order, 3 of the 10, is filled
@@ -691,7 +707,8 @@ def test_exp_r19_a_command_does_not_go_on_with_a_run_that_ended() -> None:
         left = 10 - sum(order.filled for order in schedule.world.orders.values())
         schedule.finish(second)
         assert second.sends == [], f"EXP-R19: {left} were left, it sent {second.sends}"
-        assert second.said == "refused" and "has ended" in str(second.error), second.error
+        why = "has ended" if named else "works this order"
+        assert second.said == "refused" and why in str(second.error), second.error
         keeps_one_order(schedule, "a run that ended", calm=False)
 
 
@@ -726,9 +743,20 @@ def recorded() -> dict[str, list[dict[str, Any]]]:
 
 def test_saved_profile_runs(recorded: dict[str, list[dict[str, Any]]]) -> None:
     """The runs are those that the model accepted (``saved/exec_profile_run``), without its checker."""
-    folder = FOLDER / "exec_profile_run"
+    as_accepted("exec_profile_run", recorded, STORIES)
+
+
+def test_saved_profile_start_runs() -> None:
+    """The same for the commands that overlap (``saved/exec_profile_start``)."""
+    as_accepted("exec_profile_start", record_start(), START_STORIES)
+
+
+def as_accepted(
+    model: str, recorded: Mapping[str, list[dict[str, Any]]], stories: Mapping[str, Any]
+) -> None:
+    folder = FOLDER / model
     saved = {file.stem: json.loads(file.read_text("utf-8")) for file in folder.glob("*.json")}
-    assert sorted(saved) == sorted(recorded) == sorted(STORIES), ADVICE
+    assert sorted(saved) == sorted(recorded) == sorted(stories), ADVICE
     for name, events in recorded.items():
         pairs = itertools.zip_longest(saved[name], events)
         wrong = next((f"event {n}: {old}, got {new}" for n, (old, new) in enumerate(pairs, 1)

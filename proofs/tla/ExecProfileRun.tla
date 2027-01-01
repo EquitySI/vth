@@ -1,17 +1,20 @@
 --------------------------- MODULE ExecProfileRun ---------------------------
 (* Is a recorded run by an execution profile a behaviour of the model? Every  *)
 (* line of the file named by RUN must be one action with the recorded values. *)
+(* StartRunSpec is the same for commands that overlap and StartSpec.          *)
 (* The gate reads the two messages of Judge: keep their words.                *)
 EXTENDS ExecProfile, Sequences, TLC, TLCExt, Json, IOUtils
 
 Run == ndJsonDeserialize(IOEnv.RUN)
 Quantity == Run[1].qty      \* Q in profile_run.cfg
 Made == Run[1].orders       \* N
+CommandsOf == Run[1].commands   \* C in profile_start_run.cfg
+SecondsOf == Run[1].seconds     \* Seconds
 VARIABLE at_line     \* `line` is the send journal
 E == Run[at_line]
 Is(name) == at_line <= Len(Run) /\ E.event = name
 Members(list) == {list[k] : k \in DOMAIN list}
-Same == UNCHANGED vars
+Same == UNCHANGED <<vars, starts>>
 
 Written ==
   \/ E.row = "plan" /\ PlanRow /\ first' = E.version
@@ -50,7 +53,24 @@ Logged ==
   \/ Is("stop") /\ Stop
   \/ Is("update") /\ Update
 
-RunSpec == Init /\ at_line = 1 /\ [][Logged /\ at_line' = at_line + 1]_<<vars, at_line>>
+RunSpec == Init /\ at_line = 1 /\ [][Logged /\ at_line' = at_line + 1]_<<vars, starts, at_line>>
+
+(* Whether the command was turned away by this step. *)
+Turned(c) == sStep'[c] = "refused"
+StartLogged ==
+  \/ Is("run") /\ at_line = 1 /\ Same
+  \/ Is("start") /\ SStart(E.cmd, E.named) /\ Turned(E.cmd) = ~E.got
+  \/ Is("look") /\ SLook(E.cmd) /\ sRun'[E.cmd] = E.run
+  \/ Is("lock") /\ sRun[E.cmd] = E.run /\ SLock(E.cmd) /\ Turned(E.cmd) = ~E.got
+  \/ Is("second") /\ sRows[sRun[E.cmd]] = E.there /\ SSecond(E.cmd) /\ Turned(E.cmd) = ~E.got
+  \/ Is("plan") /\ SBegin(E.cmd)
+  \/ Is("again") /\ SAgain(E.cmd)
+  \/ Is("send") /\ SSend(E.cmd)
+  \/ Is("end") /\ SEnd(E.cmd)
+  \/ Is("crash") /\ SCrash(E.cmd)
+  \/ Is("tick") /\ STick
+
+StartRunSpec == Init /\ at_line = 1 /\ [][StartLogged /\ at_line' = at_line + 1]_<<vars, starts, at_line>>
 
 Judge ==
   LET taken == TLCGet("stats").diameter - 1 IN

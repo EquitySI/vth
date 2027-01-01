@@ -14,7 +14,8 @@ Several commands can overlap in one world (``together``, for ``EXP-R18`` to ``EX
 thread of its own and waits for its turn, so a test decides in which order things happen.
 
 ``PYTHONPATH=tests:. python3 -m logic.profile_world <dir>`` records the runs of ``STORIES`` for the TLA+
-model (``proofs/tla/ExecProfileRun.tla``), one event per line, at the moment at which it happens.
+model (``proofs/tla/ExecProfileRun.tla``), one event per line, at the moment at which it happens; with
+``start`` after the folder it records ``START_STORIES`` for the model of the commands that overlap.
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ from vector_trading.connectors.models import (
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.execution.errors import ExecutionError, ExecutionParentConflict
 from vector_trading.services.execution.journal import ExecJournal
-from vector_trading.services.execution.profile_choice import Pick
+from vector_trading.services.execution.profile_choice import Pick, wanted
 from vector_trading.services.execution.profile_journal import Asked
 from vector_trading.services.execution.profile_run import ProfileRun
 from vector_trading.services.execution.profiles import starting, store
@@ -748,6 +749,10 @@ class Command:
     parent_id: str | None = None
 
     def __post_init__(self) -> None:
+        #: Its number and the log of the schedule, for the recorded runs.
+        self.number, self.looks = 0, 0
+        self.log: list[dict[str, Any]] = []
+        self.noted: set[str] = set()
         #: What it waits to do; ``None`` once it is over.
         self.at: str | None = "start"
         #: The steps of the schedule in which it first looked or locked, and moved last. Before
@@ -770,6 +775,10 @@ class Command:
         name = self.profile.partition("@")[0].rpartition("/")[2]
         return (self.symbol, self.side, self.qty, self.limit, name)
 
+    def note(self, event: str, **fields: Any) -> None:
+        self.noted.add(event)
+        self.log.append({"event": event, "cmd": self.number, **fields})
+
     def wait_for_turn(self, step: str) -> None:
         self.at = step
         self.waits.release()
@@ -782,8 +791,6 @@ class Command:
         _HERE.set(self)
         limit = None if self.limit is None else Decimal(self.limit)
         asked = Asked(ACCOUNT, self.symbol, self.side, Decimal(self.qty), limit)
-        name, _, version = self.profile.partition("@")
-        pick = Pick(name, version or None, None, "order")
 
         async def sleep_until(due: datetime) -> None:
             assert due > world.now, "the run does not wait for the past"
@@ -799,12 +806,18 @@ class Command:
             self.turn.acquire()
             if self.dying:
                 raise Died
+            pick = wanted(world.settings, ACCOUNT, self.profile)  # as the command line does
+            assert pick is not None
             order = (world.ground(), asked, pick, self.parent_id)
             self.result = asyncio.run(work_to_the_end(*order, sleep_until, stopped))
             self.said = "done"
         except ExecutionError as error:
+            if "has ended" in str(error):  # under the lock of the run, before the second look
+                self.note("second", there="ended", got=False)
             self.said, self.error = "refused", error
         except Died:
+            if "start" in self.noted:
+                self.note("crash")
             self.said = "died"
         except BaseException as error:  # the test reads it: a thread would only print it
             self.said, self.error = "failed", error
@@ -815,14 +828,20 @@ class Command:
 
 class Together:
     """Commands that overlap in one world. Each waits before every call of a port, every wait for a
-    time, every look for its run and every lock, and only one of them moves at a time."""
+    time, every look for its run and every lock, and only one of them moves at a time. ``log`` is
+    what the model of the start (``StartSpec`` of ``ExecProfile.tla``) sees of it."""
 
     def __init__(self, world: World, commands: Sequence[Command]) -> None:
         self.world, self.commands = world, tuple(commands)
         self.steps = 0
         #: The command that wrote each row of the journal, in the order of the rows.
         self.writers: list[Command] = []
-        for command in self.commands:
+        self.log: list[dict[str, Any]] = []
+        #: The seconds in which an id was derived, and the run of the model that each id means.
+        self.seconds: list[datetime] = []
+        self.runs: dict[str, int] = {PARENT: 0}
+        for number, command in enumerate(self.commands, 1):
+            command.number, command.log = number, self.log
             threading.Thread(target=command.work, args=(world,), daemon=True).start()
 
     def step(self, command: Command) -> str | None:
@@ -836,12 +855,58 @@ class Together:
         command.turn.release()
         assert command.waits.acquire(timeout=_HANGS), f"{command} hangs after {command.at}"
         command.sends += self.world.sends[sends:]
-        written = sum(one["event"] == "row" for one in self.world.events[events:])
-        self.writers += [command] * written
+        for one in self.world.events[events:]:
+            self._wrote(command, one)
         if command.at is None:
             command.ended = self.steps
         self.steps += 1
         return command.at
+
+    def _wrote(self, command: Command, one: Mapping[str, Any]) -> None:
+        if one["event"] == "row":
+            self.writers.append(command)
+            if one["row"] in ("done", "expired", "stopped"):
+                command.note("end")
+            elif one["row"] == "plan":
+                command.note("plan")
+            elif one["row"] == "started" and "plan" not in command.noted:
+                command.note("again")
+        elif one["event"] == "submit" and one["says"] != "no" and "send" not in command.noted:
+            command.note("send")
+
+    def looked(self, command: Command, journal: ExecJournal, found: Any) -> None:
+        """A command has looked for its run: first to learn its id, then under the lock."""
+        command.looks += 1
+        if command.looks > 1:
+            there = "none"
+            if found is not None:
+                rows = journal.read(found.parent_id)
+                ends = [row for row in rows if row["row"] in _ENDS]
+                over = any(row["parent_id"] == found.parent_id for row in ends)
+                there = "ended" if over else "open"
+            command.note("second", there=there, got=True)
+        elif command.parent_id is not None:
+            command.note("start", named=True, got=True)
+            command.note("look", run=0)
+        elif found is not None:
+            command.note("look", run=self.runs[found.parent_id])
+
+    def derived(self, command: Command, name: str, decided: datetime) -> None:
+        """A command that found no run has derived an id."""
+        if decided not in self.seconds:
+            self.seconds.append(decided)
+            if len(self.seconds) > 1:
+                self.log.append({"event": "tick"})
+        self.runs[name] = len(self.seconds)
+        command.note("look", run=len(self.seconds))
+
+    def locked(self, command: Command, file: str, got: bool) -> None:
+        """A command has tried a lock, of its order or of its run."""
+        if ".exec-order." in file:
+            command.note("start", named=False, got=got)
+        else:
+            run = file.rpartition(".exec-")[2].removesuffix(".lock")
+            command.note("lock", run=self.runs[run], got=got)
 
     def until(self, command: Command, *steps: str) -> str | None:
         """Step it until it waits to do one of ``steps``, or is over."""
@@ -865,20 +930,31 @@ class Together:
 @contextlib.contextmanager
 def together(world: World, *commands: Command) -> Iterator[Together]:
     """The commands, each before its first step. They are all over when the block is left."""
-    look, take = starting.find_started, FileLock.try_acquire
+    look, derive, take = starting.find_started, starting.derived_id, FileLock.try_acquire
 
-    def looked(*args: Any) -> Any:
+    def looked(journal: ExecJournal, *given: Any) -> Any:
         _wait_for_turn("look")
-        return look(*args)
+        found = look(journal, *given)
+        schedule.looked(_command(), journal, found)
+        return found
+
+    def derived(asked: Asked, pick: Pick, decided: datetime) -> str:
+        name = derive(asked, pick, decided)
+        schedule.derived(_command(), name, decided)
+        return name
 
     def taken(lock: FileLock) -> bool:
-        if ".exec-" in lock.path.name:  # the account comes first in the name
-            _wait_for_turn("lock")
-        return take(lock)
+        if ".exec-" not in lock.path.name:  # the account comes first in the name
+            return take(lock)
+        _wait_for_turn("lock")
+        got = take(lock)
+        schedule.locked(_command(), lock.path.name, got)
+        return got
 
     with (
         quick(world),
         mock.patch.object(starting, "find_started", looked),
+        mock.patch.object(starting, "derived_id", derived),
         mock.patch.object(FileLock, "try_acquire", taken),
     ):
         schedule = Together(world, commands)
@@ -889,6 +965,12 @@ def together(world: World, *commands: Command) -> Iterator[Together]:
                 schedule.kill(command)
 
 
+def _command() -> Command:
+    command = _HERE.get()
+    assert command is not None, "only a command of the schedule starts a run"
+    return command
+
+
 # ---------------------------------------------------------------------- the runs for the model
 
 #: Three slices of ten seconds, the last order at 50 s and the end at 60 s.
@@ -896,6 +978,9 @@ SHORT = {
     "window": "30s", "pace": "10s", "after": "60s", "last_order_before": "10s", "share": "0.4",
     "rest_for": "5s",
 }  # fmt: skip
+#: Every order crosses and fills at once: a run is three orders and a few looks.
+FILLS_AT_ONCE = {**SHORT, "first": "cross", "rest_for": "none", "cross_when_behind": "none"}
+_ENDS = ("profile_done", "profile_expired", "profile_stopped")
 #: The journal rows of the story ``rests``, and its writes: a process can die after each.
 ROWS, SENDS, CANCELS = 24, 5, 2
 OTHER = Pick("local/other", None, None, "order")
@@ -979,6 +1064,97 @@ def play(name: str) -> World:
     return world
 
 
+def _while_it_reads(schedule: Together) -> None:
+    """The second comes a second later, while the first reads the instrument: no row is there."""
+    first, second = schedule.commands
+    schedule.until(first, "instrument")
+    schedule.world.now += SECOND
+    schedule.finish(second, first)
+
+
+def _while_it_works(schedule: Together) -> None:
+    first, second = schedule.commands
+    schedule.until(first, "submit")
+    schedule.finish(second, first)
+
+
+def _one_after_the_other(schedule: Together) -> None:
+    first, second = schedule.commands
+    schedule.finish(first)
+    schedule.world.now += SECOND
+    schedule.finish(second)
+
+
+def _dies_and_goes_on(schedule: Together) -> None:
+    first, second = schedule.commands
+    schedule.until(first, "submit")
+    schedule.kill(first)
+    schedule.world.now += SECOND
+    schedule.finish(second)
+
+
+def _dies_before_its_first_row(schedule: Together) -> None:
+    first, second = schedule.commands
+    schedule.until(first, "instrument")
+    schedule.kill(first)
+    schedule.world.now += SECOND
+    schedule.finish(second)
+
+
+def _ends_between(schedule: Together) -> None:
+    """The second looks while the first runs, and locks after a person has stopped the first."""
+    first, second = schedule.commands
+    schedule.until(first, "submit")
+    schedule.step(first)  # its first order is out
+    schedule.until(second, "look")
+    schedule.step(second)  # it has looked and found the run
+    first.stop = True
+    schedule.finish(first, second)
+
+
+def _in_the_same_second(schedule: Together) -> None:
+    """The first is stopped at once, and the second derives the id of its run."""
+    first, second = schedule.commands
+    first.stop = True
+    schedule.finish(first, second)
+
+
+def _in_turn(schedule: Together) -> None:
+    schedule.finish()
+
+
+_NAMED = {"parent_id": PARENT}
+#: The commands of a story, and who moves when.
+START_STORIES: dict[str, tuple[tuple[dict[str, Any], ...], Callable[[Together], None]]] = {
+    "while_it_reads": (({}, {}), _while_it_reads),
+    "while_it_works": (({}, {}), _while_it_works),
+    "version_named": (({}, {"profile": "local/try@1.0.0"}), _while_it_reads),
+    "one_after_the_other": (({}, {}), _one_after_the_other),
+    "dies_and_goes_on": (({}, {}), _dies_and_goes_on),
+    "dies_before_its_first_row": (({}, {}), _dies_before_its_first_row),
+    "named_beside": ((_NAMED, {}), _while_it_works),
+    "named_ends_between": ((_NAMED, {}), _ends_between),
+    "the_same_second": (({}, {}), _in_the_same_second),
+    "named_twice": ((_NAMED, _NAMED), _in_turn),
+}
+
+
+def record_start() -> dict[str, list[dict[str, Any]]]:
+    """What the commands of each story did, as the model of the start sees it."""
+    runs = {}
+    for name, (commands, story) in START_STORIES.items():
+        world = World(changes=FILLS_AT_ONCE, resting="all")
+        try:
+            with together(world, *(Command(**one) for one in commands)) as schedule:
+                story(schedule)
+                log = list(schedule.log)
+        finally:
+            world.close()
+        seconds = max(1, len(schedule.seconds))
+        runs[name] = [{"event": "run", "commands": len(commands), "seconds": seconds}, *log]
+    return runs
+
+
 def record() -> dict[str, list[dict[str, Any]]]:
     """The events of every run, the same each time."""
     runs = {}
@@ -992,11 +1168,11 @@ def record() -> dict[str, list[dict[str, Any]]]:
     return runs
 
 
-def main(folder: Path) -> None:
-    for name, events in record().items():
+def main(folder: Path, which: Sequence[str] = ()) -> None:
+    for name, events in (record_start() if "start" in which else record()).items():
         lines = "".join(json.dumps(event) + "\n" for event in events)
         (folder / f"{name}.ndjson").write_text(lines, encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), sys.argv[2:])
