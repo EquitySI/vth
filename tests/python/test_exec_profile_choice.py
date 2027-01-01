@@ -123,8 +123,8 @@ def test_the_order_then_the_account_then_none(settings: Settings) -> None:
 
 def test_a_missing_profile_names_its_plugin_and_the_command(settings: Settings) -> None:
     for text, command in (
-        ("kim/even@2.0.0", "vth plugins install kim/even --version 2.0.0"),
-        ("kim/even", "vth plugins install kim/even"),
+        ("ann/even@2.0.0", "vth plugins install ann/even --version 2.0.0"),
+        ("ann/even", "vth plugins install ann/even"),
         ("even", "vth plugins install <owner>/even"),
         ("local/even", "vth exec profiles save FILE"),
     ):
@@ -142,7 +142,7 @@ def test_a_version_that_is_not_here_is_missing_and_no_other_is_taken(settings: S
 
 def test_a_name_of_two_owners_is_asked_for_in_full(settings: Settings) -> None:
     save(settings)
-    save(settings, owner="kim")
+    save(settings, owner="ann")
     with pytest.raises(ConfigError, match="more than one"):
         choice.wanted(settings, ACCOUNT, "try")
 
@@ -249,20 +249,20 @@ def test_an_account_with_a_choice_is_refused_by_a_live_session(settings: Setting
 
 
 def test_an_account_is_named_as_a_use_and_as_a_need(settings: Settings) -> None:
-    save(settings, owner="kim")
-    choice.pick(settings, ACCOUNT, "kim/try", NOW)
+    save(settings, owner="ann")
+    choice.pick(settings, ACCOUNT, "ann/try", NOW)
     use = store.Use("account", ACCOUNT, "1.0.0")
-    assert store.uses(settings, "kim", "try") == (use,)
-    assert store.uses(settings, "kim", "try", "1.0.0") == (use,)
-    assert store.uses(settings, "kim", "try", "1.1.0") == store.uses(settings, "kim", "no") == ()
-    assert uses_of_removal(settings, "execution-profile", "kim/try") == [
+    assert store.uses(settings, "ann", "try") == (use,)
+    assert store.uses(settings, "ann", "try", "1.0.0") == (use,)
+    assert store.uses(settings, "ann", "try", "1.1.0") == store.uses(settings, "ann", "no") == ()
+    assert uses_of_removal(settings, "execution-profile", "ann/try") == [
         {"kind": "account", "name": f"{ACCOUNT} (uses 1.0.0)"}
     ]
     assert plugin_needs.needs(settings).needs == ()
     assert plugin_needs.uses(settings, {"execution": ["even-steps"]}) == (
         (("account", ACCOUNT),), (),
     )  # fmt: skip
-    store.discard(settings, "kim", "try", None)
+    store.discard(settings, "ann", "try", None)
     (need,) = plugin_needs.needs(settings).needs
-    assert (need.kind, need.id) == ("execution-profile", "kim/try")
+    assert (need.kind, need.id) == ("execution-profile", "ann/try")
     assert need.places == (f"account {ACCOUNT}",) and need.plugin is None
