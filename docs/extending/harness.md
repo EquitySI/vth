@@ -71,8 +71,8 @@ settings = { folder = ".demo-agent", file = "settings.json", fields = ["model"] 
 ```
 
 * **The name of the entry point is the harness name**, the one in `vth chat send --harness demo-agent`. When two
-  installed packages have the same name, neither runs. The names of the core's own harnesses (`claude`, `codex`,
-  `agy`, `devin`, `grok`, `omp`, `opencode`, `pi`, `qwen`) belong to the plugins of the core's list.
+  installed packages have the same name, neither runs. The names `claude`, `codex`, `agy`, `devin`, `grok`,
+  `omp`, `opencode`, `pi` and `qwen` belong to the plugins of the starter group `chat`: no other package serves them.
 * `hosts` is empty: your class contacts nobody. `sends` is required and says what **the program** sends and to
   whom. A person reads it before the yes.
 * `[tool.vth.harness]` names each program that may be started, each variable you set for it (`environment`), and

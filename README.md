@@ -31,6 +31,19 @@ vth optimize -a sample_momentum -d sample_panel -g 'lookback=[15,20,25]'  # grid
 again). Add `--json` to a command for one JSON document instead of text. `vth --help` lists the whole
 command tree.
 
+## Chat, examples and the web UI
+
+```bash
+vth plugins install --starter chat   # the chat harnesses whose program is on this computer
+vth examples setup                   # example alphas, runs, agents and demo accounts, with their plugins
+vth serve                            # the web UI on http://127.0.0.1:8000
+```
+
+The first two commands show what they install and ask once. A chat harness is the program of a coding agent,
+such as Claude Code, Codex or Antigravity; vth has none of its own, and you install and sign in to the program
+yourself. The account `fake:demo` takes orders at once. The Binance demo account needs its demo key once:
+`vth examples list` shows the command for it, `vth connectors add binance-demo --account demo`.
+
 ## A small alpha
 
 An alpha is a file in `alphas/` with a function registered by `@register_alpha`. It reads the
@@ -145,6 +158,7 @@ A bot is a named agent with its own directory under `<home>/bots/<id>/`: instruc
 may have a head that manages its own bots. See [`docs/bots.md`](docs/bots.md).
 
 ```bash
+vth plugins install equitysi/claude-code                                     # the harness of this bot
 vth departments create research
 vth bots create analyst --name "Analyst" --department research --harness claude
 vth departments edit research --head analyst

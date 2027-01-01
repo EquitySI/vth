@@ -581,13 +581,14 @@ vth plugins install --starter [crypto|vietnam|global|execution|chat] [--dry-run]
   says whether a restart is needed.
 * A plugin that is not in the catalog yet is shown as such and skipped.
 * The group `chat` has the nine chat harnesses. It takes those whose program is on this computer, and
-  `equitysi/claude-code`, `equitysi/codex` and `equitysi/antigravity` when none is found. vth itself still has
-  the nine harnesses, so your chats work without these plugins.
+  `equitysi/claude-code`, `equitysi/codex` and `equitysi/antigravity` when none is found. vth itself has no
+  chat harness: without one, a chat says `No chat harness is installed. Run: vth plugins install --starter chat`,
+  and a chat, a bot or a schedule whose harness is missing names its plugin in the same way as above.
 * They run where `install` runs: on your own terminal (section 4).
 
 `vth doctor` names the plugins this home misses. An upgrade of vth installs none by itself: your accounts,
-credentials, limits, bots and schedules stay, and `vth plugins install --missing` brings back what they need.
-`vth examples setup` offers the plugins of its accounts in the same way.
+credentials, limits, bots, schedules and chats stay, and `vth plugins install --missing` brings back what they need.
+`vth examples setup` offers the plugins of its accounts and those of the group `chat`, with one question for all.
 
 On the web, a connector whose plugin is missing has an Install button on the Connectors page, and the
 Plugins page has the button Starter plugins. Each plugin opens its review, and nothing is installed before
