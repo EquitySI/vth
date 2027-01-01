@@ -3467,7 +3467,7 @@ def refused_without_a_profile(world: Slices, order: str) -> None:
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_no_run_without_a_profile_starts_beside_an_order_of_a_killed_run(
+def test_exp_r17_no_run_without_a_profile_starts_beside_an_order_of_a_killed_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = Slices(tmp_path / "home", monkeypatch)
@@ -3487,7 +3487,7 @@ def test_no_run_without_a_profile_starts_beside_an_order_of_a_killed_run(
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_no_run_without_a_profile_starts_beside_an_order_that_a_halt_left(
+def test_exp_r17_no_run_without_a_profile_starts_beside_an_order_that_a_halt_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = Slices(tmp_path / "home", monkeypatch)
@@ -3502,7 +3502,7 @@ def test_no_run_without_a_profile_starts_beside_an_order_that_a_halt_left(
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_an_order_without_an_answer_holds_a_start_until_a_person_settles_it(
+def test_exp_r17_an_order_without_an_answer_holds_a_start_until_a_person_settles_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The second order gets no answer and never reaches the venue, and the process dies before
@@ -3541,7 +3541,7 @@ def test_a_damaged_journal_of_runs_by_hand_stops_no_session(
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_an_account_whose_runs_left_nothing_is_asked_nothing_more(
+def test_exp_r17_an_account_whose_runs_left_nothing_is_asked_nothing_more(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = Slices(tmp_path / "home", monkeypatch)
@@ -3557,7 +3557,7 @@ def test_an_account_whose_runs_left_nothing_is_asked_nothing_more(
 
 
 @pytest.mark.usefixtures("even_steps")
-def test_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
+def test_exp_r5_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The process dies with the second order open, and 3 of it fill while it is gone. The next

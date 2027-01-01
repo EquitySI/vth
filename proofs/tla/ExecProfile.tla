@@ -8,8 +8,9 @@
 (* may give up waiting, at any moment. Quantities are whole units.            *)
 (* StartSpec at the end is a second, small model: several commands for the    *)
 (* same order and profile at once, up to where each works a run (EXP-R18,     *)
-(* EXP-R19, EXP-R21). The two share no variable and each leaves the other's   *)
-(* alone.                                                                     *)
+(* EXP-R19, EXP-R21). BarSpec is a third one: the runs of a live session over *)
+(* the bars (live_profile_runs.py), and EXP-R13. The three share no variable  *)
+(* and each leaves the others' alone.                                          *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -31,7 +32,14 @@ CONSTANTS
   Seconds,      \* how many seconds pass: a derived id holds the second
   OneOrder,     \* profile_journal.held_order: one command without a parent id at a time
   SeeStarting,  \* profile_journal.held_order: none without an id while one with an id starts
-  SkipEnded     \* profile_journal.refuse_an_ended_run: without a parent id no ended run
+  SkipEnded,    \* profile_journal.refuse_an_ended_run: without a parent id no ended run
+  (* the runs of a live session over bars; Q is the most that a symbol may hold *)
+  Bars,         \* how many bars are decided
+  StandDown,    \* SessionRuns.before_bar: nothing of a run is open when a bar is decided
+  EndTurned,    \* Runs.follow: a run that the decision does not want ends
+  Resize,       \* Runs.follow: a run that goes on is for what it filled and what is still wanted
+  KeepClock,    \* ProfileRun.resize: a run that goes on keeps its first row
+  SmallerFirst  \* Runs.startable: a run waits for the sales that were there when it was first wanted
 
 VARIABLES
   (* on disk *)
@@ -73,7 +81,15 @@ VARIABLES
   sRows,        \* run -> none, open, ended
   sLock,        \* run -> the command that has its lock, 0 when it is free
   sOrder,       \* the command that has the lock of the order, 0 when it is free
-  sNow          \* the second
+  sNow,         \* the second
+  (* the runs of a live session over bars, only in BarSpec *)
+  bNo,          \* the bar that was decided last, 0 before the first
+  bWant,        \* symbol -> what that decision wants it to hold
+  bHas,         \* symbol -> what the account holds
+  bRuns,        \* symbol -> the run in the memory of the process
+  bOrders,      \* symbol -> its order without a result: the row on disk and the venue
+  bUp,          \* the process lives
+  bHalt, bStop, bBad
 
 files == <<installed, first, size, done, line, full>>
 there == <<venue, hidden, filled, landing>>
@@ -82,6 +98,15 @@ knows == <<sure, acked, closed, final, told, seen, listed, absent, cancels>>
 run == <<state, want, follows, cur, said>>
 vars == <<files, there, world, at, knows, run>>
 starts == <<sStep, sNamed, sRun, sSent, sMet, sRows, sLock, sOrder, sNow>>
+bars == <<bNo, bWant, bHas, bRuns, bOrders, bUp, bHalt, bStop, bBad>>
+
+Syms == 1..2
+NoRunOf == [side |-> "none", qty |-> 0, did |-> 0, began |-> 0, waits |-> {}]
+NoOrderOf == [row |-> FALSE, side |-> "none", size |-> 0, got |-> 0, there |-> "none", asked |-> 0]
+BarBegins(has) ==
+  /\ bNo = 0 /\ bWant = has /\ bHas = has
+  /\ bRuns = [s \in Syms |-> NoRunOf] /\ bOrders = [s \in Syms |-> NoOrderOf]
+  /\ bUp = TRUE /\ bHalt = FALSE /\ bStop = FALSE /\ bBad = 0
 
 Commands == 1..C
 Runs == 0..Seconds
@@ -112,14 +137,15 @@ StartInit ==
   /\ sRun = [c \in Commands |-> 0] /\ sSent = [c \in Commands |-> FALSE] /\ sMet = {}
   /\ sRows = [r \in Runs |-> "none"] /\ sLock = [r \in Runs |-> 0] /\ sOrder = 0 /\ sNow = 1
 
-Init ==
-  /\ StartInit
+RunInit ==
   /\ installed = 1 /\ first = 0 /\ size = Zero /\ done = None /\ line = None /\ full = None
   /\ venue = [i \in Orders |-> "none"] /\ hidden = None /\ filled = Zero /\ landing = None
   /\ halt = FALSE /\ stop = FALSE /\ bad = 0
   /\ at = "off" /\ state = "none" /\ want = "same" /\ follows = 0 /\ cur = 0 /\ said = <<0, 0>>
   /\ sure = None /\ acked = None /\ closed = None /\ final = None /\ told = Zero
   /\ seen = {} /\ listed = FALSE /\ absent = None /\ cancels = Zero
+
+Init == StartInit /\ RunInit /\ BarBegins([s \in Syms |-> 0])
 
 (* ------------------------------------------------ the start: starting.work_to_the_end *)
 
@@ -368,8 +394,10 @@ Next ==
   \/ Halt \/ Stop \/ Update
 
 (* The command is started, and a live process goes on until it ends. *)
-Fair == WF_vars(Start("same")) /\ WF_vars(Process) /\ SF_vars(\E how \in {"DONE", "EXPIRED", "STOPPED"} : End(how))
-Spec == Init /\ [][Next]_<<vars, starts>> /\ Fair
+Fair ==
+  /\ WF_vars(Start("same") /\ UNCHANGED bars) /\ WF_vars(Process /\ UNCHANGED bars)
+  /\ SF_vars(UNCHANGED bars /\ \E how \in {"DONE", "EXPIRED", "STOPPED"} : End(how))
+Spec == Init /\ [][Next /\ UNCHANGED bars]_<<vars, starts, bars>> /\ Fair
 
 (* ------------------------------------------------ the promises *)
 
@@ -504,7 +532,7 @@ StartNext ==
        \/ SCrash(c)
   \/ STick
 
-StartSpec == Init /\ [][StartNext]_<<vars, starts>>
+StartSpec == Init /\ [][StartNext /\ UNCHANGED bars]_<<vars, starts, bars>>
 
 (* EXP-R18: of the commands without a parent id that are there at the same time, at most one *)
 (* makes an order.                                                                          *)
@@ -521,4 +549,154 @@ EXP_R21_TURNED_AWAY ==
 (* EXP-R19: a command without a parent id never works a run that has ended. *)
 EXP_R19_NO_ENDED ==
   \A c \in Commands : ~sNamed[c] /\ sStep[c] = "working" => sRows[sRun[c]] # "ended"
+
+(* ------------------------------------------------ the runs of a live session over bars *)
+
+(* live_profile_runs.Runs as live_profile_session.SessionRuns drives it, for two symbols of one  *)
+(* account. A decision says what each symbol should hold. An account holds or buys, never sells  *)
+(* short, so a run that sells makes a position smaller. One action is a decision, a row, a call  *)
+(* through a port or a step of the world. A run has at most one order without a result, as       *)
+(* EXP-R10 keeps it inside a run, and it may end at any moment that no result is missing.        *)
+Side(want, has) == IF want > has THEN "buy" ELSE IF want < has THEN "sell" ELSE "none"
+Gap(want, has) == IF want > has THEN want - has ELSE has - want
+BarBad == bBad < MaxBad /\ bBad' = bBad + 1
+
+(* SessionRuns.before_bar, the decision and Runs.follow. *)
+Decide(want) ==
+  /\ bUp /\ ~bStop /\ bNo < Bars
+  /\ StandDown => \A s \in Syms : ~bOrders[s].row
+  /\ LET turn(s) == Side(want[s], bHas[s])
+         goes(s) == bRuns[s].side # "none" /\ (EndTurned => bRuns[s].side = turn(s))
+         goal(s) == IF goes(s) THEN bRuns[s].side ELSE turn(s)
+         sales == {o \in Syms : goal(o) = "sell"}
+         kept(s) ==
+           [side |-> bRuns[s].side,
+            qty |-> IF Resize THEN bRuns[s].did + Gap(want[s], bHas[s]) ELSE bRuns[s].qty,
+            did |-> bRuns[s].did,
+            began |-> IF KeepClock THEN bRuns[s].began ELSE 0,
+            waits |-> IF goal(s) = "buy" THEN {o \in bRuns[s].waits : goes(o)} ELSE {}]
+         fresh(s) ==
+           [side |-> turn(s), qty |-> Gap(want[s], bHas[s]), did |-> 0, began |-> 0,
+            waits |-> IF turn(s) = "buy" THEN sales ELSE {}]
+     IN bRuns' = [s \in Syms |->
+          IF goes(s) THEN kept(s) ELSE IF turn(s) = "none" THEN NoRunOf ELSE fresh(s)]
+  /\ bNo' = bNo + 1 /\ bWant' = want
+  /\ UNCHANGED <<bHas, bOrders, bUp, bHalt, bStop, bBad>>
+
+(* Runs._start: the first rows of a run, once nothing it waits for goes on. *)
+BarStart(s) ==
+  /\ bUp /\ ~bStop /\ ~bHalt /\ bRuns[s].side # "none" /\ bRuns[s].began = 0
+  /\ SmallerFirst => bRuns[s].waits = {}
+  /\ bRuns' = [bRuns EXCEPT ![s].began = bNo]
+  /\ UNCHANGED <<bNo, bWant, bHas, bOrders, bUp, bHalt, bStop, bBad>>
+
+(* An order of a run: its row and the send. `says` is what the process hears. *)
+BarSend(s, q, says, placed) ==
+  /\ bUp /\ (HaltStops => ~bHalt) /\ (StopStops => ~bStop)
+  /\ bRuns[s].began > 0 /\ ~bOrders[s].row /\ q \in 1..(bRuns[s].qty - bRuns[s].did)
+  /\ (says = "sent" => placed) /\ (says = "rejected" => ~placed)
+  /\ IF says = "unknown" THEN BarBad ELSE bBad' = bBad
+  /\ bOrders' = [bOrders EXCEPT ![s] =
+       [row |-> TRUE, side |-> bRuns[s].side, size |-> q, got |-> 0,
+        there |-> IF placed THEN "open" ELSE "none", asked |-> 0]]
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bUp, bHalt, bStop>>
+
+(* The cancel of an order, marked on disk before it leaves; one that gets lost never lands. *)
+BarCancel(s, lands) ==
+  /\ bUp /\ (HaltStops => ~bHalt) /\ bOrders[s].row
+  /\ bOrders[s].asked < (IF OneCancel THEN 1 ELSE 2)
+  /\ IF lands THEN bBad' = bBad ELSE BarBad
+  /\ bOrders' = [bOrders EXCEPT ![s] =
+       [bOrders[s] EXCEPT !.asked = @ + 1, !.there = IF lands /\ @ = "open" THEN "over" ELSE @]]
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bUp, bHalt, bStop>>
+
+(* No run waits for the run of `s` any more. *)
+Released(s, runs) == [o \in Syms |-> [runs[o] EXCEPT !.waits = @ \ {s}]]
+
+(* The result is read: nothing of the order can trade any more. A run that gave up is over now. *)
+BarSettle(s) ==
+  /\ bUp /\ bOrders[s].row /\ bOrders[s].there # "open"
+  /\ bRuns' = IF bRuns[s].side = "none" THEN Released(s, bRuns)
+               ELSE IF bRuns[s].side = bOrders[s].side
+               THEN [bRuns EXCEPT ![s].did = @ + bOrders[s].got] ELSE bRuns
+  /\ bOrders' = [bOrders EXCEPT ![s] = NoOrderOf]
+  /\ UNCHANGED <<bNo, bWant, bHas, bUp, bHalt, bStop, bBad>>
+
+BarFill(s, q) ==
+  /\ bOrders[s].there = "open" /\ q \in 1..(bOrders[s].size - bOrders[s].got)
+  /\ bOrders' = [bOrders EXCEPT ![s] =
+       [bOrders[s] EXCEPT !.got = @ + q,
+                          !.there = IF bOrders[s].got + q = bOrders[s].size THEN "over" ELSE "open"]]
+  /\ bHas' = [bHas EXCEPT ![s] = IF bOrders[s].side = "buy" THEN @ + q ELSE @ - q]
+  /\ UNCHANGED <<bNo, bWant, bRuns, bUp, bHalt, bStop, bBad>>
+
+(* An order ends by itself: the rest of one that crossed, or one that the venue expires. *)
+BarLapse(s) ==
+  /\ bOrders[s].there = "open" /\ bOrders' = [bOrders EXCEPT ![s].there = "over"]
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bUp, bHalt, bStop, bBad>>
+
+(* ProfileRun._finish: filled, over or not wanted. _give_up and _halt end a run while a result *)
+(* is missing: the runs that wait for it go on waiting until that is read.                     *)
+BarEnd(s) ==
+  /\ bUp /\ bRuns[s].side # "none"
+  /\ bRuns' = LET gone == [bRuns EXCEPT ![s] = NoRunOf]
+              IN IF bOrders[s].row THEN gone ELSE Released(s, gone)
+  /\ UNCHANGED <<bNo, bWant, bHas, bOrders, bUp, bHalt, bStop, bBad>>
+
+(* The process dies, and another one comes back: it ends the runs of the dead one. *)
+BarCrash ==
+  /\ bUp /\ BarBad /\ bUp' = FALSE /\ bRuns' = [s \in Syms |-> NoRunOf]
+  /\ UNCHANGED <<bNo, bWant, bHas, bOrders, bHalt, bStop>>
+BarBack ==
+  /\ ~bUp /\ bUp' = TRUE /\ bStop' = FALSE
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bOrders, bHalt, bBad>>
+BarHalt ==
+  /\ ~bHalt /\ BarBad /\ bHalt' = TRUE
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bOrders, bUp, bStop>>
+(* The session is told to end: it takes back what is open and sends nothing. *)
+BarStop ==
+  /\ bUp /\ ~bStop /\ BarBad /\ bStop' = TRUE
+  /\ UNCHANGED <<bNo, bWant, bHas, bRuns, bOrders, bUp, bHalt>>
+
+BarNext ==
+  \/ \E want \in [Syms -> 0..Q] : Decide(want)
+  \/ \E s \in Syms :
+       \/ BarStart(s)
+       \/ \E q \in 1..Q, says \in {"sent", "rejected", "unknown"}, placed \in BOOLEAN : BarSend(s, q, says, placed)
+       \/ \E lands \in BOOLEAN : BarCancel(s, lands)
+       \/ BarSettle(s)
+       \/ \E q \in 1..Q : BarFill(s, q)
+       \/ BarLapse(s) \/ BarEnd(s)
+  \/ BarCrash \/ BarBack \/ BarHalt \/ BarStop
+
+BarInit == StartInit /\ RunInit /\ \E has \in [Syms -> 0..Q] : BarBegins(has)
+BarSpec == BarInit /\ [][BarNext /\ UNCHANGED <<vars, starts>>]_<<vars, starts, bars>>
+
+(* A step that brings an order or a cancel to the venue. *)
+BarSends == \E s \in Syms : bOrders'[s].row /\ ~bOrders[s].row
+BarCancels == \E s \in Syms : bOrders'[s].asked > bOrders[s].asked
+
+(* EXP-R13: nothing of a run is open, and no result is missing, when a bar is decided. *)
+EXP_R13_NOTHING_OPEN ==
+  [][bNo' # bNo => \A s \in Syms : ~bOrders[s].row /\ bOrders[s].there # "open"]_bars
+(* EXP-R13: no order takes a holding past what the last decision wants. *)
+EXP_R13_NEVER_PAST ==
+  \A s \in Syms :
+    bOrders[s].there = "open" =>
+      IF bOrders[s].side = "buy" THEN bHas[s] + (bOrders[s].size - bOrders[s].got) <= bWant[s]
+      ELSE bHas[s] - (bOrders[s].size - bOrders[s].got) >= bWant[s]
+(* EXP-R13: a run that goes on keeps the bar that its first row was written at. *)
+EXP_R13_SAME_CLOCK ==
+  [][bNo' # bNo => \A s \in Syms :
+       bRuns[s].began > 0 /\ Side(bWant'[s], bHas[s]) = bRuns[s].side => bRuns'[s].began = bRuns[s].began]_bars
+(* EXP-R13: any other decision ends the run. *)
+EXP_R13_OTHER_ENDS ==
+  [][bNo' # bNo => \A s \in Syms : bRuns'[s].side \in {"none", Side(bWant'[s], bHas[s])}]_bars
+(* EXP-R13: a purchase begins only when the sales that were there when it was wanted have ended. *)
+EXP_R13_SALES_FIRST ==
+  [][\A s \in Syms : bRuns[s].began = 0 /\ bRuns'[s].began > 0 => bRuns[s].waits = {}]_bars
+(* EXP-R13: after a halt nothing is written, and after a stop no order goes out. *)
+EXP_R13_HALT == [][bHalt => ~BarSends /\ ~BarCancels]_bars
+EXP_R13_STOP == [][bStop => ~BarSends]_bars
+EXP_R13_ONE_CANCEL == \A s \in Syms : bOrders[s].asked <= 1
 =============================================================================

@@ -15,10 +15,10 @@ from typing import Any
 import httpx
 import polars as pl
 import pytest
-import venue_double
 from exec_algos import EvenSteps, installed
 
 from tests.cli.test_live_session import ALPHA, KEY, MINUTE, T0, Minutes, _clean, at  # noqa: F401
+from tests.python import venue_double
 from vector_trading.services import alpha_sources, live_orders
 from vector_trading.services import data as data_service
 from vector_trading.services.execution import profile_choice
@@ -223,7 +223,7 @@ class Daily(Desk):
         self._write_bars()
 
 
-def test_ten_bars_of_one_minute_are_one_run_that_ends_at_00_14(tmp_path: Path) -> None:
+def test_exp_r13_ten_bars_of_one_minute_are_one_run_that_ends_at_00_14(tmp_path: Path) -> None:
     """The example of point 5 of the issue: BUY 10 is decided at 00:00 and each bar until 00:09
     still wants the rest of it. One run works it, by the clock it started with."""
     world = Desk(tmp_path / "home")
@@ -251,7 +251,9 @@ def test_ten_bars_of_one_minute_are_one_run_that_ends_at_00_14(tmp_path: Path) -
     ]
 
 
-def test_an_order_that_grows_shrinks_turns_and_ends_is_worked_by_the_pace(tmp_path: Path) -> None:
+def test_exp_r13_an_order_that_grows_shrinks_turns_and_ends_is_worked_by_the_pace(
+    tmp_path: Path,
+) -> None:
     """``EXP-R13``: the same side goes on by the same clock with what is still wanted, the other
     side starts a new run, and no order for the coin ends it."""
     world = Weighted(tmp_path / "home")
@@ -288,7 +290,7 @@ def test_an_order_that_grows_shrinks_turns_and_ends_is_worked_by_the_pace(tmp_pa
     assert world.shown("00:08") == []
 
 
-def test_a_bar_is_not_decided_while_the_answer_to_a_cancel_is_open(tmp_path: Path) -> None:
+def test_exp_r13_a_bar_is_not_decided_while_the_answer_to_a_cancel_is_open(tmp_path: Path) -> None:
     """The venue takes the cancel and does it only later: no order goes out meanwhile, the one
     cancel is not repeated, and the bar after it is decided from what is filled."""
     world = Desk(tmp_path / "home")
@@ -319,7 +321,7 @@ def test_a_bar_is_not_decided_while_the_answer_to_a_cancel_is_open(tmp_path: Pat
     assert world.shown("00:02")[0][4] == "2026-01-01T00:14:00Z"
 
 
-def test_a_run_whose_feed_stops_sends_nothing_for_a_bar_more_than_two_bars_old(
+def test_exp_r13_a_run_whose_feed_stops_sends_nothing_for_a_bar_more_than_two_bars_old(
     tmp_path: Path,
 ) -> None:
     """The run goes on by its clock while the newest decided bar is young enough, and then holds."""
@@ -342,7 +344,7 @@ def filled_at(world: Desk, side: str) -> list[tuple[str, str]]:
     return [(row["created"], row["updated"]) for row in rows if row["side"] == side]
 
 
-def test_one_sale_works_first_and_two_purchases_of_the_same_bar_wait_for_it(
+def test_exp_r13_one_sale_works_first_and_two_purchases_of_the_same_bar_wait_for_it(
     tmp_path: Path,
 ) -> None:
     """``EXP-R13``: no purchase goes out while the sale that makes room for it works. Its start,
@@ -370,7 +372,7 @@ def test_one_sale_works_first_and_two_purchases_of_the_same_bar_wait_for_it(
     assert [one["symbol"] for one in later] == ["ETHUSDT", "SOLUSDT"]
 
 
-def test_a_purchase_that_waits_is_given_its_new_quantity_or_dropped(tmp_path: Path) -> None:
+def test_exp_r13_a_purchase_that_waits_is_given_its_new_quantity_or_dropped(tmp_path: Path) -> None:
     world = Three(tmp_path / "home")
     follow(world, TEN, "ten")
     world.steps = {
@@ -497,7 +499,7 @@ def on(world: Desk, method: str, part: str, act: Callable[[], None]) -> None:
         ("while a purchase waits", 1, 1),
     ],
 )
-def test_a_changed_choice_ends_the_session_at_every_step_of_a_run(
+def test_exp_r17_a_changed_choice_ends_the_session_at_every_step_of_a_run(
     tmp_path: Path, moment: str, sent: int, cancelled: int
 ) -> None:
     """``EXP-R17``: the open order is taken back, no order follows, the session ends."""
@@ -563,7 +565,7 @@ def choice_of(world: Desk, name: str) -> dict[str, str]:
     return {"id": f"local/{name}", "version": "1.0.0", "sha256": found.sha256}
 
 
-def test_a_roll_back_while_a_run_works_ends_the_session(
+def test_exp_r17_a_roll_back_while_a_run_works_ends_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The assignment with the profile is rolled back to the one without: the open order of the
