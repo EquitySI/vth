@@ -2,7 +2,9 @@
 
 A caller can only tighten: the guard compares an order with the smaller one of the caller's cap and
 the cap of the account (``CAP-R5``). A refusal names the cap that refused in ``problems[].of``, with
-the price and the value it used.
+the price and the value it used. An execution profile reaches the guard through this value only, and
+so it can only tighten too (``EXP-R12``): its largest value is a cap of the caller, and a touch
+counts at the shorter one of its quote age and the age of the guard.
 
 With limits, a refused submit also says in ``details.refused_by`` which guard refused before the
 send journal line. ``RUN_CAP`` stands there only when nothing else refused the order, so a caller
@@ -13,6 +15,7 @@ after the line, or one of the connector, has no ``refused_by``, whatever its wor
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from decimal import Decimal
 from typing import Final, NamedTuple
 
@@ -22,6 +25,7 @@ from vector_trading.connectors.errors import (
     ConstraintViolation,
 )
 from vector_trading.connectors.models import Constraints, OrderRequest
+from vector_trading.connectors.valuation import QUOTE_MAX_AGE
 
 __all__ = [
     "ACCOUNT",
@@ -33,6 +37,7 @@ __all__ = [
     "OrderCap",
     "OverCap",
     "name_guard",
+    "quote_age",
     "smaller_cap",
     "too_small",
 ]
@@ -55,8 +60,16 @@ class CallerLimits:
     """What a caller allows for each of its orders. ``None`` sets no limit of its own."""
 
     max_order_value: Decimal | None = None
+    #: The oldest touch that may value an order.
+    max_quote_age: timedelta | None = None
 
     def __post_init__(self) -> None:
+        age = self.max_quote_age
+        if age is not None and (not isinstance(age, timedelta) or age <= timedelta(0)):
+            raise ConnectorConfigError(
+                "the max_quote_age of a caller must be a time greater than zero.",
+                field="max_quote_age",
+            )
         value = self.max_order_value
         if value is None:
             return
@@ -86,6 +99,13 @@ def smaller_cap(limits: CallerLimits | None, account: Decimal | None) -> OrderCa
         # An equal cap is written as the account has it: 1000000, not the 1000000.0 of a run.
         return OrderCap(account if own == account else own, RUN)
     return OrderCap(account, ACCOUNT)
+
+
+def quote_age(limits: CallerLimits | None) -> timedelta:
+    """The oldest touch that may value an order: the shorter one of the guard's own age and the
+    caller's."""
+    own = None if limits is None else limits.max_quote_age
+    return QUOTE_MAX_AGE if own is None else min(own, QUOTE_MAX_AGE)
 
 
 class OverCap(ConstraintViolation):

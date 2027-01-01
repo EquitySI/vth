@@ -131,7 +131,7 @@ from vector_trading.connectors.audit_scan import (
 )
 from vector_trading.connectors.auth import AccountAlert, AuthMachine, OnAlert, notify
 from vector_trading.connectors.base import Connector, one_sentence
-from vector_trading.connectors.caller import Gone, caller_left, queue
+from vector_trading.connectors.caller import Gone, caller_left, cancel_left, queue
 from vector_trading.connectors.caller_limits import (
     REFUSED_BY,
     RUN,
@@ -141,6 +141,7 @@ from vector_trading.connectors.caller_limits import (
     OrderCap,
     OverCap,
     name_guard,
+    quote_age,
     smaller_cap,
     too_small,
 )
@@ -2048,6 +2049,15 @@ class ConnectorService:
         cls = self._connector_class(document.connector, document.environment)
         return bool(cls.capabilities.supports_quote)
 
+    def finds_orders(self, target: str, *, unanswered: bool = False) -> bool:
+        """Whether the account's connector can look up an order that the venue has acknowledged
+        (``find_order``); no session and no venue call. With ``unanswered`` also one without an
+        answer, and at any time: it goes by the client id, so no other order can be taken for it.
+        """
+        cls = self._account_class(self._document(AccountRef.parse(target)))
+        named = bool(getattr(cls, "names_by_client_id", False))
+        return issubclass(cls, FindsOrders) and (named or not unanswered)
+
     def order_forms(self, target: str) -> tuple[tuple[OrderType, ...], tuple[TimeInForce, ...]]:
         """The order types and the times in force that the account's connector declares; no session
         and no venue call."""
@@ -2216,6 +2226,17 @@ class ConnectorService:
         today = self._sends_today(self._holdings(AccountRef.parse(target)).sends, now)
         return {item.client_order_id for item in today}, self._sum(today)[0]
 
+    def sent_today(self, target: str) -> tuple[int, Decimal | None]:
+        """How many orders the daily caps have counted today (UTC) and their summed value, which
+        is ``None`` when one of them has no recorded value or the sum would round."""
+        ref = AccountRef.parse(target)
+        today = self._sends_today(self._holdings(ref).sends, self._clock())
+        try:
+            total, unvalued = self._sum(today)
+        except valuation.InexactValue:
+            return len(today), None
+        return len(today), None if unvalued else total
+
     @staticmethod
     def _sends_today(sends: list[Reservation], now: datetime) -> list[Reservation]:
         """The sends of today (UTC). Every send counts, whatever its outcome: one killed
@@ -2254,7 +2275,8 @@ class ConnectorService:
         submit is refused as ``CANCELLED`` and audited, with nothing sent and the id not used, up
         to its last read right before the send journal line (``connectors.caller``).
 
-        ``limits`` can only tighten the caps of the account (``connectors.caller_limits``). With it
+        ``limits`` can only tighten the caps of the account and the age of the touch
+        (``connectors.caller_limits``). With it
         a refusal has ``details.refused_by`` and a dry run ``refused_by``, both the guard that
         refused; an order above the caller's cap is refused by that cap only when no other guard
         refuses it.
@@ -2479,7 +2501,9 @@ class ConnectorService:
             else:
                 now = self._clock()
                 quote = await self._read_touch(connector, document.connector, request.symbol, now)
-                reason = valuation.touch_problem(quote, symbol=constraints.symbol, now=now)
+                reason = valuation.touch_problem(
+                    quote, symbol=constraints.symbol, now=now, max_age=quote_age(limits)
+                )
             if quote is not None:
                 touch = quote.to_dict()
                 attempt.risk["quote"] = {key: touch[key] for key in ("bid", "ask", "at")}
@@ -3036,9 +3060,15 @@ class ConnectorService:
         except AccountHalted as refusal:
             check("demo_endpoint", False, f"before the send: {refusal}", refusal)
 
-    async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
+    async def cancel(
+        self, target: str, client_order_id: str, *, abandoned: Gone | None = None
+    ) -> dict[str, Any]:
         """Cancel one open order. A halted or disabled account may still cancel: it only reduces
-        risk. An account without the order right may not."""
+        risk. An account without the order right may not.
+
+        ``abandoned`` is for a caller that must write nothing once something has happened, such as
+        a run after a halt: read right before the cancel goes out, it refuses it as ``CANCELLED``
+        with nothing sent. Without one a cancel never asks whether its caller is still there."""
         ref = AccountRef.parse(target)
         self._refuse_order(ref, self._document(ref), "cancel", client_order_id=client_order_id)
         async with self._lock(ref.key), self._account_lock(ref) as busy:
@@ -3082,6 +3112,8 @@ class ConnectorService:
                 self._cancel_right_check(document, connector, attempt)
                 if self._agent:
                     self._cancel_agent_check(document, connector, attempt)
+                if abandoned is not None and abandoned():
+                    raise cancel_left(ref.key, client_order_id)
                 attempt.sent = True
                 try:
                     await self._venue(connector.cancel(client_order_id))

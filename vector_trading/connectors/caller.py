@@ -4,7 +4,8 @@ A caller that can go away without the service noticing (an HTTP client) hands ``
 predicate, ``gone``, that turns true once it has left. The service reads it while it waits for the
 account lock and right before the send journal line; after that read the order is sent whatever
 the caller does. A caller that passes no predicate (the CLI in a terminal, a library) is never
-asked. A cancel never reads it: an order left open is the risky side.
+asked. A cancel reads only a predicate of its own, never that of the service: an order left open is
+the risky side.
 """
 
 from __future__ import annotations
@@ -27,6 +28,15 @@ def caller_left(key: str, client_order_id: str) -> CallerGone:
     return CallerGone(
         f"the caller of order '{client_order_id}' on '{key}' disconnected before the order was "
         "sent. Nothing was sent and the id was not used; send it again to place the order.",
+        client_order_id=client_order_id,
+    )
+
+
+def cancel_left(key: str, client_order_id: str) -> CallerGone:
+    """The refusal (``CANCELLED``) of a cancel that its caller no longer wanted when it was due."""
+    return CallerGone(
+        f"the cancel of order '{client_order_id}' on '{key}' was not sent: its caller did not want "
+        "it any more.",
         client_order_id=client_order_id,
     )
 
@@ -66,4 +76,4 @@ def _abandon(lock: asyncio.Lock, acquire: asyncio.Future[Any]) -> None:
     acquire.add_done_callback(release_if_won)
 
 
-__all__ = ["Gone", "caller_left", "queue"]
+__all__ = ["Gone", "caller_left", "cancel_left", "queue"]
