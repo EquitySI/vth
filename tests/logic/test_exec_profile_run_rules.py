@@ -342,9 +342,11 @@ def keeps_the_hard_rules(world: World, story: Mapping[str, Any]) -> None:
             value = sum(qty * worth[one] for one, qty in taken.items())
             left = Fraction(send.limits.max_order_value)
             room = Fraction(values["value"]) - value
-            # With a slow venue it can go out in the interval after the one it was worked out for, and
-            # after a crash the time of an earlier fill may not be known: then the cap is smaller.
-            exact = not story["latency"] and not story.get("lag") and world.attempts == 1
+            # With a slow venue it can go out in the interval after the one it was worked out for, after
+            # a crash the time of an earlier fill may not be known, and so it is for an order that is
+            # looked up and found filled while the list of fills is behind: then the cap is smaller.
+            unsure = story["latency"] or (story.get("lag") and story.get("finds"))
+            exact = not unsure and world.attempts == 1
             assert left == room if exact else left <= room, f"EXP-R12: {said}: {left} of {room}"
             value += Fraction(send.qty) * worth[send.id]
             assert value <= Fraction(values["value"]), f"EXP-R5: {said}: worth {float(value)}"
@@ -442,14 +444,20 @@ AFTER_THE_ANSWER = {
     # the row `profile_sent` is written, and the audit row of the answer is lost
     "its_audit_row_is_lost": ({("row", 4): "dies after", ("submit", 1): "not audited"}, 3600.0),
 }
+#: The venue cannot be read for two minutes, longer than a run reads for a result.
+DOWN = {("read", number): "down" for number in range(1, 60)}
 
 
+@pytest.mark.parametrize("reads", [{}, DOWN], ids=["read", "not_read"])
 @pytest.mark.parametrize("name", AFTER_THE_ANSWER)
-def test_exp_r10_an_order_that_was_answered_as_filled_counts_whole(name: str) -> None:
+def test_exp_r10_an_order_that_was_answered_as_filled_counts_whole(
+    name: str, reads: Mapping[tuple[str, int], str]
+) -> None:
     """The one order is filled and answered FILLED. The list of fills does not show it yet, or not for an
-    hour: nothing goes out for that quantity again, also after a restart."""
+    hour: nothing goes out for that quantity again, also after a restart. The answer is the result, so a
+    venue that cannot be read changes nothing."""
     plan, lag = AFTER_THE_ANSWER[name]
-    story = BEHIND | {"plan": plan, "lag": lag}
+    story = BEHIND | {"plan": {**plan, **reads}, "lag": lag}
     with world_of(story) as world:
         run = world.to_the_end()
         keeps_the_hard_rules(world, story)
@@ -460,6 +468,22 @@ def test_exp_r10_an_order_that_was_answered_as_filled_counts_whole(name: str) ->
             10,
             1 if name == "live" else 2,
         )
+
+
+def test_exp_r10_the_next_slice_goes_out_while_the_fill_list_is_behind() -> None:
+    """What was answered as filled has a time, so it does not count in every later interval: without one
+    the run would send nothing more, and no later read would give it one."""
+    story = BEHIND | {
+        "changes": BEHIND["changes"] | {"window": "20s", "share": "0.5"},
+        "lag": 3600.0,
+    }
+    with world_of(story) as world:
+        run = world.run()
+        assert run is not None
+        keeps_the_hard_rules(world, story)
+        knows_its_end(world, run, story)
+        assert [send.qty for send in world.sends] == [5, 5], f"EXP-R10: {world.sends}"
+        assert (run.state, run.own.filled) == ("DONE", 10)
 
 
 @whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN)

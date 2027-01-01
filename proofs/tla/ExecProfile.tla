@@ -25,6 +25,7 @@ CONSTANTS
   OneCancel,    \* OrderDesk.take_back: a cancel that may be at the venue is not sent again
   KeepStart,    \* starting._again: a rerun goes by the first row, not by what is installed
   CheckPick,    \* profile_journal.find_started: another profile under the same id is refused
+  CountFull,    \* OwnOrders.read: an order that was answered as filled counts whole
   (* commands that overlap *)
   C,            \* how many commands for one order and one profile
   Seconds,      \* how many seconds pass: a derived id holds the second
@@ -39,6 +40,7 @@ VARIABLES
   size,         \* order -> the quantity in its row, 0 without one
   done,         \* order -> a row says that its result is known
   line,         \* order -> it has its line in the send journal of the service
+  full,         \* order -> the send was answered as filled, and that is kept on disk
   (* the venue *)
   venue,        \* order -> none, open, over
   hidden,       \* order -> it is there and the venue does not show it yet
@@ -73,7 +75,7 @@ VARIABLES
   sOrder,       \* the command that has the lock of the order, 0 when it is free
   sNow          \* the second
 
-files == <<installed, first, size, done, line>>
+files == <<installed, first, size, done, line, full>>
 there == <<venue, hidden, filled, landing>>
 world == <<halt, stop, bad>>
 knows == <<sure, acked, closed, final, told, seen, listed, absent, cancels>>
@@ -112,7 +114,7 @@ StartInit ==
 
 Init ==
   /\ StartInit
-  /\ installed = 1 /\ first = 0 /\ size = Zero /\ done = None /\ line = None
+  /\ installed = 1 /\ first = 0 /\ size = Zero /\ done = None /\ line = None /\ full = None
   /\ venue = [i \in Orders |-> "none"] /\ hidden = None /\ filled = Zero /\ landing = None
   /\ halt = FALSE /\ stop = FALSE /\ bad = 0
   /\ at = "off" /\ state = "none" /\ want = "same" /\ follows = 0 /\ cur = 0 /\ said = <<0, 0>>
@@ -139,7 +141,7 @@ Conflict ==
 (* The row `profile_plan`. *)
 PlanRow ==
   /\ at = "reading" /\ first = 0 /\ first' = installed /\ at' = "planned"
-  /\ UNCHANGED <<installed, size, done, line, there, world, knows, run>>
+  /\ UNCHANGED <<installed, size, done, line, full, there, world, knows, run>>
   /\ UNCHANGED starts
 
 (* The row `profile_started`, and OrderDesk.resume: what an earlier attempt left is not known. *)
@@ -160,10 +162,12 @@ ReadOpen ==
   /\ UNCHANGED <<files, there, world, at, run, sure, acked, closed, final, told, absent, cancels>>
   /\ UNCHANGED starts
 
-(* The fills are read after the list, so an order that is not in it has all its fills here. *)
+(* The fills are read after the list, so an order that is not in it has all its fills here: that is *)
+(* taken of the venue. Only of an order that was answered as filled the list may be behind.       *)
 ReadFills ==
   /\ at = "running" /\ listed /\ listed' = FALSE /\ seen' = {}
-  /\ told' = [i \in Orders |-> IF hidden[i] THEN told[i] ELSE filled[i]]
+  /\ \E late \in SUBSET {i \in Orders : full[i]} :
+       told' = [i \in Orders |-> IF hidden[i] \/ i \in late THEN told[i] ELSE filled[i]]
   /\ sure' = [i \in Orders |-> i \in seen /\ ~done[i] /\ ~closed[i] /\ (cancels[i] = 0 \/ ~OneCancel)]
   /\ acked' = [i \in Orders |-> acked[i] \/ i \in seen]
   /\ absent' = [i \in Orders |-> i \notin seen /\ (closed[i] \/ acked[i])]
@@ -179,17 +183,19 @@ Find(i) ==
   /\ UNCHANGED <<files, there, world, at, run, closed, seen, listed, absent, cancels>>
   /\ UNCHANGED starts
 
-(* The row `profile_settled`: all is filled, the venue said the result, or the venue had the order *)
-(* and its list does not show it any more.                                                         *)
+(* The row `profile_settled`: all is filled, the send was answered as filled, the venue said the  *)
+(* result, or the venue had the order and its list does not show it any more.                     *)
+Whole(i) == full[i] /\ CountFull
 Result(i) ==
-  told[i] = size[i] \/ final[i] \/ absent[i]
+  told[i] = size[i] \/ Whole(i) \/ final[i] \/ absent[i]
 SettledRow(i) ==
   /\ at = "running" /\ i \in Undone /\ Result(i)
-  /\ done' = [done EXCEPT ![i] = TRUE] 
+  /\ done' = [done EXCEPT ![i] = TRUE]
+  /\ told' = [told EXCEPT ![i] = IF Whole(i) THEN size[i] ELSE @]
   /\ sure' = [sure EXCEPT ![i] = FALSE] /\ acked' = [acked EXCEPT ![i] = FALSE]
   /\ closed' = [closed EXCEPT ![i] = FALSE] /\ final' = [final EXCEPT ![i] = FALSE]
   /\ absent' = [absent EXCEPT ![i] = FALSE] /\ cancels' = [cancels EXCEPT ![i] = 0]
-  /\ UNCHANGED <<installed, first, size, line, there, world, at, run, told, seen, listed>>
+  /\ UNCHANGED <<installed, first, size, line, full, there, world, at, run, seen, listed>>
   /\ UNCHANGED starts
 
 (* ------------------------------------------------ an order: OrderDesk.place *)
@@ -202,7 +208,7 @@ OrderRow(q, last) ==
   /\ q > 0 /\ Counted + q <= Q
   /\ last /\ WaitResult => Undone = {}
   /\ size' = [size EXCEPT ![cur'] = q] /\ at' = "ordered" /\ listed' = FALSE
-  /\ UNCHANGED <<installed, first, done, line, there, world, state, want, follows, said>>
+  /\ UNCHANGED <<installed, first, done, line, full, there, world, state, want, follows, said>>
   /\ UNCHANGED <<sure, acked, closed, final, told, seen, absent, cancels>>
   /\ UNCHANGED starts
 
@@ -220,7 +226,7 @@ Submit(says, placed, hides) ==
   /\ acked' = [acked EXCEPT ![cur] = says = "sent"]
   /\ final' = [final EXCEPT ![cur] = says = "rejected"]
   /\ IF says = "unknown" THEN Bad ELSE bad' = bad
-  /\ UNCHANGED <<installed, first, size, done, filled, landing, halt, stop, run,
+  /\ UNCHANGED <<installed, first, size, done, full, filled, landing, halt, stop, run,
                  closed, told, seen, listed, absent, cancels>>
   /\ UNCHANGED starts
 
@@ -233,8 +239,15 @@ NoSubmit ==
 (* The row `profile_not_sent`: the send journal does not have it. *)
 NotSentRow(i) ==
   /\ at = "running" /\ i \in Undone /\ ~line[i]
-  /\ done' = [done EXCEPT ![i] = TRUE] /\ UNCHANGED <<installed, first, size, line>>
+  /\ done' = [done EXCEPT ![i] = TRUE] /\ UNCHANGED <<installed, first, size, line, full>>
   /\ UNCHANGED <<there, world, at, knows, run>>
+  /\ UNCHANGED starts
+
+(* The venue has answered that the order is filled: the order audit has that answer. *)
+Heard ==
+  /\ at = "running" /\ cur \in Undone /\ sure[cur] /\ filled[cur] = size[cur] /\ ~full[cur]
+  /\ full' = [full EXCEPT ![cur] = TRUE]
+  /\ UNCHANGED <<installed, first, size, done, line, there, world, at, knows, run>>
   /\ UNCHANGED starts
 
 (* The row `profile_sent`; `over` when the answer was a final state, as after a whole fill. *)
@@ -332,7 +345,7 @@ Stop ==
 (* A plugin brings a newer version. *)
 Update ==
   /\ installed = 1 /\ Bad /\ installed' = 2
-  /\ UNCHANGED <<first, size, done, line, there, halt, stop, at, knows, run>>
+  /\ UNCHANGED <<first, size, done, line, full, there, halt, stop, at, knows, run>>
   /\ UNCHANGED starts
 
 Process ==
@@ -341,6 +354,7 @@ Process ==
   \/ \E q \in 1..Q, last \in BOOLEAN : OrderRow(q, last)
   \/ \E says \in {"sent", "rejected", "unknown"}, placed, hides \in BOOLEAN : Submit(says, placed, hides)
   \/ NoSubmit
+  \/ Heard
   \/ \E over \in BOOLEAN : SentRow(over)
   \/ \E says \in {"cancelled", "unknown"}, lands \in {"now", "later", "never"} : Cancel(says, lands)
   \/ NoCancel

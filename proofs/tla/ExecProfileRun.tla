@@ -23,7 +23,7 @@ Written ==
   \/ E.row = "sent" /\ E.order = cur /\ (IF E.known THEN SentRow(E.over) ELSE ~sure[cur] /\ Same)
   \/ E.row = "not_sent" /\ NotSentRow(E.order)
   \/ E.row = "filled" /\ E.filled <= filled[E.order] /\ at = "running" /\ Same
-  \/ E.row = "settled" /\ SettledRow(E.order) /\ E.filled = told[E.order]
+  \/ E.row = "settled" /\ SettledRow(E.order) /\ E.filled = told'[E.order]
   \/ E.row = "take_back" /\ TakeBackRow(E.order)
   \/ E.row = "taken_back" /\ closed[E.order] /\ Same
   \/ E.row = "waits" /\ at = "running" /\ Same
@@ -42,6 +42,7 @@ Logged ==
   \/ Is("open") /\ ReadOpen /\ seen' = Members(E.orders)
   \/ Is("fills") /\ ReadFills /\ \A i \in Orders : ~done[i] => told'[i] = Told(i)
   \/ Is("find") /\ Find(E.order)
+  \/ Is("answer") /\ E.order = cur /\ Heard
   \/ Is("submit") /\ (IF E.says = "no" THEN NoSubmit ELSE Submit(E.says, E.placed, E.hides))
   \/ Is("cancel") /\ (IF E.says = "no" THEN NoCancel ELSE Cancel(E.says, E.lands))
   \/ Is("crash") /\ (Crash \/ (at = "off" /\ Same))     \* after the last row nothing is left to lose

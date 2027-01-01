@@ -606,6 +606,8 @@ class Service:
             "duplicate": False,
         }
         row["result"] = ack
+        if status == "FILLED":
+            world.emit("answer", order=placed.index)
         return {"ack": ack, "risk": {"price": str(price)}}
 
     async def cancel(self, target: str, client_order_id: str, *, abandoned: Any) -> dict[str, Any]:
@@ -1060,6 +1062,8 @@ STORIES: dict[str, dict[str, Any]] = {
     "halt_before_a_cancel": _story({("row", 5): "slow"}, halt_after=7),
     "halt_right_before_a_send": _story({("row", 3): "slow"}, halt_after=3),
     "halt_while_nothing_is_open": _story(resting="all", halt_after=29),
+    "fills_are_behind": _story(lag=5.0),
+    "dies_with_the_fills_behind": _story({("row", 14): "dies"}, lag=3600.0),
     "stop": _story(stop_after=2),
     "stop_right_before_a_send": _story(latency=0.2, stop_after=1.1),
     "stop_and_the_cancel_comes_late": _story(
