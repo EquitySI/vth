@@ -1,0 +1,1 @@
+[{"event":"run","qty":10,"orders":1},{"event":"start","pick":"same"},{"event":"row","row":"plan","version":1},{"event":"row","row":"started"},{"event":"ask","version":1},{"event":"halt"},{"event":"row","row":"order","order":0,"qty":3,"last":false},{"event":"submit","says":"no"},{"event":"row","row":"not_sent","order":0},{"event":"row","row":"stopped","filled":0,"unknown":0}]
