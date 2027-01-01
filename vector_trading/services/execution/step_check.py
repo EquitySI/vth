@@ -296,7 +296,9 @@ def _next_at(plan: Schedule, at: datetime, allowed: Allowed) -> datetime:
         soon = min(soon, at.replace(second=0, microsecond=0) + _MINUTE)
     if plan.last_order_at is not None and at < plan.last_order_at:
         soon = min(soon, plan.last_order_at)
-    return min(soon, plan.wait_limit(at))
+    # Nothing rests in the last second of an open time, so the next opening is news as well.
+    reopens = plan.opens(plan.closes(at)) or plan.end
+    return min(soon, plan.wait_limit(at), reopens)
 
 
 # ---------------------------------------------------------------------- the check
