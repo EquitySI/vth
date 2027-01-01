@@ -357,7 +357,8 @@ strategy, so never for `vth exec run`.
 * **Reading a choice changes nothing:** it opens the store read only, makes no file and waits for no writer. It shows what
   was picked and when, the problem with its code, and a higher version that is here.
 
-**A chosen one is never passed over.** Each of these refuses the order before anything is written or sent. No other
+**A chosen one is never passed over.** Each of these refuses a new order before anything is written or sent; for a run that had
+begun see section 13. No other
 profile takes its place, and no default stands in for a missing value.
 
 | Code | When |
@@ -434,8 +435,11 @@ connector gives it. A rerun goes by that row, also when something newer was inst
   that cannot be read, and a second process on the same run.
 * Without `--parent-id` the command goes on with the newest run of the same order and profile that has not ended. The id of a
   new one is derived from the order, the profile and the second of the decision.
-* A rerun whose profile is missing or was changed is refused and sends nothing. When only the algorithm is missing or has
-  another version, the run takes its open orders back and stops with `EXEC_PROFILE_ALGO`.
+* When the profile is missing or was changed, or the algorithm is missing or has another version, a rerun takes its open
+  orders back, reads their results, sends nothing new and is `STOPPED` with `EXEC_PROFILE_MISSING`, `EXEC_PROFILE_INVALID` or
+  `EXEC_PROFILE_ALGO`. The first row has all that this needs.
+* A run of an earlier trading day is over. A rerun settles it, sends nothing new and ends it; a new order takes one more
+  command.
 
 The other rows are `profile_started`, `profile_order` (on the disk before the order is handed over), `profile_sent`,
 `profile_not_sent`, `profile_take_back`, `profile_taken_back`, `profile_filled`, `profile_settled`, `profile_waits` and the last one,
@@ -471,8 +475,8 @@ order, count too, so a run can need more than `planned`.
 - [x] The five test packages of revision 2 get the verdict that each was made for.
 - [x] An order follows the narrowest choice; a chosen profile that is missing, changed or without its algorithm refuses it with 0
       requests that write.
-- [x] A version that was removed and stored again with other content is refused for the choice of an account and for a rerun; with
-      the same content it is taken.
+- [x] A version that was removed and stored again with other content is refused for the choice of an account, and a rerun only
+      takes its orders back and stops; with the same content it is taken.
 - [x] The saved runs of before give the same bytes without a profile; the report has only the new key, null.
 - [x] Each row of the table of section 13 and each of the three ends, on the fake venue, with nothing left open at an end.
 - [x] A process that dies after each row and each call goes on with what it started with and never sends more than the order.

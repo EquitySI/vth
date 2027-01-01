@@ -209,9 +209,10 @@ def find_started(
 
 def _same(pick: Pick, chosen: Chosen) -> bool:
     """Whether a command means the profile that a run follows. One that names no version means the
-    version of the run, also when a newer one is here by now."""
+    version of the run, also when a newer one is here by now. One without an owner names a profile
+    that is not here any more."""
     return (
-        pick.id == chosen.id
+        pick.id in (chosen.id, chosen.id.rpartition("/")[2])
         and pick.version in (None, chosen.version)
         and pick.sha256 in (None, chosen.sha256)
     )

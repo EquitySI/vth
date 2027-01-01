@@ -772,6 +772,8 @@ STORIES: dict[str, dict[str, Any]] = {
     ),
     "update": _story({("submit", 2): "dies after"}, update=True),
     "another_profile": _story({("submit", 2): "dies after"}, other=True),
+    "its_profile_is_gone": _story({("submit", 2): "dies after"}, gone=True),
+    "its_profile_is_changed": _story({("submit", 2): "dies after"}, changed=True),
 }  # fmt: skip
 
 
@@ -779,6 +781,7 @@ def play(name: str) -> World:
     """One story to its end: the command again after each death."""
     story = dict(STORIES[name])
     update, other = story.pop("update", False), story.pop("other", False)
+    gone, changed = story.pop("gone", False), story.pop("changed", False)
     world = World(**story)
 
     def between() -> None:
@@ -787,6 +790,10 @@ def play(name: str) -> World:
         if other:
             with contextlib.suppress(ExecutionParentConflict):
                 world.run(pick=OTHER)
+        if gone or changed:
+            store.discard(world.settings, store.LOCAL, "try", "1.0.0")
+        if changed:
+            world.install(**{**SHORT, "share": "1"})
 
     try:
         world.to_the_end(between=between)

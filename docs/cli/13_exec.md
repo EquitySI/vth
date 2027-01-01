@@ -511,14 +511,17 @@ Give the same command again with the same `--parent-id`. It first settles what t
 time is left. Without `--parent-id` the command goes on with the newest run of the same order and profile that has not
 ended; the id is in the report.
 
+**An unfinished run of an earlier day is ended first.** Its latest end is over, so the command takes its open order back, reads
+the results, sends nothing new and reports that run: `EXPIRED` with what it filled, or `DONE`. The new order then takes the
+command once more. A new `--parent-id` starts it at once, but leaves the old run unfinished and its order at the venue.
+
 **A run keeps what it started with.** The profile with its version and its content, the version of the algorithm, the time
 and the price of the decision come from the first journal row, also when a newer version was installed since.
 
 * `EXEC_PARENT_CONFLICT`: the `--parent-id` belongs to another order, another profile or a run without one, or another
   process works that run now. Nothing is sent.
-* The profile was removed or changed: refused with its code of 12.2, and nothing is sent. Look at the open orders with
-  `vth connectors orders <account>`.
-* The algorithm is gone or has another version: the run takes its open orders back and is `STOPPED`.
+* The profile was removed or changed, or the algorithm is gone or has another version: the run takes its open orders back,
+  reads their results, sends nothing new and is `STOPPED` with the code of 12.2.
 
 ### 12.6 The report and the dry run
 

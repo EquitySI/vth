@@ -421,6 +421,38 @@ def test_a_signal_takes_the_open_order_back_and_stops(
     assert len(cancels) == 1
 
 
+class Killed(BaseException):
+    """The process is gone."""
+
+
+@pytest.mark.parametrize("name", ["local/try", "try"])
+def test_after_a_crash_a_run_without_its_profile_takes_its_order_back(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, clock: FakeClock, name: str
+) -> None:
+    add_account(pbt)
+    save(home, TRY.replace("first: cross, rest_for: none", "first: passive, rest_for: 5s"))
+
+    async def dies(at: datetime) -> None:
+        raise Killed
+
+    monkeypatch.setattr(exec_cmd, "_sleep_until", dies)
+    words = ("--execution-profile", name, "--live")
+    with pytest.raises(Killed):
+        run(pbt, *words)
+    assert [order["status"] for order in venue_orders(home)] == ["NEW"]
+    monkeypatch.setattr(exec_cmd, "_sleep_until", clock.sleep_until)
+    store.discard(load_settings({"VT_HOME": str(home)}), store.LOCAL, "try", "1.0.0")
+    out = run(pbt, *words)
+    data = json.loads(out.stdout)["data"]
+    code = data["errors"][-1]["code"]
+    assert (data["state"], code, out.code) == ("STOPPED", "EXEC_PROFILE_MISSING", 1)
+    assert [order["status"] for order in venue_orders(home)] == ["CANCELED"]
+    clock.advance(seconds=1)
+    again = run(pbt, *words)  # that run has ended, and a new order needs the profile
+    assert again.code == 1 and json.loads(again.stdout)["error"]["code"] == "EXEC_PROFILE_MISSING"
+    assert len(venue_orders(home)) == 1
+
+
 def test_a_dry_run_shows_the_schedule_and_writes_nothing(pbt: Pbt, home: Path, typed: None) -> None:
     """Ten slices, and the account may send four orders a day."""
     add_account(pbt)

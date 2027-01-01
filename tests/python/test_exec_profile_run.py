@@ -7,7 +7,7 @@ The venue is the scripted one of ``logic.profile_world``; nothing waits for a re
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -20,7 +20,7 @@ from logic.profile_world import ACCOUNT, START, SYMBOL, World, profile_text, qui
 
 from vector_trading.connectors.errors import CallerGone
 from vector_trading.connectors.models import Side
-from vector_trading.services.execution import profile_report
+from vector_trading.services.execution import profile_choice, profile_report
 from vector_trading.services.execution.errors import (
     ExecutionParentConflict,
     ExecutionProfileAlgo,
@@ -427,20 +427,79 @@ def test_without_a_parent_id_the_same_command_goes_on_with_the_run_that_died() -
         assert again.started.parent_id != run.started.parent_id
 
 
-def test_a_version_stored_again_with_other_content_is_refused_in_a_rerun() -> None:
+def removed(world: World) -> None:
+    store.discard(world.settings, store.LOCAL, "try", "1.0.0")
+
+
+def stored_with_other_content(world: World) -> None:
+    removed(world)
+    world.install(share="0.5")
+
+
+def changed_on_the_disk(world: World) -> None:
+    (path,) = world.home.glob("execution-profiles/local/try/1.0.0.yaml")
+    path.write_text(path.read_text("utf-8").replace("pace: 1m", "pace: 2m"), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("what", "code"),
+    [
+        (removed, "EXEC_PROFILE_MISSING"),
+        (stored_with_other_content, "EXEC_PROFILE_INVALID"),
+        (changed_on_the_disk, "EXEC_PROFILE_INVALID"),
+    ],
+)
+@pytest.mark.parametrize("pick", ["local/try", "try"])
+@pytest.mark.parametrize("parent_id", ["p1", None])
+def test_a_rerun_without_its_profile_takes_its_orders_back_and_stops(
+    what: Callable[[World], None], code: str, pick: str, parent_id: str | None
+) -> None:
+    """It settles what is open, sends nothing new and stops with the code of its profile."""
+    with world_of(**MID, resting="none") as world:
+        assert world.run(parent_id=parent_id) is None
+        world.plan = {}
+        (open_one,) = [one for one in world.orders.values() if one.open]
+        sends, cancels = len(world.sends), len(world.cancels)
+        what(world)
+        wanted = profile_choice.wanted(world.settings, ACCOUNT, pick)
+        run = world.run(pick=wanted, parent_id=parent_id)
+        assert run is not None and (run.state, run.errors[-1]["code"]) == ("STOPPED", code)
+        assert len(world.sends) == sends and run.own.rest == 0
+        assert [name for _, name in world.cancels[cancels:]] == [open_one.id]
+        assert run.attempt == 2 and not any(one.open for one in world.orders.values())
+
+
+def test_a_rerun_without_its_profile_writes_nothing_after_a_halt() -> None:
+    with world_of(**MID, resting="none") as world:
+        crashed(world)
+        removed(world)
+        before = len(world.sends), len(world.cancels)
+        world.halt_after = 0
+        run = ended(world, "STOPPED", "CONNECTOR_HALTED")
+        assert (len(world.sends), len(world.cancels)) == before and run.own.rest > 0
+
+
+def test_a_rerun_goes_on_when_the_same_content_is_stored_again() -> None:
     with world_of(**MID) as world:
         crashed(world)
-        store.discard(world.settings, store.LOCAL, "try", "1.0.0")
-        with pytest.raises(ExecutionProfileMissing):
-            world.run()
-        world.install(share="0.5")
-        before = len(world.journal()), len(world.cancels)
-        with pytest.raises(ExecutionProfileInvalid):
-            world.run()
-        assert (len(world.journal()), len(world.cancels)) == before and len(world.sends) == 2
-        store.discard(world.settings, store.LOCAL, "try", "1.0.0")
-        world.install()  # the same content: it is what the run started with
+        removed(world)
+        world.install()
         ended(world, "DONE", None)
+
+
+def test_an_unfinished_run_of_yesterday_is_ended_and_the_next_command_is_the_new_order() -> None:
+    """Its latest end is over: the command settles it, sends nothing, and says what it filled."""
+    with world_of(**MID, resting="none") as world:
+        assert world.run(parent_id=None) is None
+        world.plan, world.now = {}, world.now + timedelta(days=1)
+        sends = len(world.sends)
+        old = world.run(parent_id=None)
+        assert old is not None and (old.state, old.attempt) == ("EXPIRED", 2)
+        assert old.errors[-1]["code"] == "EXEC_UNFILLED"
+        assert len(world.sends) == sends and not any(one.open for one in world.orders.values())
+        new = world.run(parent_id=None)
+        assert new is not None and new.attempt == 1 and len(world.sends) > sends
+        assert new.started.parent_id != old.started.parent_id
 
 
 def test_a_rerun_without_its_algorithm_settles_what_is_open_and_stops() -> None:

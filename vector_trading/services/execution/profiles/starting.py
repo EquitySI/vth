@@ -166,13 +166,13 @@ async def _again(
     notify: Notify,
     stopped: Callable[[], bool],
 ) -> ProfileRun:
-    """A run that had begun: with what it started with, whatever is installed by now."""
+    """A run that had begun: with what it started with, whatever is installed by now. Its first row
+    has the whole profile, so it can take its open orders back also when the profile is gone."""
     chosen, asked = started.chosen, started.asked
-    take(ground.settings, Pick(chosen.id, chosen.version, chosen.sha256, chosen.origin))
     plan = schedule(chosen.profile.timing, started.decided)
     if plan is None:
         raise no_time(chosen)
-    algo, gone = _same_algo(started)
+    algo, gone = _still_here(ground, started)
     constraints, _ = await ground.source.instrument(asked.account, asked.symbol)
     rows = RunJournal(journal, started.parent_id)
     rows.orders()  # a row that cannot be read refuses before anything is written
@@ -187,13 +187,17 @@ async def _again(
     return run
 
 
-def _same_algo(started: Started) -> tuple[SteppingAlgo | None, ExecutionError | None]:
-    """The algorithm of the run, or why it is not here any more. Then the run still settles what it
-    has at the venue, and stops."""
+def _still_here(
+    ground: Ground, started: Started
+) -> tuple[SteppingAlgo | None, ExecutionError | None]:
+    """The algorithm of the run, or why the run cannot go on: its profile is gone or was changed, or
+    its algorithm is. Then it still settles what it has at the venue, sends nothing new and stops
+    with that reason."""
     chosen: Chosen = started.chosen
     try:
+        take(ground.settings, Pick(chosen.id, chosen.version, chosen.sha256, chosen.origin))
         algo = algo_of(chosen)
-    except ExecutionProfileAlgo as error:
+    except ExecutionError as error:
         return None, error
     version = str(algo.version)
     if version == started.algo_version:

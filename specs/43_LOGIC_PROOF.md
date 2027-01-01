@@ -21,7 +21,7 @@ look for the case nobody thought of.
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `limit_cases.py`, `proofs/lean/Main.lean` |
 | Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `run_cap.jsonl`, `tight.jsonl`, `limit.jsonl` |
 | TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `LiveLimit.tla`; `Send.tla`; `ExecProfile.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders, 97 of a run by an execution profile and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla`; `tests/logic/profile_world.py`, `proofs/tla/ExecProfileRun.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders, 99 of a run by an execution profile and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla`; `tests/logic/profile_world.py`, `proofs/tla/ExecProfileRun.tla` |
 | Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `live_limit/`, `send/`, `exec_profile_run/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
@@ -909,11 +909,12 @@ wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked
 * **EXP-R12** is proved in Lean (`proofs/lean/Caps/`) for every price, cap, age and order. The shared cases `tight` ask the model and
   a real submit with the limits of a profile the same question.
 * **EXP-R15** counts the writes at the venue after the moment of the halt or the stop.
-* **EXP-R16** kills the process at every step, installs another version and starts the command again, also with another profile.
+* **EXP-R16** kills the process at every step, installs another version and starts the command again, also with another
+  profile. A second test takes the profile away or stores other content: the rerun takes its orders back and sends nothing new.
 
 **The model** `proofs/tla/ExecProfile.tla` has one action for each journal row and each call, so a process can die between any two of
 them. Its algorithm may ask for anything, and a run may end or give up at any moment. It counts no time, and quantities are
-whole units. The recorded runs of `profile_world.py` are 97 stories of the real code, with a death at every step.
+whole units. The recorded runs of `profile_world.py` are 99 stories of the real code, with a death at every step.
 
 What the rules mean here:
 

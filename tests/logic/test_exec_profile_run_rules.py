@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from hypothesis import Phase
+from hypothesis import strategies as st
 
 from logic import builtin_orders
 from logic.every import AT_ONCE, CASES, drawn, examples_of
@@ -471,6 +472,44 @@ def test_exp_r16_a_rerun_keeps_what_the_run_started_with(story: dict[str, Any]) 
         assert run.plan.pace == pace, f"EXP-R16: {story}: a pace of {run.plan.pace}"
         first = [row for row in world.journal() if row["row"] == "profile_plan"]
         assert len(first) == 1, f"EXP-R16: {story}: {len(first)} first rows"
+        keeps_the_hard_rules(world, story)
+        knows_its_end(world, run, story)
+
+
+@whole_runs(
+    st.tuples(stories(crashes=True), st.booleans()),
+    (fixed({("submit", 2): "dies after"}), False),
+    (fixed({("submit", 2): "dies after"}), True),
+)
+def test_exp_r16_a_rerun_without_its_profile_settles_what_it_has_and_sends_nothing(
+    case: tuple[dict[str, Any], bool],
+) -> None:
+    """From the first crash on the profile is gone, or the version has other content."""
+    story, again = case
+    with world_of(story) as world:
+        sent: list[int] = []
+        began: list[bool] = []
+
+        def lose() -> None:
+            if not sent:
+                began.append(any(row["row"] == "profile_plan" for row in world.journal()))
+                store.discard(world.settings, store.LOCAL, "try", "1.0.0")
+                if again:
+                    world.install(**story["changes"] | {"age": "2s"})
+            sent.append(len(world.sends))
+
+        said = f"EXP-R16: {case}"
+        try:
+            run = world.to_the_end(between=lose)
+        except ExecutionError:
+            assert not (began[0] or world.sends), f"{said}: it was refused"
+            return
+        if not sent or not began[0]:
+            return  # it never died, or it is a new order by the other content
+        assert len(world.sends) == sent[0], f"{said}: it sent an order without its profile"
+        codes = [error["code"] for error in run.errors]
+        wanted = "EXEC_PROFILE_INVALID" if again else "EXEC_PROFILE_MISSING"
+        assert wanted in codes or (run.state, run.rest) == ("DONE", 0), f"{said}: {codes}"
         keeps_the_hard_rules(world, story)
         knows_its_end(world, run, story)
 

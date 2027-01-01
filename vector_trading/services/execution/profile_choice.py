@@ -121,10 +121,11 @@ def wanted(settings: Settings, account: str, option: str | None) -> Pick | None:
 
 
 def _named(settings: Settings, text: str) -> Pick:
-    """``[<owner>/]<name>[@<version>]`` as a pick of the order."""
+    """``[<owner>/]<name>[@<version>]`` as a pick of the order. A name that no profile here has
+    stays as it is: ``take`` refuses it, and a run that began with it is still found."""
     owner, name, version = store.split(text)
     if owner is None and not store.owners_of(settings, name):
-        raise _missing(name, version)
+        return Pick(name, version, None, "order")
     if owner is None:
         owner = store.find(settings, text)[0]  # refused when two owners have the name
     return Pick(f"{owner}/{name}", version, None, "order")
@@ -134,8 +135,10 @@ def take(settings: Settings, pick: Pick) -> Chosen:
     """The profile of ``pick``, read from the store: ``EXEC_PROFILE_MISSING`` when it is not there,
     ``EXEC_PROFILE_INVALID`` when it is not what was chosen."""
     owner, name, _ = store.split(pick.id)
-    version = pick.version or store.current(settings, str(owner), name)
-    record = None if version is None else store.stored(settings, str(owner), name, version)
+    if owner is None:
+        raise _missing(pick.id, pick.version)
+    version = pick.version or store.current(settings, owner, name)
+    record = None if version is None else store.stored(settings, owner, name, version)
     if record is None:
         raise _missing(pick.id, version)
     if pick.sha256 is not None and record.sha256 != pick.sha256:
