@@ -9,7 +9,9 @@ it filled. What is due and what may go out is worked out here, never by the code
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator, Mapping
+import json
+import math
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -17,14 +19,21 @@ from fractions import Fraction
 from typing import Any
 
 import pytest
+from hypothesis import Phase
 
 from logic import builtin_orders
-from logic.every import drawn, every
+from logic.every import AT_ONCE, CASES, drawn, examples_of
 from logic.exec_cases import Draws, often
-from logic.profile_world import ACCOUNT, PROFILE, START, World, quick
+from logic.profile_world import ACCOUNT, PROFILE, SHORT, START, STORIES, World, quick, record
+from logic.saved import ADVICE, FOLDER
 from vector_trading.connectors.models import Side
 from vector_trading.services.execution import profile_choice, profile_report
-from vector_trading.services.execution.errors import ExecutionError, ExecutionRuleData
+from vector_trading.services.execution.errors import (
+    ExecutionError,
+    ExecutionParentConflict,
+    ExecutionRuleData,
+)
+from vector_trading.services.execution.profile_choice import Pick
 from vector_trading.services.execution.profile_run import ProfileRun
 from vector_trading.services.execution.profiles import store
 
@@ -117,8 +126,43 @@ def draw_breaks(rng: Draws) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def fixed(plan: Mapping[tuple[str, int], str] | None = None, **more: Any) -> dict[str, Any]:
+    """A story that always runs: 10 in three slices of ten seconds, nothing fills at rest."""
+    return {
+        "changes": {**PROFILE, **SHORT},
+        "plan": plan or {},
+        "resting": "none",
+        "latency": 0.0,
+        **more,
+    }
+
+
+#: The example of ``EXP-R10``: the cancel has no answer, and a fill is read 20 s later.
+LATE = fixed({("cancel", 1): "late"}, finds=True, named=True)
+#: The same order over a break from 20 s to 40 s: what rests is taken back before it.
+BREAK = fixed(
+    changes={
+        **PROFILE, **SHORT, "pace": "60s", "window": "180s", "after": "300s", "rest_for": "60s",
+        "hours": '{timezone: UTC, days: [mon], sessions: ["09:00-09:01", "09:02-10:00"]}',
+        "pauses": '["09:03-09:04"]',
+    },
+    closed=((60, 120), (180, 240)),
+)  # fmt: skip
+
+
 def stories(**kind: bool) -> Any:
     return drawn(lambda rng: draw(rng, **kind), size=96)
+
+
+def whole_runs(stories: Any, *fixed: dict[str, Any]) -> Callable[[Callable[[Any], None]], Callable]:
+    """``every``, but a story that fails is told as it was drawn: to look for a smaller one takes
+    minutes, and the message has all of it."""
+
+    def decorate(test: Callable[[Any], None]) -> Callable:
+        count = math.ceil(CASES / AT_ONCE)
+        return examples_of(test, stories, fixed, count, (Phase.explicit, Phase.generate))
+
+    return decorate
 
 
 @contextmanager
@@ -244,6 +288,12 @@ def keeps_the_hard_rules(world: World, story: Mapping[str, Any]) -> None:
         worth[send.id] = Fraction(price)
         if values["value"] != "none":
             value = sum(qty * worth[one] for one, qty in taken.items())
+            left = Fraction(send.limits.max_order_value)
+            room = Fraction(values["value"]) - value
+            # With a slow venue it can go out in the interval after the one it was worked out for, and
+            # after a crash the time of an earlier fill may not be known: then the cap is smaller.
+            exact = not story["latency"] and world.attempts == 1
+            assert left == room if exact else left <= room, f"EXP-R12: {said}: {left} of {room}"
             value += Fraction(send.qty) * worth[send.id]
             assert value <= Fraction(values["value"]), f"EXP-R5: {said}: worth {float(value)}"
 
@@ -300,6 +350,13 @@ def knows_its_end(world: World, run: ProfileRun, story: Mapping[str, Any]) -> No
         for key in ("rest", "filled")
     )
     said = f"EXP-R10: {story}: {run.state}, filled {run.own.filled}, not known {run.own.rest}"
+    rows = world.journal()
+    told = [Decimal(rows[-1][f"{key}_qty"]) for key in ("filled", "unknown")]
+    assert told == [run.own.filled, run.own.rest], f"{said}; the last row says {told}"
+    final = {one["client_order_id"] for one in rows if one.get("last")}
+    for send in world.sends:
+        rests = [rest for _, _, rest, _ in send.before if rest]
+        assert send.id not in final or not rests, f"{said}; {send.id} while {rests} was open"
     assert filled <= world.qty, f"EXP-R4: {story}: {filled} of {world.qty}"
     assert open_ <= run.own.rest, f"{said}; {open_} is open at the venue"
     assert run.own.filled <= filled <= run.own.filled + run.own.rest, f"{said}; filled {filled}"
@@ -308,7 +365,7 @@ def knows_its_end(world: World, run: ProfileRun, story: Mapping[str, Any]) -> No
         assert (run.state == "EXPIRED") <= (filled < world.qty), said
 
 
-@every(stories(), parts=4)
+@whole_runs(stories(), LATE)
 def test_exp_r10_a_run_ends_with_every_result_known_or_shown_as_unknown(
     story: dict[str, Any],
 ) -> None:
@@ -321,7 +378,7 @@ def test_exp_r10_a_run_ends_with_every_result_known_or_shown_as_unknown(
         assert world.now <= end + AT_MOST, f"EXP-R10: {story}: it still ran at {world.now}"
 
 
-@every(drawn(draw_breaks, size=96), parts=4)
+@whole_runs(drawn(draw_breaks, size=96), BREAK)
 def test_exp_r4_to_r9_every_order_of_a_run_over_a_break_keeps_the_hard_rules(
     story: dict[str, Any],
 ) -> None:
@@ -355,10 +412,15 @@ def writes_after(world: World, run: ProfileRun, story: Mapping[str, Any]) -> Non
         ]
         most = 0 if name == "halt" else 1
         assert all(cancels.count(one) <= most for one in cancels), f"{said}: {cancels} after {name}"
-        assert run.halted == (name == "halt"), said
+        # A halt can come in the last look, after that look has read that there is none.
+        noticed = run.halted or world.now - at <= 2 * SECOND
+        assert noticed if name == "halt" else not run.halted, said
 
 
-@every(drawn(draw_stopped, size=96), parts=4)
+@whole_runs(
+    drawn(draw_stopped, size=96), fixed(stop_after=2), fixed(halt_after=2),
+    fixed(stop_after=1.1, latency=0.2),
+)  # fmt: skip
 def test_exp_r15_a_stop_sends_one_cancel_for_each_open_order_and_a_halt_nothing(
     story: dict[str, Any],
 ) -> None:
@@ -384,7 +446,7 @@ def test_exp_r15_one_open_order_and_a_stop_is_one_cancel_and_a_halt_is_none() ->
 # ---------------------------------------------------------------------- a crash at any step
 
 
-@every(stories(crashes=True), parts=4)
+@whole_runs(stories(crashes=True), fixed({("submit", 2): "dies after"}))
 def test_exp_r16_a_rerun_keeps_what_the_run_started_with(story: dict[str, Any]) -> None:
     """A newer version with another pace and a larger slice is there from the first crash on."""
     newer = story["changes"] | {
@@ -411,3 +473,58 @@ def test_exp_r16_a_rerun_keeps_what_the_run_started_with(story: dict[str, Any]) 
         assert len(first) == 1, f"EXP-R16: {story}: {len(first)} first rows"
         keeps_the_hard_rules(world, story)
         knows_its_end(world, run, story)
+
+
+def test_exp_r16_the_example_keeps_a_pace_of_1m_and_refuses_another_profile() -> None:
+    """Started with 1.0.0 and a pace of 1m, 1.1.0 is installed: the rerun has a pace of 1m. With another
+    profile it sends nothing."""
+    with world_of({"plan": {("submit", 2): "dies after"}}) as world, quick(world):
+        assert world.run() is None, "it died after its second order"
+        world.install(version="1.1.0", pace="2m")
+        world.install(id="b")
+        before = len(world.sends), len(world.cancels), len(world.journal())
+        with pytest.raises(ExecutionParentConflict):
+            world.run(pick=Pick("local/b", None, None, "order"))
+        assert (len(world.sends), len(world.cancels), len(world.journal())) == before
+        run = world.run()
+        assert run is not None and run.started.chosen.version == "1.0.0"
+        assert run.plan.pace == MINUTE and run.state == "DONE"
+
+
+# ---------------------------------------------------------------------- the runs of the TLA+ model
+
+
+@pytest.fixture(scope="module")
+def recorded() -> dict[str, list[dict[str, Any]]]:
+    """What the recorder writes for the gate."""
+    return record()
+
+
+def test_saved_profile_runs(recorded: dict[str, list[dict[str, Any]]]) -> None:
+    """The runs are those that the model accepted (``saved/exec_profile_run``), without its checker."""
+    folder = FOLDER / "exec_profile_run"
+    saved = {file.stem: json.loads(file.read_text("utf-8")) for file in folder.glob("*.json")}
+    assert sorted(saved) == sorted(recorded) == sorted(STORIES), ADVICE
+    for name, events in recorded.items():
+        pairs = itertools.zip_longest(saved[name], events)
+        wrong = next((f"event {n}: {old}, got {new}" for n, (old, new) in enumerate(pairs, 1)
+                      if old != new), None)  # fmt: skip
+        assert wrong is None, f"the run {name}, {wrong}. {ADVICE}"
+
+
+def test_exp_r16_the_recorded_runs_die_at_every_step(
+    recorded: dict[str, list[dict[str, Any]]],
+) -> None:
+    """A run that goes well writes its rows, sends and cancels; for each of them one run dies before it
+    and one right after it."""
+    steps = [event["event"] for event in recorded["rests"]]
+    for step, before, after in (
+        ("row", "dies_in_row", "dies_after_row"),
+        ("submit", "dies_before_send", "dies_after_send"),
+        ("cancel", "dies_before_cancel", "dies_after_cancel"),
+    ):
+        for name in (before, after):
+            there = [other for other in recorded if other.startswith(name + "_")]
+            assert len(there) == steps.count(step), f"EXP-R16: {name} {len(there)}"
+            died = [one for one in there if "crash" in [e["event"] for e in recorded[one]]]
+            assert died == there, f"EXP-R16: {name}"

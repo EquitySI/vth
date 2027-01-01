@@ -8,16 +8,21 @@ product code is not changed for this.
 
 The venue keeps the truth: what reached it, what it filled and when, and what is still open there.
 An order without an answer can show up later than it was sent. ``World.sends``, ``cancels`` and
-``after`` are what the rules are checked against, never what the run believes.
+``orders`` are what the rules are checked against, never what the run believes.
+
+``PYTHONPATH=tests:. python3 -m logic.profile_world <dir>`` records the runs of ``STORIES`` for the TLA+
+model (``proofs/tla/ExecProfileRun.tla``), one event per line, at the moment at which it happens.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import random
 import shutil
+import sys
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
@@ -50,6 +55,7 @@ from vector_trading.connectors.models import (
     Side,
     TimeInForce,
 )
+from vector_trading.services.execution.errors import ExecutionParentConflict
 from vector_trading.services.execution.journal import ExecJournal
 from vector_trading.services.execution.profile_choice import Pick
 from vector_trading.services.execution.profile_journal import Asked
@@ -89,8 +95,13 @@ PROFILE: Mapping[str, str] = {
     "age": "3s",
 }
 SECOND = timedelta(seconds=1)
+_OVER = ("FILLED", "CANCELED", "EXPIRED")
 #: How long an order without an answer can be on its way.
 LATE = timedelta(seconds=20)
+
+
+def _seconds(text: str) -> int:
+    return int(text[:-1]) * {"s": 1, "m": 60, "h": 3600}[text[-1]]
 
 
 def profile_text(**changes: str) -> str:
@@ -140,9 +151,14 @@ class VenueOrder:
     closed_at: datetime | None = None
     #: The answer of the send was not read, so the run cannot know that it is open.
     silent: bool = False
+    shown: bool = True
     #: The cancel that is on its way.
     cancel_at: datetime | None = None
     coming: list[tuple[datetime, Decimal]] = field(default_factory=list)
+
+    @property
+    def index(self) -> int:
+        return index_of(self.id)
 
     @property
     def open(self) -> bool:
@@ -193,9 +209,13 @@ class World:
     constraints: Constraints = CONSTRAINTS
     #: The seconds that a call of a port takes.
     latency: float = 0.0
+    algo: type[EvenSteps] = EvenSteps
 
     def __post_init__(self) -> None:
         self.now = self.start
+        values = {**PROFILE, **self.changes}
+        #: How many slices the version has that the run starts with.
+        self.slices = -(-_seconds(values["window"]) // _seconds(values["pace"]))
         self.random = random.Random(self.seed)  # noqa: S311 - a drawn world, no secret
         self.calls: Counter[str] = Counter()
         self.orders: dict[str, VenueOrder] = {}
@@ -219,10 +239,15 @@ class World:
         self.settings: Settings = load_settings({"VT_HOME": str(self.home)})
         self.install(**self.changes)
 
+    def emit(self, event: str, **fields: Any) -> None:
+        self.events.append({"event": event, **fields})
+
     # ------------------------------------------------------------------ what a test does
 
     def install(self, **changes: str) -> store.Stored:
         """Store a version of the profile, as an update of a plugin or a person does."""
+        if changes.get("version", "1.0.0") != "1.0.0":
+            self.emit("update")
         text = profile_text(**changes).encode()
         with mock.patch.object(os, "fsync", return_value=None):
             return store.publish(self.settings, store.LOCAL, text, source={"kind": "file"})[0]
@@ -251,12 +276,16 @@ class World:
     def run(self, *, pick: Pick | None = None, parent_id: str | None = PARENT) -> ProfileRun | None:
         """One attempt of the command, ``None`` when its process died."""
         self.attempts += 1
+        self.emit("start", pick="same" if pick in (None, self.pick) else "other")
         with quick(self):
             try:
                 order = (self.ground(), self.asked, pick or self.pick, parent_id)
                 return asyncio.run(work_to_the_end(*order, self._sleep, self._stop, self._tell))
+            except ExecutionParentConflict:
+                self.emit("refused")
+                raise
             except Died:
-                self.events.append({"event": "crash"})
+                self.emit("crash")
                 return None
 
     def to_the_end(self, most: int = 12, between: Callable[[], None] = lambda: None) -> ProfileRun:
@@ -310,23 +339,31 @@ class World:
         """Everything that happened in the world until now."""
         if self.stopped_at is None and self.after(self.stop_after):
             self.stopped_at = self.now
+            self.emit("stop")
         if self.halted_at is None and self.after(self.halt_after):
             self.halted_at = self.now
+            self.emit("halt")
         for order in self.orders.values():
+            if order.seen_from <= self.now and not order.shown:
+                order.shown = True
+                self.emit("show", order=order.index)
             while order.open and order.coming and order.coming[0][0] <= self.now:
                 at, qty = order.coming[0]
                 if order.cancel_at is not None and order.cancel_at <= at:
                     break
                 order.coming.pop(0)
                 self._fill(order, qty, at)
-            if order.open and order.cancel_at is not None and order.cancel_at <= self.now:
-                order.closed_at = order.cancel_at
+            if order.cancel_at is not None and order.cancel_at <= self.now:
+                order.closed_at = order.closed_at or order.cancel_at
+                order.cancel_at = None
+                self.emit("land", order=order.index)
 
     def _fill(self, order: VenueOrder, qty: Decimal, at: datetime) -> None:
         qty = min(qty, order.qty - order.filled)
         if qty <= 0:
             return
         order.filled += qty
+        self.emit("fill", order=order.index, qty=int(qty))
         order.closed_at = at if order.filled == order.qty else None
         self.fills.append((f"f{len(self.fills) + 1}", order.id, qty, at))
 
@@ -358,11 +395,13 @@ class World:
             request.client_order_id, request.qty, request.limit_price, cross, self.now, seen_from
         )
         self.orders[order.id] = order
+        order.shown = seen_from <= self.now
         if cross:
             part = request.qty if self.crossing == "all" else self._part(request.qty)
             self._fill(order, part, self.now)
-            if request.tif is TimeInForce.IOC:
-                order.closed_at = order.closed_at or self.now
+            if request.tif is TimeInForce.IOC and order.open:
+                order.closed_at = self.now
+                self.emit("lapse", order=order.index)
         elif self.resting != "none":
             at, left = self.now, request.qty
             while left > 0 and (self.resting == "all" or self.random.random() < 0.7):
@@ -385,6 +424,19 @@ class World:
         return tuple(found)
 
 
+def watched(world: World) -> EvenSteps:
+    """The algorithm is a port too: it sees by which version the run goes."""
+    algo = world.algo()
+    step = algo.next_step
+
+    def next_step(view: Any) -> Any:
+        world.emit("ask", version=1 if view.slices == world.slices else 2)
+        return step(view)
+
+    algo.next_step = next_step  # type: ignore[method-assign]
+    return algo
+
+
 @contextlib.contextmanager
 def quick(world: World) -> Iterator[None]:
     """The algorithm is installed, the journal's rows are ports too, and no disk is waited for."""
@@ -393,12 +445,12 @@ def quick(world: World) -> Iterator[None]:
     def row(self: ExecJournal, document: dict[str, Any]) -> None:
         fate = world.fate("row")
         append(self, document)
-        world.events.append({"event": "row", "row": document["row"]})
+        world.emit("row", **told(document))
         if fate == "dies after":
             raise Died
 
     with (
-        in_core(EvenSteps()),
+        in_core(watched(world)),
         mock.patch.object(ExecJournal, "append", row),
         mock.patch.object(os, "fsync", return_value=None),
     ):
@@ -486,15 +538,15 @@ class Service:
             "not enabled": _guard("live_enabled", "the account may not trade."),
             "busy": RateLimited("busy."),
         }
-        if fate in refusals:
+        error = refusals.get(fate)
+        if error is None and self.halted(target):
+            error = AccountHalted("halted.", reason="halt")
+        if error is None and abandoned():
+            error = CallerGone("gone.", client_order_id=order.client_order_id)
+        if error is not None:
             world.rows.append(row)
-            raise refusals[fate]
-        if self.halted(target):
-            world.rows.append(row)
-            raise AccountHalted("halted.", reason="halt")
-        if abandoned():
-            world.rows.append(row)
-            raise CallerGone("gone.", client_order_id=order.client_order_id)
+            world.emit("submit", says="no")
+            raise error
         assert order.client_order_id not in world.lines, "an id is used once"
         assert order.limit_price is not None and world.last_quote is not None
         price, quote = order.limit_price, world.last_quote
@@ -502,6 +554,14 @@ class Service:
             Send(world.now, order.client_order_id, order.qty, price, limits, quote, world.held())
         )
         world.lines[order.client_order_id] = order
+        late = fate == "late"
+        heard = fate in ("", "rejected")
+        world.emit(
+            "submit",
+            says="unknown" if not heard else "rejected" if fate else "sent",
+            placed=fate not in ("rejected", "lost", "dies after line"),
+            hides=late,
+        )
         if fate == "dies after line":
             raise Died
         row["sent"] = True
@@ -514,7 +574,6 @@ class Service:
         if fate == "lost":
             row["error"] = {"code": "ORDER_UNKNOWN"}
             raise UnknownOrderState("no answer.", client_order_id=order.client_order_id)
-        late = fate == "late"
         placed = world.place(order, cross, world.now + (LATE if late else timedelta(0)))
         if fate == "dies after":
             raise Died
@@ -525,7 +584,13 @@ class Service:
         status = "NEW" if placed.open else "FILLED" if placed.filled == placed.qty else "CANCELED"
         if fate == "says unknown":
             status = "UNKNOWN"
-        ack = {"client_order_id": placed.id, "status": status, "warnings": [], "duplicate": False}
+        ack = {
+            "client_order_id": placed.id,
+            "status": status,
+            "submitted_at": world.now.isoformat(),
+            "warnings": [],
+            "duplicate": False,
+        }
         row["result"] = ack
         return {"ack": ack, "risk": {"price": str(price)}}
 
@@ -535,14 +600,21 @@ class Service:
         fate = world.fate("cancel")
         row = {"action": "cancel", "client_order_id": client_order_id, "sent": False}
         world.rows.append(row)
-        if fate == "busy":
-            raise RateLimited("busy.")
-        if abandoned():
+        if fate == "busy" or abandoned():
+            world.emit("cancel", says="no")
+            if fate == "busy":
+                raise RateLimited("busy.")
             raise CallerGone("gone.", client_order_id=client_order_id)
         row["sent"] = True
         world.cancels.append((world.now, client_order_id))
         order = world.orders[client_order_id]
         unknown = UnknownOrderState("no answer.", client_order_id=client_order_id)
+        heard = fate == "" and order.open
+        world.emit(
+            "cancel",
+            says="cancelled" if heard else "unknown",
+            lands={"lost": "never", "late": "later"}.get(fate, "now"),
+        )
         if fate == "lost":
             raise unknown
         if fate == "late":
@@ -565,7 +637,9 @@ class Service:
     async def open_orders(self, target: str) -> list[dict[str, Any]]:
         if self.world.fate("read") == "down":
             raise VenueUnavailable("the venue is down.")
-        return [_state(one) for one in self._seen() if one.open]
+        found = [one for one in self._seen() if one.open]
+        self.world.emit("open", orders=[one.index for one in found])
+        return [_state(one) for one in found]
 
     async def fills(self, target: str, cursor: str | None = None) -> dict[str, Any]:
         fate = self.world.fate("fills")
@@ -585,13 +659,43 @@ class Service:
             {"fill_id": id, "client_order_id": order, "qty": str(qty), "at": at.isoformat()}
             for id, order, qty, at in page
         ]
+        if not page:  # the last one: this is all that the venue shows
+            filled = {one.index: int(one.filled) for one in self._seen()}
+            self.world.emit(
+                "fills", told=[filled.get(n, 0) for n in range(max(filled, default=-1) + 1)]
+            )
         return {"fills": rows, "cursor": str(first + len(page))}
 
     async def find_order(self, target: str, client_order_id: str) -> dict[str, Any] | None:
         if self.world.fate("find") == "down":
             raise VenueUnavailable("the venue is down.")
         found = next((one for one in self._seen() if one.id == client_order_id), None)
+        if found is not None:
+            self.world.emit("find", order=found.index)
         return None if found is None else _state(found)
+
+
+def index_of(client_order_id: str) -> int:
+    return int(client_order_id.rpartition("-")[2])
+
+
+def told(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A journal row as the model knows it."""
+    kind = str(row["row"]).removeprefix("profile_")
+    event: dict[str, Any] = {"row": kind}
+    if "client_order_id" in row:
+        event["order"] = index_of(row["client_order_id"])
+    if kind == "plan":
+        event["version"] = int(row["execution_profile"]["version"] != "1.0.0") + 1
+    elif kind == "order":
+        event |= {"qty": int(Decimal(row["qty"])), "last": row["last"]}
+    elif kind == "sent":
+        event |= {"known": row["order_status"] != "UNKNOWN", "over": row["order_status"] in _OVER}
+    elif kind in ("filled", "settled"):
+        event["filled"] = int(Decimal(row["filled_qty"]))
+    elif kind in ("done", "expired", "stopped"):
+        event |= {key: int(Decimal(row[f"{key}_qty"])) for key in ("filled", "unknown")}
+    return event
 
 
 def _state(order: VenueOrder) -> dict[str, Any]:
@@ -606,3 +710,109 @@ def _guard(name: str, text: str) -> ConnectorError:
     error = ConstraintViolation(text)
     error.details[REFUSED_BY] = name
     return error
+
+
+# ---------------------------------------------------------------------- the runs for the model
+
+#: Three slices of ten seconds, the last order at 50 s and the end at 60 s.
+SHORT = {
+    "window": "30s", "pace": "10s", "after": "60s", "last_order_before": "10s", "share": "0.4",
+    "rest_for": "5s",
+}  # fmt: skip
+#: The journal rows of the story ``rests``, and its writes: a process can die after each.
+ROWS, SENDS, CANCELS = 24, 5, 2
+OTHER = Pick("local/other", None, None, "order")
+
+
+def _story(plan: Mapping[tuple[str, int], str] | None = None, **more: Any) -> dict[str, Any]:
+    return {"changes": SHORT, "plan": plan or {}, "resting": "none", **more}
+
+
+STORIES: dict[str, dict[str, Any]] = {
+    "calm": _story(resting="all"),
+    "rests": _story(),
+    "crosses": _story(changes={**SHORT, "first": "cross", "rest_for": "none", "cross_when_behind": "none"}),
+    "crosses_in_parts": _story(finds=True, named=True, crossing="drawn", seed=5),
+    "fills_in_parts": _story(resting="drawn", seed=4),
+    "looks_orders_up": _story(finds=True, named=True, resting="drawn", seed=2),
+    "ends_with_cancel": _story(changes={**SHORT, "at_end": "cancel", "last_order_before": "none"}),
+    "ends_with_leave": _story(
+        changes={**SHORT, "at_end": "leave", "last_order_before": "none", "cross_when_behind": "none"}
+    ),
+    **{f"dies_after_row_{n}": _story({("row", n): "dies after"}) for n in range(1, ROWS + 1)},
+    **{f"dies_in_row_{n}": _story({("row", n): "dies"}) for n in range(1, ROWS + 1)},
+    **{f"dies_before_send_{n}": _story({("submit", n): "dies"}) for n in range(1, SENDS + 1)},
+    **{f"dies_in_send_{n}": _story({("submit", n): "dies after line"}) for n in range(1, SENDS + 1)},
+    **{f"dies_after_send_{n}": _story({("submit", n): "dies after"}) for n in range(1, SENDS + 1)},
+    **{f"dies_before_cancel_{n}": _story({("cancel", n): "dies"}) for n in range(1, CANCELS + 1)},
+    **{f"dies_after_cancel_{n}": _story({("cancel", n): "dies after"}) for n in range(1, CANCELS + 1)},
+    "dies_three_times": _story(
+        {("submit", 1): "dies after", ("cancel", 1): "dies after", ("row", 14): "dies after"}
+    ),
+    "send_comes_late": _story({("submit", 1): "late"}, finds=True, named=True),
+    "send_is_lost": _story({("submit", 1): "lost"}),
+    "send_has_no_answer": _story({("submit", 1): "no answer"}),
+    "send_says_unknown": _story({("submit", 1): "says unknown"}),
+    "send_is_rejected": _story({("submit", 2): "rejected"}),
+    "cap": _story({("submit", 2): "orders cap"}),
+    "venue_is_busy": _story({("submit", 1): "busy", ("cancel", 1): "busy"}),
+    "cancel_comes_late": _story({("cancel", 1): "late"}, finds=True, named=True),
+    "cancel_is_lost": _story({("cancel", 1): "lost"}),
+    "cancel_has_no_answer": _story({("cancel", 1): "no answer"}, finds=True),
+    "fills_come_twice": _story({("fills", 2): "twice", ("fills", 5): "twice"}, resting="all"),
+    "reads_fail": _story({("read", 2): "down", ("fills", 3): "down"}),
+    "halt": _story(halt_after=2),
+    "halt_before_a_cancel": _story({("row", 5): "slow"}, halt_after=7),
+    "halt_right_before_a_send": _story({("row", 3): "slow"}, halt_after=3),
+    "halt_while_nothing_is_open": _story(resting="all", halt_after=29),
+    "stop": _story(stop_after=2),
+    "stop_right_before_a_send": _story(latency=0.2, stop_after=1.1),
+    "stop_and_the_cancel_comes_late": _story(
+        {("cancel", 1): "late"}, stop_after=2, finds=True, named=True
+    ),
+    "update": _story({("submit", 2): "dies after"}, update=True),
+    "another_profile": _story({("submit", 2): "dies after"}, other=True),
+}  # fmt: skip
+
+
+def play(name: str) -> World:
+    """One story to its end: the command again after each death."""
+    story = dict(STORIES[name])
+    update, other = story.pop("update", False), story.pop("other", False)
+    world = World(**story)
+
+    def between() -> None:
+        if update:
+            world.install(**{**SHORT, "version": "1.1.0", "pace": "30s", "share": "1"})
+        if other:
+            with contextlib.suppress(ExecutionParentConflict):
+                world.run(pick=OTHER)
+
+    try:
+        world.to_the_end(between=between)
+    finally:
+        world.close()
+    return world
+
+
+def record() -> dict[str, list[dict[str, Any]]]:
+    """The events of every run, the same each time."""
+    runs = {}
+    for name in STORIES:
+        world = play(name)
+        made = sum(one == {**one, "event": "row", "row": "order"} for one in world.events)
+        runs[name] = [
+            {"event": "run", "qty": int(world.qty), "orders": max(1, made)},
+            *world.events,
+        ]
+    return runs
+
+
+def main(folder: Path) -> None:
+    for name, events in record().items():
+        lines = "".join(json.dumps(event) + "\n" for event in events)
+        (folder / f"{name}.ndjson").write_text(lines, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
