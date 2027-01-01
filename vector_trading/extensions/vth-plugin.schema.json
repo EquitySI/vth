@@ -2104,7 +2104,7 @@
           ]
         }
       },
-      "description": "What the new version adds over the installed one: JS permissions and connect origins; Python hosts and credentials. All are empty for a remove and an update that adds nothing. CCR-41-40: of a chat harness also programs, the programs it starts; environment, the names of the variables it sets for them; reads, each file that is read with its field, as ~/.codex/config.toml: model; and sends, the words on what is sent of the installed version (null when they are not known) and of the new one, null when they say the same. The lists are empty and sends is null for every other kind; an older server sends none of the four."
+      "description": "What the new version adds over the installed one: JS permissions and connect origins; Python hosts and credentials. All are empty for a remove and an update that adds nothing. CCR-41-41: of a chat harness also programs, the programs it starts; environment, the names of the variables it sets for them; reads, each file that is read with its field, as ~/.codex/config.toml: model; and sends, the words on what is sent of the installed version (null when they are not known) and of the new one, null when they say the same. The lists are empty and sends is null for every other kind; an older server sends none of the four."
     },
     "changeReview": {
       "type": "object",

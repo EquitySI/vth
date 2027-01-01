@@ -242,7 +242,7 @@ def test_the_paired_page_names_what_an_update_of_a_harness_adds_and_installs_it(
     tmp_path: Path,
     kept: bool,
 ) -> None:
-    """The page asks for its yes on these names (CCR-41-40), so ``apply`` is that yes: the install
+    """The page asks for its yes on these names (CCR-41-41), so ``apply`` is that yes: the install
     does not stop a second time as the terminal does without ``--accept-changes``."""
     shop = harness_shelf
     made = make_page(load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure(), None, Clock())

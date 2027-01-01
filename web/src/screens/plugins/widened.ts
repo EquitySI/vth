@@ -1,7 +1,7 @@
 import type { ChangePrepared } from "../../api/plugins";
 import { plural } from "../shared/format";
 
-// What the card "Widened" says and asks a yes for (CCR-41-31, CCR-41-40): the names that the installed version does not
+// What the card "Widened" says and asks a yes for (CCR-41-31, CCR-41-41): the names that the installed version does not
 // have. A chat harness has three lists of its own and the words on what is sent. A manifest that cannot be compared lists
 // all of it, and nothing of that is called new.
 
