@@ -71,6 +71,10 @@ for (const [device, width, height] of [["phone", 390, 844], ["tablet", 820, 1180
       await expect(page).toHaveURL(/\/chat(\?|$)/);
       await page.goBack();
       await expect(page).toHaveURL(/\/agents$/);
+      // The first-run page stands alone only from the desktop width up (FINAL-77): below it, it is not one of the app's.
+      await page.goto("/welcome");
+      await expect(page).toHaveURL(/\/chat(\?|$)/);
+      await expect(place(page, "Chat")).toHaveAttribute("aria-current", "page");
     });
 
     test("K1: Chat is one press from every place, and its addresses still open", async ({ page, request }) => {
