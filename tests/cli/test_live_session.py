@@ -3367,6 +3367,52 @@ def test_a_session_works_one_run_through_three_bars(
 
 
 @pytest.mark.usefixtures("even_steps")
+@pytest.mark.parametrize(
+    ("second", "sent"),
+    [
+        (20, [(0, "3.33333"), (1, "3.33333"), (2, "3.33334")]),
+        (59, [(0, "3.33333"), (1, "0.06667"), (2, "3.40000"), (3, "3.20000")]),
+    ],
+    ids=["early in its pace", "late in its pace"],
+)
+def test_a_step_of_a_run_that_hangs_is_left_and_its_order_is_not_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: int, sent: list[tuple[int, str]]
+) -> None:
+    """Point 11 of the issue: each step of a run has the time of a bar. The venue hangs on the
+    first order and gets it at ``second``. The step counts as an error and the order is only read
+    from then on. It counts in the run, and in the largest slice of the time it fills (EXP-R5)."""
+    world = Slices(tmp_path / "home", monkeypatch)
+    free, arrived, hung = threading.Event(), threading.Event(), []
+    real = world.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method != "POST" or hung:
+            return real(request)
+        hung.append(request)
+        world.slept += 1.0  # the time of the step runs out on the clock that never goes back
+        assert free.wait(20)
+        try:
+            return real(request)
+        finally:
+            arrived.set()
+
+    def arrive() -> None:
+        free.set()
+        assert arrived.wait(20)
+
+    world.handler = handler  # type: ignore[method-assign, assignment]
+    world.steps[T0 + timedelta(seconds=second)] = arrive
+
+    ended = world.play("00:05", bar_timeout=0.5, poll=1.0)
+
+    assert (ended["stop"]["code"], ended["counts"]["errors"]) == ("LIVE_SESSION_STOPPED", 1)
+    posts = [line for line in world.reached if line.startswith("POST")]
+    assert len(posts) == len(world.names()) == len(set(world.names())) == len(world.mock.orders)
+    assert [row[:2] for row in world.sent_at()] == sent
+    assert world.mock.held == {"BTCUSDT": 10}
+
+
+@pytest.mark.usefixtures("even_steps")
 def test_a_live_run_is_refused_while_a_session_works_a_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
