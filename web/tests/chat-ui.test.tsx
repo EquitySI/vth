@@ -465,7 +465,8 @@ describe("loading, updating and busy", () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");
     await message();
-    fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New chat with another agent/ }));
     const start = await screen.findByRole("button", { name: "Start chat" });
     await waitFor(() => expect(start).toBeEnabled());
     held = { command: "chat sessions new", open: new Promise<void>((resolve) => (open = resolve)) };
@@ -475,6 +476,25 @@ describe("loading, updating and busy", () => {
     open();
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_made_1"));
     expect(runs.filter((argv) => argv[1] === "sessions" && argv[2] === "new")).toHaveLength(1);
+  });
+});
+
+describe("from 1024 px up", () => {
+  it("has New chat in the header's menu and no button for it, beside New session", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1");
+    await message();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New session" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New chat with another agent/ }));
+    expect(await screen.findByRole("dialog", { name: "New chat" })).toBeInTheDocument();
+  });
+
+  it("keeps the New chat of the page without any chat", async () => {
+    setTransport(transport([harness("claude")], []));
+    renderChat("/chat");
+    expect(await screen.findByRole("button", { name: "New chat" })).toBeInTheDocument();
   });
 });
 

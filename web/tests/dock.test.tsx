@@ -610,6 +610,20 @@ const contextRecord: DockContextRecord = {
   text: "<vth-page-context>\nurl: /alphas/x?run=r\n</vth-page-context>",
 };
 
+// FINAL-79: the side chat draws a question another agent sent as the Chat page does.
+describe("a question another agent sent", () => {
+  it("is the card of that agent with the way to its chat, not the person's bubble", async () => {
+    const asked = (id: string, role: string, content: string, extra: Record<string, unknown> = {}) => ({ id, session_id: "home-father", role, content, created_at: NOW, harness: "claude", context: null, ...extra });
+    messages["home-father"] = [asked("m1", "user", "Report on mom_demo", { from_agent: { bot_id: "analyst", session_id: "s_aaaaaaaaaaaa" } }), asked("m2", "assistant", "Here it is")];
+    renderApp("/");
+    await ready();
+    const card = await screen.findByRole("article", { name: "Analyst to Father, replied" });
+    expect(card).toHaveTextContent("Report on mom_demo");
+    expect(within(card).getByRole("link", { name: "Open Analyst's chat" })).toHaveAttribute("href", "/chat?session=s_aaaaaaaaaaaa");
+    expect(screen.queryByRole("article", { name: /^You, / })).toBeNull();
+  });
+});
+
 describe("dock state", () => {
   it("survives a reload", () => {
     const first = renderHook(() => useDockState());

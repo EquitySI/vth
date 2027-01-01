@@ -588,7 +588,43 @@ test("the composer: @ mentions an agent, the model popover searches, Page contex
   await expect(said.locator("..").getByText("/clear", { exact: true })).toBeVisible();
 });
 
-// ---- a harness that a plugin brings (FINAL-7608), on a server of its own ----
+// ---- servers of their own: `script` (Python) sets up `work` and starts `vth serve` there ----
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "..", "..");
+const PYTHON = [join(ROOT, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+
+/** Starts it with `work/site` on its import path; its log stands for a terminal, so its page can be paired. */
+async function serve(script: string, work: string): Promise<{ at: string; server: ChildProcess }> {
+  const port = await new Promise<number>((done, fail) => {
+    const probe = createServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+    });
+  });
+  const log = openSync(join(work, "server.log"), "a");
+  const server = spawn(PYTHON, ["-c", script, HERE, work, String(port)], { cwd: ROOT, env: { ...process.env, PYTHONPATH: `${join(work, "site")}:${ROOT}` }, stdio: ["ignore", log, log] });
+  closeSync(log);
+  const at = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 600 && server.exitCode === null; attempt += 1) {
+    if (await fetch(`${at}/healthz`).then((answer) => answer.ok, () => false)) return { at, server };
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  await stopServer(server);
+  throw new Error(`the server did not answer /healthz: ${readFileSync(join(work, "server.log"), "utf8").slice(-2000)}`);
+}
+
+async function stopServer(server: ChildProcess | undefined): Promise<void> {
+  if (server && server.exitCode === null) {
+    const gone = new Promise((done) => server.once("exit", done));
+    server.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+}
+
+// ---- a harness that a plugin brings (FINAL-7608) ----
 
 // The demo harness of the plugin checker: its package is on the server's import path (`site`) as pip would leave it, the
 // program it starts is a script that repeats its last word, and the catalog that lists it is a git repository on disk
@@ -643,39 +679,16 @@ cli.main()
 `;
 
 test.describe("a harness plugin", () => {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const root = resolve(here, "..", "..");
-  const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
   let work = "";
   let server: ChildProcess | undefined;
 
   async function start(): Promise<string> {
-    const port = await new Promise<number>((done, fail) => {
-      const probe = createServer();
-      probe.listen(0, "127.0.0.1", () => {
-        const address = probe.address();
-        probe.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
-      });
-    });
-    const log = openSync(join(work, "server.log"), "a");
-    server = spawn(python, ["-c", HARNESS_SERVER, here, work, String(port)], { cwd: root, env: { ...process.env, PYTHONPATH: `${join(work, "site")}:${root}` }, stdio: ["ignore", log, log] });
-    closeSync(log);
-    const at = `http://127.0.0.1:${port}`;
-    for (let attempt = 0; attempt < 600 && server.exitCode === null; attempt += 1) {
-      if (await fetch(`${at}/healthz`).then((answer) => answer.ok, () => false)) return at;
-      await new Promise((wait) => setTimeout(wait, 100));
-    }
-    throw new Error(`the server did not answer /healthz: ${readFileSync(join(work, "server.log"), "utf8").slice(-2000)}`);
+    const started = await serve(HARNESS_SERVER, work);
+    server = started.server;
+    return started.at;
   }
 
-  async function stop() {
-    if (server && server.exitCode === null) {
-      const gone = new Promise((done) => server?.once("exit", done));
-      server.kill("SIGTERM");
-      await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
-      if (server.exitCode === null) server.kill("SIGKILL");
-    }
-  }
+  const stop = () => stopServer(server);
 
   test.beforeAll(() => {
     work = mkdtempSync(join(tmpdir(), "vth-chat-harness-"));
@@ -745,5 +758,95 @@ test.describe("a harness plugin", () => {
     await shoot(next.page, "chat-install-review");
     next.clean();
     await next.page.close();
+  });
+});
+
+// ---- a hand-over between agents (FINAL-79) ----
+
+// The chief of staff, and a department whose head is `lead` and whose member is `scout`. The made-up harness of the CLI
+// test runs the real `vth chat send` for a prompt `HAND <json list of {bot, message}>`.
+const HANDOVER_SERVER = `
+import importlib, os, sys
+from datetime import UTC, datetime
+from pathlib import Path
+work, port = Path(sys.argv[2]), sys.argv[3]
+for name in [name for name in os.environ if name.startswith("VT_")]:
+    del os.environ[name]
+(work / "userhome").mkdir()
+os.environ["HOME"] = str(work / "userhome")
+os.environ["PATH"] = "/usr/bin:/bin"
+from tests.cli.test_chat_handover import PROGRAM
+from tests.cli.test_harness_program_caller import seed_harness
+from tests.python.fake_harness_plugin import install
+from vector_trading.services.bots.departments import Departments
+from vector_trading.services.bots.paths import bots_root
+from vector_trading.services.bots.store import BotStore
+install(work / "site", "claude")
+importlib.invalidate_caches()
+home = work / "home"
+program = work / "made-claude"
+program.write_text(PROGRAM.format(python=sys.executable))
+program.chmod(0o755)
+def clock():
+    return datetime.now(UTC)
+departments = Departments(bots_root(home), clock)
+store = BotStore(home, clock, departments=departments)
+store.ensure_father()
+departments.create("research")
+for bot in ("lead", "scout"):
+    store.create(bot, name=bot.title(), department="research")
+departments.edit("research", head="lead")
+seed_harness(home, "claude", program, model="haiku", enabled=True)
+from vector_trading.cli import main as cli
+sys.argv = ["vth", "serve", "--host", "127.0.0.1", "--port", port, "--home", str(home)]
+cli.main()
+`;
+
+test.describe("a hand-over between agents", () => {
+  let work = "";
+  let server: ChildProcess | undefined;
+
+  test.beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), "vth-chat-handover-"));
+  });
+  test.afterAll(async () => {
+    await stopServer(server);
+    if (work) rmSync(work, { recursive: true, force: true });
+  });
+
+  test("goes from the card of the sender to the receiving chat and back, for the chief of staff and for a head", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const started = await serve(HANDOVER_SERVER, work);
+    server = started.server;
+    const page = await browser.newPage({ baseURL: started.at, viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+    const outside: string[] = [];
+    const thrown: string[] = [];
+    page.on("request", (request) => (/^(data|blob):/.test(request.url()) || request.url().startsWith(started.at) ? undefined : outside.push(request.url())));
+    page.on("pageerror", (error) => thrown.push(error.message));
+
+    for (const [bot, name] of [["father", "Chief of staff"], ["lead", "Lead"]] as const) {
+      const home = await data<{ session: { id: string } }>(page.request, ["chat", "sessions", "home", "--bot", bot]);
+      const message = `Check mom_demo for ${name}`;
+      await page.goto(`/chat?session=${home.session.id}`);
+      await chat(page).getByLabel("Message", { exact: true }).fill(`HAND ${JSON.stringify([{ bot: "scout", message }])}`);
+      await chat(page).getByRole("button", { name: "Send" }).click();
+      const sent = chat(page).getByRole("article", { name: `${name} to Scout, replied` });
+      await expect(sent).toContainText(message, { timeout: 90_000 });
+      await sent.getByRole("link", { name: "Open Scout's chat" }).click();
+
+      // The link is looked for inside each card, so its locator starts at the page.
+      const back = page.getByRole("link", { name: `Open ${name}'s chat` });
+      const received = chat(page).getByRole("article").filter({ has: back });
+      await expect(received).toHaveAttribute("data-direction", "incoming");
+      await expect(received).toContainText(message);
+      await expect(page).not.toHaveURL(new RegExp(home.session.id));
+      await expect(chat(page).getByRole("article", { name: /^You, / })).toHaveCount(0);
+      await back.click();
+      await expect(page).toHaveURL(new RegExp(`/chat\\?session=${home.session.id}$`));
+      await expect(sent).toBeVisible();
+    }
+    expect([...outside, ...thrown]).toEqual([]);
+    await page.close();
   });
 });

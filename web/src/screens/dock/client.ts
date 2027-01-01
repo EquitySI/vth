@@ -2,7 +2,7 @@ import { botsList } from "../../api/bots";
 import { sessionDetail, sessionHome, sessionNew, sessionsOfBot } from "../../api/dock";
 import { readRemote } from "../../api/shell";
 import type { DockSession } from "../../api/dock-types";
-import type { ChatBotChoice, HarnessChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
+import type { ChatBotChoice, FromAgent, HarnessChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
 import type { DockMessage, DockView } from "../../design/contract/workspace";
 import { addChatFile, asChatError, botChoices, contextOf, harnessChoices, sendMessage, usageOf, useAsDefault, type ChatPageApi } from "../chat/client";
 import { storedItems } from "../chat/items";
@@ -16,7 +16,7 @@ import type { AgentFace } from "../bots/agentsData";
 export const CHIEF_ID = "father";
 
 /** A message of the dock with the model that wrote it and what it took. */
-export type DockRow = DockMessage & { model?: string | null | undefined; usage?: TurnUsage | null | undefined };
+export type DockRow = DockMessage & { model?: string | null | undefined; usage?: TurnUsage | null | undefined; from_agent?: FromAgent | null | undefined };
 
 /** What one read of the dock gives: the bot and its chats, the harnesses to pick from and the PC's name. */
 export interface DockLoad {
@@ -46,7 +46,7 @@ export function inPickerOrder(home: DockSession, sessions: readonly DockSession[
   return [home, ...rest.filter((session) => !session.home_until), ...rest.filter((session) => session.home_until)];
 }
 
-export function messageOf(message: { id: string; role: "user" | "assistant"; content: string; created_at: string } & Partial<Pick<DockRow, "harness" | "context" | "model" | "usage">>): DockRow {
+export function messageOf(message: { id: string; role: "user" | "assistant"; content: string; created_at: string } & Partial<Pick<DockRow, "harness" | "context" | "model" | "usage" | "from_agent">>): DockRow {
   return {
     id: message.id,
     role: message.role,
@@ -56,6 +56,7 @@ export function messageOf(message: { id: string; role: "user" | "assistant"; con
     context: contextOf(message.context),
     model: message.model ?? null,
     usage: usageOf(message.usage),
+    from_agent: message.from_agent ?? null,
   };
 }
 

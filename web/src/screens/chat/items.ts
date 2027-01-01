@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatBotChoice, StoredItem, TurnUsage } from "../../design/contract/chat";
+import type { ChatAttachment, ChatBotChoice, FromAgent, StoredItem, TurnUsage } from "../../design/contract/chat";
 import type { AgentItem, AgentRef, ToolItem, ToolKind, TranscriptItem } from "../../design/contract/chatStream";
 import type { SentFile } from "../../design/primitives";
 import { parseReply } from "../../design/primitives/richparse";
@@ -44,11 +44,13 @@ export interface SentWith {
 }
 
 /** A row of the transcript with what the Chat page draws beside it: the files sent with a question, a reply that
- * stopped (greyed), the line under a reply. */
+ * stopped (greyed), the line under a reply. `received` marks the card that is the question of its turn, sent by
+ * another agent, and no reply to one. */
 export type ChatItem = TranscriptItem & {
   files?: readonly SentFile[] | undefined;
   muted?: boolean | undefined;
   line?: string | undefined;
+  received?: boolean | undefined;
 };
 
 /** A stored message, as `chat sessions show` and the Bot Dock read it. */
@@ -61,6 +63,8 @@ export interface ItemMessage {
   model?: string | null | undefined;
   usage?: TurnUsage | null | undefined;
   attachments?: readonly ChatAttachment[] | null | undefined;
+  /** Who sent the question, when an agent did. */
+  from_agent?: FromAgent | null | undefined;
 }
 
 /** The turn this window runs or ran last: what it streamed so far. */
@@ -97,6 +101,7 @@ export function storedOf(raw: unknown): StoredItem | null {
     reply: text(item.reply),
     state: text(item.state),
     ms: typeof item.ms === "number" && Number.isFinite(item.ms) && item.ms >= 0 ? item.ms : undefined,
+    session_id: text(item.session_id),
   };
 }
 
@@ -168,6 +173,9 @@ function toolRow(item: StoredItem, id: string): ToolItem {
 
 const AGENT_STATES = { sent: "running", replied: "done", failed: "failed" } as const;
 
+/** The way to the other agent's chat: the chat of the hand-over, else that agent's own. */
+const chatUrl = (session: string | null | undefined, bot: string): string => (session ? `/chat?session=${encodeURIComponent(session)}` : `/chat?bot=${encodeURIComponent(bot)}`);
+
 /** A message to another agent. An agent of this PC is a card with a way to its chat, and its reply a card back. A
  * helper the harness starts on its own (a Claude Code subagent) has no chat here: it is a row like a tool call. */
 function agentRows(item: StoredItem, id: string, author: AgentRef, bots: readonly ChatBotChoice[]): ChatItem[] {
@@ -192,12 +200,40 @@ function agentRows(item: StoredItem, id: string, author: AgentRef, bots: readonl
     ];
   }
   const other: AgentRef = { id: bot.id, name: bot.name };
-  const url = `/chat?bot=${encodeURIComponent(bot.id)}`;
+  const url = chatUrl(item.session_id, bot.id);
   const sent: AgentItem = { id, kind: "agent", at: item.at, from: author, to: other, direction: "outgoing", text: item.text ?? "", state, chat_url: url };
   const reply = item.reply ?? "";
   return reply === ""
     ? [sent]
     : [sent, { id: `${id}-reply`, kind: "agent", at: item.at, from: other, to: author, direction: "incoming", text: reply, state: "replied", chat_url: url }];
+}
+
+/** A question that another agent sent: its card, incoming, never the person's bubble. A sender this PC does not know
+ * has no chat to open. */
+function receivedRow(message: ItemMessage, sender: FromAgent, author: AgentRef, bots: readonly ChatBotChoice[], state: AgentItem["state"]): ChatItem {
+  const bot = bots.find((entry) => entry.id === sender.bot_id);
+  const files = filesOf(message);
+  return {
+    id: message.id,
+    kind: "agent",
+    at: message.created_at,
+    from: bot ? { id: bot.id, name: bot.name } : { id: "", name: "Another agent" },
+    to: author,
+    direction: "incoming",
+    text: message.content,
+    state,
+    chat_url: bot ? chatUrl(sender.session_id, bot.id) : null,
+    received: true,
+    ...(files.length > 0 ? { files } : {}),
+  };
+}
+
+/** Where such a question stands: with this agent until a reply follows it. */
+function receivedState(next: ItemMessage | undefined): AgentItem["state"] {
+  if (next?.role !== "assistant") {
+    return "read";
+  }
+  return failedReply([next]) ? "failed" : "replied";
 }
 
 /** One stored or streamed row as the transcript draws it. `streaming` marks a reasoning row that is still being written. */
@@ -317,8 +353,12 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
     addNotices(at);
     if (message.role === "user") {
       question = message.id;
-      const files = filesOf(message, input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files);
-      rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, ...(files.length > 0 ? { files } : {}) });
+      if (message.from_agent) {
+        rows.push(receivedRow(message, message.from_agent, author, bots, receivedState(messages[at + 1])));
+      } else {
+        const files = filesOf(message, input.sent?.find((entry) => entry.at === at && entry.text === message.content)?.files);
+        rows.push({ id: message.id, kind: "user", at: message.created_at, text: message.content, attachments: [], queued: false, ...(files.length > 0 ? { files } : {}) });
+      }
       add(timed(byQuestion.get(message.id) ?? [], kept[list[at + 1]?.id ?? ""] ?? []), message.id);
       continue;
     }
@@ -350,7 +390,9 @@ export function transcriptOf(input: TranscriptInput): ChatItem[] {
   }
   if (marker) {
     const at = messages.at(-1)?.created_at ?? "";
-    rows.push({ id: messages.at(-1)?.id ?? "failed", kind: "error", at, reason: marker.reason, retryable: marker.asked !== null, switchable: true });
+    // Retry sends the question again as the person's own, so it is not offered for a question of another agent.
+    const theirs = [...list].reverse().find((message) => message.role === "user")?.from_agent;
+    rows.push({ id: messages.at(-1)?.id ?? "failed", kind: "error", at, reason: marker.reason, retryable: marker.asked !== null && !theirs, switchable: true });
   }
   addNotices(Number.POSITIVE_INFINITY);
   return rows;

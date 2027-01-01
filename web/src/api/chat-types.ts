@@ -70,6 +70,8 @@ export interface ChatMessage {
   usage?: Record<string, unknown> | null;
   /** The files of a question; null for an answer, absent from an older server. */
   attachments?: { name: string; kind: string; mime: string; bytes: number; sha256: string; present: boolean }[] | null;
+  /** The agent that sent the question and the chat it sent from; null otherwise, absent from an older server. */
+  from_agent?: { bot_id: string | null; session_id: string | null } | null;
 }
 
 /** A picture of a session, `img:<id>` in an answer: its bytes only when it was asked for by its id. */

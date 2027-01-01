@@ -38,6 +38,7 @@ export const chat: Readonly<Record<string, string>> = {
   "{} to {}, sent": "{} gửi {}, đã gửi",
   "{} to {}, failed": "{} gửi {}, lỗi",
   "Open {}'s chat": "Mở cuộc trò chuyện của {}",
+  "Another agent": "Agent khác",
   "Harness switched to {}": "Đã chuyển harness sang {}",
   "Retried with {}": "Đã thử lại với {}",
   "Home renewed": "Đã làm mới Home",

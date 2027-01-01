@@ -152,8 +152,9 @@ export interface AgentItem extends ItemBase {
   direction: "outgoing" | "incoming";
   text: string;
   state: AgentMessageState;
-  /** The address of the other agent's chat ("Open Researcher's chat"). */
-  chat_url: string;
+  /** The address of the other agent's chat ("Open Researcher's chat"); null when that agent is not known, so there is
+   * no chat to open. */
+  chat_url: string | null;
 }
 
 export interface NoticeItem extends ItemBase {
