@@ -40,6 +40,7 @@ from vector_trading.services.execution.step_check import (
     Step,
     StepView,
     TakeBack,
+    _may_not_rest,
     ask,
 )
 from vector_trading.services.execution.trading_clock import Schedule, schedule
@@ -172,9 +173,13 @@ def run_case(rng: Draws, shape: Shape, number: int, *, smooth: bool) -> Run:
 
 
 def _has_room(plan: Schedule) -> bool:
-    """Whether an order may still rest when the last slice is due."""
-    last = plan.moment((plan.slices - 1) * plan.pace)
-    return last < plan.end - _SECOND
+    """Whether an order may still rest, inside the window, once the last slice is due. It may not
+    where only a pause, closed hours or a last second are left before the window is over."""
+    due = plan.moment((plan.slices - 1) * plan.pace)
+    return any(
+        not _may_not_rest(plan, at) and plan.elapsed(at) <= plan.window
+        for at in (max(start, due) for start, _ in plan.pieces)
+    )
 
 
 def _drawn(rng: Draws, shape: Shape, number: int, *, smooth: bool) -> Run | None:
