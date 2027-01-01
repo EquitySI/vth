@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +26,7 @@ from exec_algos import EvenSteps, installed
 from vector_trading.cli import runner
 from vector_trading.cli.commands import exec as exec_cmd
 from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import FillsPage, OrderStatus
 from vector_trading.services.execution import FakeClock
 from vector_trading.services.execution.journal import ExecJournal, journal_path
 from vector_trading.services.execution.profiles import store
@@ -126,6 +128,62 @@ def data_of(out: Any) -> dict[str, Any]:
 def venue_orders(home: Path) -> list[dict[str, Any]]:
     path = home / "connectors" / "fake-main.fake.json"
     return list(json.loads(path.read_text(encoding="utf-8"))["orders"].values())
+
+
+def venue_filled(home: Path) -> Decimal:
+    return sum((Decimal(order["filled_qty"]) for order in venue_orders(home)), Decimal(0))
+
+
+@pytest.fixture
+def behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The venue answers FILLED for each order, which all cross here, and its list of fills does not
+    show the fill yet."""
+    crossing = FakeConnector.submit
+
+    async def filled(venue: FakeConnector, order: Any) -> Any:
+        return replace(await crossing(venue, order), status=OrderStatus.FILLED)
+
+    async def nothing_yet(venue: FakeConnector, cursor: str | None) -> FillsPage:
+        return FillsPage(fills=(), cursor=cursor)
+
+    monkeypatch.setattr(FakeConnector, "submit", filled)
+    monkeypatch.setattr(FakeConnector, "fills_since", nothing_yet)
+
+
+def test_an_order_answered_as_filled_is_not_sent_again_while_the_fill_list_is_behind(
+    pbt: Pbt, home: Path, behind: None
+) -> None:
+    add_account(pbt)
+    save(home)
+    out = run(pbt, "--execution-profile", "local/try", "--live")
+    assert venue_filled(home) == Decimal("0.1")
+    data = data_of(out)
+    assert (data["state"], data["filled_qty"]) == ("DONE", "0.1")
+
+
+def test_a_rerun_counts_an_answer_that_only_the_order_audit_has(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, behind: None
+) -> None:
+    add_account(pbt)
+    save(home)
+    words = ("--execution-profile", "local/try", "--live")
+    append = ExecJournal.append
+
+    def dies(journal: ExecJournal, row: dict[str, Any]) -> None:
+        """The process is gone after the answer, before the journal has it."""
+        if row["row"] == "profile_sent":
+            raise Killed
+        append(journal, row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ExecJournal, "append", dies)
+        with pytest.raises(Killed):
+            run(pbt, *words)
+    assert venue_filled(home) == Decimal("0.05")
+    out = run(pbt, *words)
+    assert venue_filled(home) == Decimal("0.1")
+    data = data_of(out)
+    assert (data["state"], data["filled_qty"]) == ("DONE", "0.1")
 
 
 def test_a_live_run_ends_with_its_profile_in_the_report(pbt: Pbt, home: Path) -> None:

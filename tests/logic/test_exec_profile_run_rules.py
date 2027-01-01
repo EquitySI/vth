@@ -175,6 +175,10 @@ BREAK = fixed(
 )  # fmt: skip
 
 
+#: Every order crosses and is answered as filled, and the list of fills is behind that of the open orders.
+BEHIND = fixed(
+    changes={**PROFILE, **FILLS_AT_ONCE, "window": "10s", "after": "300s", "share": "1"}, lag=5.0
+)
 #: One that is asked for anew every five seconds: the second before the break is between two looks.
 OFTEN = {**BREAK, "changes": {**BREAK["changes"], "rest_for": "5s", "cross_when_behind": "none"}}
 #: Every order crosses, and the venue tells each fill of one look twice.
@@ -185,6 +189,21 @@ TWICE = fixed(
 
 def stories(**kind: bool) -> Any:
     return drawn(lambda rng: draw(rng, **kind), size=96)
+
+
+def draw_behind(rng: Draws) -> dict[str, Any]:
+    """Half of the stories have a list of fills that is behind the list of open orders. Then every order that
+    crosses fills whole, so its answer is FILLED, and no order that rests fills in part: a late fill of an order
+    that was canceled or expired in part is not covered (Spec 44 section 13)."""
+    story = draw(rng)
+    if often(rng, 50):
+        behind = {
+            "lag": rng.choice((5.0, 30.0)),
+            "crossing": "all",
+            "resting": rng.choice(("none", "all")),
+        }
+        story |= behind
+    return story
 
 
 def whole_runs(stories: Any, *fixed: dict[str, Any]) -> Callable[[Callable[[Any], None]], Callable]:
@@ -325,7 +344,7 @@ def keeps_the_hard_rules(world: World, story: Mapping[str, Any]) -> None:
             room = Fraction(values["value"]) - value
             # With a slow venue it can go out in the interval after the one it was worked out for, and
             # after a crash the time of an earlier fill may not be known: then the cap is smaller.
-            exact = not story["latency"] and world.attempts == 1
+            exact = not story["latency"] and not story.get("lag") and world.attempts == 1
             assert left == room if exact else left <= room, f"EXP-R12: {said}: {left} of {room}"
             value += Fraction(send.qty) * worth[send.id]
             assert value <= Fraction(values["value"]), f"EXP-R5: {said}: worth {float(value)}"
@@ -399,7 +418,7 @@ def knows_its_end(world: World, run: ProfileRun, story: Mapping[str, Any]) -> No
 
 
 @whole_runs(
-    stories(), LATE, STILL_OPEN, TWICE,
+    drawn(draw_behind, size=96), LATE, STILL_OPEN, TWICE, BEHIND,
     # an order that is not listed yet comes late, and a lost cancel leaves one open that looks gone
     fixed({("submit", 1): "late"}), fixed({("cancel", 1): "lost"}),
 )  # fmt: skip
@@ -413,6 +432,34 @@ def test_exp_r10_a_run_ends_with_every_result_known_or_shown_as_unknown(
         knows_its_end(world, run, story)
         end = world.start + timedelta(seconds=seconds(story["changes"]["after"]))
         assert world.now <= end + AT_MOST, f"EXP-R10: {story}: it still ran at {world.now}"
+
+
+#: Where the process dies after the venue has answered, and what is kept of the answer then.
+AFTER_THE_ANSWER = {
+    "live": ({}, 5.0),
+    # the order audit has the answer, the row `profile_sent` is not written
+    "died_before_its_row": ({("row", 4): "dies"}, 3600.0),
+    # the row `profile_sent` is written, and the audit row of the answer is lost
+    "its_audit_row_is_lost": ({("row", 4): "dies after", ("submit", 1): "not audited"}, 3600.0),
+}
+
+
+@pytest.mark.parametrize("name", AFTER_THE_ANSWER)
+def test_exp_r10_an_order_that_was_answered_as_filled_counts_whole(name: str) -> None:
+    """The one order is filled and answered FILLED. The list of fills does not show it yet, or not for an
+    hour: nothing goes out for that quantity again, also after a restart."""
+    plan, lag = AFTER_THE_ANSWER[name]
+    story = BEHIND | {"plan": plan, "lag": lag}
+    with world_of(story) as world:
+        run = world.to_the_end()
+        keeps_the_hard_rules(world, story)
+        knows_its_end(world, run, story)
+        assert [send.qty for send in world.sends] == [10], f"EXP-R10: {name}: {world.sends}"
+        assert (run.state, run.own.filled, world.attempts) == (
+            "DONE",
+            10,
+            1 if name == "live" else 2,
+        )
 
 
 @whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN)

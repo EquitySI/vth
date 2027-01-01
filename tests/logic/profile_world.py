@@ -217,6 +217,8 @@ class World:
     constraints: Constraints = CONSTRAINTS
     #: The seconds that a call of a port takes.
     latency: float = 0.0
+    #: The seconds by which the list of fills is behind the list of open orders.
+    lag: float = 0.0
     algo: type[EvenSteps] = EvenSteps
 
     def __post_init__(self) -> None:
@@ -565,10 +567,10 @@ class Service:
         )
         world.lines[order.client_order_id] = order
         late = fate == "late"
-        heard = fate in ("", "rejected")
+        heard = fate in ("", "rejected", "not audited")
         world.emit(
             "submit",
-            says="unknown" if not heard else "rejected" if fate else "sent",
+            says="unknown" if not heard else "rejected" if fate == "rejected" else "sent",
             placed=fate not in ("rejected", "lost", "dies after line"),
             hides=late,
         )
@@ -594,6 +596,8 @@ class Service:
         status = "NEW" if placed.open else "FILLED" if placed.filled == placed.qty else "CANCELED"
         if fate == "says unknown":
             status = "UNKNOWN"
+        if fate == "not audited":  # the row of the answer is lost, as a power loss can do it
+            world.rows.pop()
         ack = {
             "client_order_id": placed.id,
             "status": status,
@@ -656,9 +660,10 @@ class Service:
         if fate == "down":
             raise VenueUnavailable("the venue is down.")
         seen = {one.id for one in self._seen()}
+        late = self.world.now - timedelta(seconds=self.world.lag)
         found: list[tuple[str, str, Decimal, datetime]] = []
         for fill in self.world.fills:
-            if fill[1] not in seen:
+            if fill[1] not in seen or (self.world.lag and fill[3] > late):
                 break  # a venue hands its fills out in their order
             found.append(fill)
         first = int(cursor or 0)
@@ -671,6 +676,11 @@ class Service:
         ]
         if not page:  # the last one: this is all that the venue shows
             filled = {one.index: int(one.filled) for one in self._seen()}
+            if self.world.lag:
+                listed: Counter[int] = Counter()
+                for _, order, qty, _ in found:
+                    listed[index_of(order)] += int(qty)
+                filled = {n: listed[n] for n in filled}
             self.world.emit(
                 "fills", told=[filled.get(n, 0) for n in range(max(filled, default=-1) + 1)]
             )
