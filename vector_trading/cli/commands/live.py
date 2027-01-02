@@ -301,6 +301,8 @@ def _session_text(data: dict[str, Any]) -> str:
                      f"{counts['failed']} failed"),
             ("orders", f"{counts['orders']} sent, {counts['errors']} errors"),
         ]  # fmt: skip
+    else:
+        pairs += _profile_pairs(data)  # of a ``live run``
     if not data["runs"]:
         return render.record(pairs)
     columns = [

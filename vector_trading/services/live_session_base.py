@@ -259,6 +259,20 @@ class Files:
         self.state = account_files.account_file(root, ref.connector, ref.account, ".live.json")
         self.stop = account_files.account_file(root, ref.connector, ref.account, ".live.stop")
         self.lock = account_files.lock_file(root, ref.connector, ref.account, ".live.lock")
+        #: What a ``live run`` by an execution profile says of its runs. It counts only while one
+        #: holds ``run_lock``, so what a process that died left is not read.
+        self.run = account_files.account_file(root, ref.connector, ref.account, ".live.run.json")
+        self.run_lock = account_files.lock_file(root, ref.connector, ref.account, ".live.run.lock")
+
+    def run_said(self) -> dict[str, Any] | None:
+        """What the ``live run`` that works now says of itself; ``None`` when none works."""
+        if not is_held(self.run_lock):
+            return None
+        try:
+            found = json.loads(self.run.read_bytes())
+            return {"execution_profile": found["execution_profile"], "runs": found["runs"]}
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return None
 
     def read(self) -> dict[str, Any] | None:
         """The stored state; ``None`` when there is none; ``LIVE_SESSION_STATE`` if unreadable."""
@@ -397,6 +411,7 @@ def status(
     stored, want = files.read(), Want(settings.home, ref).read()
     wanted = None if want is None else str(want["wanted"])
     kept = None if stored is None else str(stored["state"])
+    said = files.run_said() if locked and kept != "running" else None  # of a ``live run``
     state = shown_state(
         wanted,
         kept,
@@ -405,6 +420,8 @@ def status(
         waits=bool(stored and stored["wait"]),
         in_front=bool((want or {}).get("foreground")),
     )
+    if said is not None:  # it has no request and no state of a session
+        state = "stopping" if files.stop_asked() else "running"
     # What the file says of the session before this one is not shown while a runner starts.
     source = EMPTY if stored is None or (locked and kept != "running") else stored
     view = {
@@ -416,6 +433,7 @@ def status(
         "runs": source["runs"] if locked else [],
         "wanted": wanted == "running",
         "at": _iso(clock()),
+        **(said or {}),
     }
     if locked or state == "none":
         return view

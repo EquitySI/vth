@@ -195,7 +195,7 @@ vth live status binance-demo:main --json   # exit 0: vt.live.session.v1
 |---|---|
 | `none` | The account never had a session, and nobody asked to stop one. |
 | `starting` | A start checks the account and the evidence. |
-| `running` | It waits for a bar or decides one. |
+| `running` | It waits for a bar or decides one. Also while a `vth live run` with an execution profile works its runs. |
 | `waiting` | It is wanted but decides nothing now; `wait` says why (section 6). |
 | `stopping` | A stop was asked for, and a call that is on its way finishes. |
 | `stopped` | It is over; `stop` says why. |
@@ -234,8 +234,8 @@ The three commands answer with `vt.live.session.v1` ([07_json_schemas.md](07_jso
 | `stop` | null, or `{code, message, cause}`; `cause` is the code of the error behind it |
 | `alpha`, `strategy` | what decides; one of the two is null |
 | `dataset`, `profile` | the followed dataset and the market profile |
-| `execution_profile` | null, or `{id, version, sha256, from}`: the execution profile the session works by; `from` is `strategy` or `account` |
-| `runs` | while it works, one item for each run that works or waits to begin: `{symbol, side, qty, filled_qty, latest_end, waits, waited_seconds}`; `[]` otherwise |
+| `execution_profile` | null, or `{id, version, sha256, from}`: the execution profile the session, or a `vth live run` that works its runs, goes by; `from` is `strategy` or `account` |
+| `runs` | while it, or a `vth live run` with a profile, works, one item for each run that works or waits to begin: `{symbol, side, qty, filled_qty, latest_end, waits, waited_seconds}`; `[]` otherwise |
 | `max_order_value`, `max_orders_per_bar` | the limits of the start |
 | `evidence` | the paper evidence, in words |
 | `bar` | null, or the last bar `{at, state, reason}`; a failed one also has `message`, why it failed, when vth can say it; with a profile on paper, `schedule`, the slices of each order |

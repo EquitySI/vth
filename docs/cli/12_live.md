@@ -172,7 +172,8 @@ of the bar is the price of the decision. The report names it in `execution_profi
   at the decision; after that the latest end of the profile is the limit. Every order is a `LIMIT` order that is
   held to `--max-order-value` and the caps of the account.
 * **One lock.** While it works it holds the lock of the session of the account, so a session and a second
-  `live run` answer `LIVE_SESSION_RUNNING`. `vth live status` shows `starting` meanwhile and lists no runs.
+  `live run` answer `LIVE_SESSION_RUNNING`. `vth live status` shows `running` meanwhile, with the profile in
+  `execution_profile`, its runs in `runs` and no session ([15](15_live_session.md) section 3).
 * **To end it**, press `Ctrl-C` or use `vth live stop`: each run takes back its open order with one cancel, no
   new order goes out, and the command ends with exit code 4 and `CANCELLED`. A halt writes nothing more to the
   venue, cancels included.

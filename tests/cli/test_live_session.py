@@ -3190,6 +3190,60 @@ def test_a_live_run_works_its_order_by_the_profile_to_the_end(
 
 
 @pytest.mark.usefixtures("even_steps")
+def test_live_status_says_what_a_live_run_does_while_it_works(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sliced = Sliced(world, monkeypatch)
+    reached, resume = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        if len(world.mock.orders) < 2:  # the first slice is not read yet
+            sliced.meanwhile = hold
+            return
+        reached.set()
+        assert resume.wait(30)
+
+    sliced.meanwhile = hold
+    done: list[dict[str, Any]] = []
+    run = threading.Thread(target=lambda: done.append(sliced.call()), daemon=True)
+    run.start()
+    assert reached.wait(30), done
+
+    shown = answer_of(sliced.pbt("live", "status", KEY, "--json"))["data"]
+    words = sliced.pbt("live", "status", KEY).stdout
+    resume.set()
+    run.join(30)
+
+    first, second = (Decimal(one["qty"]) for one in world.mock.orders.values())
+    assert (shown["state"], shown["needs_restart"]) == ("running", False)
+    assert shown["execution_profile"]["id"] == "local/sliced"
+    (row,) = shown["runs"]
+    assert (row["symbol"], row["side"], row["waits"]) == ("BTCUSDT", "BUY", None)
+    assert (Decimal(row["qty"]), Decimal(row["filled_qty"])) == (first + second, first)
+    assert row["latest_end"] is not None
+    for said in ("running", "local/sliced", "Runs", "BTCUSDT"):
+        assert said in words, words
+    after = live_session_base.status(world.settings, KEY, clock=world.clock)
+    assert (after["state"], after["runs"], after["execution_profile"]) == ("none", [], None)
+
+
+def test_what_a_dead_live_run_left_of_its_runs_is_not_shown(tmp_path: Path) -> None:
+    world = World(tmp_path / "home")
+    files = world.files
+    files.run.parent.mkdir(parents=True, exist_ok=True)
+    files.run.write_text('{"execution_profile": {"id": "local/sliced"}, "runs": [{}]}\n')
+
+    lock = FileLock(files.lock)  # whoever has the account now
+    assert lock.try_acquire()
+    try:
+        shown = live_session_base.status(world.settings, KEY, clock=world.clock)
+    finally:
+        lock.release()
+
+    assert (shown["state"], shown["runs"], shown["execution_profile"]) == ("starting", [], None)
+
+
+@pytest.mark.usefixtures("even_steps")
 def test_a_second_live_run_and_a_session_are_refused_while_a_live_run_works(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3228,11 +3282,14 @@ def test_live_stop_ends_a_live_run_that_takes_its_order_back_once_and_sends_noth
         daemon=True,
     )
 
+    states: list[str] = []
+
     def meanwhile() -> None:
         stopper.start()
         until = time.monotonic() + 5
         while not world.files.stop_asked() and time.monotonic() < until:
             time.sleep(0.01)
+        states.append(live_session_base.status(world.settings, KEY, clock=world.clock)["state"])
 
     sliced.meanwhile = meanwhile
 
@@ -3240,6 +3297,7 @@ def test_live_stop_ends_a_live_run_that_takes_its_order_back_once_and_sends_noth
     stopper.join(30)
 
     assert done.exit_code == 4, done.stdout
+    assert states == ["stopping"]
     assert [one["code"] for one in answer_of(done)["data"]["errors"]] == ["CANCELLED"]
     assert [seen.method for seen in world.mock.writes] == ["POST", "DELETE"]
     assert len(answered) == 1 and world.mock.held.get("BTCUSDT", 0) == 0

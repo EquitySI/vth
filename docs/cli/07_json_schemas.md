@@ -703,8 +703,8 @@ is `null`.
 
 - `Stop = {code: str, message: str, cause: str?}`. `code` is a `LIVE_SESSION_*` code.
 - `Bar = {at: dt, state: enum(deciding,done,skipped,failed,unsettled), reason: str?}`; optional `message: str`, why a bar failed, when vth can say it; optional `schedule: list[{symbol: str, side: enum(BUY,SELL), schedule: list[{due_at: dt, qty: str}]}]`, on paper with an execution profile.
-- `Profile = {id: str, version: str, sha256: str, from: enum(strategy,account)}`: the execution profile the session works by; `null` without one.
-- `Run = {symbol: str, side: enum(BUY,SELL), qty: str, filled_qty: str, latest_end: dt?, waits: str?, waited_seconds: int}`: a run that works or waits to begin; `runs` is empty when no session works. `latest_end` is `null` before the run begins.
+- `Profile = {id: str, version: str, sha256: str, from: enum(strategy,account)}`: the execution profile the session, or a `live run` that works its runs, goes by; `null` without one.
+- `Run = {symbol: str, side: enum(BUY,SELL), qty: str, filled_qty: str, latest_end: dt?, waits: str?, waited_seconds: int}`: a run that works or waits to begin; `runs` is empty when no session and no `live run` works. `latest_end` is `null` before the run begins.
 - `Wait = {reason: enum(VENUE,SIGN_IN,SETTLING,FEED,RESTART), since: dt, next_try: dt?, message: str}`; `null` unless `state` is `waiting`.
 - The NDJSON events `session`, `bar` and `stopped` come only from `live start --foreground`. They hold `account`, `session`, `bar`, `counts` and `stop`.
 

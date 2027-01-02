@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -55,6 +56,7 @@ from vector_trading.services.live_session_base import (
     Files,
     SessionRefused,
     require_sign_in,
+    write_synced,
 )
 from vector_trading.services.live_wait import Connect, open_orders, stored, take_lock
 from vector_trading.services.paper import _iso
@@ -338,11 +340,16 @@ class _Foreground:
 
     def run(self) -> Row:
         take_lock(self.lock, self.ref.key)
+        told = FileLock(self.files.run_lock)
         try:
             with contextlib.suppress(FileNotFoundError):
                 self.files.stop.unlink()
+            self._forget()  # what a run that died left
+            take_lock(told, self.ref.key)
             return asyncio.run(self._once())
         finally:
+            self._forget()
+            told.release()
             self.lock.release()
 
     async def _once(self) -> Row:
@@ -397,6 +404,7 @@ class _Foreground:
 
     async def _to_the_end(self, runs: Runs, service: ConnectorService) -> None:
         """Work the runs until each has ended, the smaller ones first."""
+        told: list[Row] | None = None
         while True:
             for step in runs.due(self.clock()):
                 await step()
@@ -406,11 +414,26 @@ class _Foreground:
             if self._stopped() or service.halted(self.ref.key):
                 runs.stop_all()
             runs.drop_stuck()
+            if (rows := runs.rows()) != told:
+                told = rows
+                self._tell(rows)
             if not runs.working():
                 return
             due = runs.next_due()
             wait = 1.0 if due is None else (due - self.clock()).total_seconds()
             await self.sleep(min(1.0, max(0.05, wait)))
+
+    # -- what live status reads --
+
+    def _tell(self, rows: list[Row]) -> None:
+        """Say what the runs do. It is only read, so a write that fails stops nothing."""
+        said = {"execution_profile": shown(self.pick), "runs": rows}
+        with contextlib.suppress(OSError):
+            write_synced(self.files.run, (json.dumps(said, sort_keys=True) + "\n").encode())
+
+    def _forget(self) -> None:
+        with contextlib.suppress(OSError):
+            self.files.run.unlink()
 
     # -- the writes --
 

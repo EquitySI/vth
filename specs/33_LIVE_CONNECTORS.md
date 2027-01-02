@@ -1173,7 +1173,7 @@ output.
 | CCR-33-26 | Section 5.7 (#1330): the state of the fill journal remembers the DNSE day on which a known fill came with other content. It is then `"v": 2` with the field `doubted`, and no read moves `read_through` over that day; the first state of a later day is `"v": 1` without it. A state without the field, the lines, the key of a fill and what an account may claim (`registry.fill_venue`) do not change. An older release reads a `"v": 2` state as empty, claims nothing and leaves it alone. No new request and no contract revision bump. | Spec 33 |
 | CCR-33-27 | D8 and sections 10.1 and 14.9 ([D-156](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1399): the cap of a run holds at the trusted price. `ConnectorService.submit` gets the optional parameter `limits` (`CallerLimits`), which can only tighten; without it nothing changes. A problem of the field `max_order_value` gains `of`, `price` and `value`; with limits a refusal before the journal line has `details.refused_by`, and a dry run `refused_by`. `vt.live.run.v1` gains `orders[].trusted_price`, `orders[].reduced` and, for an order that the run's cap refused, `rejected[].status`. The contract of a connector, the send journal, the trusted price and the age of a touch do not change. | Spec 33 |
 | CCR-33-28 | D8 and sections 5.6 and 10.1 ([D-161](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1407): a run by an execution profile. `CallerLimits` gets `max_quote_age`, which can only shorten the 5 s of D8. `ConnectorService.cancel` gets the optional parameter `abandoned`, read right before the cancel goes out, for a caller that must write nothing after a halt; without it a cancel never asks. `sent_today` and `finds_orders` are new reads of what the service already knows and ask no venue. The dry run of a single order gets the passing check `execution_profile` when the account follows one, and `live run` and a live session refuse such an account with `CONFIG_ERROR`. Without these nothing changes: the caps, the demo check, the halt file, the send journal and the contract of a connector stay. | Spec 33 |
-| CCR-33-29 | Sections 10.1, 14.8, 14.9 and 14.14 ([D-162](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1408): a live session and `live run` work orders by the execution profile in force. The refusal of CCR-33-28 is gone. The state gets `execution_profile` and `runs`, the plan `params["@execution_profile"]`, and there is the lock `.live.cancel.lock`; a file from before reads as without a profile. A session with a profile takes back its open orders when it ends (a narrowing of `LIV-R2`), and a start without a profile is refused while an order that a profile run left may still trade (`LIVE_SESSION_UNSETTLED`). The connector contract, the send journal, the caps, the demo check and the halt file do not change. | Specs 33, 40, 44 |
+| CCR-33-29 | Sections 10.1, 14.8, 14.9 and 14.14 ([D-162](24_DECISIONS_AND_OPEN_QUESTIONS.md), #1408): a live session and `live run` work orders by the execution profile in force. The refusal of CCR-33-28 is gone. The state gets `execution_profile` and `runs`, the plan `params["@execution_profile"]`, and there is the lock `.live.cancel.lock`. A `live run` with a profile says its runs in `.live.run.json`, which counts only while it holds the lock `.live.run.lock`, and `live status` shows it as `running`. A file from before reads as without a profile. A session with a profile takes back its open orders when it ends (a narrowing of `LIV-R2`), and a start without a profile is refused while an order that a profile run left may still trade (`LIVE_SESSION_UNSETTLED`). The connector contract, the send journal, the caps, the demo check and the halt file do not change. | Specs 33, 40, 44 |
 
 ## 13. Checklist
 
@@ -1536,6 +1536,8 @@ returns or stops.
 | `<stem>.live.want.json` | a start, a stop, a final end, the supervisor; under `locks/<stem>.live.want.lock` | the standing request (`services/live_want.py`) |
 | `<stem>.live.json` | the runner | the state of 14.8, with `wait` and `back`, and `execution_profile` and `runs` (14.14) |
 | `locks/<stem>.live.cancel.lock` | a cancel of a run at the end of a session, and `live stop` before it answers | nothing; it is only locked (14.14) |
+| `<stem>.live.run.json` | a `live run` with a profile, which removes it at its end | `execution_profile` and `runs` of it; read only while `locks/<stem>.live.run.lock` is held (14.14) |
+| `locks/<stem>.live.run.lock` | that `live run` | nothing; it is only locked (14.14) |
 | `<stem>.live.jsonl` | the process that holds the runner lock | the session journal (`services/live_journal.py`) |
 | `<stem>.live.comeback.json` | the supervisor | `{rev, crash, process}`: its last start, the crash that start followed, and `[pid, start time]` of the process, or null |
 | `live-supervisor.lock` | nobody; it is only locked | which server supervises this home |
@@ -1750,6 +1752,9 @@ state is worked out from the files and the lock:
 | free | `running` | any | `waiting`, reason `RESTART`; with `foreground` `stopped` and `needs_restart` |
 | free | `stopped` | any | `stopped` |
 | free | none | none, `running`, `stopped` | `none`, `stopped` with `needs_restart`, `stopped` |
+
+A `live run` with a profile holds the runner lock and has no request and no state of its own. While it holds
+`.live.run.lock` as well, it is shown as `running`, or `stopping` after a stop was asked for.
 
 `wait.message` of `RESTART` depends on whether a server holds `live-supervisor.lock`. With one: "The process of the
 session is gone. It is started again by itself." Without one `needs_restart` is true and the message is: "The
@@ -2092,7 +2097,8 @@ wait (`vt.live.session.v1`).
   person does, or settles one without a result with `--orders-checked`.
 - **`vth live run`** by a profile decides one bar and works its runs to their end, smaller first, holding the
   runner lock, so a session or a second `live run` answers `LIVE_SESSION_RUNNING`. It does not start while an
-  order of an earlier session or `live run` may still rest or has no known result.
+  order of an earlier session or `live run` may still rest or has no known result. While it works, `live status`
+  shows it with its `execution_profile` and `runs` and no session.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 
