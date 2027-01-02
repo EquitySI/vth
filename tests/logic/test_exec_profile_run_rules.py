@@ -181,16 +181,24 @@ BEHIND = fixed(
 )
 #: One that is asked for anew every five seconds: the second before the break is between two looks.
 OFTEN = {**BREAK, "changes": {**BREAK["changes"], "rest_for": "5s", "cross_when_behind": "none"}}
+#: One slice of a minute of crossing orders, each filled in part, over a break from 09:01.
+CROSSING = {
+    **PROFILE, **SHORT, "window": "60s", "pace": "60s", "last_order_before": "none", "first": "cross",
+    "rest_for": "none", "cross_when_behind": "none", "share": "1",
+    "hours": '{timezone: UTC, days: [mon], sessions: ["09:00-09:01", "09:02-10:00"]}',
+}  # fmt: skip
 #: The first send is slow, so a later order goes out 0.8 s before the break and every call of the venue
 #: takes 0.2 s: a read before its cancel would carry the cancel into the break.
 LAST_SECOND = fixed(
-    {("submit", 1): "slow"},
-    changes={
-        **PROFILE, **SHORT, "window": "60s", "pace": "60s", "after": "80s", "at_end": "leave",
-        "last_order_before": "none", "first": "cross", "rest_for": "none", "cross_when_behind": "none",
-        "share": "1", "hours": '{timezone: UTC, days: [mon], sessions: ["09:00-09:01", "09:02-10:00"]}',
-    },
+    {("submit", 1): "slow"}, changes={**CROSSING, "after": "80s", "at_end": "leave"},
     closed=((60, 120),), crossing="drawn", latency=0.2, seed=2, qty=Decimal(97), side=Side.SELL,
+)  # fmt: skip
+#: A look has four turns. Here the fourth, in the last second before the break, sends an order, and the
+#: next look is 2 s later.
+LAST_TURN = fixed(
+    {("submit", 4): "slow", ("submit", 5): "old touch", ("submit", 6): "slow", ("cancel", 1): "busy"},
+    changes={**CROSSING, "after": "65s", "at_end": "cancel"},
+    closed=((60, 120),), crossing="drawn", seed=2, qty=Decimal(97), side=Side.SELL,
 )  # fmt: skip
 #: Every order crosses, and the venue tells each fill of one look twice.
 TWICE = fixed(
@@ -395,10 +403,13 @@ def during(edge: tuple[int, int], at: datetime) -> bool:
 
 
 def takes_back_in_time(world: World, story: Mapping[str, Any]) -> None:
-    """``EXP-R7``: a second before a break and a pause the run asks for each order back that it knows to be
-    open."""
-    for first, _ in story["closed"]:
-        edge = START + timedelta(seconds=first)
+    """``EXP-R7``: a second before a break, a pause and the latest end the run asks for each order back that
+    it knows to be open."""
+    end = world.decided + timedelta(seconds=seconds({**PROFILE, **story["changes"]}["after"]))
+    for first, last in story["closed"]:
+        if START + timedelta(seconds=first) < end:  # the latest end is in trading time
+            end += timedelta(seconds=last - first)
+    for edge in [START + timedelta(seconds=first) for first, _ in story["closed"]] + [end]:
         for order in world.orders.values():
             over = order.placed_at < edge and (order.closed_at is None or order.closed_at >= edge)
             if not over or order.silent:
@@ -497,7 +508,7 @@ def test_exp_r10_the_next_slice_goes_out_while_the_fill_list_is_behind() -> None
         assert (run.state, run.own.filled) == ("DONE", 10)
 
 
-@whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN, LAST_SECOND)
+@whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN, LAST_SECOND, LAST_TURN)
 def test_exp_r4_to_r9_every_order_of_a_run_over_a_break_keeps_the_hard_rules(
     story: dict[str, Any],
 ) -> None:
