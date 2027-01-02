@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import Constraints, Quote
@@ -18,13 +18,15 @@ from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import DataError
 from vector_trading.services import ohlcv
 from vector_trading.services.execution.errors import ExecutionParam
-from vector_trading.services.execution.models import Bar, Snapshot, iso_z
+from vector_trading.services.execution.models import Bar, History, Snapshot, iso_z
 from vector_trading.services.execution.plan import quantize_tick
 from vector_trading.services.settings import Settings
 
-__all__ = ["CoreSource", "MarketSource", "max_quote_age", "quote_error_reason"]
+__all__ = ["CoreSource", "MarketSource", "ProfileSource", "max_quote_age", "quote_error_reason"]
 
 logger = logging.getLogger(__name__)
+
+_MINUTE: Final = timedelta(minutes=1)
 
 
 class MarketSource(Protocol):
@@ -38,6 +40,22 @@ class MarketSource(Protocol):
 
     async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
         """One immutable decision input at ``at``."""
+
+
+class ProfileSource(Protocol):
+    """What a run by an execution profile needs from the market (Spec 44 section 13)."""
+
+    async def instrument(self, target: str, symbol: str) -> tuple[Constraints, str]:
+        """The constraints of the symbol and the unit of its prices."""
+
+    async def quote(self, target: str, symbol: str, at: datetime) -> Quote | None:
+        """The touch, read for ``at``."""
+
+    def kept_since(self, symbol: str) -> datetime | None:
+        """Since when 1-minute bars of the symbol are kept here; ``None`` without any."""
+
+    def minutes(self, symbol: str, since: datetime, until: datetime) -> History:
+        """Those bars, by their ends."""
 
 
 def _parse_bar_time(value: Any) -> datetime:
@@ -90,6 +108,10 @@ class CoreSource:
 
     async def constraints(self, target: str, symbol: str) -> Constraints:
         """The instrument's normalized constraints through the one derivation helper."""
+        return (await self.instrument(target, symbol))[0]
+
+    async def instrument(self, target: str, symbol: str) -> tuple[Constraints, str]:
+        """The instrument's constraints and the unit of its prices, its ``quote``, in one read."""
         try:
             item = await self.service.instrument(target, symbol)
         except ConnectorConfigError as error:
@@ -100,12 +122,46 @@ class CoreSource:
                 details={"field": "symbol", "value": symbol},
             ) from None
         try:
-            return Constraints.from_document(item)
+            return Constraints.from_document(item), str(item.get("quote") or "")
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise ExecutionParam(
                 f"connector returned invalid constraints for {symbol} ({exc}).",
                 details={"field": "instrument", "value": symbol},
             ) from None
+
+    async def quote(self, target: str, symbol: str, at: datetime) -> Quote | None:
+        """The touch of the venue as ``snapshot`` reads it."""
+        return await self.service.quote(target, symbol, at=at)
+
+    def kept_since(self, symbol: str) -> datetime | None:
+        """The start of the first 1-minute bar of the symbol that is kept here, or ``None``."""
+        firsts = [
+            _parse_bar_time(series["first"])
+            for series in ohlcv.catalog(self.settings)["series"]
+            if (series["instrument"], series["interval"]) == (symbol, "1m") and series["rows"]
+        ]
+        return max(firsts) - _MINUTE if firsts else None
+
+    def minutes(self, symbol: str, since: datetime, until: datetime) -> History:
+        """The closed 1-minute bars that are kept here, from ``since`` to ``until``, unthinned."""
+        try:
+            frame = ohlcv.bars(
+                self.settings,
+                symbol,
+                "1m",
+                max_points=self.max_points,
+                start=iso_z(since),
+                end=iso_z(until),
+            )
+        except DataError:
+            return ()
+        return tuple(
+            (at, _decimal_from_float("close", close), _decimal_from_float("volume", volume))
+            for value, close, volume in zip(
+                frame["datetime"], frame["close"], frame["volume"], strict=True
+            )
+            if (at := _parse_bar_time(value)) <= until
+        )
 
     async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
         """Closed bars strictly before ``before``; an empty store is an empty profile."""

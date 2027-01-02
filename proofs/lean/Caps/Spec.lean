@@ -133,4 +133,25 @@ def CAP_R6 : Rule RunCase where
     (handOver r = .rejected → r.own < r.step * p ∨
       ∃ q p', 0 < q ∧ Largest r.own p r.step q ∧ Trusted (Later r q) p' ∧ r.own < q * p')
 
+/-- A usable touch that is not older than the age of the caller either, one way or the other. -/
+def Fresh (t : TightCase) : Prop :=
+  Usable t.order ∧ ∀ age touch, t.age = some age → t.order.touch = some touch →
+    t.order.now - touch.at_ ≤ age ∧ touch.at_ - t.order.now ≤ age
+
+/-- EXP-R12: an order that goes out with the limits of a profile is within the cap of the account and the cap of the profile,
+on a touch that is fresh for both. It goes out at the same value without the profile, but for an account cap so large that its
+difference to the value has more than sixty digits, so a profile loosens nothing. The two limits refuse nothing else, and
+without them the answer is that of the account alone. -/
+def EXP_R12 : Rule TightCase where
+  applies _ := True
+  holds t :=
+    (∀ v, submitWith t = .ended (.sent v) →
+      v ≤ t.order.maxOrder ∧ (∀ own, t.own = some own → v ≤ own) ∧
+      (¬(t.order.type = .limit ∧ (t.order.side = .buy ∨ NoData t.order)) → Fresh t) ∧
+      (submit t.order = .sent v ∨ submit t.order = .refused .inexact)) ∧
+    (∀ p total n, Inside t.order p total n → (∀ own, t.own = some own → t.order.qty * p ≤ own) →
+      (¬(t.order.type = .limit ∧ (t.order.side = .buy ∨ NoData t.order)) → Fresh t) →
+      submitWith t = .ended (.sent (t.order.qty * p))) ∧
+    (t.own = none → t.age = none → submitWith t = .ended (submit t.order))
+
 end Caps

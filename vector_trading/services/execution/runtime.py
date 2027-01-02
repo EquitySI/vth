@@ -1232,6 +1232,7 @@ class ExecutionRuntime:
                 "not_sent": len(slices),
             },
             "errors": [],
+            "execution_profile": None,
             "journal": {"path": str(journal.path), "plan_hash": digest},
         }
 

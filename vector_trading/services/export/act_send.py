@@ -200,6 +200,7 @@ async def confirm(
     show: Callable[[str], None],
     clock: Callable[[], datetime] | None = None,
     key_name: Callable[[str], str | None] | None = None,
+    more_checks: Callable[[str], list[dict[str, Any]]] = lambda account: [],
 ) -> Confirmed:
     """Confirm one proposal in a terminal (Spec 38 section 7.4.3, steps 1 to 9)."""
     now = clock or (lambda: datetime.now(UTC))
@@ -217,7 +218,7 @@ async def confirm(
         dry_run = {
             "would_submit": bool(result["would_submit"]),
             "problems": list(result.get("problems") or []),
-            "checks": list(result["risk"]["checks"]),
+            "checks": [*result["risk"]["checks"], *more_checks(proposal.account)],
         }
     show(_screen(store, proposal, grant, view, dry_run, now(), key_name))
     verb = "send this order" if proposal.action == "order" else "send this cancel"
@@ -225,11 +226,9 @@ async def confirm(
         verb = "check this order (a dry run: nothing is sent)"
     code = read_code(f"Type the code to {verb} (anything else cancels): ")
     _check_account(store, service, proposal)
-    before: bytes | None
-    try:
+    before: bytes | None = None
+    with contextlib.suppress(Exception):
         before = read_audit(service.audit(proposal.account).path)
-    except Exception:
-        before = None
     started = store.begin(proposal.id, code, actor=PEER)
     del code
     if started.mode == "dry-run":

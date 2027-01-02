@@ -1,12 +1,14 @@
 """``exec profiles``: the execution profiles on this computer (Spec 44 section 7).
 
 This module reads the arguments, says who may ask and shows the answer. What a file has to hold is
-the rule of ``services/execution/profiles/read.py`` and what is stored that of ``store.py`` beside
-it. No command here sends an order, plans one or chooses a profile for an account or a strategy.
+the rule of ``services/execution/profiles/read.py``, what is stored that of ``store.py`` beside it,
+and which one an account follows that of ``services/execution/profile_choice.py``. No command here
+sends or plans an order.
 
-A bot and a paired device may ``list``, ``show`` and ``check``. ``save`` and ``remove`` run only
-when a person types them on their own terminal, and ``check`` reads a path only then
-(``common.local_file``); from everybody else it takes the text on standard input.
+A bot and a paired device may ``list``, ``show`` and ``check``, and read the choice of an account.
+``save``, ``remove`` and a pick with ``use`` run only when a person types them on their own
+terminal, and ``check`` reads a path only then (``common.local_file``); from everybody else it
+takes the text on standard input.
 
 The command does not use ``from __future__ import annotations``: Typer reads the real annotation
 objects.
@@ -29,11 +31,22 @@ profiles_app = typer.Typer(
 
 SCHEMA = "vt.exec.profile.v1"
 LIST_SCHEMA = "vt.exec.profiles.list.v1"
+CHOICE_SCHEMA = "vt.exec.profiles.choice.v1"
 
 Name = Annotated[
     str, typer.Argument(metavar="ID[@VERSION]", help="An execution profile, such as name@1.0.0.")
 ]
 File = Annotated[str, typer.Argument(help="A YAML file, or - for standard input.")]
+Account = Annotated[
+    str, typer.Argument(metavar="ACCOUNT", help="The account, such as binance-demo:main.")
+]
+Pick = Annotated[
+    str | None,
+    typer.Argument(
+        metavar="[ID[@VERSION]|none]",
+        help="The execution profile it follows from now on, or none. Without it: what it follows.",
+    ),
+]
 Yes = Annotated[bool, typer.Option("--yes", "-y", help="Remove it without the question.")]
 
 
@@ -44,7 +57,8 @@ def _person(action: str, *forms: str) -> None:
     raise ConfigError(
         f"vth exec profiles {action} runs only when a person types it on their own terminal; the "
         "gateway, the desktop app, bots, the phone and programs that start vth cannot change "
-        "execution profiles. They may list, show and check them."
+        "execution profiles or pick one. They may list, show and check them, and read what an "
+        "account follows."
     )
 
 
@@ -203,6 +217,47 @@ def _add_reads() -> None:
         return Result(SCHEMA, data, lambda: _text(data))
 
 
+def _choice_text(data: Mapping[str, Any]) -> str:
+    """What an account follows, for a person."""
+    if data["id"] is None:
+        return f"{data['account']} follows no execution profile."
+    problem = data["problem"]
+    return render.record(
+        [
+            ("account", data["account"]),
+            ("execution profile", f"{data['id']}@{data['version']}"),
+            ("sha256", data["sha256"]),
+            ("picked", data["picked_at"]),
+            *([("newer here", data["newer"])] if data["newer"] else []),
+            *([("problem", f"{problem['code']}: {problem['message']}")] if problem else []),
+        ]
+    )
+
+
+def _add_choice() -> None:
+    @cmd(profiles_app, "use", CHOICE_SCHEMA, group="exec profiles")
+    def exec_profiles_use(env: Env, account: Account, profile: Pick = None) -> Result:
+        """Pick the execution profile that the orders of vth exec run on an account follow, or none
+        (terminal only); its version and its content are fixed. Without a profile: show it."""
+        from vector_trading.cli.commands import connectors
+        from vector_trading.cli.commands import exec as command
+        from vector_trading.connectors.service import AccountRef
+        from vector_trading.services.execution import profile_choice
+
+        key = AccountRef.parse(account).key
+        if profile is not None:
+            _person("use", profile)
+            if profile != profile_choice.NONE:  # a choice can go after its account has gone
+                connectors._service(env).get_account(key)
+            profile_choice.pick(env.settings, key, profile, command._clock())
+        data = profile_choice.document(env.settings, key)
+        problem = data["problem"]
+        said = f"the next order on {key} is refused: {problem['message']}" if problem else None
+        return Result(
+            CHOICE_SCHEMA, data, lambda: _choice_text(data), warnings=[said] if said else []
+        )
+
+
 def _add_changes() -> None:
     @cmd(profiles_app, "save", SCHEMA, group="exec profiles", gateway=False)
     def exec_profiles_save(env: Env, file: File) -> Result:
@@ -252,5 +307,6 @@ def _add_changes() -> None:
 def add(app: typer.Typer) -> None:
     """Put ``profiles`` below ``app``, the group ``exec``."""
     _add_reads()
+    _add_choice()
     _add_changes()
     app.add_typer(profiles_app, name="profiles")

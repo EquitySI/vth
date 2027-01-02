@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610), the rules of a run by an execution profile and of a step of an algorithm (FINAL-7611), the rules of what an update asks for in addition (FINAL-7623) |
+| **Status** | Ready, built: the gate, the execution plan rules and the check of an execution package (PROOF-00a), the market data append rule (PROOF-00h), the execution run rules (PROOF-00e, PROOF-00o, PROOF-00p), the rules of an agent's orders and its scheduled turns (FINAL-54, FINAL-58, FINAL-59, FINAL-60), the rules of who may order (FINAL-5501), the rules of settling an order without an answer (FINAL-5702), the rule of a fill's id (FINAL-61), the rules of a live session that waits (FINAL-5703, FINAL-5704) and of its LIMIT orders (FINAL-5708), the money rules of the simulator (PROOF-00d), the limits of a live account and the send of an order (PROOF-00b, PROOF-00c), the checks of a connector package and of a profile package (PROOF-00f, PROOF-00g), the rules of a home whose connectors became plugins (FINAL-5506), the rules of a venue that lacks an order type, a time in force or market data (FINAL-7301), the rules of the period of a read (FINAL-7505), the rules of a slot on paper or live (FINAL-64), the rules of a chat harness and the check of its package (FINAL-7602), the rule of a kind that a vth does not know (FINAL-7603), the rules of the file of an execution profile and its versions (FINAL-7610), the rules of a run by an execution profile and of a step of an algorithm (FINAL-7611), the rules of a whole run by one (FINAL-7612), the rules of what an update asks for in addition (FINAL-7623) |
 | **Code** | `logic.json`, `crates/vt-core/logic.json`, `crates/vt-core/tests/logic_*.rs`, `proofs/lean/`, `proofs/tla/`, `tests/logic/`, `vector_trading/extensions/logic/`, `scripts/logic_changed.py` |
 | **Related** | [08 The Simulated Account and the Reconciler](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) sections 3 and 4, [09 Risk Controls and the Weight Pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) section 3, [35 Execution model](35_EXECUTION_MODEL.md) sections 4, 6 to 8 and 10 to 12, [41 Extension interfaces](41_EXTENSION_INTERFACES.md) section 2.2, [33 Live connectors](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, [20 Testing and quality](20_TESTING_AND_QUALITY.md) |
 
@@ -19,10 +19,10 @@ look for the case nobody thought of.
 | Property test | the real code keeps the rule on many drawn cases: 1,000 in `pytest`, 100,000 in the gate | `tests/logic/test_*_rules.py` |
 | Lean 4 proof | a model of the code keeps the rule for **every** input | `proofs/lean/Exec/`, `Caps/`, `Limit/` |
 | Shared cases | the model and the real code give the same answer to 200,000 fresh cases, so the proof is about this code | `tests/logic/exec_cases.py`, `exec_adapter.py`, `caps_cases.py`, `limit_cases.py`, `proofs/lean/Main.lean` |
-| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `run_cap.jsonl`, `limit.jsonl` |
-| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `LiveLimit.tla`; `Send.tla` |
-| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla` |
-| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `live_limit/`, `send/` |
+| Saved answers | 500 cases of each kind with the answers of the proved model, compared with the code in every `pytest` run, without Lean | `tests/logic/saved/exec.jsonl`, `caps.jsonl`, `run_cap.jsonl`, `tight.jsonl`, `limit.jsonl` |
+| TLA+ model | a model of the run keeps the rule in **every** order of its steps, crashes, refusals and reruns, in a small and a larger world | `proofs/tla/Exec.tla`, `ExecRules.tla`; `LiveSession.tla`; `LiveComeback.tla`; `LiveLimit.tla`; `Send.tla`; `ExecProfile.tla` |
+| Recorded runs | the model accepts what the real code did, 49 runs of the execution runtime, 37 of the live session, 31 of its comeback, 32 of its LIMIT orders, 99 of a run by an execution profile and 40 of the send of an order, whose processes are really killed, and refuses each damaged copy, so the model is about this code | `tests/logic/exec_record.py`, `proofs/tla/ExecRun.tla`; `tests/logic/live_world.py`, `proofs/tla/LiveSessionRun.tla`; `tests/logic/comeback_world.py`, `proofs/tla/LiveComebackRun.tla`; `tests/logic/resting_world.py`, `proofs/tla/LiveLimitRun.tla`; `tests/logic/send_record.py`, `proofs/tla/SendRun.tla`; `tests/logic/profile_world.py`, `proofs/tla/ExecProfileRun.tla` |
+| Saved runs | these runs, compared with the code in every `pytest` run, without a TLA+ checker | `tests/logic/saved/exec_run/`, `live_session/`, `live_comeback/`, `live_limit/`, `send/`, `exec_profile_run/` |
 | Property test in Rust | the same for the money rules of the core, over the numbers of one file | `crates/vt-core/tests/logic_*.rs`, `vector_trading/extensions/logic/ranges.json` |
 | Planted faults | a deliberate mistake in the code is noticed, at least one per rule that holds | `faults` in both manifests |
 
@@ -515,6 +515,8 @@ PC that sleeps in the middle of a request; and a change of the account file betw
 | `CAP-R6` | A MARKET order that only the run's cap refuses is cut to the largest whole number of steps that fits and goes out at most once. The other orders of the bar go on, and the bar is not a failed one. |
 | `VAL-R1` | Every order but a BUY LIMIT needs a touch: the same symbol, finite positive bid < ask, at most 5 s from the service clock either way. Otherwise it is `CONNECTOR_CONFIG` `valuation` and nothing is sent. One exception, on `SANDBOX` only: where the venue has no market data there is no touch, a LIMIT order of either side is valued at its `limit_price`, and a MARKET order is refused with reason `no_market_data` |
 
+The limits that an execution profile gives for an order are `EXP-R12`, section 3.24; it is checked with the same model.
+
 They are the promises of [Spec 33](33_LIVE_CONNECTORS.md) decision D8 and sections 5.6 and 5.8, in `_submit_locked`
 and `_check_caps` of `vector_trading/connectors/service.py` and in `valuation.py`. Each shared case is one real submit
 over the core's fake venue: the order, the touch, the clock, the caps, the environment and the lines of the send
@@ -860,9 +862,8 @@ them.
 | `EXP-R9` | An order goes out only on a quote that is at most `max_quote_age` old, and never on one that the service would refuse. |
 
 The code is `trading_clock.py`, `rules.py`, `step_check.py` and `algos/pace.py` in `services/execution/`
-([Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11), the tests are in `tests/logic/test_exec_profile_rules.py`. No run
-calls them yet: the rules hold for the functions, and a run that hands over its orders, fills and bars is judged with the
-package that builds it.
+([Spec 44](44_EXECUTION_PROFILES.md) sections 9 to 11), the tests are in `tests/logic/test_exec_profile_rules.py`. They judge
+the functions. Section 3.24 checks the same six rules on whole runs, which hand over their orders, fills and bars.
 
 **The proofs.** `proofs/lean/Profile/` proves EXP-R4, EXP-R5 and EXP-R6 for every list of orders, fills and bars, and the due
 amounts of EXP-R8 for every order, step and number of slices. The model counts in whole units, a share in units of its own
@@ -879,8 +880,7 @@ answer.
 * EXP-R8 also looks at the even pace after a break, after a time without data and with any position.
 * EXP-R9 draws ages to a microsecond on both sides of `max_quote_age` and of the limit of the service.
 
-Not covered: the holidays, which the file does not know; whether the caller hands over every order and fill that counts; what a run
-does with a refused step or an order without a result; whether a venue fills an order.
+Not covered: the holidays, which the file does not know; whether a venue fills an order.
 
 ### 3.23 What an update asks for in addition, and the second yes
 
@@ -913,6 +913,81 @@ that command reads the same place.
 
 Not covered: whether a program does what its manifest says; a change of what a program itself sends; the box on the page, which the page's
 own tests cover.
+
+### 3.24 The rules of a whole run by an execution profile
+
+| ID | Rule |
+|---|---|
+| `EXP-R2` | The profile of the order counts, else that of the strategy, else that of the account. The report names it with its version and where it came from. A chosen one that is missing refuses the order; no other takes its place. |
+| `EXP-R3` | Without a profile a run is what it was: the same plan, ids, requests and journal rows; the report has only the new key, null. |
+| `EXP-R10` | A run ends only when the result of each of its orders is known, or shows the quantity as unknown. The last order is sized after the open one is settled. |
+| `EXP-R12` | A profile only tightens: the service uses the smallest of the caps of the account, the caller and the profile, and the shorter of its own quote age and that of the profile. |
+| `EXP-R15` | A stop by a person sends at most one cancel for each open order of the run and nothing else. After Halt the run sends 0 writes. |
+| `EXP-R16` | A run keeps the version, the values and the algorithm it started with, also after a crash and an update of a plugin. |
+| `EXP-R18` | Of commands without `--parent-id` for the same order and execution profile, its version named or not, that overlap in time, each from its first look or lock to its end, at most one makes an order; every other sends nothing. |
+| `EXP-R19` | A command without `--parent-id` never goes on with a run that has ended. |
+| `EXP-R20` | A lock of an execution run holds back only another command for the same order and profile or with the same parent id, and only while its command lives. |
+| `EXP-R21` | A command without `--parent-id` that is given while one with it starts, for the same order and execution profile, sends nothing. A command starts from its first look or lock until its run has its first row. A command with `--parent-id` is turned away only by a command that works the run of that id, never because another one starts. |
+| `EXP-R22` | A run goes on until all of the order is filled while trading time is left and nothing else is wrong: also after its process died and the same command goes on with it, and while the list of fills is behind and only a look-up says what an order filled. What a row of the journal says an order filled counts at a time that is not before those fills. |
+
+The code is `profile_choice.py`, `profile_run.py`, `profile_journal.py` and, in `profiles/`, `starting.py`, `order_desk.py` and
+`own_orders.py` ([Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13), and `caller_limits.py` of the connector service for
+EXP-R12. The tests are in `tests/logic/test_exec_profile_run_rules.py` and, for EXP-R12, `tests/logic/test_caps_rules.py`.
+
+**Whole runs.** `tests/logic/profile_world.py` is a venue of its own behind the fake connector: it fills in part, answers late,
+loses an answer, shows an order later, tells a fill twice, and its clock is that of the run. Each test draws 1,000 runs with a
+profile, an order, a market, deaths of the process, a halt and a stop. What reached the venue is judged by what the venue
+wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked again for every order that reached it,
+and in the runs over a break that each open order is asked back a second before a break, a pause and the latest end.
+
+* **EXP-R2** draws every combination of the three choices, with profiles that are missing, changed or without an algorithm.
+* **EXP-R3** compares the saved runs and answers of before, byte for byte.
+* **EXP-R10** ends each run and adds up what the venue filled and what it can still fill. The last order is looked at by itself: it
+  goes out only when no other result is missing. In half of the drawn runs the list of fills is behind that of the open orders.
+  Every order that crosses then fills whole and is answered as filled, and nothing of it goes out again, also after a restart.
+* **EXP-R12** is proved in Lean (`proofs/lean/Caps/`) for every price, cap, age and order. The shared cases `tight` ask the model and
+  a real submit with the limits of a profile the same question.
+* **EXP-R15** counts the writes at the venue after the moment of the halt or the stop.
+* **EXP-R16** kills the process at every step, installs another version and starts the command again, also with another
+  profile. A second test takes the profile away or stores other content: the rerun takes its orders back and sends nothing new.
+* **EXP-R18 to EXP-R21** run two or three commands at once in one world, each in a thread of its own, with and without an id. A
+  command waits before every call of a port, every wait, every look for its run and every lock it takes, and the test draws
+  which one goes on, which one is killed or stopped, and how much time passes.
+* **EXP-R22** kills the process of runs in which nothing else is wrong and what rests fills, some reads of the fills slow and,
+  where the connector looks orders up, the list of fills behind, with ten minutes of trading time to spare: the run fills all of
+  the order, and no row of it is dated before a fill it tells of.
+
+**The model** `proofs/tla/ExecProfile.tla` has one action for each journal row and each call, so a process can die between any two of
+them. Its algorithm may ask for anything, and a run may end or give up at any moment. It counts no time, and quantities are
+whole units. It takes it that the list of fills is complete for an order that is not open, except for one that was answered
+as filled: of that one the list may be behind at any read. The recorded runs of `profile_world.py` are 101 stories of the real
+code, with a death at every step.
+
+`StartSpec` of the same file is the start of several commands at once: a command takes the lock of its order, or is starting
+because it has an id, looks for a run, takes the lock of the run, reads again and sends, while runs end, processes die and
+the second changes. Two commands and three keep EXP-R18, EXP-R19 and EXP-R21; without the lock of the order, without the check
+under the lock of the run, or without the look at the starts, one of the three rules breaks. Thirteen stories of real commands
+are recorded for it.
+
+What the rules mean here:
+
+* "After Halt" of EXP-R15 begins when the halt file is there as the run reads it, right before each write. A write that the service
+  has begun by then is not taken back.
+* "Shows the quantity as unknown" of EXP-R10: the last row and the report have what may still be filled, and the code
+  `ORDER_UNKNOWN`.
+* "The smallest of the caps" of EXP-R12: the value that the largest slice still leaves in the interval is the cap of the profile for one
+  order.
+
+Not covered:
+
+* A halt that is set between the last look at the venue and the end of a run that had nothing to write any more: the run then ends
+  by its own reason, and nothing is written after it.
+* A venue that shows an order as final and fills it later.
+* A venue whose list of fills does not yet have a fill of an order that has left the list of open orders, but for an order
+  that was answered as filled. What can go out too much then is in [Spec 44](44_EXECUTION_PROFILES.md) section 13.
+* A person who sends, changes or cancels an order of the run at the venue.
+* A command that has taken no lock and looked for no run before another of its order ended: it counts as given after it, and
+  sends the order once more.
 
 ## 4. The gate
 

@@ -22,6 +22,7 @@ from vector_trading.server.context import Context, get_context
 from vector_trading.services import connector_venues
 from vector_trading.services.alert_check import connector_alerts
 from vector_trading.services.alerts import AlertStore
+from vector_trading.services.execution.profile_choice import single_order_checks
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
@@ -181,16 +182,21 @@ async def submit_order(
     body: OrderBody,
     request: Request,
     service: ConnectorService = Depends(get_service),
+    ctx: Context = Depends(get_context),
 ) -> dict[str, Any]:
     """Submit; an order whose caller disconnects before it is sent is not sent (``CANCELLED``)."""
     async with watch_caller(request) as gone:
-        return await service.submit(
+        result = await service.submit(
             _target(connector, account),
             body.order,
             dry_run=body.dry_run,
             reference_price=body.reference_price,
             abandoned=gone,
         )
+    if body.dry_run:  # the ticket is a single order: it follows no execution profile
+        more = await run_in_threadpool(single_order_checks, ctx.settings, result["key"])
+        result["risk"]["checks"] += more
+    return result
 
 
 @router.get("/accounts/{connector}/{account}/orders")

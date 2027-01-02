@@ -229,6 +229,7 @@ _MOBILE_PLATFORM_PATHS: tuple[str, ...] = (
     "exec profiles list",
     "exec profiles show",
     "exec profiles check",
+    "exec profiles use",
     "data list",
     "data show",
     "data preview",
@@ -573,7 +574,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "connectors watch",
         "live run",
         "exec run",
-        # Spec 44 section 7: an execution profile is the person's choice; a bot reads and checks.
+        # Spec 44 sections 7 and 12: a person saves and picks an execution profile; a bot reads and
+        # checks them. ``exec profiles use`` with a profile refuses everybody but that person.
         "exec profiles save",
         "exec profiles remove",
         "serve",
@@ -867,6 +869,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "exec profiles check",
         "exec profiles list",
         "exec profiles show",
+        "exec profiles use",
         "research summary",
         "runs compare",
         "runs export",
@@ -954,6 +957,7 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "exec profiles check",
         "exec profiles list",
         "exec profiles show",
+        "exec profiles use",
         "runs compare",
         "runs list",
         "runs series",

@@ -11,11 +11,13 @@ from typing import Any
 
 import polars as pl
 import pytest
+from followed_profile import follow_a_profile
 
 from vector_trading.connectors import fake
 from vector_trading.services import data as data_service
 from vector_trading.services import live as live_service
 from vector_trading.services import paper
+from vector_trading.services.execution import profile_choice
 from vector_trading.services.settings import load_settings
 
 ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
@@ -126,6 +128,26 @@ def audit_rows(home: Path, connector: str = "fake", account: str = "main") -> li
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("send", [False, True])
+def test_an_account_with_an_execution_profile_is_refused(
+    ready: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch, send: bool
+) -> None:
+    """Spec 44 section 12: it is never passed over in silence, in no run and in no session."""
+    add_account(ready, enable=True, cap=TOUCH_CAP)
+    settings = follow_a_profile(home, "fake:main")
+    for out in (
+        live(ready, "--max-order-value", "1000", send=send),
+        ready("live", "start", "fake:main", "--max-order-value", "1000", "--json"),
+    ):
+        error = failed(out, "CONFIG_ERROR")
+        assert out.code == 1 and "local/try@1.0.0" in error["message"]
+        assert "vth exec profiles use fake:main none" in error["message"]
+    assert fake_orders(home)["orders"] == {} and audit_rows(home) == []
+    assert not (home / "live").exists()
+    profile_choice.pick(settings, "fake:main", "none", NOW)
+    assert data_of(live(ready, "--max-order-value", "1000", send=send))["orders"]
 
 
 # -- the dry run ----------------------------------------------------------------------------------

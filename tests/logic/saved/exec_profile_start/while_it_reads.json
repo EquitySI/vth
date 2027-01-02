@@ -1,0 +1,1 @@
+[{"event":"run","commands":2,"seconds":1},{"event":"start","cmd":1,"named":false,"got":true},{"event":"look","cmd":1,"run":1},{"event":"lock","cmd":1,"run":1,"got":true},{"event":"second","cmd":1,"there":"none","got":true},{"event":"start","cmd":2,"named":false,"got":false},{"event":"plan","cmd":1},{"event":"send","cmd":1},{"event":"end","cmd":1}]

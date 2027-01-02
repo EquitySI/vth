@@ -11,3 +11,11 @@ def test_saved_caps_answers() -> None:
         for case, expected in saved.answers("caps"):
             got = answer(case)
             assert got == expected, f"{case}, expected {expected}, got {got}. {saved.ADVICE}"
+
+
+def test_saved_tight_answers() -> None:
+    """The same for an order with the two limits of an execution profile."""
+    with caps_cases.answers() as answer:
+        for case, expected in saved.answers("tight"):
+            got = answer(case)
+            assert got == expected, f"{case}, expected {expected}, got {got}. {saved.ADVICE}"

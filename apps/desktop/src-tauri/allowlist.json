@@ -688,8 +688,12 @@
     "stream": false
   },
   {
-    "name": "exec run",
+    "name": "exec profiles use",
     "stream": false
+  },
+  {
+    "name": "exec run",
+    "stream": true
   },
   {
     "name": "export act list",

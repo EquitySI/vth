@@ -9,8 +9,8 @@ An **execution profile** is one file that says how an order is worked: the algor
 the sizes and the age of the data. It is not a market profile (`vth profiles`, `--profile`), which describes
 the fees, lots and hours of a market.
 
-**These commands send and plan no order.** An account or a strategy cannot follow an execution profile yet, and
-`vth exec run` does what it did before ([13_exec.md](13_exec.md)).
+**These commands send and plan no order.** `vth exec run` follows a profile that you name for one order or pick for the
+account ([13_exec.md](13_exec.md) section 12). A strategy and a live session cannot follow one yet.
 
 ```text
 vth exec profiles list
@@ -18,12 +18,15 @@ vth exec profiles show <id>[@<version>]
 vth exec profiles check <file>|-
 vth exec profiles save <file>|-                      # your own terminal only
 vth exec profiles remove <id>[@<version>] [--yes]    # your own terminal only
+vth exec profiles use <connector>:<account>                              # what the account follows
+vth exec profiles use <connector>:<account> <id>[@<version>]|none        # your own terminal only
 ```
 
 | Command | JSON |
 |---|---|
 | `list` | `vt.exec.profiles.list.v1` |
 | `show`, `check`, `save`, `remove` | `vt.exec.profile.v1` |
+| `use` | `vt.exec.profiles.choice.v1` |
 
 ## 1. Look at one
 
@@ -87,11 +90,31 @@ local/futures-even  1.0.0    -                     own     cannot be used
 `remove <id>@<version>` removes one version, `remove <id>` all of them. Before it does, it names the accounts and
 strategies that use what goes, and asks once: their next order is then refused, never worked in another way. `--yes` shows
 the list and goes on. Without a terminal to ask on and without `--yes` nothing is removed. One that nothing uses goes
-without a question; today that is every one, because nothing can choose one yet.
+without a question.
 
 `vth plugins remove <id>` removes all versions of a plugin in the same way ([14_plugins.md](14_plugins.md) section 3).
 
-## 5. From the catalog
+## 5. What an account follows
+
+```text
+$ vth exec profiles use binance-demo:main local/careful
+account            binance-demo:main
+execution profile  local/careful@1.0.0
+sha256             ...
+picked             2026-07-01T09:00:00Z
+```
+
+* Every `vth exec run` on the account follows it, unless the order names another one or `none`.
+* **The version and its content are fixed.** An update of a plugin changes nothing: `newer here` names the newer version,
+  and you pick again when you want it. A version that was removed and stored again with other content is
+  `EXEC_PROFILE_INVALID` until you pick again; with the same content it is taken.
+* A profile whose algorithm is not installed or follows no execution profile is refused, and the earlier choice stays.
+* `none` takes the choice away.
+* Without a profile the command only reads. When the choice cannot be used now, `problem` has the code and the text, and the
+  next order is refused with it. All is null when none was picked.
+* While an account follows one, a live session and `vth live run` refuse it with `CONFIG_ERROR`.
+
+## 6. From the catalog
 
 ```text
 vth plugins catalog --kind execution-profile
@@ -102,23 +125,26 @@ vth plugins install equitysi/futures-even
 `entry` shows the rules before you install: with `--json`, the key `execution_profile`. An update stores one more
 version and changes no choice of yours. `vth plugins pin <id> <version>` keeps the plugin at one.
 
-## 6. Who may
+## 7. Who may
 
 | Command | A person at the PC | A bot | A paired device |
 |---|---|---|---|
 | `list`, `show` | yes | yes | yes |
 | `check` | a path or `-` | `-` only | `-` only, at most 128,000 bytes |
-| `save`, `remove` | typed on their own terminal | no | no |
+| `use <account>` | yes | yes | yes |
+| `use <account> <id>\|none`, `save`, `remove` | typed on their own terminal | no | no |
 
 A program that starts vth is treated like a bot here: it passes the text on standard input, so it cannot make vth read
-a file by its path. Windows has no terminal check, so `save` and `remove` are refused there, as changes of
+a file by its path. Windows has no terminal check, so `save`, `remove` and a pick are refused there, as changes of
 plugins are ([14_plugins.md](14_plugins.md) section 6).
 
-## 7. Errors
+## 8. Errors
 
 | Code | When | Exit code |
 |---|---|---|
 | `EXEC_PROFILE_INVALID` | the file breaks a rule, a stored version has other content, or a stored file was changed | 1 |
+| `EXEC_PROFILE_MISSING` | the execution profile to pick, or its version, is not on this computer | 1 |
+| `EXEC_PROFILE_ALGO` | the algorithm of the one to pick is not installed, has another major version or follows no execution profile | 1 |
 | `CONFIG_ERROR` | no such execution profile, a name that two owners have, a path from a caller that may not name one, a change that nobody typed | 1 |
 
 After a no at the question the command ends with exit code 4, and nothing was removed.

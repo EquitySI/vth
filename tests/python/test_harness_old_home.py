@@ -35,6 +35,7 @@ from vector_trading.services.bots.schedule_store import ScheduleStore
 from vector_trading.services.bots.scheduler import Scheduler
 from vector_trading.services.chat import ChatStore
 from vector_trading.services.settings import load_settings
+from vector_trading.services.store_migrate import migrate
 
 __all__ = ["site"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the programs are scripts")
@@ -84,6 +85,9 @@ class OldHome:
         # The columns that this vth adds to the home's chats when it first opens them (the test
         # after this class shows that nothing else changes); after that, reading writes nothing.
         ChatStore(self.path / "chat" / "chat.sqlite3")
+        # The first command of a newer vth brings the run store to its schema, whatever it reads.
+        # That is not a change to what the old drivers left, which is what is checked here.
+        migrate(self.path / "data" / "vt.sqlite")
         for name in NAMES:
             said = {"type": "result", "session_id": f"conv-{name}", "result": ANSWER}
             program = self.programs / name

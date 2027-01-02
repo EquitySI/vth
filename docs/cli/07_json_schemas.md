@@ -510,7 +510,7 @@ One parent order from `vth exec run` ([Spec 35](../../specs/35_EXECUTION_MODEL.m
 [13_exec.md](13_exec.md)). The runtime returns the document unchanged; prices, quantities and weights
 are decimal strings and every datetime ends in `Z`.
 
-`{schema: "vt.exec.run.v1", parent_id: str, attempt: int, state: enum(PLANNED,RUNNING,DONE,EXPIRED,STOPPED), algo: str, profile: enum(touch,uniform,volume), connector: str, account: str, symbol: str, side: enum(BUY,SELL), qty: str, window: {start: dt, end: dt, interval: int?}, filled_qty: str, unfilled_qty: str, reference_price: str?, halted: bool, dry_run: bool, slices: list[ExecSlice], totals: {planned: int, sent: int, would_submit: int, duplicate: int, skipped: int, failed: int, not_sent: int}, errors: list[ExecError], journal: {path: str, plan_hash: str}}`.
+`{schema: "vt.exec.run.v1", parent_id: str, attempt: int, state: enum(PLANNED,RUNNING,DONE,EXPIRED,STOPPED), algo: str, profile: enum(touch,uniform,volume), connector: str, account: str, symbol: str, side: enum(BUY,SELL), qty: str, window: {start: dt, end: dt, interval: int?}, filled_qty: str, unfilled_qty: str, reference_price: str?, halted: bool, dry_run: bool, slices: list[ExecSlice], totals: {planned: int, sent: int, would_submit: int, duplicate: int, skipped: int, failed: int, not_sent: int}, errors: list[ExecError], journal: {path: str, plan_hash: str}, execution_profile: ExecProfileRun?}`.
 
 - `window.interval` is whole seconds or `null`; `market` and `limit` ignore it and usually show
   `null`.
@@ -524,6 +524,16 @@ are decimal strings and every datetime ends in `Z`.
 - A dry run sets `dry_run: true`, `state: "PLANNED"`, `would_submit` from the guard and
   `order_status: null`; it exits 0. An `EXPIRED` run is not this schema on stdout: the command prints
   `vt.error.v1` with `error.code: "EXEC_UNFILLED"` and this whole document under `error.details`.
+- `execution_profile` is `null` for an order that follows no execution profile. Else ([13_exec.md](13_exec.md) §12)
+  `ExecProfileRun = {id: str, version: str, sha256: str, from: enum(order,strategy,account), rules: list[Rule], decided_at: dt, price_unit: str?, latest_end: dt?, last_order_at: dt?, rest_qty: str?, unknown_qty: str?, orders_per_day: list[DayOrders]?, value_per_day: list[DayValue]?}`.
+  `Rule` is that of §4.45a. `rest_qty` and `unknown_qty` are `null` in a dry run, the two `per_day` in a live one and for an
+  account without that cap. `window` is from the start to the latest end, `interval` the pace, and `profile` is `uniform`.
+- `DayOrders = {day: str, planned: int, sent: int, cap: int, fits: bool}` and
+  `DayValue = {day: str, planned: str?, sent: str?, cap: str, currency: str?, fits: bool?}`, one for each UTC day of the plan.
+  `fits` is `null` when a value is not known.
+- With `--ndjson` a run by an execution profile prints one event `exec` for each change before the `result`:
+  `{event: "exec", change: enum(started,sent,not_sent,filled,taken_back,settled,waits,done,expired,stopped), at: dt, parent_id: str, attempt: int}`
+  with the fields of that change.
 
 ### 4.45a `vt.exec.profile.v1` **[spec]**
 
@@ -537,8 +547,8 @@ same schema name.
 - `id` is `<owner>/<name>`; `id`, `owner`, `source`, `commit`, `sha256` and `stored_at` are `null` for `check`, which
   stores nothing. `commit` is also `null` for an own one and for one from a folder.
 - `versions` are the versions on this computer, after a `remove` those that are left; `removed` those that went.
-- `Use = {kind: str, name: str, version: str}`: what uses it, a `kind` of `account` or `strategy`. Empty today: nothing
-  can choose one yet.
+- `Use = {kind: str, name: str, version: str}`: what uses it, a `kind` of `account` or `strategy`. No strategy can choose
+  one yet.
 - `file` has every field of the file as it is written: a decimal and a time as text (`"0.2"`, `"10m"`), a whole number as
   a number, and `"none"` where the file says so.
 - `Rule = {field: str, kind: enum(hard,aim), text: str}`, one for each rule in a fixed order. `file` and `rules` are `null`
@@ -552,6 +562,15 @@ same schema name.
 one item for each stored version, from `vth exec profiles list`. An item that cannot be used, because its file was
 changed or is gone, has `valid: false`, the reason in `problem`, and no title; the exit code stays 0 and `warnings`
 names it.
+
+### 4.45c `vt.exec.profiles.choice.v1` **[spec]**
+
+What one account follows, from `vth exec profiles use` ([16_exec_profiles.md](16_exec_profiles.md) §5):
+
+`{account: str, id: str?, version: str?, sha256: str?, picked_at: dt?, problem: {code: str, message: str}?, newer: str?}`.
+
+All but `account` is `null` when no profile is picked. `problem` is why the next order would be refused, and `newer` a higher
+version on this computer.
 
 ### 4.46 `vt.live.drift.v1` **[spec]**
 

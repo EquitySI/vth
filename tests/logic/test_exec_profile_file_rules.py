@@ -16,6 +16,7 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -540,8 +541,21 @@ def test_exp_r11_no_change_of_the_store_changes_a_stored_version(history: list[S
     with (
         mock.patch.object(store, "read_profile", _read_once),
         mock.patch.object(read, "read_profile", _read_once),
+        mock.patch.object(store, "datetime", _Seconds()),
     ):
         _follow(_empty(), history)
+
+
+class _Seconds:
+    """The clock of the store, with a second of its own for each change: a record has its time in
+    whole seconds, so one that is written anew within the same second would look untouched."""
+
+    def __init__(self) -> None:
+        self.at = datetime(2026, 1, 5, tzinfo=UTC)
+
+    def now(self, zone: tzinfo) -> datetime:
+        self.at += timedelta(seconds=1)
+        return self.at.astimezone(zone)
 
 
 def _follow(settings: Settings, history: list[Step]) -> None:

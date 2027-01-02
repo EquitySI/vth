@@ -104,6 +104,8 @@ MOBILE: Mapping[str, Rule] = {
     "exec profiles list": Rule("exec profiles list", 0, 0, {}),
     "exec profiles show": Rule("exec profiles show", 1, 1, {}),
     "exec profiles check": Rule("exec profiles check", 1, 1, {}, stdin_bytes=128_000),
+    # Spec 44 section 12: what an account follows. With a second word it would pick one.
+    "exec profiles use": Rule("exec profiles use", 1, 1, {}),
     "data list": Rule("data list", 0, 0, {}),
     "data show": Rule("data show", 1, 1, {}),
     "data preview": Rule(

@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, NamedTuple
 
@@ -48,6 +49,9 @@ SYMBOLS = (SYMBOL, ETH)  # those the fake knows a price of
 ONE = Decimal(1)
 CENT = Decimal("0.01")
 STEP = Decimal("0.00001")
+
+#: The settings of a home without a store: nobody picked an execution profile for an account.
+NO_STORE = SimpleNamespace(db_path=Path(__file__).with_name("no-store.db"))
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -504,7 +508,7 @@ class RunDesk(Desk):
             patch.setattr(live, "signal_bar", lambda *args, **kwargs: signal)
             return RUN(
                 live.run_live(
-                    SimpleNamespace(),  # type: ignore[arg-type]
+                    NO_STORE,  # type: ignore[arg-type]
                     service=self.service,
                     target=TARGET,
                     alpha="steady",

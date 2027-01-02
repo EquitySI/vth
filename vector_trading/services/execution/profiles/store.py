@@ -53,7 +53,9 @@ __all__ = [
     "in_home",
     "listing",
     "load",
+    "names",
     "newest",
+    "owners_of",
     "pinned",
     "plugins",
     "publish",
@@ -61,6 +63,7 @@ __all__ = [
     "set_pin",
     "split",
     "stored",
+    "text_of",
     "uses",
     "versions",
     "within",
@@ -165,11 +168,21 @@ def split(text: str) -> tuple[str | None, str, str | None]:
     return (_owner(owner) if slash else None), ids.check_js_name(name), version if at else None
 
 
+def names(settings: Settings) -> list[tuple[str, str]]:
+    """``(owner, name)`` of every profile with a stored version, sorted."""
+    return _profiles(root(settings))
+
+
+def owners_of(settings: Settings, name: str) -> list[str]:
+    """The owners of the stored profiles that are called ``name``, sorted."""
+    return [who for who, what in names(settings) if what == name]
+
+
 def find(settings: Settings, text: str) -> tuple[str, str, str | None]:
     """``split``, with the owner of the one stored profile that has the name when ``text`` names
     none. ``ConfigError`` when nothing or more than one profile has it."""
     owner, name, version = split(text)
-    owners = [who for who, what in _profiles(root(settings)) if what == name]
+    owners = owners_of(settings, name)
     if owner is None:
         if len(owners) > 1:
             named = " or ".join(f"{who}/{name}" for who in owners)
@@ -314,15 +327,25 @@ def load(
     return record, _checked(record)
 
 
-def _checked(record: Stored) -> ExecutionProfile:
+def text_of(record: Stored) -> str:
+    """The text of a stored version, byte for byte what its hash says."""
+    return exact_text(_data(record), record.path.name)
+
+
+def _data(record: Stored) -> bytes:
     where = f"{record.id}@{record.version}"
     data = _bytes(record.path, MAX_BYTES)
     if data is None:
         raise refusal("file", f"the stored file of {where} is missing", _AGAIN)
     if hashlib.sha256(data).hexdigest() != record.sha256:
         raise refusal("file", f"{where} was changed after it was stored", _AGAIN)
-    profile = read_profile(data)
+    return data
+
+
+def _checked(record: Stored) -> ExecutionProfile:
+    profile = read_profile(_data(record))
     if (profile.id, profile.version) != (record.name, record.version):
+        where = f"{record.id}@{record.version}"
         raise refusal("file", f"{where} holds {profile.id} {profile.version}", _AGAIN)
     return profile
 
@@ -534,6 +557,11 @@ class Use:
 
 def uses(settings: Settings, owner: str, name: str, version: str | None = None) -> tuple[Use, ...]:
     """The accounts and strategies that use this version of the profile, or any version without
-    one: the one place that is asked before a removal. Nothing can choose an execution profile yet,
-    so nothing uses one; FINAL-7612 answers here from the choices of the accounts."""
-    return ()
+    one: the one place that is asked before a removal. ``StoreError`` when that cannot be read."""
+    from vector_trading.services.execution import profile_choice
+
+    return tuple(
+        Use("account", choice.account, choice.version)
+        for choice in profile_choice.choices(settings)
+        if choice.id == f"{owner}/{name}" and version in (None, choice.version)
+    )

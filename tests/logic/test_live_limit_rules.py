@@ -137,6 +137,10 @@ class Desk:
         return {"risk": {"checks": []}, "ack": ack}
 
 
+#: The settings of a home without a store: nobody picked an execution profile for an account.
+NO_STORE = SimpleNamespace(db_path=Path(__file__).with_name("no-store.db"))
+
+
 def decide(
     patch: pytest.MonkeyPatch, case: Priced, desk: Desk | None = None, **style: Any
 ) -> tuple[Desk, dict[str, Any]]:
@@ -149,7 +153,7 @@ def decide(
     patch.setattr(live, "signal_bar", lambda *args, **kwargs: signal)
     report = done(
         live.run_live(
-            SimpleNamespace(),  # type: ignore[arg-type]
+            NO_STORE,  # type: ignore[arg-type]
             service=desk,  # type: ignore[arg-type]
             target=KEY,
             alpha="steady",

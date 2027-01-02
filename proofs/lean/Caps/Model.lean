@@ -217,4 +217,31 @@ def handOver (r : RunCase) : RunAnswer :=
     else ends (cut r.own price r.step) (tryOnce { r.order with qty := cut r.own price r.step, touch := r.next } r.own)
   | _, first => ends r.order.qty first
 
+/-! ## An order of a run by an execution profile: `caller_limits.py` -/
+
+/-- One order that a caller hands over with its own cap and its own age of a touch, either of them or none. An execution
+profile reaches the service as these two values and in no other way. -/
+structure TightCase where
+  order : Case
+  own : Option Int
+  age : Option Int
+
+/-- `caller_limits.py:quote_age`, for a touch that the service itself would take. -/
+def tooOld (t : TightCase) : Bool :=
+  match t.age, t.order.touch with
+  | some age, some touch => decide ((t.order.now - touch.at_).natAbs > min age maxAge)
+  | _, _ => false
+
+/-- `caller_limits.py:smaller_cap`: without a cap of the caller it is the one of the account. -/
+def capped (c : Case) : Option Int → Tried
+  | none => .ended (submit c)
+  | some own => tryOnce c own
+
+/-- `service.py:_submit_locked` with both limits. A touch that is too old for the caller is refused where one that is too old
+for the service is. -/
+def submitWith (t : TightCase) : Tried :=
+  if ¬(t.order.type = .limit ∧ t.order.limit = none) ∧ asks t.order = true ∧
+      touchProblem t.order.touch t.order.now = none ∧ tooOld t = true then .ended (.refused .stale)
+  else capped t.order t.own
+
 end Caps

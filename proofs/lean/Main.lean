@@ -118,6 +118,9 @@ def readCaps (j : Json) : Read Caps.Case := do
 def readRun (j : Json) : Read Caps.RunCase := do
   return ⟨← readCaps j, ← int j "own", ← int j "step", ← readTouch (← j.getObjVal? "next")⟩
 
+def readTight (j : Json) : Read Caps.TightCase := do
+  return ⟨← readCaps j, ← maybe (← j.getObjVal? "own"), ← maybe (← j.getObjVal? "age")⟩
+
 def capsText : Caps.Why → String
   | .missing => "touch missing"
   | .symbol => "touch symbol"
@@ -217,6 +220,11 @@ def answer (j : Json) : Read Json := do
     | .held => said "held"
     | .rejected => said "rejected"
     | .refused why => said (capsText why)
+  | "tight" => return match Caps.submitWith (← readTight j) with
+    | .over _ => said "above the cap of the caller"
+    | .ended (.sent value) => said "sent" [("value", toJson value)]
+    | .ended .held => said "held"
+    | .ended (.refused why) => said (capsText why)
   | "limit" => return match Limit.atTheClose (← readLimit j) with
     | .sent price => said "at the close" [("price", toJson price)]
     | .rejected why => said (limitText why)

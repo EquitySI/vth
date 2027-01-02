@@ -53,6 +53,7 @@ from vector_trading.connectors.models import Constraints, OrderRequest, OrderTyp
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.services import strategy_run
+from vector_trading.services.execution.profile_choice import refuse_an_account_with_one
 from vector_trading.services.paper import SignalBar, _iso, load_priced, newest_bar, signal_bar
 from vector_trading.services.settings import Settings
 from vector_trading.services.strategies import db as strategy_db
@@ -297,6 +298,7 @@ async def run_live(
     most = Decimal(str(max_order_value))
     now = utc_now() if clock is None else clock()
     reference = AccountRef.parse(target)
+    refuse_an_account_with_one(settings, reference.key)
     view = service.get_account(reference.key)
     snapshot = await service.account_snapshot(reference.key)
     cash, holdings = _account(snapshot)
