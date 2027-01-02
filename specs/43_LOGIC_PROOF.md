@@ -928,6 +928,7 @@ own tests cover.
 | `EXP-R19` | A command without `--parent-id` never goes on with a run that has ended. |
 | `EXP-R20` | A lock of an execution run holds back only another command for the same order and profile or with the same parent id, and only while its command lives. |
 | `EXP-R21` | A command without `--parent-id` that is given while one with it starts, for the same order and execution profile, sends nothing. A command starts from its first look or lock until its run has its first row. A command with `--parent-id` is turned away only by a command that works the run of that id, never because another one starts. |
+| `EXP-R22` | A run whose process died goes on with the same command: with trading time left and nothing else wrong, all of the order is filled. What a row of the journal says an order filled counts at a time that is not before those fills. |
 
 The code is `profile_choice.py`, `profile_run.py`, `profile_journal.py` and, in `profiles/`, `starting.py`, `order_desk.py` and
 `own_orders.py` ([Spec 44](44_EXECUTION_PROFILES.md) sections 12 and 13), and `caller_limits.py` of the connector service for
@@ -936,7 +937,8 @@ EXP-R12. The tests are in `tests/logic/test_exec_profile_run_rules.py` and, for 
 **Whole runs.** `tests/logic/profile_world.py` is a venue of its own behind the fake connector: it fills in part, answers late,
 loses an answer, shows an order later, tells a fill twice, and its clock is that of the run. Each test draws 1,000 runs with a
 profile, an order, a market, deaths of the process, a halt and a stop. What reached the venue is judged by what the venue
-wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked again for every order that reached it.
+wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked again for every order that reached it,
+and in the runs over a break that each open order is asked back a second before a break, a pause and the latest end.
 
 * **EXP-R2** draws every combination of the three choices, with profiles that are missing, changed or without an algorithm.
 * **EXP-R3** compares the saved runs and answers of before, byte for byte.
@@ -951,6 +953,8 @@ wrote down, not by what the run says. On these runs EXP-R4 to EXP-R9 are checked
 * **EXP-R18 to EXP-R21** run two or three commands at once in one world, each in a thread of its own, with and without an id. A
   command waits before every call of a port, every wait, every look for its run and every lock it takes, and the test draws
   which one goes on, which one is killed or stopped, and how much time passes.
+* **EXP-R22** kills the process of runs in which nothing else is wrong and what rests fills, some reads of the fills slow, with
+  ten minutes of trading time to spare: the run fills all of the order, and no row of it is dated before a fill it tells of.
 
 **The model** `proofs/tla/ExecProfile.tla` has one action for each journal row and each call, so a process can die between any two of
 them. Its algorithm may ask for anything, and a run may end or give up at any moment. It counts no time, and quantities are

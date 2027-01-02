@@ -386,10 +386,12 @@ too, and name `vth exec profiles use <account> none`.
 the same plan, ids, requests and journal rows; its report has only the new key, null (EXP-R3).
 
 **One look** (`ProfileRun.look`) is one call. It reads the own orders and the fills, asks for the next step, does it and says
-when the next look is due. It never sleeps and takes the time from its caller, so several runs can be worked side by side. The
-next look is a tenth of the pace later, at least every 15 s and at most every 2 s. It is also due at each second that the rules name,
-whatever that distance is: one second before a break, a pause or the latest end, the opening, and the time of the last order. While
-a result is missing, and from the last order on, it is due after 2 s.
+when the next look is due. From the second of `take_back_at` on it takes back what it knows to be open before it reads, and
+also what its last step sent before it says when to look again (EXP-R7). It never sleeps and takes the time from its caller,
+so several runs can be worked side by side. The next look is a tenth of the pace later, at least every 15 s and at most every
+2 s. It is also due at each second that the rules name, whatever that distance is: one second before a break, a pause or the
+latest end, the opening, and the time of the last order. While a result is missing, and from the last order on, it is due
+after 2 s.
 
 **An order.** The algorithm proposes a step, which `check_step` and the hard rules of section 10 judge again for every
 single order. It goes out as a `LIMIT` order through `ConnectorService.submit`, with two limits of the profile in
@@ -409,6 +411,10 @@ service wrote down before it sent, never the error. While a result is missing no
 * where the connector cannot look one up: the cancel was confirmed and the open orders no longer list it. That an order
   without an answer is not listed says nothing. Only for an order of an earlier attempt that the venue had acknowledged
   it is the result, once nothing was sent about it for 90 s.
+
+**A fill counts by its time** in the interval of the pace and in the volume share; a quantity without a time counts in all
+of them. What a row `profile_settled` of an earlier attempt says an order filled counts with the time of that row, which is
+written after the read that saw it. So a rerun goes on in the next interval (EXP-R22).
 
 **What is taken of the venue's list of fills.** A fill is in that list before its order leaves the list of open orders. This
 is assumed, and nothing here can check it of a venue. It matters where an order cannot be looked up and no answer said
