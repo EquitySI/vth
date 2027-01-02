@@ -3667,6 +3667,26 @@ def test_exp_r5_the_first_bar_after_a_kill_takes_the_open_order_back_and_counts_
 
 
 @pytest.mark.usefixtures("even_steps")
+def test_exp_r5_a_fill_that_no_list_shows_counts_from_the_read_that_found_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The venue fills the whole second order of a dead process and lists no fill of it. That
+    it filled is read when the next session starts, so it counts for one pace from then (Spec 44
+    section 13), not from the row that the dead process wrote at 00:01:00."""
+    world = Slices(tmp_path / "home", monkeypatch)
+    die_with_an_open_order(world, monkeypatch)
+    world.mock.fill("1002")
+    world.mock.fills.pop()
+    world.fills = True
+
+    done = world.live("00:07")
+
+    assert done.exit_code == 0, done.output
+    assert list(world.mock.orders.values())[2]["created"][11:19] > "00:02:30"
+    assert world.mock.held == {"BTCUSDT": 10}
+
+
+@pytest.mark.usefixtures("even_steps")
 def test_a_halt_in_a_run_ends_the_session_and_writes_nothing_to_the_venue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

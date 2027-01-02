@@ -50,7 +50,6 @@ from vector_trading.services.execution.profiles.model import ExecutionProfile
 from vector_trading.services.execution.profiles.own_orders import OwnOrder, OwnOrders
 from vector_trading.services.execution.profiles.starting import Ground, Ready, prepare
 from vector_trading.services.execution.rules import (
-    Fill,
     Work,
     WorkOrder,
     largest,
@@ -547,12 +546,12 @@ class Runs:
         left = [one for kept in self.earlier.values() for _, one in kept if one.state != "settled"]
         if not left:
             return
-        reader = OwnOrders(self.ground.service, self.account)
-        reader.orders, now = left, self.ground.clock()
+        reader = OwnOrders(self.ground.service, self.account, self.ground.clock)
+        reader.orders = left
         with contextlib.suppress(ConnectorError):
-            await reader.read(now)
-        for one in left:
-            _dated(one, now)
+            await reader.read(self.ground.clock())
+        for one in left:  # a read that broke off has dated none of them
+            _dated(one, self.ground.clock())
 
     async def end_all(self, settled: Mapping[str, Mapping[str, Any]]) -> None:
         """Take back the open orders of every run, and end them (``EXP-R13``)."""
@@ -583,10 +582,7 @@ class Runs:
 
 
 def _dated(one: OwnOrder, now: datetime) -> None:
-    """Give what is known filled of a final order, without a fill of its own, the latest time it can
-    be from: it then counts for as long as a fill of that time does."""
-    if one.state != "settled":
-        return
-    listed = sum((Fraction(fill.qty) for fill in one.fills.values()), Fraction(0))
-    if (rest := Fraction(one.told) - listed) > 0:
-        one.fills["told"] = Fill(at=one.earlier or now, qty=as_decimal(rest))
+    """What is filled of a final order has a time: the one that its read or its row gave it, else
+    ``now``. Without one it would count in every later interval (Spec 44 section 13)."""
+    if one.state == "settled":
+        one.had_filled(one.told, now)
