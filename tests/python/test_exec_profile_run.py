@@ -428,6 +428,50 @@ def test_without_a_parent_id_the_same_command_goes_on_with_the_run_that_died() -
         assert again.started.parent_id != run.started.parent_id
 
 
+#: Two slices of five in a minute: each is a passive order that fills whole while it rests.
+TWO = {
+    **SHORT, "window": "60s", "pace": "30s", "after": "90s", "share": "0.5", "rest_for": "30s",
+    "cross_when_behind": "none",
+}  # fmt: skip
+
+
+def dies_after(kind: str) -> dict[tuple[str, int], str]:
+    """The plan by which the process of ``TWO`` dies right after its first row ``kind``."""
+    for number in range(1, 40):
+        plan = {("row", number): "dies after"}
+        with world_of(changes=TWO, resting="all", plan=plan) as world:
+            assert world.run() is None
+            if kinds(world)[-1] == kind:
+                return plan
+    raise AssertionError(f"no run dies after the row {kind}")
+
+
+@pytest.mark.parametrize("later", [1, 40])
+def test_a_rerun_goes_on_after_an_order_that_is_settled(later: int) -> None:
+    """Behaviour 6 of #1407: what a settled order of an earlier attempt filled counts in the interval
+    in which it was read, and in none after it."""
+    with world_of(changes=TWO, resting="all", plan=dies_after("settled")) as world:
+        assert world.run() is None
+        world.plan, world.now = {}, world.now + later * SECOND
+        ended(world, "DONE", None)
+    assert [send.qty for send in world.sends] == [5, 5]
+
+
+def test_a_row_is_not_older_than_the_fill_that_it_tells_of() -> None:
+    """A rerun dates what a row says is filled by the time of the row, so that is a time after the read
+    that saw it, not before it."""
+    slow = {("fills", number): "slow" for number in range(1, 40)}
+    # With this seed fills come while a look reads.
+    with world_of(changes=TWO, resting="all", plan=slow, seed=13) as world:
+        ended(world, "DONE", None)
+    told = [row for row in world.journal() if row["row"] in ("profile_filled", "profile_settled")]
+    assert told
+    for row in told:
+        by = datetime.fromisoformat(row["at"]) + SECOND  # a row's time is cut to the second
+        own = [qty for _, id, qty, at in world.fills if id == row["client_order_id"] and at <= by]
+        assert sum(own) >= Decimal(row["filled_qty"]), row
+
+
 def removed(world: World) -> None:
     store.discard(world.settings, store.LOCAL, "try", "1.0.0")
 

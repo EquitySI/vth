@@ -640,6 +640,63 @@ def test_exp_r16_the_example_keeps_a_pace_of_1m_and_refuses_another_profile() ->
         assert run.plan.pace == MINUTE and run.state == "DONE"
 
 
+#: Two slices of five in a minute: each is a passive order that fills whole while it rests.
+TWO = fixed(
+    changes={
+        **PROFILE, **SHORT, "window": "60s", "pace": "30s", "after": "90s", "share": "0.5",
+        "rest_for": "30s", "cross_when_behind": "none",
+    },
+    resting="all",
+)  # fmt: skip
+#: The fifth row of the journal says that the first order is settled.
+DIES_SETTLED = {**TWO, "plan": {("row", 5): "dies after"}}
+#: Every read of the fills takes 6 s, so fills come while a look reads.
+SLOW_FILLS = {**TWO, "plan": {("fills", number): "slow" for number in range(1, 40)}, "seed": 13}
+
+
+def draw_dies(rng: Draws) -> dict[str, Any]:
+    """A story in which nothing goes wrong but that the process dies, and some reads of the fills are slow.
+    What rests fills within 25 s, and ten minutes of trading time are left after the window. A process that
+    dies between the line of a send and the send leaves a result that nobody knows, so that is not drawn."""
+    story = draw(rng, calm=True, crashes=True)
+    plan = {port: how for port, how in story["plan"].items() if how != "dies after line"}
+    for _ in range(rng.randint(0, 3)):
+        plan["fills", rng.randint(1, 20)] = "slow"
+    after = f"{seconds(story['changes']['window']) + 600}s"
+    return story | {
+        "plan": plan,
+        "resting": "all",
+        "crossing": "all",
+        "no_quote": (),
+        "minute_volume": Decimal(1000),
+        "changes": story["changes"] | {"after": after, "value": "none", "volume_share": "none"},
+    }
+
+
+def dated_after_the_fills(world: World, story: Mapping[str, Any]) -> None:
+    """``EXP-R22``: a row that says what an order filled has a time that is not before those fills. A rerun
+    takes them to be filled by then."""
+    for row in world.journal():
+        if row["row"] in ("profile_filled", "profile_settled"):
+            by = datetime.fromisoformat(row["at"]) + SECOND  # a row's time is cut to the second
+            there = sum(
+                qty for _, id, qty, at in world.fills if id == row["client_order_id"] and at <= by
+            )
+            assert there >= Decimal(row["filled_qty"]), f"EXP-R22: {story}: {row}"
+
+
+@whole_runs(drawn(draw_dies, size=96), DIES_SETTLED, SLOW_FILLS)
+def test_exp_r22_a_run_whose_process_died_goes_on_until_all_is_filled(
+    story: dict[str, Any],
+) -> None:
+    with world_of(story) as world:
+        run = world.to_the_end()
+        keeps_the_hard_rules(world, story)
+        knows_its_end(world, run, story)
+        dated_after_the_fills(world, story)
+        assert (run.state, run.own.filled) == ("DONE", world.qty), f"EXP-R22: {story}: {run.errors}"
+
+
 # ---------------------------------------------------------------------- commands that overlap
 
 #: What a command of a schedule changes of the same order.
