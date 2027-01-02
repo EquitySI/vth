@@ -171,6 +171,9 @@ class ProfileRun:
                 continue
             if due is not None:
                 return due
+        # The last turn may have sent an order, and 2 s later can be after the break (EXP-R7).
+        if self.state is None and self._must_take_back(self._clock()):
+            await self._take_back_all()
         return None if self.state is not None else self._clock() + _SHORTEST
 
     # ------------------------------------------------------------------ one turn of a look
