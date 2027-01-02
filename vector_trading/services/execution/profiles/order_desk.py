@@ -49,7 +49,7 @@ class OrderDesk:
         notify: Callable[[Mapping[str, Any]], None],
     ) -> None:
         self.account = started.asked.account
-        self.own = OwnOrders(service, self.account)
+        self.own = OwnOrders(service, self.account, clock)
         self._service, self._clock, self._journal = service, clock, journal
         self._started, self._notify = started, notify
         self._forms = VenueForms(*service.order_forms(self.account))

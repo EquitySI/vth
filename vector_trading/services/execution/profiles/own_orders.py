@@ -12,12 +12,13 @@ earlier attempt that the venue had acknowledged it is the result once nothing wa
 Each look reads the open orders first and the fills after them, so an order that has left the list
 has all its fills in what was read. This takes it that a fill is in the venue's list of fills
 before its order leaves the list of open orders. An order that was answered as filled does not
-depend on that: all of it counts. A fill counts once, by its id.
+depend on that: all of it counts. A fill counts once, by its id. What is filled of an order that is
+over, and in no fill of the list, counts at the time of the read that settled the order.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -80,7 +81,8 @@ class OwnOrder:
     #: The order can trade no more: its cancel was confirmed, or its answer was a final state.
     over: bool = False
     #: That much of it was filled by this time, which is when vth learnt it or later, whatever the
-    #: list of fills shows: said by the answer of its send, or by a row of an earlier attempt.
+    #: list of fills shows: said by the answer of its send, by the read that settled it, or by a
+    #: row of an earlier attempt.
     dated: Fill | None = None
     #: A cancel of this attempt may have reached the venue, so no other one goes out.
     cancelled: bool = False
@@ -170,8 +172,8 @@ class OwnOrder:
 class OwnOrders:
     """The orders of one run, in the order in which they were made."""
 
-    def __init__(self, service: VenueReads, account: str) -> None:
-        self._service, self._account = service, account
+    def __init__(self, service: VenueReads, account: str, clock: Callable[[], datetime]) -> None:
+        self._service, self._account, self._clock = service, account, clock
         self.orders: list[OwnOrder] = []
         self._cursor: str | None = None
 
@@ -213,7 +215,8 @@ class OwnOrders:
         }
         await self._read_fills()
         finds = self._service.finds_orders(self._account)
-        for one in self.outstanding:
+        waited = self.outstanding
+        for one in waited:
             row = rows.get(one.client_order_id)
             if one.filled >= one.qty:
                 one.settle()
@@ -225,6 +228,12 @@ class OwnOrders:
                 one.settle()
             else:
                 one.lose(at)
+        # Without a time what is filled of an order that is over would count in every later
+        # interval, and the run could send nothing more while there is time (EXP-R22).
+        by = self._clock()
+        for one in waited:
+            if one.state == "settled":
+                one.had_filled(one.told, by)
 
     def _listed(self, one: OwnOrder, row: Mapping[str, Any], at: datetime) -> None:
         """The venue lists it as open. After a cancel that is no answer: it may be on its way."""
