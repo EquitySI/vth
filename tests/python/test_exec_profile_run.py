@@ -457,6 +457,21 @@ def test_a_rerun_goes_on_after_an_order_that_is_settled(later: int) -> None:
     assert [send.qty for send in world.sends] == [5, 5]
 
 
+@pytest.mark.parametrize("plan", [{}, {("submit", 1): "dies after"}], ids=["live", "rerun"])
+def test_an_order_that_only_a_look_up_says_is_filled_holds_no_later_one_back(
+    plan: dict[tuple[str, int], str],
+) -> None:
+    """Behaviour 6 of #1407: the list of fills is behind, so only the look-up says that the order is
+    filled. What it filled counts in the interval of that answer, not in every later one."""
+    story = {"finds": True, "named": True, "lag": 3600.0, "resting": "all", "plan": plan}
+    with world_of(changes=TWO, **story) as world:
+        if plan:
+            assert world.run() is None
+            world.plan, world.now = {}, world.now + SECOND
+        ended(world, "DONE", None)
+    assert [send.qty for send in world.sends] == [5, 5]
+
+
 @pytest.mark.parametrize("halt_after", [None, 2], ids=["looks", "halt"])
 def test_a_row_is_not_older_than_the_fill_that_it_tells_of(halt_after: int | None) -> None:
     """A rerun dates what a row says is filled by the time of the row, so that is a time after the read

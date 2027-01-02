@@ -674,12 +674,15 @@ TWO = fixed(
 DIES_SETTLED = {**TWO, "plan": {("row", 5): "dies after"}}
 #: Every read of the fills takes 6 s, so fills come while a look reads.
 SLOW_FILLS = {**TWO, "plan": {("fills", number): "slow" for number in range(1, 40)}, "seed": 13}
+#: The list of fills shows nothing yet, so only the look-up says that an order is filled.
+LOOKED_UP = {**TWO, "finds": True, "named": True, "lag": 3600.0}
 
 
 def draw_dies(rng: Draws) -> dict[str, Any]:
     """A story in which nothing goes wrong but that the process dies, and some reads of the fills are slow.
-    What rests fills within 25 s, and ten minutes of trading time are left after the window. A process that
-    dies between the line of a send and the send leaves a result that nobody knows, so that is not drawn."""
+    Where the connector looks orders up, the list of fills can be behind. What rests fills within 25 s, and
+    ten minutes of trading time are left after the window. A process that dies between the line of a send
+    and the send leaves a result that nobody knows, so that is not drawn."""
     story = draw(rng, calm=True, crashes=True)
     plan = {port: how for port, how in story["plan"].items() if how != "dies after line"}
     for _ in range(rng.randint(0, 3)):
@@ -687,6 +690,7 @@ def draw_dies(rng: Draws) -> dict[str, Any]:
     after = f"{seconds(story['changes']['window']) + 600}s"
     return story | {
         "plan": plan,
+        "lag": rng.choice((0.0, 3600.0)) if story["finds"] else 0.0,
         "resting": "all",
         "crossing": "all",
         "no_quote": (),
@@ -707,8 +711,8 @@ def dated_after_the_fills(world: World, story: Mapping[str, Any]) -> None:
             assert there >= Decimal(row["filled_qty"]), f"EXP-R22: {story}: {row}"
 
 
-@whole_runs(drawn(draw_dies, size=96), DIES_SETTLED, SLOW_FILLS)
-def test_exp_r22_a_run_whose_process_died_goes_on_until_all_is_filled(
+@whole_runs(drawn(draw_dies, size=96), DIES_SETTLED, SLOW_FILLS, LOOKED_UP)
+def test_exp_r22_a_run_goes_on_until_all_is_filled(
     story: dict[str, Any],
 ) -> None:
     with world_of(story) as world:
