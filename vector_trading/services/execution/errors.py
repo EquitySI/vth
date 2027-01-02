@@ -1,7 +1,8 @@
-"""The ``EXEC_*`` errors of Spec 35 section 13.
+"""The ``EXEC_*`` errors of Spec 35 section 13, and what a run of an execution profile reports.
 
 Every error subclasses :class:`ExecutionError`, which subclasses ``VectorTradingError``; the
-``code`` reaches the CLI unchanged and every one exits 1. ``details`` is JSON-native only.
+``code`` reaches the CLI unchanged and every one exits 1, but :class:`RunStopped`, which is
+``CANCELLED`` and exits 4. ``details`` is JSON-native only.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ __all__ = [
     "ExecutionSliceTooSmall",
     "ExecutionSuperseded",
     "ExecutionUnfilled",
+    "RunStopped",
+    "error_entry",
 ]
 
 
@@ -151,3 +154,20 @@ class ExecutionUnfilled(ExecutionError):
     """The window ended (or the plan finished) below ``qty``; ``details`` is the full report."""
 
     code = "EXEC_UNFILLED"
+
+
+class RunStopped(ExecutionError):
+    """A person stopped the run, and nothing of it is open any more."""
+
+    code = "CANCELLED"
+    exit_code = 4
+
+
+def error_entry(error: VectorTradingError) -> dict[str, Any]:
+    """An error as a row of the report."""
+    return {
+        "code": str(getattr(error, "code", "EXEC_ERROR")),
+        "message": str(error),
+        "details": dict(getattr(error, "details", {})),
+        "exit_code": int(getattr(error, "exit_code", 1)),
+    }

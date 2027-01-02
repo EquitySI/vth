@@ -43,9 +43,10 @@ from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import VectorTradingError
 from vector_trading.services.execution.algos import SteppingAlgo
 from vector_trading.services.execution.errors import (
-    ExecutionError,
     ExecutionPluginError,
     ExecutionUnfilled,
+    RunStopped,
+    error_entry,
 )
 from vector_trading.services.execution.models import Finish, History, Wait
 from vector_trading.services.execution.profile_journal import RunJournal, Started
@@ -104,13 +105,6 @@ _RULE_CODES: Final[Mapping[str, str]] = {
     "size.largest_slice": "EXEC_RULE_SLICE",
     "size.volume_share": "EXEC_RULE_VOLUME",
 }
-
-
-class RunStopped(ExecutionError):
-    """A person stopped the run, and nothing of it is open any more."""
-
-    code = "CANCELLED"
-    exit_code = 4
 
 
 def look_gap(pace: timedelta) -> timedelta:
@@ -598,13 +592,3 @@ class ProfileRun:
             unknown_qty=str(self.own.rest),
             code=None if error is None else self.errors[-1]["code"],
         )
-
-
-def error_entry(error: VectorTradingError) -> dict[str, Any]:
-    """An error as a row of the report."""
-    return {
-        "code": str(getattr(error, "code", "EXEC_ERROR")),
-        "message": str(error),
-        "details": dict(getattr(error, "details", {})),
-        "exit_code": int(getattr(error, "exit_code", 1)),
-    }
