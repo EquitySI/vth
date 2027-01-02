@@ -223,7 +223,8 @@ class ProfileRun:
             self.leave(error)
             return False
         finally:
-            self.desk.tell(at)
+            # After the reads: a rerun takes what a row says is filled to be filled by its time.
+            self.desk.tell(self._clock())
         return True
 
     def _too_long(self, at: datetime) -> list[OwnOrder]:
@@ -442,7 +443,7 @@ class ProfileRun:
         if self.own.outstanding:
             with contextlib.suppress(ConnectorError, OSError):
                 await self.own.read(at)
-            self.desk.tell(at)
+            self.desk.tell(self._clock())
         self.halted = True
         error = AccountHalted(
             f"account '{self.account}' is halted, so the run sent nothing any more, cancels "

@@ -79,9 +79,9 @@ class OwnOrder:
     known: bool = False
     #: The order can trade no more: its cancel was confirmed, or its answer was a final state.
     over: bool = False
-    #: Its send was answered as filled: all of it was filled by this time, which is when vth learnt
-    #: it or later, whatever the list of fills shows.
-    filled_by: datetime | None = None
+    #: That much of it was filled by this time, which is when vth learnt it or later, whatever the
+    #: list of fills shows: said by the answer of its send, or by a row of an earlier attempt.
+    dated: Fill | None = None
     #: A cancel of this attempt may have reached the venue, so no other one goes out.
     cancelled: bool = False
     #: It is from an earlier attempt, and nothing was sent about it since then.
@@ -128,12 +128,12 @@ class OwnOrder:
     def work(self) -> WorkOrder:
         """The order as the hard rules take it."""
         fills = tuple(self.fills.values())
-        if self.filled_by is not None:
-            # What the list does not show yet gets a time too. Without one it would count in every
+        if self.dated is not None:
+            # What the list does not show gets a time too. Without one it would count in every
             # later interval, and the list of an order that is settled may not be read again.
             listed = sum((Fraction(fill.qty) for fill in fills), Fraction(0))
-            if (rest := Fraction(self.qty) - listed) > 0:
-                fills += (Fill(self.filled_by, as_decimal(rest)),)
+            if (rest := Fraction(self.dated.qty) - listed) > 0:
+                fills += (Fill(self.dated.at, as_decimal(rest)),)
         return WorkOrder(
             client_order_id=self.client_order_id,
             sent_at=self.sent_at,
@@ -146,10 +146,15 @@ class OwnOrder:
             cross=self.cross,
         )
 
+    def had_filled(self, qty: Decimal, by: datetime) -> None:
+        """``qty`` of it was filled by ``by``. A larger quantity moves all of it to the later time,
+        so nothing counts earlier than it was filled."""
+        if qty > (0 if self.dated is None else self.dated.qty):
+            self.told, self.dated = max(self.told, qty), Fill(by, qty)
+
     def answered_filled(self, by: datetime) -> None:
-        """Its send was answered as filled: all of it was filled, at ``by`` at the latest,
-        whatever the list of fills shows."""
-        self.told, self.filled_by = self.qty, by
+        """Its send was answered as filled: all of it was filled, at ``by`` at the latest."""
+        self.had_filled(self.qty, by)
 
     def settle(self, filled: Decimal | None = None) -> None:
         """Its final state is read, and ``filled`` of it was filled."""

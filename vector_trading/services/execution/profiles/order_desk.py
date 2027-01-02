@@ -69,7 +69,7 @@ class OrderDesk:
             self.own.orders.append(one)
             if one.state == "settled":
                 self._told[one.client_order_id] = (one.filled, True)
-            elif one.filled_by is not None:
+            elif one.filled >= one.qty:
                 one.settle()  # it was answered as filled, and no row has settled it yet
             elif one.client_order_id not in sent:
                 self._not_sent(one, at, None, "the process ended before the order was sent")

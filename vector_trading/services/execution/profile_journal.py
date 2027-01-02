@@ -442,18 +442,20 @@ def _replay(found: dict[str, OwnOrder], row: Mapping[str, Any]) -> None:
     if one is None:
         return
     one.earlier = datetime.fromisoformat(str(row["at"]))
+    by = one.earlier + timedelta(seconds=1)  # a row's time is cut to the second
     if kind == "profile_sent":
         one.known = True
         one.value_price = _money(row["value_price"])
         # The order audit keeps the answer too, but it is not synced, and a bad line is skipped.
         if row["order_status"] == OrderStatus.FILLED.value:
-            # A row's time is cut to the second.
-            one.answered_filled(one.earlier + timedelta(seconds=1))
+            one.answered_filled(by)
     elif kind == "profile_taken_back":
         one.over = True
     elif kind == "profile_not_sent":
         one.last = one.handed = False
         one.settle()
     elif kind == "profile_settled":
+        # Without a time what it filled would count in every later interval (Spec 44 section 13).
+        one.had_filled(Decimal(row["filled_qty"]), by)
         one.ended_as = row["order_status"]
-        one.settle(Decimal(row["filled_qty"]))
+        one.settle()
