@@ -413,8 +413,10 @@ service wrote down before it sent, never the error. While a result is missing no
   it is the result, once nothing was sent about it for 90 s.
 
 **A fill counts by its time** in the interval of the pace and in the volume share; a quantity without a time counts in all
-of them. What a row `profile_settled` of an earlier attempt says an order filled counts with the time of that row, which is
-written after the read that saw it. So a rerun goes on in the next interval (EXP-R22).
+of them. So what is filled of an order that is over, and in no fill of the list, counts with the time of the answer or the
+read that settled the order. What a row `profile_settled` of an earlier attempt says an order filled counts with the time of
+that row, which is written after the read that saw it. So a run goes on in the next interval, also after a crash and while
+only a look-up says what an order filled (EXP-R22).
 
 **What is taken of the venue's list of fills.** A fill is in that list before its order leaves the list of open orders. This
 is assumed, and nothing here can check it of a venue. It matters where an order cannot be looked up and no answer said
