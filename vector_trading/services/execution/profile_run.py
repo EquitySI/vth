@@ -185,6 +185,12 @@ class ProfileRun:
             self.leave(RunStopped("the run was stopped by a person."))
         if self._ending is None and (self._leaving is not None or at >= self.plan.end):
             self._ending = at
+        # Its time is there: a read before the cancel could carry it past the break (EXP-R7). After
+        # a confirmed one the next turn reads what became of the order.
+        if self.own.outstanding and self._must_take_back(at):
+            taken = await self._take_back_all()
+            if taken or self.state is not None:
+                return None
         readable = not self.own.outstanding or await self._read(at)
         if self.state is not None:
             return None
