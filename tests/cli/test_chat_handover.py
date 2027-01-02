@@ -19,6 +19,7 @@ import pytest
 
 from tests.cli.test_harness_program_caller import seed_harness
 from tests.python.fake_harness_plugin import made_harnesses
+from tests.python.made_handover import PROGRAM
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
@@ -28,59 +29,6 @@ pytestmark = [
     pytest.mark.usefixtures("made_harnesses"),
     pytest.mark.skipif(sys.platform == "win32", reason="the made-up harness is a script"),
 ]
-
-#: A made claude. A prompt ``HAND <json>`` makes it hand each task to its agent with the real
-#: ``vth chat send``; any other prompt it answers with ``echo: <prompt>``.
-PROGRAM = """#!{python}
-import json
-import shlex
-import subprocess
-import sys
-
-args = sys.argv[1:]
-if "--version" in args:
-    print("9.9.9 (made)")
-    raise SystemExit(0)
-prompt = args[args.index("-p") + 1]
-
-
-def say(record):
-    print(json.dumps(record), flush=True)
-
-
-say({{"type": "system", "session_id": "c-1"}})
-answer = "echo: " + prompt
-if prompt.startswith("HAND "):
-    for number, hand in enumerate(json.loads(prompt[len("HAND ") :])):
-        bot, message, how = hand["bot"], hand["message"], hand.get("how", "argument")
-        send = ["chat", "send", "--bot", bot, "--new", "--", "new"]
-        fed = None
-        if how == "argument":
-            words = [*send, message]
-            command = shlex.join(["vth", *words])
-        elif how == "stdin":
-            words = [*send, "-"]
-            command = "cat task.txt | " + shlex.join(["vth", *words])
-            fed = message
-        else:  # a variable
-            words = [*send, message]
-            command = shlex.join(["vth", *send]) + ' "$TASK"'
-        key = f"a{{number}}"
-        say({{"type": "agent", "key": key, "name": bot, "text": command}})
-        done = subprocess.run(
-            [sys.executable, "-m", "vector_trading.cli.main", *words],
-            input=fed,
-            stdin=None if fed is not None else subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        state = "done" if done.returncode == 0 else "failed"
-        say({{"type": "agent", "key": key, "state": state, "output": done.stdout + done.stderr}})
-    answer = "handed over"
-say({{"type": "text", "text": answer}})
-say({{"type": "result", "result": answer, "session_id": "c-1"}})
-"""
 
 
 class Org(NamedTuple):

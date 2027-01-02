@@ -763,10 +763,10 @@ test.describe("a harness plugin", () => {
 
 // ---- a hand-over between agents (FINAL-79) ----
 
-// The chief of staff, and a department whose head is `lead` and whose member is `scout`. The made-up harness of the CLI
-// test runs the real `vth chat send` for a prompt `HAND <json list of {bot, message}>`.
+// The chief of staff, and a department whose head is `lead` and whose member is `scout`. A made claude (made_handover.py,
+// the program of the CLI test) runs the real `vth chat send` for a prompt `HAND <json list of {bot, message}>`.
 const HANDOVER_SERVER = `
-import importlib, os, sys
+import os, sys
 from datetime import UTC, datetime
 from pathlib import Path
 work, port = Path(sys.argv[2]), sys.argv[3]
@@ -775,14 +775,12 @@ for name in [name for name in os.environ if name.startswith("VT_")]:
 (work / "userhome").mkdir()
 os.environ["HOME"] = str(work / "userhome")
 os.environ["PATH"] = "/usr/bin:/bin"
-from tests.cli.test_chat_handover import PROGRAM
-from tests.cli.test_harness_program_caller import seed_harness
-from tests.python.fake_harness_plugin import install
+from tests.python.made_handover import PROGRAM, install
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
-install(work / "site", "claude")
-importlib.invalidate_caches()
+from vector_trading.services.chat import get_config_path, update_harness_config
+install(work / "site")
 home = work / "home"
 program = work / "made-claude"
 program.write_text(PROGRAM.format(python=sys.executable))
@@ -796,7 +794,7 @@ departments.create("research")
 for bot in ("lead", "scout"):
     store.create(bot, name=bot.title(), department="research")
 departments.edit("research", head="lead")
-seed_harness(home, "claude", program, model="haiku", enabled=True)
+update_harness_config(get_config_path(home), "claude", path=str(program), model="haiku", enabled=True)
 from vector_trading.cli import main as cli
 sys.argv = ["vth", "serve", "--host", "127.0.0.1", "--port", port, "--home", str(home)]
 cli.main()
