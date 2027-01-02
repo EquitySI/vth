@@ -21,7 +21,7 @@ from typing import Any, Final, Literal, TypeVar, cast
 from zoneinfo import ZoneInfo
 
 from vector_trading import _core
-from vector_trading.errors import ConfigError, StoreError
+from vector_trading.errors import StoreError
 from vector_trading.extensions.catalog import version_key
 from vector_trading.services.execution.algos import EXEC_CONTRACT_REVISION, SteppingAlgo, get_algo
 from vector_trading.services.execution.algos.common import parse_options
@@ -53,7 +53,6 @@ __all__ = [
     "options_of",
     "pick",
     "picked",
-    "refuse_an_account_with_one",
     "single_order_checks",
     "take",
     "wanted",
@@ -432,16 +431,3 @@ def single_order_checks(settings: Settings, account: str) -> list[dict[str, Any]
             "price you typed: it does not follow it. vth exec run does"
         )
     return [{"name": "execution_profile", "ok": True, "detail": detail}]
-
-
-def refuse_an_account_with_one(settings: Settings, account: str) -> None:
-    """``CONFIG_ERROR`` for an account with a chosen profile: a live session and ``vth live run``
-    cannot follow one yet, and a chosen profile is never passed over in silence."""
-    choice = picked(settings, account)
-    if choice is None:
-        return
-    raise ConfigError(
-        f"{account} follows the execution profile {choice.id}@{choice.version}, and a live session "
-        "and vth live run cannot follow one yet. Nothing was sent. To run without one: "
-        f"vth exec profiles use {account} {NONE}"
-    )

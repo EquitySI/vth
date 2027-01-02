@@ -237,14 +237,6 @@ def test_an_older_store_holds_no_choice_and_a_broken_one_is_no_answer(settings: 
         choice.picked(settings, ACCOUNT)
 
 
-def test_an_account_with_a_choice_is_refused_by_a_live_session(settings: Settings) -> None:
-    choice.refuse_an_account_with_one(settings, ACCOUNT)
-    save(settings)
-    choice.pick(settings, ACCOUNT, "local/try", NOW)
-    with pytest.raises(ConfigError, match="vth exec profiles use fake:main none"):
-        choice.refuse_an_account_with_one(settings, ACCOUNT)
-
-
 # -- what uses a profile --------------------------------------------------------------------------
 
 

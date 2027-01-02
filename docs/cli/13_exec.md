@@ -576,5 +576,5 @@ With `--ndjson` the command prints one row for each change and the report as the
 
 `vth connectors submit`, the order ticket and an order of an agent stay single orders with the price that was typed. When the
 account follows an execution profile, their dry run says so in the check `execution_profile`. A live session and
-`vth live run` cannot follow one yet: they refuse such an account with `CONFIG_ERROR`. To limit every order of an account,
-set its caps.
+`vth live run` do follow it: they work the order of each bar by the profile in force ([12](12_live.md) section 4a,
+[15](15_live_session.md) section 2.1). To limit every order of an account, set its caps.
