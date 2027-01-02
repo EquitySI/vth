@@ -1549,6 +1549,10 @@ def test_a_profile_that_a_strategy_uses_is_named_before_its_removal(profiles: An
         {"kind": "strategy", "name": "blend@1 on fake:main (uses 1.0.0)"}
     ]
     assert uses_of_removal(home, "execution-profile", "local/early") == []
+    named = (store.Use("strategy", "blend@1 on fake:main", "1.0.0"),)
+    assert store.uses(home, "local", "around") == store.uses(home, "local", "around", "1.0.0")
+    assert store.uses(home, "local", "around") == named
+    assert store.uses(home, "local", "around", "1.1.0") == store.uses(home, "local", "early") == ()
     assert plugin_needs.uses(home, {"execution": ["even-steps"]}) == (
         (("account", "fake:main"),), (),
     )  # fmt: skip

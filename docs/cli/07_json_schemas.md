@@ -547,8 +547,8 @@ same schema name.
 - `id` is `<owner>/<name>`; `id`, `owner`, `source`, `commit`, `sha256` and `stored_at` are `null` for `check`, which
   stores nothing. `commit` is also `null` for an own one and for one from a folder.
 - `versions` are the versions on this computer, after a `remove` those that are left; `removed` those that went.
-- `Use = {kind: str, name: str, version: str}`: what uses it, a `kind` of `account` or `strategy`. No strategy can choose
-  one yet.
+- `Use = {kind: str, name: str, version: str}`: what uses it, a `kind` of `account` or `strategy`. A `strategy` is named as
+  `<strategy>@<version> on <account>`, for the assignment in force and for the one that waits for its bar.
 - `file` has every field of the file as it is written: a decimal and a time as text (`"0.2"`, `"10m"`), a whole number as
   a number, and `"none"` where the file says so.
 - `Rule = {field: str, kind: enum(hard,aim), text: str}`, one for each rule in a fixed order. `file` and `rules` are `null`

@@ -197,7 +197,8 @@ release, its hash is recorded, no code runs and no restart is needed.
 
 **What a removal says.** Both removals name the accounts and strategies that use the execution profile and ask before
 they go on. The next order of each is then refused, never worked in another way. `store.uses` is the one place that
-answers who uses it: the accounts of section 12. No strategy can choose one yet.
+answers who uses it: the accounts of section 12 and the strategy versions that an assignment gave it, the one in
+force and the one that waits for its bar.
 
 **The starter plugins** `equitysi/futures-even`, `equitysi/thin-market` and `equitysi/crypto-around-the-clock` are in the
 group `execution` ([Spec 37](37_PLUGIN_PACKAGES.md) section 16.1).

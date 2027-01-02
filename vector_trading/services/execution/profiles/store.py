@@ -557,11 +557,21 @@ class Use:
 
 def uses(settings: Settings, owner: str, name: str, version: str | None = None) -> tuple[Use, ...]:
     """The accounts and strategies that use this version of the profile, or any version without
-    one: the one place that is asked before a removal. ``StoreError`` when that cannot be read."""
+    one: the one place that is asked before a removal. A strategy is named with its account, for
+    the assignment in force and for the one that waits for its bar. ``StoreError`` when that
+    cannot be read."""
     from vector_trading.services.execution import profile_choice
+    from vector_trading.services.strategies import db as strategy_db
 
-    return tuple(
+    wanted = f"{owner}/{name}"
+    found = [
         Use("account", choice.account, choice.version)
         for choice in profile_choice.choices(settings)
-        if choice.id == f"{owner}/{name}" and version in (None, choice.version)
-    )
+        if choice.id == wanted and version in (None, choice.version)
+    ]
+    for row in strategy_db.chosen_profiles(settings, strategy_db.now()):
+        told = row["execution_profile"]
+        if told["id"] == wanted and version in (None, told["version"]):
+            runs = f"{row['strategy']}@{row['version']} on {row['account']}"
+            found.append(Use("strategy", runs, told["version"]))
+    return tuple(found)

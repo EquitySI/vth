@@ -108,17 +108,10 @@ def uses_of_removal(settings: Settings, kind: str, plugin_id: str) -> list[dict[
 def _following(settings: Settings, plugin_id: str) -> list[tuple[str, str]]:
     """The accounts and strategies whose next order is refused without the execution profile."""
     from vector_trading.services.execution.profiles import store
-    from vector_trading.services.strategies import db as strategy_db
 
     owner, name, _version = store.split(plugin_id)
     uses = store.uses(settings, str(owner), name)
-    found: list[tuple[str, str]] = [(use.kind, f"{use.name} (uses {use.version})") for use in uses]
-    for row in strategy_db.chosen_profiles(settings, strategy_db.now()):
-        told = row["execution_profile"]
-        if told["id"] == f"{owner}/{name}":
-            named = f"{row['strategy']}@{row['version']} on {row['account']}"
-            found.append(("strategy", f"{named} (uses {told['version']})"))
-    return found
+    return [(use.kind, f"{use.name} (uses {use.version})") for use in uses]
 
 
 def _served(

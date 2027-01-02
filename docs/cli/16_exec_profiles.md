@@ -89,10 +89,9 @@ local/futures-even  1.0.0    -                     own     cannot be used
 ## 4. Remove
 
 `remove <id>@<version>` removes one version, `remove <id>` all of them. Before it does, it names the accounts that
-picked what goes, and asks once: their next order is then refused, never worked in another way. `--yes` shows
-the list and goes on. Without a terminal to ask on and without `--yes` nothing is removed. One that no account picked goes
-without a question. A strategy version that an assignment gave the profile is not named here; `vth plugins remove`
-names it before it asks.
+picked what goes and the strategy versions that an assignment gave it (`blend@1 on binance-demo:main`), and asks
+once: their next order is then refused, never worked in another way. `--yes` shows the list and goes on. Without a
+terminal to ask on and without `--yes` nothing is removed. One that nothing uses goes without a question.
 
 `vth plugins remove <id>` removes all versions of a plugin in the same way ([14_plugins.md](14_plugins.md) section 3).
 
