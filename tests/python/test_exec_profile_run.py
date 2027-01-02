@@ -457,13 +457,14 @@ def test_a_rerun_goes_on_after_an_order_that_is_settled(later: int) -> None:
     assert [send.qty for send in world.sends] == [5, 5]
 
 
-def test_a_row_is_not_older_than_the_fill_that_it_tells_of() -> None:
+@pytest.mark.parametrize("halt_after", [None, 2], ids=["looks", "halt"])
+def test_a_row_is_not_older_than_the_fill_that_it_tells_of(halt_after: int | None) -> None:
     """A rerun dates what a row says is filled by the time of the row, so that is a time after the read
-    that saw it, not before it."""
+    that saw it, not before it. The read of a halt is one of those."""
     slow = {("fills", number): "slow" for number in range(1, 40)}
     # With this seed fills come while a look reads.
-    with world_of(changes=TWO, resting="all", plan=slow, seed=13) as world:
-        ended(world, "DONE", None)
+    with world_of(changes=TWO, resting="all", plan=slow, seed=13, halt_after=halt_after) as world:
+        assert world.run() is not None
     told = [row for row in world.journal() if row["row"] in ("profile_filled", "profile_settled")]
     assert told
     for row in told:
