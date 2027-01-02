@@ -181,6 +181,17 @@ BEHIND = fixed(
 )
 #: One that is asked for anew every five seconds: the second before the break is between two looks.
 OFTEN = {**BREAK, "changes": {**BREAK["changes"], "rest_for": "5s", "cross_when_behind": "none"}}
+#: The first send is slow, so a later order goes out 0.8 s before the break and every call of the venue
+#: takes 0.2 s: a read before its cancel would carry the cancel into the break.
+LAST_SECOND = fixed(
+    {("submit", 1): "slow"},
+    changes={
+        **PROFILE, **SHORT, "window": "60s", "pace": "60s", "after": "80s", "at_end": "leave",
+        "last_order_before": "none", "first": "cross", "rest_for": "none", "cross_when_behind": "none",
+        "share": "1", "hours": '{timezone: UTC, days: [mon], sessions: ["09:00-09:01", "09:02-10:00"]}',
+    },
+    closed=((60, 120),), crossing="drawn", latency=0.2, seed=2, qty=Decimal(97), side=Side.SELL,
+)  # fmt: skip
 #: Every order crosses, and the venue tells each fill of one look twice.
 TWICE = fixed(
     {("fills", 4): "twice"}, changes={**PROFILE, **SHORT, "first": "cross", "rest_for": "none"},
@@ -486,7 +497,7 @@ def test_exp_r10_the_next_slice_goes_out_while_the_fill_list_is_behind() -> None
         assert (run.state, run.own.filled) == ("DONE", 10)
 
 
-@whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN)
+@whole_runs(drawn(draw_breaks, size=96), BREAK, OFTEN, LAST_SECOND)
 def test_exp_r4_to_r9_every_order_of_a_run_over_a_break_keeps_the_hard_rules(
     story: dict[str, Any],
 ) -> None:
